@@ -121,6 +121,9 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
         item = {"source": source, "target": target, "condition": condition}
         if condition not in conditions or typed and condition != "always":
             issues.append(issue("CONDITION", "连线条件无效，请在分支节点配置条件", **where))
+        if not typed and condition in ("tool_ready", "tool_not_ready") and (
+                nodes[source].get("type") != "tool" or not nodes[source].get("enabled", True)):
+            issues.append(issue("CONDITION", "仅启用的内置工具可按检查结果分支", **where))
         if typed:
             source_ports, _, source_fields = ports[source]
             _, target_ports, _ = ports[target]
@@ -370,6 +373,8 @@ def legacy_joins(nodes, order, incoming, outgoing, outputs):
                 continue
             flag = "notify" if condition in ("notify", "no_notify") else "facts:" + (next(iter(facts[key])) if len(facts[key]) == 1 else key)
             value = condition in ("notify", "has_facts")
+            if condition in ("tool_ready", "tool_not_ready"):
+                flag, value = "tool:" + key, condition == "tool_ready"
             signals[index] = [{**item, flag: value} for item in cubes if flag not in item or item[flag] == value]
         if len(cubes) > 2048:
             return [*issues, issue("PATH_LIMIT", "条件路径组合超出校验范围，请拆分汇合节点", node=key)]

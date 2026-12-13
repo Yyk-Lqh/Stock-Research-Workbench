@@ -56,6 +56,9 @@ CONSOLE_ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
+    "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
+    "/workflow-tools.css": ("workflow-tools.css", "text/css; charset=utf-8"),
     "/tools-center.js": ("modules/tools-center.js", "text/javascript; charset=utf-8"),
     "/tools.css": ("tools.css", "text/css; charset=utf-8"),
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
@@ -439,10 +442,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
                     elif method == "GET" and parts[2:] == ["tools", "mcp"]:
-                        from .workflow_stock import TOOL, TOOL_NAME
-                        from .workflow_tools import authorized_mcp
+                        from .workflow_tools import mcp_catalog
 
-                        self.output({"bindings": authorized_mcp(store), "agent_tools": {TOOL: TOOL_NAME}})
+                        self.output(mcp_catalog(store))
                     elif method == "GET" and parts[2:] == ["database", "discover"]:
                         from .workflow_database import discover
 
@@ -699,6 +701,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         return
                     if kind == "memory" and route == ["tools"] and method == "GET":
                         self.output(analysis_tools.catalog(store, owner))
+                        return
+                    if kind == "memory" and method == "GET" and len(route) == 3 and route[0] == "tools" and route[2] == "history":
+                        self.output(analysis_tools.history(store, owner, unquote(route[1]), self.request_mode() or STANDARD))
                         return
                     if kind == "memory" and route == ["tools", "preview"] and method == "POST":
                         require_mode(STANDARD, self.request_mode())
@@ -1032,7 +1037,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             if profile["enabled"]:
                                 analysis_tools.record_discovery(store, profile, error=exc.code)
                             raise
-                        self.output({**result, "discovery_token": analysis_tools.record_discovery(store, profile, result)})
+                        from .mcp_layer import public_schema
+
+                        token = analysis_tools.record_discovery(store, profile, result)
+                        tools = [public_schema(tool) for tool in result["tools"]]
+                        self.output({**result, "tools": tools, "discovery_token": token})
                     elif kind == "mcp" and action == "tool-review":
                         self.output(analysis_tools.review(store, pid, self.body()))
                     elif kind == "mcp" and action == "call":

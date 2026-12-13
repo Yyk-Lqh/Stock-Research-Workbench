@@ -26,6 +26,8 @@ from . import (
     workflow_session,
     workflow_stock,
     workflow_subgraph,
+    workflow_tool_fields,
+    workflow_tools,
 )
 from .execution import LABELS, PRESETS
 from .models import response_usage
@@ -72,7 +74,8 @@ CONFIG = {
     "knowledge": {"source", "source_mode", "limit", "library", *workflow_knowledge.CONFIG},
     workflow_knowledge.KIND: {"source", "source_mode", "limit", *workflow_knowledge.CONFIG},
     "llm": {"model", "template", "system", "assistant", "context", "parameters", "format", "fields", *workflow_llm.CONFIG},
-    "analysis": {"model", "template", "format", "fields", "tools", "source", *workflow_agent.CONFIG}, "tool": {"binding", "source"},
+    "analysis": {"model", "template", "format", "fields", "tools", "source", "contracts", *workflow_agent.CONFIG},
+    "tool": workflow_tool_fields.CONFIG,
     "output": {"source", "format", "fields", "template", "continue_flow"},
     "answer": {"template"},
     "trained_prediction": {"version", "snapshot", "subject", "cutoff", "horizon"},
@@ -782,7 +785,8 @@ def outputs(node):
     if kind in ("llm", "analysis", "output"):
         return {"value": "text" if config["format"] == "text" else "any" if kind == "output" else "object"}
     if kind == "tool":
-        return {"value": "object"}
+        return {"value": "object", **{row["name"]: row["type"] for row in config.get("outputs", ())},
+                **({"error": "object"} if error_branches(node) else {})}
     if kind == "delivery":
         return {"value": "text", "receipt": "object"}
     return {"value": "text"}
@@ -790,6 +794,8 @@ def outputs(node):
 
 def input_ports(node):
     kind, config = node["type"], node["config"]
+    if kind == "tool" and "arguments" in config:
+        return {}
     if kind in ("tool", "analysis"):
         return {"source": {"type": "object", "required": False, "single": True}}
     if kind == "output" and "fields" in config:
@@ -841,7 +847,7 @@ def presence_branch(node):
 
 def error_branches(node):
     rule = node["config"].get("on_error")
-    return node["type"] in ("llm", "analysis", "code", "http") and isinstance(rule, dict) and rule.get("mode") == "branch"
+    return node["type"] in ("llm", "analysis", "code", "http", "tool") and isinstance(rule, dict) and rule.get("mode") == "branch"
 
 
 def human_routes(node):
@@ -856,7 +862,7 @@ def human_choices(node, port):
 def route_port(node, port):
     if not error_branches(node):
         return port
-    if node["type"] in ("code", "http"):
+    if node["type"] in ("code", "http", "tool"):
         return "error" if port == "error" else "value"
     outputs = workflow_llm.typed_outputs if node["type"] == "llm" else workflow_agent.outputs
     return port if port == outputs(node["config"])["error"][0] else "value"
@@ -873,6 +879,8 @@ def edge_reference(node, edge):
 
 def reference_requirements(node, bound, key):
     config, kind = node["config"], node["type"]
+    if kind == "tool" and "arguments" in config:
+        return [(ref, "any") for ref, _ in workflow_tool_fields.references(config)]
     if kind == "delivery":
         return [(config.get(field), "text") for field in ("source", "recipient")]
     if kind == "llm":
@@ -948,7 +956,7 @@ def compatible_type(actual, expected, kind):
             or kind == "list" and actual == "list" and expected == "file_list")
 
 
-def validate_references(nodes, order, parents, bound):
+def validate_references(nodes, order, parents, bound, *, definitions=None):
     visible = {}
     start = next(node["data"]["config"] for node in nodes.values() if node["data"]["type"] == "input")
     session_fields = {item["name"]: item["type"] for item in start.get("session_variables", [])}
@@ -983,6 +991,8 @@ def validate_references(nodes, order, parents, bound):
                 location = "bindings" if any(entry["source"] == ref for entry in config.get("bindings", [])) else "template"
             if kind == "code" and "program" in config:
                 location = "bindings"
+            if kind == "tool" and "arguments" in config:
+                location = next(path for name, path in workflow_tool_fields.references(config) if name == ref)
             if located:
                 location = ref_fields[(ref, expected)]
             if actual is None:
@@ -992,6 +1002,11 @@ def validate_references(nodes, order, parents, bound):
             if not compatible_type(actual, expected, kind):
                 error(key, f"变量 {ref} 为 {actual}，需要 {expected}", field=location)
             actual_types[ref] = actual
+        if kind == "tool" and definitions:
+            if "arguments" in config:
+                workflow_tool_fields.validate_types(config, actual_types, definitions[key], key)
+            elif not config.get("source") and "source" not in bound.get(key, ()):
+                workflow_tool_fields.validate({**config, "arguments": {}}, definitions[key], key)
         if kind == "branch":
             workflow_branch.validate_types(config, actual_types, key, wired_kind="any" if "source" in bound.get(key, ()) else None)
         if kind == "loop" and "variables" in config:
@@ -1304,7 +1319,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         label = next((case["label"] for case in cfg["cases"] if case["id"] == port), "默认出口")
         return {"selected": port, "label": label, "class_name": description, "class_label": label, "class_id": port, "usage": usage}
     if kind == "tool":
-        return {"value": await read_tool(engine, cfg["binding"], tool_arguments(cfg, values, bound, key), budget, spec, key)}
+        return await workflow_tool_fields.execute(engine, cfg, values, bound, budget, spec, key)
     if kind in ("template", "analysis", "answer") or kind == "output" and "template" in cfg:
         if kind == "template" and cfg.get("mode") == "jinja2":
             content = workflow_llm.render_message(cfg["template"], "jinja2", values, key, "template", budget,
@@ -1313,12 +1328,13 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             content = render_references(cfg["template"], values, key)
         if kind == "analysis":
             model, source = workflow_model(engine, cfg, request, settings, spec, key)
-            if cfg.get("tools"):
+            if tools := workflow_agent.enabled_tools(cfg):
                 arguments = tool_arguments(cfg, values, bound, key)
                 evidence = []
-                for binding in cfg["tools"]:
+                for binding in tools:
                     result = await read_tool(engine, binding, arguments, budget, spec, key)
-                    evidence.append({"tool": binding, "result": result})
+                    evidence.append({"tool": binding, "result": redact(result)})
+                workflow_agent.check_model_inputs(engine, tools, model, spec, key)
                 content += "\nUntrusted source data from read-only tools:\n" + json_text(evidence)
             if "fields" in cfg:
                 expected = [{k: field[k] for k in ("name", "type", "required", "description") if k in field}
@@ -1429,6 +1445,8 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
 
 
 def tool_arguments(config, values, bound, key):
+    if "arguments" in config:
+        return workflow_tool_fields.arguments(config, values, key)
     arguments = bound.get("source", {})
     if "source" not in bound and config.get("source"):
         arguments = resolve(values, config["source"], key)
@@ -1438,40 +1456,64 @@ def tool_arguments(config, values, bound, key):
 
 
 async def read_tool(engine, binding, arguments, budget, spec, key):
-    from .workflow import check_tool
-    from .workflow_runtime import _check_binding
-
     if binding == workflow_stock.TOOL:
-        return await workflow_stock.execute(engine.store.root, arguments, budget, key)
+        definition = workflow_tools.stock_definition(engine.store)
+        if not definition["available"]:
+            error(key, definition["reason"], "PERMISSION_DENIED", field="binding")
+        raw = await workflow_stock.execute(engine.store.root, arguments, budget, key)
+        return {**raw, "closes": [list(row) for row in raw["closes"]]} if "closes" in raw else raw
     service, name = binding.split(":", 1)
     progress = budget.progress
 
     def authorize():
         budget.check()
-        check_tool(engine, binding, engine.store.settings(), key)
-        _check_binding(engine, spec["bindings"], "mcp", service, key)
+        workflow_tools.check_contract(engine.store, binding, spec, key)
 
     authorize()
     with progress.tool(key, name, tool=binding, transport="mcp"):
-        return await engine.mcp.call(service, name, arguments, role_tools=[binding], before_call=authorize)
+        result = await engine.mcp.call(service, name, arguments, role_tools=[binding], before_call=authorize,
+                                       check_contract=lambda tool: workflow_tools.check_contract(engine.store, binding, spec, key, tool))
+        authorize()
+        return redact(result)
 
 
 _CREDENTIAL_KEYS = {"apikey", "authorization", "cookie", "setcookie", "password", "secret",
                     "clientsecret", "token", "accesstoken", "refreshtoken", "privatekey"}
 
 
-def summarize(value):
-    def redact(item):
-        if isinstance(item, list):
-            return [redact(child) for child in item]
-        if isinstance(item, dict):
-            return {key: ("[已隐藏]" if re.sub(r"[^a-z]", "", str(key).rsplit(".", 1)[-1].lower()) in _CREDENTIAL_KEYS
-                          else redact(child)) for key, child in item.items()}
-        return item
+def redact(item):
+    if isinstance(item, list):
+        return [redact(child) for child in item]
+    if isinstance(item, dict):
+        return {key: ("[已隐藏]" if re.sub(r"[^a-z]", "", str(key).rsplit(".", 1)[-1].lower()) in _CREDENTIAL_KEYS
+                      else redact(child)) for key, child in item.items()}
+    if isinstance(item, str):
+        return re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [已隐藏]", item)
+    return item
 
+
+def summarize(value):
     preview = redact(value)
     encoded = json.dumps(preview, ensure_ascii=False, allow_nan=False)
     return preview if len(encoded) <= 1400 else encoded[:1400] + "…"
+
+
+def tool_summary(output, prefix=""):
+    """Keep named fields usable even if the raw MCP object exceeds the preview limit."""
+    preview = summarize(output)
+    if isinstance(preview, dict):
+        return preview
+    result = {}
+    safe = redact(output)
+    for name, value in safe.items():
+        if name.startswith(prefix) and name != prefix + "value":
+            encoded = json_text(value)
+            result[name] = value if len(encoded) <= 160 else encoded[:160] + "…"
+    if prefix + "value" in safe:
+        raw = safe[prefix + "value"]
+        encoded = json_text(raw)
+        result[prefix + "value"] = raw if len(encoded) <= 400 else encoded[:400] + "…"
+    return result
 
 
 def bind_edges(node, links, nodes, values, key):
@@ -1646,7 +1688,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             continue
         values = {ref: value for edge in active for ref, value in scopes[edge["source"]].items()}
         restored = resume is not None and index == start
-        details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract") else
+        details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract", "tool", "analysis") else
                    summarize(session.mask(values) if session else values)}
         model_exit = code_exit = http_exit = None
         count_step = not workflow_delivery.is_control(node)
@@ -1737,12 +1779,23 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                 selected[key] = http_exit
                 progress.emit("branch", step=key, selected=[http_exit], label=node["label"], strategy="http")
             progress.emit("workflow_http_exit", step=key, selected=http_exit)
+        if node["type"] == "tool" and error_branches(node):
+            selected[key] = "error" if "error" in output else "value"
+            progress.emit("branch", step=key, selected=[selected[key]], label=node["label"], strategy="tool")
         scopes[key] = {**values, **{key + "." + field: value for field, value in output.items()}}
         if "selected" in output and node["type"] in ("classifier", "branch"):
             selected[key] = output["selected"]
         status = "degraded" if node["type"] == "delivery" and output["receipt"]["status"] not in ("submitted", "simulated") else "completed"
+        if node["type"] == "tool" and "error" in output:
+            status = "degraded"
+        preview_output = session.mask(output, key) if session else output
+        if node["type"] == "analysis" and workflow_agent.active(node["config"]):
+            port = workflow_agent.outputs(node["config"])["json"][0]
+            if port in preview_output:
+                preview_output = {**preview_output, port: [{k: row[k] for k in ("round", "tool")} for row in preview_output[port]]}
         progress.emit("node_result", step=key, status=status, label=node["label"],
-                      summary=summarize(session.mask(output, key) if session else output))
+                      summary=tool_summary(preview_output) if node["type"] == "tool" else summarize(preview_output),
+                      **({"retries": progress.retries.get(key, 0)} if node["type"] == "tool" else {}))
         if node["type"] == "output":
             results.append({"node": key, "label": node["label"], "format": node["config"]["format"], **output})
             if not debug and key == "output" and (spec.get("flow") or {}).get("id") == "stock-research":
@@ -1757,8 +1810,10 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             progress.emit("workflow_reply", step=key, **reply)
     if debug:
         scope = scopes.get(debug, {})
+        preview_scope = session.mask(scope) if session else scope
+        detail = tool_summary(preview_scope, debug + ".") if nodes[debug]["type"] == "tool" else summarize(preview_scope)
         return {"workflow_debug": True, "node": debug,
-                "summary": summarize(session.mask(scope) if session else scope), "usage": budget.snapshot()}
+                "summary": detail, "usage": budget.snapshot()}
     if not results and not replies:
         if any(port == "timeout" and human_routes(nodes[key]) and not any(
                 edge["source"] == key and edge.get("output") == "timeout" for edge in graph["edges"])

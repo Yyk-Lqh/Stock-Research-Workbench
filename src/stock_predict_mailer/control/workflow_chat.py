@@ -14,6 +14,7 @@ from .modes import PROFESSIONAL, TASK_MODE_SQL
 from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
 from .workflow_annotations import canvas_details
 from .workflow_report import SAVED_REPLY_SQL, report_kind
+from .workflow_tool_fields import guard_literals
 from .workflow_values import bind_fields, dataflow, needs_knowledge, prepare
 from .workflow_wiring import WiringError, draft_graph, issue
 
@@ -235,6 +236,10 @@ class WorkflowChat:
                            or pair[0] not in ids or not isinstance(pair[1], dict) for pair in pending)
                     or len(json.dumps(pending, ensure_ascii=True)) > 32768):
                 raise ServiceError("INVALID_INPUT", "节点参数草稿无效或超过 32 KiB")
+            for node in saved["nodes"]:
+                guard_literals(node["data"].get("config"), node["id"])
+            for node_id, edit in pending:
+                guard_literals(edit, node_id)
             submission = {"mode": "custom", "graph": saved, "key": "save"}
             settings = self.store.settings()
             problems = []

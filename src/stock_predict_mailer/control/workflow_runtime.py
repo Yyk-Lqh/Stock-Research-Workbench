@@ -9,7 +9,7 @@ from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.reporting import render, save_report
-from . import workflow_agent, workflow_llm
+from . import workflow_agent, workflow_tools
 from .execution import LABELS
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
@@ -104,7 +104,8 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)
         before = progress.tools
         notes = []
-        state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key)
+        state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key,
+                                                               workflow_spec=spec)
         state["attempts"] = progress.tools - before
         if notes and data["failurePolicy"] == "stop":
             raise ServiceError("WORKFLOW_MCP", "授权工具未能完整提供上下文；查看该节点的工具事件")
@@ -124,7 +125,14 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
                 check_tool(engine, tool, current, key)
                 _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)
             notes, before = [], progress.tools
-            state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key)
+            state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key,
+                                                                   workflow_spec=spec)
+            for tool in tools:
+                workflow_tools.check_contract(engine.store, tool, spec, key)
+            if main["endpoint_id"] and not model:
+                _check_binding(engine, spec["bindings"], "agents", main["endpoint_id"], key)
+            else:
+                _check_binding(engine, spec["bindings"], "models", model or main["model_id"] or settings["default_model_id"], key)
             state["attempts"] = progress.tools - before
             if notes and data["failurePolicy"] == "stop":
                 raise ServiceError("WORKFLOW_MCP", "Agent 的授权工具未完整提供上下文")
@@ -192,9 +200,11 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
                 settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
             result = await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key)
         results.append(result)
+        if kind == "analysis":
+            progress.emit("agent_evidence", step=key, evidence_ids=result.get("evidence_ids", []))
     except ServiceError as exc:
         if (data["failurePolicy"] != "degrade" or exc.code == "CANCELLED" or
-                use_strategy and (exc.code in workflow_llm.TERMINAL or exc.code == "PERMISSION_DENIED")):
+                use_strategy and exc.code in workflow_agent.TERMINAL):
             raise
         if use_strategy:
             progress.emit("agent_failure", step=key, policy="degrade", code=exc.code, reason=exc.message)
@@ -307,8 +317,9 @@ async def run(engine, spec, request, settings, budget, progress):
         if links and not selected:
             progress.emit("step", step=key, status="skipped", label=label, reason="没有匹配条件的上游输出")
             continue
-        upstream = values[selected[0]] if selected else initial
-        upstream = _join(upstream, [values[parent] for parent in selected[1:]], kind)
+        # The tool result drives outgoing edge conditions, without entering model prompts or join identity.
+        candidates = [{k: v for k, v in values[parent].items() if k != "tool_result"} for parent in selected]
+        upstream = _join(candidates[0] if candidates else initial, candidates[1:], kind)
         if upstream is None:
             progress.emit("step", step=key, status="failed", label=label, code="WORKFLOW_AMBIGUOUS_INPUT")
             raise ServiceError("WORKFLOW_AMBIGUOUS_INPUT", f"{key} · 多条分支同时提供不同输出，请使用互斥条件")
@@ -324,12 +335,10 @@ async def run(engine, spec, request, settings, budget, progress):
             with progress.step(key, label, source=source, input_summary=summary(scoped)):
                 output = await _node(engine, key, data, scoped, settings, budget, progress, spec)
         except ServiceError as exc:
-            if data["failurePolicy"] != "skip" or exc.code in (
-                "CANCELLED", "STEP_LIMIT", "PERMISSION_DENIED", "WORKFLOW_PROFILE", "WORKFLOW_PROFILE_CHANGED"
-            ):
+            if data["failurePolicy"] != "skip" or exc.code in workflow_agent.TERMINAL:
                 raise
             output = {**scoped, "degraded": True, "error_code": exc.code}
-        values[key] = {k: v for k, v in output.items() if k not in ("database", "tool_result")}
+        values[key] = {k: v for k, v in output.items() if k != "database"}
         progress.emit("node_result", step=key, label=f"{label} · 输出摘要", status="degraded" if output.get("degraded") else "completed",
                       source=source, summary=_node_summary(kind, output),
                       code=output.get("error_code"), attempts=output.get("attempts", 0),

@@ -731,7 +731,9 @@ class Orchestrator:
                 with self.lock:
                     self.active.pop(tid, None)
 
-    async def collect(self, p, facts, series, tools, progress, notes, *, step="tools", request=None, receipts=None):
+    async def collect(self, p, facts, series, tools, progress, notes, *, step="tools", request=None, receipts=None, workflow_spec=None):
+        from . import workflow_agent, workflow_tools
+
         selected = (request or {}).get("_installed_tools")
 
         def record(binding, status, **details):
@@ -746,12 +748,17 @@ class Orchestrator:
 
             def authorize(binding=binding):
                 progress.budget.check()
+                if workflow_spec is not None:
+                    return workflow_tools.check_contract(self.store, binding, workflow_spec, step)
                 check_tool(self, binding, self.store.settings(), step)
                 if selected is not None:
                     analysis_tools.require_current(self.store, request, binding)
 
             def check_contract(tool, binding=binding):
-                analysis_tools.require_current(self.store, request, binding, tool)
+                if workflow_spec is not None:
+                    workflow_tools.check_contract(self.store, binding, workflow_spec, step, tool)
+                else:
+                    analysis_tools.require_current(self.store, request, binding, tool)
 
             def dispatch(binding=binding):
                 with self.store.lock:
@@ -762,19 +769,28 @@ class Orchestrator:
                 try:
                     progress.tool_attempt()
                 except ServiceError as exc:
-                    if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
+                    if workflow_spec is not None or exc.code in ("CANCELLED", "TASK_TIMEOUT"):
                         raise
                     notes.append(f"{exc.code}：停止补查，报告使用已校验的数据。")
                     progress.emit("adjustment", label=notes[-1], step=step, code=exc.code)
                     return facts, series
                 label = f"{'准备调用' if selected is not None else '调用'} {safe_name} 补充上下文"
-                progress.emit("tool", step=step, status="running", label=label, attempt=attempt)
+                started = time.monotonic()
+                details = {"tool": binding, "provider": sid} if workflow_spec is not None else {}
+                progress.emit("tool", step=step, status="running", label=label, attempt=attempt, **details)
                 try:
-                    authorize()
-                    contract_check = {"check_contract": check_contract} if selected is not None else {}
+                    definition = authorize()
+                    contract_check = {"check_contract": check_contract} if selected is not None or workflow_spec is not None else {}
                     arguments = analysis_tools.call_arguments(request, binding, p["subject"])
+                    if definition and definition.get("input_schema"):
+                        arguments = analysis_tools._arguments(definition["input_schema"], p["subject"], p["generated_at"])
+                    if workflow_spec is not None:
+                        details.update(input_keys=list(arguments), retry_count=attempt - 1)
                     raw = await self.mcp.call(sid, name, arguments, role_tools=tools,
                                               before_call=dispatch, **contract_check)
+                    if workflow_spec is not None:
+                        authorize()
+                        details.update(output_keys=workflow_agent.receipt_keys(raw))
                     extra = chart_data(raw.get("chart_data"), p)
                     synthetic = raw.get("synthetic")
                     if synthetic is not None and type(synthetic) is not bool:
@@ -785,7 +801,10 @@ class Orchestrator:
                 except ServiceError as exc:
                     if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
                         raise
-                    progress.emit("tool", step=step, status="failed", label=f"{safe_name} 调用失败", code=exc.code, attempt=attempt)
+                    progress.emit("tool", step=step, status="failed", label=f"{safe_name} 调用失败", code=exc.code, attempt=attempt,
+                                  duration_ms=round((time.monotonic() - started) * 1000), **details)
+                    if workflow_spec is not None and exc.code in workflow_agent.TERMINAL:
+                        raise
                     retry = exc.retryable and attempt == 1 and progress.tools < progress.budget.limits["max_tool_calls"]
                     if retry:
                         progress.retries[step] = progress.retries.get(step, 0) + 1
@@ -813,6 +832,7 @@ class Orchestrator:
                     notes.append(f"{safe_name} 未返回当前标的的可用事实或序列，报告使用已有资料。")
                 detail = f"，覆盖 {dates[0][:10]} 至 {dates[-1][:10]} UTC" if dates else ""
                 progress.emit("tool", step=step, status="completed",
+                              attempt=attempt, duration_ms=round((time.monotonic() - started) * 1000), **details,
                               label=f"{safe_name} 返回 {len(incoming)} 条事实、{len(dates)} 个图表点{detail}")
                 if index + 1 < len(tools):
                     if facts and {"observed", "forecast", "backtest"} <= (series or {}).get("series", {}).keys():

@@ -6,10 +6,10 @@ import json
 import re
 import uuid
 
-from ..agent_service.contracts import ServiceError, context, instant, keys, string
+from ..agent_service.contracts import ServiceError, context, instant, keys, string, utcnow
 from . import finance_tools, market_context, workflow_stock
 from .analysis_experts import MARKET_EXPERTS
-from .mcp_layer import validate_data
+from .mcp_layer import public_schema, unique_tools, validate_data
 
 MARKET = workflow_stock.TOOL
 CATALOG_MARKET = {
@@ -126,12 +126,13 @@ def _tool(profile, tool):
                    "required": name in required} for name, value in list(schema.get("properties", {}).items())[:40]]
     if not parameters:
         parameters = [{"name": "subject", "type": "string", "required": True}]
-    label = (tool.get("title") or tool["name"])[:128]
+    copy = public_schema({key: tool.get(key) for key in ("title", "description")})
+    label = (copy.get("title") or tool["name"])[:128]
     return {"id": profile["id"] + ":" + tool["name"], "kind": "mcp-tool", "name": label,
             "source": profile["name"], "server_id": profile["id"],
-            "description": (tool.get("description") or "服务发现的 MCP 工具")[:500],
+            "description": (copy.get("description") or "服务发现的 MCP 工具")[:500],
             "parameters": parameters, "result": "同标的 v1 上下文：已校验事实、来源及观测日期，可附图表序列",
-            "compatible": _compatible(tool), "contract": _contract(tool), "input": schema}
+            "compatible": _compatible(tool), "contract": _contract(tool), "input": schema, "output": tool.get("outputSchema")}
 
 
 def record_discovery(store, profile, data=None, *, error=None):
@@ -145,7 +146,7 @@ def record_discovery(store, profile, data=None, *, error=None):
         previous = _state(con, key, {})
         previous_tools = previous.get("tools", {}) if previous.get("revision") == revision else {}
         tools = previous_tools if data is None else {
-            tool["name"]: _tool(current, tool) for tool in data["tools"]
+            tool["name"]: _tool(current, tool) for tool in unique_tools(data["tools"])
             if re.fullmatch(r"[\w.-]{1,128}", tool["name"])
         }
         if data is not None:
@@ -154,7 +155,7 @@ def record_discovery(store, profile, data=None, *, error=None):
             _save(con, review_key, {name: sig for name, sig in reviews.items()
                                     if name in tools and sig == tools[name]["contract"]})
         token = uuid.uuid4().hex
-        _save(con, key, {"revision": revision, "tools": tools, "error": error, "token": token})
+        _save(con, key, {"revision": revision, "tools": tools, "error": error, "token": token, "tested_at": utcnow().isoformat()})
     return token
 
 
@@ -227,7 +228,13 @@ def _entries(store, con, owner):
         for name, stored in sorted(({**missing, **current}).items()):
             binding = stored["id"]
             code = _reason(profile, name, discovery, current.get(name), reviews.get(name), granted)
-            entries[binding] = {**stored, "source": profile["name"] if profile else stored["source"],
+            reviewed = bool(current.get(name) and current[name]["contract"] == reviews.get(name))
+            accessible = (profile and profile["enabled"] and name in profile["allowed_tools"]
+                          and profile["effects"].get(name) == "read" and binding in granted)
+            valid = code not in {"service_removed", "service_disabled", "discover", "offline", "tool_removed"}
+            entries[binding] = {**stored, "workflow_available": bool(accessible and reviewed and valid and re.fullmatch(r"[\w.-]{1,128}", name, re.ASCII)),
+                                "reviewed": reviewed, "tested_at": discovery.get("tested_at"),
+                                "diagnostic": discovery.get("error"), "source": profile["name"] if profile else stored["source"],
                                 "installed": binding in installed, "available": binding in installed and code is None,
                                 "reason": REASONS.get(code), "state": code,
                                 "revision": profile.get("analysis_revision", "") if profile else ""}
@@ -235,7 +242,7 @@ def _entries(store, con, owner):
 
 
 def public(entry):
-    return {key: value for key, value in entry.items() if key not in ("input", "contract", "revision", "compatible")}
+    return {key: value for key, value in entry.items() if key not in ("input", "output", "contract", "revision", "compatible")}
 
 
 def catalog(store, owner):
@@ -310,6 +317,16 @@ def freeze(store, owner, selected, request):
         return result
 
 
+def invalidate_review(con, sid, name, discovery, reviews, *, removed):
+    """Persist a stale live signature before returning an error to the caller."""
+    reviews.pop(name, None)
+    _save(con, "analysis-tool-review:" + sid, reviews)
+    discovery["token"] = None
+    if removed:
+        discovery["tools"].pop(name, None)
+    _save(con, "analysis-tool-discovery:" + sid, discovery)
+
+
 def require_current(store, request, binding, tool=...):
     selected = request.get("_installed_tools")
     if selected is None:
@@ -343,13 +360,7 @@ def require_current(store, request, binding, tool=...):
             raise ServiceError("TOOL_CONTRACT_CHANGED", "本轮工具的服务端点或发现契约已变化")
         changed = tool is not ... and (tool is None or snapshot["contract"] != _contract(tool))
         if changed:
-            reviews.pop(name, None)
-            _save(con, key, reviews)
-            # A new test is needed before reviewing this tool's live contract.
-            discovery["token"] = None
-            if tool is None:
-                discovery["tools"].pop(name, None)
-            _save(con, "analysis-tool-discovery:" + sid, discovery)
+            invalidate_review(con, sid, name, discovery, reviews, removed=tool is None)
     if changed:
         if tool is None:
             raise ServiceError("TOOL_NOT_FOUND", "服务已移除此工具，请重新选择或重新测试与发现")
@@ -361,6 +372,30 @@ def record_dispatch(progress, request, binding, step):
     if selected is not None:
         progress.emit("tool_dispatch", step=step, label=f"已发起 {selected[binding]['name']}",
                       binding=binding, status="running")
+
+
+def history(store, owner, binding, mode):
+    """Bounded event projection for the current identity, without private task payloads."""
+    from .modes import MODES, TASK_MODE_SQL
+
+    if mode not in MODES or not binding or len(binding) > 161:
+        raise ServiceError("INVALID_INPUT", "请选择当前模式与工具")
+    with store.db() as con:
+        rows = con.execute(f"""
+            WITH recent AS (
+                SELECT t.id FROM tasks t JOIN memory_tasks m ON m.task=t.id
+                WHERE m.owner=? AND {TASK_MODE_SQL}=? ORDER BY t.rowid DESC LIMIT 100
+            )
+            SELECT e.task_id, json_extract(e.body,'$.timestamp'), json_extract(e.body,'$.step'),
+                   json_extract(e.body,'$.status'), json_extract(e.body,'$.duration_ms')
+            FROM recent r JOIN task_events e ON e.task_id=r.id
+            WHERE json_extract(e.body,'$.kind') IN ('tool','tool_receipt')
+              AND json_extract(e.body,'$.status')!='running'
+              AND coalesce(json_extract(e.body,'$.binding'),json_extract(e.body,'$.tool'))=?
+            ORDER BY e.seq DESC LIMIT 12
+        """, (owner, mode, binding)).fetchall()
+    return {"items": [{"task": task, "timestamp": timestamp, "step": step, "status": status, "duration_ms": duration}
+                      for task, timestamp, step, status, duration in rows]}
 
 
 def attach_activity(store, task):

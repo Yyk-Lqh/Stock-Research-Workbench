@@ -5,14 +5,17 @@ import asyncio
 import json
 import logging
 import os
+import re
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
+from functools import lru_cache
 
 import httpx
 from jsonschema import Draft202012Validator, ValidationError
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
+from referencing.exceptions import Unresolvable
 
 from ..agent_service.contracts import ServiceError, decode
 
@@ -32,7 +35,39 @@ def bounded(value):
     return value
 
 
-def schema_check(schema):
+def unique_tools(tools):
+    if len({tool["name"] for tool in tools}) != len(tools):
+        raise ServiceError("INVALID_TOOL_SCHEMA", "同一 MCP 服务返回重名工具，请修正服务后重新发现")
+    return tools
+
+
+_SENSITIVE = re.compile(r"(?i)(?:password|secret|api[_-]?key|token|authorization|cookie|private[_-]?key|bearer\s+)")
+
+
+def public_schema(schema):
+    """Project schema metadata for the editor/model. Always validate against the original."""
+    def project(value, sensitive=False):
+        if isinstance(value, list):
+            return [project(child, sensitive) for child in value]
+        if not isinstance(value, dict):
+            return value
+        result = {}
+        for key, item in value.items():
+            if key in ("properties", "$defs", "patternProperties", "definitions") and isinstance(item, dict):
+                result[key] = {k: project(v, sensitive or bool(_SENSITIVE.search(k))) for k, v in item.items()}
+            elif key in ("examples", "example", "$comment") or key.startswith("x-"):
+                continue
+            elif key in ("default", "enum", "const", "description", "title") and (sensitive or _SENSITIVE.search(json.dumps(item))):
+                continue
+            else:
+                result[key] = project(item, sensitive)
+        return result
+    return project(schema)
+
+
+def _compile_schema(raw):
+    schema = json.loads(raw)
+
     def walk(value):
         if isinstance(value, dict):
             for key, item in value.items():
@@ -42,19 +77,34 @@ def schema_check(schema):
         elif isinstance(value, list):
             for item in value:
                 walk(item)
-    bounded(schema)
-    walk(schema)
+    try:
+        walk(schema)
+    except RecursionError:
+        raise ServiceError("INVALID_TOOL_SCHEMA", "工具 Schema 嵌套过深") from None
     try:
         Draft202012Validator.check_schema(schema)
+        return Draft202012Validator(schema)
     except Exception:
         raise ServiceError("INVALID_TOOL_SCHEMA", "工具 Schema 不合法") from None
 
 
+# Immutable serialized keys isolate mutations. Do not retain very large schemas.
+_cached_validator = lru_cache(maxsize=64)(_compile_schema)
+
+
+def _validator(schema):
+    raw = json.dumps(bounded(schema), ensure_ascii=False)
+    return (_cached_validator if len(raw) <= 16384 else _compile_schema)(raw)
+
+
+def schema_check(schema):
+    _validator(schema)
+
+
 def validate_data(schema, data):
-    schema_check(schema)
     try:
-        Draft202012Validator(schema).validate(bounded(data))
-    except (ValidationError, TypeError, ValueError):
+        _validator(schema).validate(bounded(data))
+    except (ValidationError, TypeError, ValueError, RecursionError, LookupError, Unresolvable):
         raise ServiceError("INVALID_TOOL_DATA", "工具输入或返回数据不符合 Schema") from None
 
 
@@ -135,7 +185,7 @@ class MCPLayer:
         async with self.session(sid) as (client, info, _):
             tools = await self.pages(client.list_tools) if info.capabilities.tools else []
             resources = await self.pages(client.list_resources) if info.capabilities.resources else []
-            for tool in tools:
+            for tool in unique_tools(tools):
                 schema_check(tool["inputSchema"])
                 if tool.get("outputSchema"):
                     schema_check(tool["outputSchema"])
@@ -144,6 +194,8 @@ class MCPLayer:
 
     async def call(self, sid, name, arguments, *, effect="read", role_tools=None, expected_endpoint=None, before_call=None,
                    check_contract=None):
+        if not isinstance(name, str) or not isinstance(arguments, dict):
+            raise ServiceError("INVALID_TOOL_DATA", "请选择工具并提交 JSON 参数对象")
         profile = self.store.get("mcp", sid)
         if name not in profile["allowed_tools"] or profile["effects"].get(name, "deny") != effect:
             raise ServiceError("PERMISSION_DENIED", "工具未授权或副作用类型不匹配")
@@ -156,7 +208,7 @@ class MCPLayer:
             if arguments.get("recipient") not in policy["recipient_allowlist"]:
                 raise ServiceError("PERMISSION_DENIED", "收件人未授权")
         async with self.session(sid, expected_endpoint) as (client, _, _):
-            tools = await self.pages(client.list_tools)
+            tools = unique_tools(await self.pages(client.list_tools))
             tool = next((t for t in tools if t["name"] == name), None)
             if check_contract is not None:
                 check_contract(tool)
@@ -173,6 +225,11 @@ class MCPLayer:
                     raise ServiceError("PERMISSION_DENIED", "工具发现期间邮件授权已撤销")
                 if expected_endpoint is not None and endpoint_snapshot(self.store, sid) != expected_endpoint:
                     raise ServiceError("MAIL_ENDPOINT_CHANGED", "工具发现期间 MCP 端点变化")
+            else:
+                current = self.store.get("mcp", sid)
+                if (not current["enabled"] or name not in current["allowed_tools"] or current["effects"].get(name) != effect
+                        or profile.get("analysis_revision") != current.get("analysis_revision")):
+                    raise ServiceError("PERMISSION_DENIED", "发现期间服务连接或读取授权发生变化，请重新检查工具")
             if before_call is not None:
                 before_call()
             response = await client.call_tool(name, arguments)
@@ -192,5 +249,9 @@ class MCPLayer:
         if uri not in profile["allowed_resources"]:
             raise ServiceError("PERMISSION_DENIED", "资源 URI 未授权")
         async with self.session(sid) as (client, _, _):
+            current = self.store.get("mcp", sid)
+            if (not current["enabled"] or uri not in current["allowed_resources"]
+                    or profile.get("analysis_revision") != current.get("analysis_revision")):
+                raise ServiceError("PERMISSION_DENIED", "连接期间服务或资源授权发生变化")
             result = await client.read_resource(uri)
             return bounded(result.model_dump(mode="json", by_alias=True))
