@@ -94,6 +94,14 @@ class WorkflowToolContractTests(unittest.TestCase):
         self.assertFalse(self.validate(flow["graph"])["runnable"])
         history = self.client.get(f"/api/tasks/{task['id']}", headers=MODE).json()
         self.assertEqual(self.result(history), "mcp-close")
+        response = self.client.get("/api/memory/tools/history", headers=MODE, params={
+            "task": task["id"], "workflow": flow["id"], "step": "read", "source": "mcp"})
+        self.assertEqual(response.status_code, 200, response.text)
+        event, = response.json()["items"]
+        self.assertEqual(event["contract"], definition["contract"])
+        self.assertEqual(event["revision"], flow["revision"])
+        self.assertEqual(event["downstream"], ["out"])
+        self.assertNotIn("FIXTURE.SZ", response.text)
 
     def test_mapping_schema_validation_falsy_values_template_paths_and_redaction(self):
         schema = {"type": "object", "required": ["subject", "n", "flag"], "additionalProperties": False, "properties": {

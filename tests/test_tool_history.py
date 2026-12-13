@@ -78,6 +78,38 @@ class ToolHistoryTests(unittest.TestCase):
         items = self.page()["items"]
         self.assertEqual([(e["binding"], e["source"]) for e in items], [("fixture:old", "mcp")])
 
+    def test_combined_filters_trace_and_scoped_usage(self):
+        other = self.task(self.owner(), "professional")
+        owner = self.owner()
+        tid = self.task(owner, "professional")
+        self.log(other, tool="another:tool")
+        self.log(self.task(owner), tool="another:tool")
+        workflow = {"flow": {"id": "demo-flow", "revision": "8" * 64, "input": "hidden-value"},
+                    "graph": {"nodes": [{"id": "read", "data": {"config": {
+                        "contracts": {"demo:price": "c" * 64}, "arguments": {"key": "hidden-value"}}}}],
+                              "edges": [{"source": "read", "target": "report"}, {"source": "read", "target": "report"}]}}
+        self.server.store.task(tid, {"id": tid, "metadata": {"workflow": workflow}})
+        self.log(tid, timestamp="2026-12-11T23:59:59+08:00")
+        self.log(tid, timestamp="2026-12-11T16:00:00Z", code="TOOL_FAILED", status="failed")
+        self.log(tid, kind="agent_tool", iteration=2, input_keys=["hidden-value"], status="failed")
+        self.log(tid, timestamp="2026-12-12T16:00:00+00:00")
+        self.log(tid, kind="agent_tool", iteration=3, step="other")
+        filters = dict(start="2026-12-12", end="2026-12-12", task=tid, workflow="demo-flow", step="read", code="tool_failed")
+        result, = self.page(MODE, **filters)["items"]
+        self.assertEqual((result["workflow"], result["revision"], result["contract"]), ("demo-flow", "8" * 64, "c" * 64))
+        self.assertEqual((result["iteration"], result["input_count"], result["output_count"]), (2, 1, None))
+        self.assertEqual(result["downstream"], ["report"])
+        self.assertEqual(len(self.page(MODE, start=filters["start"], end=filters["end"])["items"]), 1)
+        self.assertNotIn("iteration", self.page(MODE, limit=1)["items"][0])
+        for field in ("task", "workflow", "step", "code"):
+            self.assertEqual(self.page(MODE, **{**filters, field: "DIFFERENT"})["items"], [])
+        self.assertFalse(self.page(**filters)["items"])
+        usage, = self.page(MODE, view="usage")["items"]
+        self.assertEqual(usage, {"binding": "demo:price", "count": 3, "recent": "2026-12-12T16:00:00+00:00"})
+        self.owner()
+        self.assertEqual(self.page(MODE, view="usage")["items"], [])
+        self.assertEqual(self.page(MODE, task=tid)["items"], [])
+
     def test_filters_validate_and_keep_older_events(self):
         owner = self.owner()
         tid = self.task(owner)
@@ -92,7 +124,9 @@ class ToolHistoryTests(unittest.TestCase):
         self.assertEqual([x["source"] for x in self.page()["items"]], ["http", "mail", "local"])
         self.assertEqual(self.page(source="local")["items"][0]["task"], tid)
         for suffix in ("limit=0", "limit=51", "limit=2&limit=3", "before=0", "before=9223372036854775808",
-                       "before=", "status=running", "source=unknown", "owner=x", "q=" + "a" * 129):
+                       "before=", "status=running", "source=unknown", "owner=x", "q=" + "a" * 129,
+                       "start=2026-02-30", "end=20261211", "end=2026-01-01&start=2026-01-02", "view=all",
+                       "task=a&task=b", "step=%00", "workflow=" + "q" * 129, "code=%25", "view=usage&before=2"):
             self.assertEqual(self.client.get(PATH + "?" + suffix).status_code, 400, suffix)
         self.assertEqual(self.client.get(PATH, headers={"X-Analysis-Mode": "legacy"}).status_code, 400)
         self.assertEqual(self.client.get(PATH, headers={"X-Memory-Key": "invalid"}).status_code, 403)
