@@ -57,6 +57,8 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
+    "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
     "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
     "/tool-history.js": ("tool-history.js", "text/javascript; charset=utf-8"),
     "/prediction-review.js": ("prediction-review.js", "text/javascript; charset=utf-8"),
@@ -446,6 +448,12 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 raise ServiceError("NOT_FOUND", "触发管理接口不存在")
                         else:
                             raise ServiceError("NOT_FOUND", "流程对话接口不存在")
+                    elif method == "GET" and len(parts) == 5 and parts[2] == "impact":
+                        from . import plugin_impact
+
+                        require_mode(self.request_mode(), PROFESSIONAL)
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(plugin_impact.inspect(store, owner, parts[3], parts[4]))
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
                     elif method == "GET" and parts[2:] == ["tools", "mcp"]:
@@ -1029,10 +1037,21 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 elif method == "POST" and len(parts) == 2:
                     self.output(store.put(kind, self.body()), 201)
                 elif method == "PUT" and len(parts) == 3:
-                    self.output(store.put(kind, self.body(), parts[2]))
+                    body = self.body()
+                    if kind == "mcp" and isinstance(body, dict) and set(body) == {"enabled", "expected_revision"}:
+                        from .plugin_impact import reviewed_change
+
+                        self.output(reviewed_change(store, parts[2], body))
+                    else:
+                        self.output(store.put(kind, body, parts[2]))
                 elif method == "DELETE" and len(parts) == 3:
-                    store.delete(kind, parts[2])
-                    self.output({"status": "deleted"})
+                    if kind == "mcp" and self.headers.get("Content-Length") not in (None, "0"):
+                        from .plugin_impact import reviewed_change
+
+                        self.output(reviewed_change(store, parts[2], self.body(), delete=True))
+                    else:
+                        store.delete(kind, parts[2])
+                        self.output({"status": "deleted"})
                 elif method == "POST" and len(parts) == 4:
                     pid, action = parts[2:]
                     if kind == "mcp" and pid == "presets" and action == "local-finance":

@@ -5775,6 +5775,7 @@ globalThis.PonyPluginBoard=(()=>{
       meta.textContent=`${plugin.available?'可用':'缺依赖'}${missing} · 模块 ${signature}`;
       node.title=`${plugin.id}\n${plugin.module}`;
     }
+    meta.append(PluginDetails.button(plugin.id));
     return node;
   }
 
@@ -5794,6 +5795,7 @@ globalThis.PonyPluginBoard=(()=>{
     const digest=(plugin.manifest_sha256||plugin.module_digest)?.slice(0,8);
     const identifier=text(foot,'code',plugin.id);identifier.title=digest?`${plugin.id} · ${digest}`:plugin.id;
     const meta=document.createElement('div');meta.className='plugin-entry-meta';
+    meta.append(PluginDetails.button(plugin.id));
     if(plugin.default)text(meta,'span','默认行情链');
     const state=text(meta,'span',plugin.available?'可用':'缺依赖','plugin-entry-state');state.dataset.available=String(plugin.available);
     if(plugin.github_url)meta.append(githubSource(plugin),removePlugin(plugin,container));

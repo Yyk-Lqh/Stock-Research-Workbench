@@ -550,25 +550,15 @@ globalThis.ToolsCenter = (() => {
     } finally { if (opener instanceof HTMLButtonElement) opener.disabled = false; }
   }
 
-  async function toggleMcp(item) {
-    try {
-      await api(`mcp/${item.id}`, 'PUT', {...item, enabled: !item.enabled});
-      reads.delete('workflows/tools/mcp');
-      await window.refreshConsole?.();
-      await load(true);
-    }
-    catch (error) { root.querySelector('#tools-status').textContent = `更新失败。${error.message}`; }
-  }
-
-  async function removeMcp(item) {
-    if (!confirm(`删除 MCP 服务“${item.name}”？被工作流或邮件引用的服务需要先解除引用。`)) return;
-    try {
-      await api(`mcp/${item.id}`, 'DELETE');
-      reads.delete('workflows/tools/mcp');
-      await window.refreshConsole?.();
-      await load(true);
-    }
-    catch (error) { root.querySelector('#tools-status').textContent = `删除失败。${error.message}`; }
+  function service(item, action) {
+    PluginDetails.open('mcp', item.id, action, {
+      edit: profile => open('mcp', profile), discover: inspectMcp,
+      refresh: async () => {
+        reads.delete('workflows/tools/mcp');
+        await window.refreshConsole?.();
+        await load(true);
+      }
+    });
   }
 
   function editableSchema(record) {
@@ -654,7 +644,7 @@ globalThis.ToolsCenter = (() => {
       append(footer, install);
       const profile = state.mcp.find(service => service.id === tool.server_id);
       if (profile) {
-        append(footer, !profile.enabled && actionButton('启用服务', () => toggleMcp(profile)),
+        append(footer, !profile.enabled && actionButton('启用服务', () => service(profile,'enable')),
           actionButton('配置来源', () => open('mcp', profile)),
           actionButton('管理服务授权', () => inspectMcp(profile)),
           actionButton('主 Agent 授权', () => window.ConsoleNavigation.navigate('settings', {panel: 'roles'})));
@@ -662,13 +652,14 @@ globalThis.ToolsCenter = (() => {
       append(footer, feedback);
     }
     if (item.type === 'mcp') {
-      append(footer, actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)),
+      append(footer, actionButton('服务详情', () => service(item.data)), actionButton('编辑', () => open('mcp', item.data)), actionButton('测试与发现', () => inspectMcp(item.data)),
         actionButton('主 Agent 授权', () => window.ConsoleNavigation.navigate('settings', {panel: 'roles'})),
-        actionButton(item.data.enabled ? '停用' : '启用', () => toggleMcp(item.data)),
-        actionButton('删除', () => removeMcp(item.data), 'tools-card-button tools-card-button-danger'));
+        actionButton(item.data.enabled ? '停用' : '启用', () => service(item.data,item.data.enabled?'disable':'enable')),
+        actionButton('删除', () => service(item.data,'delete'), 'tools-card-button tools-card-button-danger'));
     }
     if (item.type === 'custom') append(footer, actionButton('编辑', () => open('custom', {...item.data, schemaDraft: editableSchema(item.data)})), actionButton('删除', () => removeCustom(item.data), 'tools-card-button tools-card-button-danger'));
     if (item.type === 'plugin') {
+      footer.append(actionButton('插件详情', () => PluginDetails.open('plugin', item.id)));
       if (item.data.github_url) {
         const link = node('a', 'tools-resource-link', '查看来源 ↗');
         link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
@@ -824,5 +815,5 @@ globalThis.ToolsCenter = (() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
   return {install, view, refresh: () => load(true), openAction: kind => open(kind),
     activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog, loadInstalled, installedCatalog: scopeCatalog,
-    identityChanged() { window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
+    identityChanged() { window.PluginDetails?.close(); window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
 })();
