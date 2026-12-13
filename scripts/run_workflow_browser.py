@@ -69,6 +69,7 @@ GROUPS = {
         Scenario("subgraph", "subgraph", 20181, "workflowSubgraphQA"),
         Scenario("subgraph-default", "subgraph", 20181, "workflowSubgraphQA", query="?child-default"),
         Scenario("session", "session", 20181, "workflowSessionQA"),
+        Scenario("revisions", "revisions", 18851, "workflowRevisionsQA", signal="phase", success=("passed-refresh",)),
         Scenario("chat", "chat", 18773, "workflowChatQA", options=CHAT_DELAY, success=("ready-narrow",)),
         Scenario("recovery", "recovery", 18773, "workflowRecoveryQA", options=CHAT_DELAY),
         Scenario("validation", "validation", 18799, "validationQA"),
@@ -460,6 +461,12 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             last = stage
             if stage == "failed":
                 raise RuntimeError(json.dumps(result, ensure_ascii=False))
+            if scenario.name == "revisions" and stage == "preview":
+                browser("screenshot", str(folder / "revision-preview.png"))
+                restored = read_object(browser("js", "window.finishWorkflowRevisionQA().then(JSON.stringify)"))
+                if restored.get("phase") != "passed":
+                    raise RuntimeError("Revision restore failed")
+                stage = "reload"
             if stage == "reload" or (scenario.reload_on_pass and stage == "passed" and not reloaded):
                 browser("screenshot", str(folder / "before-reload.png"))
                 browser("reload")
@@ -486,6 +493,19 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "failure-retry":
+                    browser("screenshot", str(folder / "failure-retry.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector('dialog[aria-label="确认重试此版本"][open]');
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Retry dialog exceeds narrow viewport")
+                    browser("screenshot", str(folder / "failure-retry-narrow.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "template-picker":
                     browser("screenshot", str(folder / "template-picker.png"))

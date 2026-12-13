@@ -146,8 +146,46 @@
     await choose(b.name);
     fill(false); send();
     await wait(() => id() !== other && status() === '失败' && trace('audit'), 'Failed node did not reach the timeline');
-    const failed = id();
+    const originalFailure = id();
     assert(last().textContent.includes('没有已校验事实'), 'Failure reason missing');
+    await wait(() => last().textContent.includes('失败节点 · 盘点事实来源'), 'Failure diagnosis missing');
+    assert(!ui('inputs').open, 'Input panel obscures failed run');
+    const locate = [...last().querySelectorAll('button')].find(button => button.textContent === '定位失败节点');
+    const box = locate.getBoundingClientRect();
+    assert(locate.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)), 'Failure action obscured');
+    applyTheme('light', false);
+    await stage('failure-diagnosis', {run:originalFailure});
+    const revised = graph(true);
+    revised.nodes.find(node => node.id === 'audit').data.label = '新版资料检查';
+    const updated = await req('/'+b.id, 'PUT', {base_revision:b.revision, name:b.name, graph:revised,
+      description:b.description, inputs:b.inputs, model_id:model.id});
+    click(last(), '对比执行版本');
+    await wait(() => dialog()?.textContent.includes('盘点事实来源 → 新版资料检查'), 'Version comparison missed the saved update');
+    assert(dialog().textContent.includes(updated.revision.slice(0,10)), 'Comparison used stale catalog');
+    await stage('failure-comparison', {run:originalFailure});
+    dialog().close();
+    input(ui('message'),'保留下一轮草稿');
+    click(last(), '重试此版本');
+    await wait(() => dialog()?.textContent.includes('新版资料检查'), 'Retry comparison missing');
+    assert((await req('/'+b.id+'/runs')).items.length === 2, 'Review submitted a task');
+    await stage('failure-retry', {run:originalFailure});
+    click(dialog(), '确认新建任务');
+    await wait(() => id() !== originalFailure && status() === '失败' && last().textContent.includes('失败节点 · 盘点事实来源'),
+      'Did not retry the original version');
+    const failed = id();
+    assert(ui('message').value === '保留下一轮草稿', 'Retry overwrote the composer');
+    assert((await req('/'+b.id+'/runs')).items.length === 3, 'Retry created duplicate tasks');
+    click(last(), '定位失败节点');
+    const inspector = $('desktop-workflow-inspector');
+    await wait(() => inspector.textContent.includes('失败节点 · 盘点事实来源') && !inspector.hidden, 'Wrong failure selection');
+    await wait(() => $('desktop-workflow-message').textContent.includes('运行记录 · 只读'), 'Run title is stale');
+    await stage('failure-canvas', {run:failed});
+    applyTheme('dark', false);
+    click(inspector, '在编辑画布检查');
+    await wait(() => inspector.querySelector('[name="label"]')?.value.includes('资料检查') ||
+      inspector.querySelector('[name="label"]')?.value === '盘点事实来源', 'Editor did not select the corresponding node');
+    ui('nav').click();
+    await wait(() => !$('workflow-chat').hidden, 'Could not return to chat');
     await choose(a.name);
     click(ui('definition'), '画布编辑');
     await wait(() => $('workflow-chat').hidden && document.querySelector('[data-workflow-node="main"]'), 'Canvas edit did not open');
