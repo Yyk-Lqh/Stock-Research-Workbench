@@ -77,6 +77,95 @@
     await wait(panel,'second check');
     press(modal(),'确认停用');
     await wait(()=>!modal() && service()?.querySelector('.tools-resource-status')?.textContent==='已停用','disabled');
+    press(service(),'服务详情');
+    const target = () => [...(panel()?.querySelectorAll('.pd-flow') || [])].find(row=>row.textContent.includes(flow.name));
+    await wait(target,'disabled reference');
+    assert(target().textContent.includes('服务已停用'),'missing blocked status');
+    await stage('linked-flow');
+    const latest = () => api('workflows/definitions/'+flow.id,'GET',undefined,undefined,{...AnalysisMode.capture(),mode:'professional'});
+    const original = await latest();
+    window.fetch=(url,options)=>String(url).endsWith('/definitions/'+flow.id)?
+      Response.json({...original,revision:'superseded'}):raw(url,options);
+    press(target(),'定位节点');
+    await wait(()=>modal()?.textContent.includes('保存版已变化'),'stale revision');
+    window.fetch=raw;
+    press(target(),'定位节点');
+    const issues=()=>document.querySelector('dialog.workflow-issues[open]');
+    const state=()=>DesktopWorkbench.canvasSnapshot();
+    const lookup=snapshot=>snapshot.graph.nodes.find(item=>item.id==='lookup').data.config;
+    await wait(()=>issues()?.querySelector('[data-dependency="blocked"]'),'blocked dependency');
+    assert(state().definition.id===flow.id,'wrong flow opened');
+    press(issues(),'服务详情');
+    await wait(target,'return from canvas to service');
+    press(modal(),'关闭');
+    press(issues(),'替换工具');
+    const choice=()=>issues()?.querySelector('.wl-choice select');
+    await wait(choice,'readonly alternatives');
+    assert(choice().options.length===2 && choice().options[1].textContent.includes('备用资料'),'invalid alternatives');
+    const alternative=choice().options[1].value;
+    const pick=()=>{
+      choice().value=alternative;
+      choice().dispatchEvent(new Event('change'));
+    };
+    pick();
+    await stage('replace-tool');
+    window.fetch=(url,options)=>String(url).endsWith('/workflows/tools/mcp')?Response.json({bindings:{}}):raw(url,options);
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.textContent.includes('授权已变化'),'revoked during review');
+    assert(lookup(state()).binding===profile.id+':get_context','stale choice changed draft');
+    window.fetch=raw;
+    press(issues(),'替换工具');
+    await wait(choice,'restored alternatives');
+    pick();
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'revalidated dependency');
+    assert(issues().textContent.includes('备用资料') && issues().textContent.includes('校验通过'),'unexpected validation');
+    assert((await latest()).revision===flow.revision,'implicit save');
+    await stage('revalidated');
+    press(issues(),'关闭');
+    assert(lookup(state()).binding===alternative && lookup(state()).source==='start.args','lost parameters');
+    const card=id=>document.querySelector('[data-workflow-node="'+id+'"]').getBoundingClientRect();
+    const selected=card('lookup');
+    assert(selected.left>300 && selected.right<$('desktop-workflow-inspector').getBoundingClientRect().left &&
+      card('start').right<selected.left && card('out').left>selected.right,'located node obscured');
+    const cardText=document.querySelector('[data-workflow-node="lookup"]').textContent;
+    assert(cardText.includes('MCP 工具') && cardText.includes('备用资料 · get_context'),'wrong tool label');
+    await stage('located');
+    $('desktop-workflow-undo').click();
+    assert(lookup(state()).binding===profile.id+':get_context','undo failed');
+    $('desktop-workflow-redo').click();
+    assert(lookup(state()).binding===alternative,'redo failed');
+    $('desktop-workflow-save').click();
+    const saved=await wait(async()=>{const item=await latest();return item.revision!==flow.revision && item;},'save new revision');
+    assert(!saved.draft && lookup(saved).binding===alternative && saved.graph.edges.length===2,'invalid saved replacement');
+    const rerun=await submit('/'+flow.id+'/runs',{revision:saved.revision,key:crypto.randomUUID(),
+      parameters:{args:{subject:'FIXTURE.SZ'}},message:'验证备用资料'});
+    await wait(async()=> (await api('tasks/'+rerun.id,'GET',undefined,undefined,AnalysisMode.capture())).status.state==='completed','replacement execution');
+    const standard=await api('memory/tools/history?source=mcp');
+    assert(!standard.items.some(row=>[task.id,rerun.id].includes(row.task)),'professional history leaked into standard mode');
+    const history=await api('memory/tools/history?source=mcp','GET',undefined,undefined,AnalysisMode.capture());
+    assert(history.items.some(row=>row.task===rerun.id && row.binding===alternative && row.status==='completed') &&
+      history.items.some(row=>row.task===task.id && row.binding===profile.id+':get_context'),'execution history mismatch');
+    ConsoleNavigation.navigate('tools');
+    await wait(()=>service() && !modal(),'return to tools');
+    tab('mcp');
+    press(service(),'服务详情');
+    await wait(panel,'post-save references');
+    assert(!target() && panel().textContent.includes('周报来源检查'),'wrong references changed');
+    press(panel(),'定位节点');
+    await wait(()=>issues()?.querySelector('[data-dependency="blocked"]'),'second workflow');
+    press(issues(),'关闭');
+    const label = $('desktop-node-config').querySelector('[name="label"]');
+    label.value='待提交的节点标题';
+    label.dispatchEvent(new Event('input',{bubbles:true}));
+    await DesktopWorkbench.checkWorkflow({show:true});
+    press(issues(),'替换工具');
+    assert(!choice() && issues().textContent.includes('请先提交节点参数'),'pending node not protected');
+    press(issues(),'关闭');
+    assert(label.value==='待提交的节点标题','pending field lost');
+    ConsoleNavigation.navigate('tools');
+    await wait(service,'back to service directory');
+    tab('mcp');
     press(service(),'删除');
     await wait(panel,'delete review');
     assert([...modal().querySelectorAll('button')].find(button=>button.textContent==='确认删除').disabled,'role link ignored');
@@ -97,6 +186,42 @@
     await wait(()=>panel() && modal().textContent.includes('已更新的服务'),'re-read configuration');
     press(modal(),'确认删除');
     await wait(()=>!modal() && !added(),'reviewed service was not removed');
-    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active()};
+    const model=(await api('models')).find(item=>item.name==='deepseek-v4-flash');
+    const before=profile.id+':get_context';
+    const agentFlow=async (name,disabled)=>submit('',{name,graph:{version:2,nodes:[
+      node('start','input','问题',{fields:[]}),
+      node('agent','analysis','资料核对',{model:model.id,strategy:'react',max_iterations:2,
+        template:'{{start.message}}',format:'text',tools:[disabled,before],disabled_tools:[disabled]}),
+      node('out','output','答复',{source:'agent.text',format:'json'})],
+      edges:[{source:'start',target:'agent',output:'value'},{source:'agent',target:'out',output:'text'}]}});
+    const disabledFlow=await agentFlow('保留停用项',alternative);
+    const second=await agentFlow('Agent 工具复核','stock:daily_bars');
+    const inspectAgent=async definition=>{
+      press(service(),'服务详情');
+      const entry=await wait(()=>[...(panel()?.querySelectorAll('.pd-flow')||[])].find(el=>el.textContent.includes(definition.name)),'Agent reference');
+      press(entry,'定位节点');
+      await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'agent validation');
+      press(issues(),'替换工具');
+    };
+    await inspectAgent(disabledFlow);
+    await wait(()=>issues()?.textContent.includes('没有可替换'),'disabled tool must not be a replacement');
+    assert(!choice(),'disabled agent tool offered');
+    press(issues(),'关闭');
+    ConsoleNavigation.navigate('tools');
+    await wait(service,'agent service');
+    tab('mcp');
+    await inspectAgent(second);
+    await wait(choice,'agent alternatives');
+    pick();
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.querySelector('[data-dependency="ready"]')?.textContent.includes('备用资料') &&
+      issues().textContent.includes('校验通过'),'Agent revalidation');
+    const agentConfig=state().graph.nodes.find(node=>node.id==='agent').data.config;
+    assert(JSON.stringify(agentConfig.tools)===JSON.stringify(['stock:daily_bars',alternative]) &&
+      JSON.stringify(agentConfig.disabled_tools)==='["stock:daily_bars"]' && agentConfig.strategy==='react' &&
+      agentConfig.max_iterations===2 && agentConfig.model===model.id,'Agent tool order, permissions, or behavior changed');
+    await stage('agent-revalidated');
+    press(issues(),'关闭');
+    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
   })().catch(error=>{window.pluginDetailQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=raw;});
 })()
