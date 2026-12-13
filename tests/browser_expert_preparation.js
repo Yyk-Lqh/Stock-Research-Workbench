@@ -116,6 +116,9 @@
     window.fetch = (url, options) => url === '/api/settings' && options.method === 'GET'
       ? Promise.resolve(Response.json(olderSettings)) : originalFetch(url, options);
     await refresh();
+    assert(!market().disabled, 'An explicit local model should override the external main Agent');
+    AnalysisMode.write('model', null);
+    ComposerControls.update();
     assert(state().includes('外部主 Agent') && market().disabled, 'External main Agent offers unsupported specialist calls');
     window.fetch = originalFetch;
     await refresh();

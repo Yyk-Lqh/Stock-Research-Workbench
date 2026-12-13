@@ -140,6 +140,16 @@
     await shot('agents');
     history.back();
     await wait(() => location.hash === '#tools' && card(a)?.textContent.includes('可用于普通分析'), 'read and Agent permission reflected after returning');
+    for (const [key,value] of [['source',label],['mode','通用流程'],['node','工具'],['state','ready']]) {
+      const filter = document.querySelector('[data-directory=' + key + ']');
+      filter.value = value;
+      filter.dispatchEvent(new Event('change', {bubbles:true}));
+      assert(filter.value === value, 'missing filter ' + key);
+    }
+    assert(card(a) && card(b) && !card(incompatible) && grid.children.length === 2, 'combined filters');
+    assert(find(card(a),'加入工作流'), 'reviewed MCP tool has no target picker');
+    document.querySelector('[data-directory-reset]').click();
+    assert(card(incompatible), 'reset filters did not restore incompatible tool');
     card(a).querySelector('summary').click();
     document.querySelector('[data-tools-tab="installed"]').click();
     await shot('directory');
@@ -201,10 +211,15 @@
     await DesktopWorkbench.setMode('hall');
     await wait(() => $('conversation-id').value === cid && !$('task-form').inert, 'restoring ordinary mode');
     assert(ComposerControls.toolSnapshot().join() === b, 'mode change lost ordinary draft');
+    const historyPath = 'memory/tools/' + encodeURIComponent(a) + '/history';
+    const past = await api(historyPath, 'GET', undefined, undefined, AnalysisMode.capture());
+    assert(past.items.some(item => item.task === receipts[0].id && item.status === 'returned'), 'tool history missing return receipt');
     const firstKey = memoryKey;
     const secondIdentity = await api('memory/access', 'POST', {});
     await useMemoryKey(secondIdentity.key);
     const otherCatalog = await ToolsCenter.loadInstalled();
+    const otherHistory = await api(historyPath, 'GET', undefined, undefined, AnalysisMode.capture());
+    assert(!otherHistory.items.length, 'history leaked across identities');
     assert(!ComposerControls.toolSnapshot().length && !otherCatalog.some(item => item.installed), 'tool installation or draft leaked to another identity');
     await useMemoryKey(firstKey);
     await wait(() => $('conversation-id').value === cid && !$('task-form').inert, 'restoring first identity');

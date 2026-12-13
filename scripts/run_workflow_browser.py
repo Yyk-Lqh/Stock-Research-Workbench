@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -99,6 +100,7 @@ GROUPS = {
         Scenario("prediction-agent", "prediction_agent", 9328, "workflowAgentQA", options=("--agent-provider-port", "9428", "--agent-prediction")),
     ),
     "tools": (
+        Scenario("tool-fields", "tool_fields", 20197, "workflowToolFieldsQA", options=STOCK, query="#tools"),
         Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
                  options=("--expert-fixture", "--tool-http-port", "19531")),
         Scenario("tool-runtime", "browser_tool_runtime.js", 19550, "toolRuntimeQA", query="#analysis",
@@ -198,6 +200,11 @@ def capture_tool_stage(browser, stage, folder):
             if columns != str(expected):
                 raise RuntimeError(f"Tool directory at {width}px: expected {expected} columns, got {columns}")
             browser("screenshot", str(folder / f"{label}.png"))
+        for width in (1920, 1366, 1024, 768, 320):
+            browser("viewport", f"{width}x950")
+            if browser("js", "document.documentElement.scrollWidth > innerWidth + 1") == "true":
+                raise RuntimeError(f"Tool directory overflows at {width}px")
+            browser("screenshot", str(folder / f"directory-{width}.png"))
         browser("viewport", "1600x1000")
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="dark"]')
@@ -372,9 +379,15 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.name == "console-not-found":
         return check_console_not_found(browser, origin, folder)
     if scenario.name == "finance-source-template":
+        from datetime import timedelta
+
         from mcp_server.finance_context import demo_data
 
         dataset = demo_data()
+        # The console rounds the prediction cutoff down to the hour. Keep this
+        # fixture visible even in minutes 55–59, without changing live filtering.
+        dataset.quotes[0].observed_at -= timedelta(minutes=30)
+        dataset.quotes[0].available_at -= timedelta(minutes=30)
         dataset.namespace = "source-template"
         dataset.quotes[0].close = 105.75
         source = folder / "股票 资料.json"
@@ -385,6 +398,28 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", f"sessionStorage.setItem('finance-source-fixture', {json.dumps(paths)});")
     browser("goto", origin + "/" + scenario.query)
     browser("wait", "--networkidle")
+    if scenario.name == "tool-fields":
+        web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
+        paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
+                 "workflow-tools.css", "tools.css"]
+        expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
+        browser("js", """window.qaAssets = async names => {
+          const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
+          const actual = {};
+          for (const name of names) {
+            const url = urls.find(item => item && new URL(item).pathname === '/' + name);
+            if (!url || !performance.getEntriesByName(url).length) continue;
+            const bytes = await (await fetch(url, {cache:'no-store'})).arrayBuffer();
+            const hash = await crypto.subtle.digest('SHA-256',bytes);
+            actual[name] = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2,'0')).join('');
+          }
+          return JSON.stringify(actual);
+        }""".replace("\n", " "))
+        digest = browser("js", "window.qaAssets(" + json.dumps(list(expected)) + ")")
+        actual = read_object(digest)
+        save_json(folder / "assets.json", actual)
+        if actual != expected:
+            raise RuntimeError("工作流浏览器加载的资源与本地构建不一致")
     if scenario.prepare:
         browser("js", scenario.prepare)
     browser("eval", "tests/" + script)
