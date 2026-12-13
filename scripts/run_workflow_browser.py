@@ -100,6 +100,7 @@ GROUPS = {
         Scenario("prediction-agent", "prediction_agent", 9328, "workflowAgentQA", options=("--agent-provider-port", "9428", "--agent-prediction")),
     ),
     "tools": (
+        Scenario("prediction-review", "prediction_review", 20198, "predictionReviewQA", options=STOCK),
         Scenario("tool-fields", "tool_fields", 20197, "workflowToolFieldsQA", options=STOCK, query="#tools"),
         Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
                  options=("--expert-fixture", "--tool-http-port", "19531")),
@@ -398,10 +399,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", f"sessionStorage.setItem('finance-source-fixture', {json.dumps(paths)});")
     browser("goto", origin + "/" + scenario.query)
     browser("wait", "--networkidle")
-    if scenario.name == "tool-fields":
+    if scenario.name in ("tool-fields", "prediction-review"):
         web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
         paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
-                 "workflow-tools.css", "tools.css"]
+                 "workflow-tools.css", "tools.css", "prediction-review.js"]
         expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
         browser("js", """window.qaAssets = async names => {
           const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
@@ -502,6 +503,16 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     narrow = read_object(browser("js", "window.checkResearchCanvasNarrow().then(JSON.stringify)"))
                     if not all(narrow.get(check) is True for check in ("fits", "hasMessage", "isolated")):
                         raise RuntimeError(f"Narrow canvas checks failed: {narrow}")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "review-narrow":
+                    browser("viewport", "390x844")
+                    if browser("js", """(() => {
+                      const dlg = document.querySelector('dialog.prediction-review[open]');
+                      return dlg && dlg.scrollWidth <= dlg.clientWidth + 1 &&
+                        [...dlg.querySelectorAll('button[data-action]')].every(el => el.getBoundingClientRect().right <= innerWidth);
+                    })()""") != "true":
+                        raise RuntimeError("复核窗口超出窄屏宽度")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":
