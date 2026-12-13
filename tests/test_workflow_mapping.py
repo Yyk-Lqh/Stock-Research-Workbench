@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import patch
 
 import test_workflow_nodes as fixtures
+from mock_tool_review import review_context
 from stock_predict_mailer.agent_service.contracts import ServiceError
 from stock_predict_mailer.control import analysis_tools, workflow_paths, workflow_values
 from test_workflow_chat import MODE
@@ -35,10 +36,7 @@ class ToolMappingTests(unittest.TestCase):
         self.graph = {"version": 2, "nodes": [self.input, self.lookup, node("out", "output", source="fetch.value", format="json")],
                       "edges": [edge("start", "fetch"), edge("fetch", "out")]}
         self.payload = {"binding": self.binding, "node": "fetch", "graph": self.graph, "request": {"parameters": {"ticker": "FIXTURE.SZ"}}}
-        analysis_tools.record_discovery(self.store, self.service, {"tools": [
-            {"name": "get_context", "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}},
-                                                    "required": ["subject"], "additionalProperties": False}}
-        ]})
+        review_context(self.store, self.service)
 
     def preview(self):
         with patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError), patch.object(
@@ -79,6 +77,10 @@ class ToolMappingTests(unittest.TestCase):
 
     def test_object_compatibility_and_hidden_keys(self):
         self.prepare()
+        analysis_tools.record_discovery(self.store, self.service, {"tools": [
+            {"name": "get_context", "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}},
+                                                    "required": ["subject"], "additionalProperties": False}}
+        ]})
         self.input["data"]["config"]["fields"][0]["type"] = "object"
         del self.cfg["bindings"]
         self.cfg["source"] = "start.ticker"
@@ -152,14 +154,6 @@ class ToolMappingTests(unittest.TestCase):
         self.graph["nodes"][-1]["data"]["config"]["source"] = "second.value"
         self.graph["edges"][1:] = [edge("fetch", "second"), edge("second", "out")]
         self.payload["node"] = "second"
-        props = {"id": {"type": "string", "example": "hidden-sample"}, "value": {"type": "number"},
-                 "access_token": {"type": "string"}}
-        analysis_tools.record_discovery(self.store, self.service, {"tools": [{
-            "name": "get_context",
-            "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"]},
-            "outputSchema": {"type": "object", "properties": {
-                "facts": {"type": "array", "items": {"type": "object", "properties": props}}}},
-        }]})
 
     def test_chain_declared_paths_and_real_stdio_calls(self):
         self.chain()

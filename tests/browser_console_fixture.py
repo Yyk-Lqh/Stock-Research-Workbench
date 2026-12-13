@@ -490,7 +490,7 @@ def main():
                                                tool_timeline=tool_timeline)
                           if args.agent_provider_port or args.expert_fixture else None)
         if args.backup_service:
-            from stock_predict_mailer.control import analysis_tools
+            from mock_tool_review import review_context
 
             backup = server.store.put("mcp", {"name": "备用资料", "transport": "stdio", "command": sys.executable,
                                              "args": ["-m", "stock_predict_mailer.control.mock_services"],
@@ -500,14 +500,7 @@ def main():
             server.store.save_settings(settings)
             for service in server.store.list("mcp"):
                 if service["name"] in ("演示资料", "备用资料"):
-                    analysis_tools.record_discovery(server.store, service, {"tools": [{
-                        "name": "get_context",
-                        "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"]},
-                        "outputSchema": {"type": "object", "properties": {
-                            "facts": {"type": "array", "items": {"type": "object", "properties": {
-                                "id": {"type": "string"}, "value": {"type": "number"}}}},
-                            "subject": {"type": "string"}}},
-                    }]})
+                    review_context(server.store, service)
         if args.tool_recovery:
             primary = next(item["id"] for item in server.store.list("mcp") if item["name"] == "演示资料")
             real_call = server.engine.mcp.call
