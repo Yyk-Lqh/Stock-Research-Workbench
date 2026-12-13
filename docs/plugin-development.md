@@ -106,4 +106,5 @@ $tool
 2. 出现 `TOOL_CONTRACT_CHANGED`、`TOOL_NOT_FOUND` 或权限错误时，检查服务启用状态、工具名称、只读权限、主 Agent 列表和最新复核。重新发现并核对后在新版本重选，保留旧版本供回看。恢复执行时再次校验。移除个人安装、撤销权限和删除服务影响范围不同。
 3. 使用服务配置的凭据字段和本地加密存储。不要将密钥放入固定输入、模板、脚本参数、草稿或截图。敏感键与已知令牌格式会被过滤或拒绝，这无法识别所有自由文本中的秘密。外部内容按不可信资料处理。
 4. `GET /api/memory/tools/{binding}/history` 按单个路径段编码绑定。专业模式带 `X-Analysis-Mode: professional`，缺省普通模式。取当前身份该模式近 100 个任务中最多 12 条非运行中事件，返回 `items` 的 `task / timestamp / step / status / duration_ms`，部分事件无耗时。它是近期活动视图，完整历史在任务中查看。
-5. 开发验收再跑 `test_workflow_tool_contract.py`、`test_plugin_lifecycle.py`、`test_workflow_agent_node.py`、`test_prediction_tool_chain.py` 及浏览器 `tool-fields`。构建与复跑方法见[验收报告](plugin-acceptance-20261213.md)。
+5. 在「工具中心 → 调用记录」按标识、来源或执行结果筛选，点击「查看任务」核对原始运行。切换身份或模式后重新查询。新工具使用既有 `Progress.tool` 上下文记录尝试与预算，提供稳定的 `tool` 标识和 `transport`。预测检查及渲染步骤使用 `Progress.plugin` 记录已在工作流计步的本地操作，外部调用仍需原来的授权与预算。列表不读取事件中的自由文本。详见[控制接口](control-api.md)和[稳定性验收](tool-history-20261213.md)。
+6. 开发验收再跑 `test_workflow_tool_contract.py`、`test_plugin_lifecycle.py`、`test_workflow_agent_node.py`、`test_prediction_tool_chain.py` 及浏览器 `tool-fields`。构建与复跑方法见[验收报告](plugin-acceptance-20261213.md)。
