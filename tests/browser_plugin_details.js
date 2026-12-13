@@ -107,8 +107,38 @@
       choice().value=alternative;
       choice().dispatchEvent(new Event('change'));
     };
+    const previewURL=url=>String(url).endsWith('/workflows/tools/replacement');
+    const reviewed=()=>issues()?.querySelector('.wl-choice .primary:not(:disabled)');
+    const review=async()=>{pick();await wait(reviewed,'reviewed contract');};
+    let release;
+    window.fetch=(url,options)=>previewURL(url)?new Promise(resolve=>{release=resolve;}):raw(url,options);
     pick();
+    await wait(()=>release,'pending inspection');
+    assert(!reviewed(),'preview did not lock apply');
+    choice().value='';
+    choice().dispatchEvent(new Event('change'));
+    release(Response.json({errors:['过时的检查结果'],warnings:[],inputs:[],outputs:[],downstream:[]}));
+    await new Promise(resolve=>setTimeout(resolve,100));
+    assert(!issues().textContent.includes('过时的检查结果') && !reviewed(),'out-of-order preview');
+    window.fetch=(url,options)=>previewURL(url)?Response.json({error:{message:'暂不可用'}},{status:503}):raw(url,options);
+    pick();
+    await wait(()=>issues().textContent.includes('重试检查'),'retry preview');
+    assert(!reviewed(),'failed check did not lock apply');
+    window.fetch=raw;
+    press(issues(),'重试检查');
+    await wait(reviewed,'successful retry');
+    const details=issues().querySelector('.wl-check').textContent;
+    assert(['start.args','研究资料','subject','必填','facts','运行时'].every(text=>details.includes(text)),'missing contract details');
     await stage('replace-tool');
+    window.fetch=async(url,options)=>{
+      const response=await raw(url,options);
+      return previewURL(url)?Response.json({...await response.json(),revision:'changed'}):response;
+    };
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.textContent.includes('契约已变化'),'changed contract');
+    assert(!reviewed() && lookup(state()).binding===profile.id+':get_context','stale contract applied');
+    window.fetch=raw;
+    await review();
     window.fetch=(url,options)=>String(url).endsWith('/workflows/tools/mcp')?Response.json({bindings:{}}):raw(url,options);
     press(issues(),'应用并重新校验');
     await wait(()=>issues()?.textContent.includes('授权已变化'),'revoked during review');
@@ -116,7 +146,7 @@
     window.fetch=raw;
     press(issues(),'替换工具');
     await wait(choice,'restored alternatives');
-    pick();
+    await review();
     press(issues(),'应用并重新校验');
     await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'revalidated dependency');
     assert(issues().textContent.includes('备用资料') && issues().textContent.includes('校验通过'),'unexpected validation');
@@ -212,7 +242,8 @@
     tab('mcp');
     await inspectAgent(second);
     await wait(choice,'agent alternatives');
-    pick();
+    await review();
+    assert(issues().querySelector('.wl-check').textContent.includes('模型动态生成'),'static check on model arguments');
     press(issues(),'应用并重新校验');
     await wait(()=>issues()?.querySelector('[data-dependency="ready"]')?.textContent.includes('备用资料') &&
       issues().textContent.includes('校验通过'),'Agent revalidation');
@@ -222,6 +253,19 @@
       agentConfig.max_iterations===2 && agentConfig.model===model.id,'Agent tool order, permissions, or behavior changed');
     await stage('agent-revalidated');
     press(issues(),'关闭');
-    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
+    const empty=structuredClone(graph);
+    delete lookup({graph:empty}).source;
+    const missing=await submit('',{name:'空参数检查',graph:empty});
+    ConsoleNavigation.navigate('tools');
+    await wait(service,'back for empty arguments');
+    tab('mcp');
+    await inspectAgent(missing);
+    await wait(choice,'empty source alternatives');
+    pick();
+    await wait(()=>issues()?.textContent.includes('缺少必填参数'),'required field blocked');
+    assert(!reviewed() && lookup(state()).binding===before,'invalid draft applied');
+    await stage('contract-blocked');
+    press(issues(),'关闭');
+    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),contracts:true,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
   })().catch(error=>{window.pluginDetailQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=raw;});
 })()
