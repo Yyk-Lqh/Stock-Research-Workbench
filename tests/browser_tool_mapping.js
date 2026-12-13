@@ -148,6 +148,67 @@
     assert(runs===2,'expected one task per explicit debug');
     final.scrollIntoView({block:'center'});
     await stage('mapping-chain-result');
-    window.mappingQA={stage:'passed',mapping:true,preview:true,taskCount:runs,output:true,chainSubject:'mcp-close'};
+    const trace=()=>$('desktop-node-runtime').querySelector('.tt-panel');
+    assert(trace()?.textContent.includes('1 次调用') && trace().textContent.includes('mcp-close'),'missing trace for second tool');
+    assert(trace().querySelector('.tt-origin').textContent==='fetch.value.facts[0].id','wrong source');
+    trace().scrollIntoView({block:'center'});
+    await stage('mapping-trace');
+    click(trace(),'对比上次运行');
+    const empty=await wait(()=>document.querySelector('.tt-dialog[open]')?.textContent.includes('没有更早') &&
+      document.querySelector('.tt-dialog[open]'),'no earlier run');
+    click(empty,'关闭');
+    click(trace(),'重新调试');
+    const retry=await wait(()=>document.querySelector('dialog[open] form:has(.tm-chain)'),'explicit retry');
+    assert(runs===2 && retry.querySelector('#tm-test-ticker').value==='','retry automatically submitted or leaked inputs');
+    click(retry,'关闭');
+    await wait(()=>input()?.value==='facts[0].id','editable path after retry');
+    set(input(),'facts[999].id');
+    set(mapper().querySelector('.tm-path label:last-child select'),'error');
+    click(form(),'保存节点');
+    await wait(()=>stored()?.path==='facts[999].id' && !stored().missing,'save missing path');
+    $('desktop-node-test').click();
+    const missing=await wait(()=>document.querySelector('dialog[open] form:has(.tm-chain)'),'failure dialog');
+    set(missing.querySelector('#tm-test-ticker'),'FIXTURE.SZ');
+    missing.requestSubmit();
+    await wait(()=>trace()?.textContent.includes('WORKFLOW_VARIABLE_MISSING'),'failed node trace');
+    assert(trace().textContent.includes('未调用工具') && trace().textContent.includes('facts[999].id'),'incorrect failure location');
+    trace().scrollIntoView({block:'center'});
+    await stage('mapping-failure');
+    click(trace(),'对比上次运行');
+    const compare=await wait(()=>document.querySelector('.tt-dialog[open]:has(.tt-grid)'),'previous node result');
+    assert(compare.textContent.includes('facts[0].id') && compare.textContent.includes('facts[999].id') &&
+      compare.textContent.includes('mcp-close') && compare.textContent.includes('变化项'),'historical differences');
+    const details=compare.querySelector('details');
+    details.querySelector('summary').click();
+    assert(details.open && details.innerText.includes('mcp-close'),'expand previous output');
+    details.querySelector('summary').click();
+    await stage('mapping-compare');
+    click(compare,'关闭');
+    assert(runs===3,'viewing history submitted a task');
+    trace().querySelector('.tt-origin').click();
+    await wait(()=>trace()?.querySelector('.tt-origin')?.textContent==='start.ticker','locate source');
+    assert(trace().textContent.includes('FIXTURE.SZ'),'wrong source input');
+    document.querySelector('[data-workflow-node="detail"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+    await wait(()=>trace()?.textContent.includes('WORKFLOW_VARIABLE_MISSING'),'return to error');
+    click(trace(),'检查参数');
+    await wait(()=>input()?.value==='facts[999].id','open failed mapping');
+    assert(runs===3,'edit action submitted a task');
+    set(input(),'facts[0].id');
+    click(form(),'保存节点');
+    await wait(()=>stored()?.path==='facts[0].id','save correction');
+    $('desktop-node-test').click();
+    const fixed=await wait(()=>document.querySelector('dialog[open] form:has(.tm-chain)'),'corrected dialog');
+    set(fixed.querySelector('#tm-test-ticker'),'FIXTURE.SZ');
+    fixed.requestSubmit();
+    await wait(()=>trace()?.textContent.includes('mcp-close') && trace().textContent.includes('1 次调用'),'corrected result');
+    assert(runs===4,'unexpected repeated calls');
+    trace().scrollIntoView({block:'start'});
+    await stage('mapping-recovered');
+    const old=document.createElement('div');
+    ToolTrace.render(old,{node:chain.nodes[2],record:{value:{metadata:{workflow:{graph:chain}}}},
+      graph:chain,events:[{kind:'node_result',status:'completed'}]});
+    assert(old.textContent.includes('没有参数解析明细') && !old.querySelector('.tt-origin'),'invented old metadata');
+    window.mappingQA={stage:'passed',mapping:true,preview:true,taskCount:runs,output:true,chainSubject:'mcp-close',recovered:true,legacy:true,
+      failure:'WORKFLOW_VARIABLE_MISSING',comparison:true,locate:true,retry:true};
   })().catch(error=>{window.mappingQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=original;});
 })()

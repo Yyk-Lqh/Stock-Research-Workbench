@@ -498,11 +498,11 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("mapping-preview", "mapping-chain") and scenario.name == "tool-mapping":
+                elif stage in ("mapping-preview", "mapping-chain", "mapping-compare") and scenario.name == "tool-mapping":
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "390x844")
                     fits = browser("js", """(() => {
-                        const dialog = document.querySelector("dialog.workflow-run-dialog[open]");
+                        const dialog = document.querySelector("dialog.workflow-run-dialog[open],dialog.tt-dialog[open]");
                         const box = dialog.getBoundingClientRect();
                         return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
                           dialog.scrollWidth <= dialog.clientWidth;
