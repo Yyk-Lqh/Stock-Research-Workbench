@@ -104,7 +104,7 @@ window.WorkflowLinks = (() => {
     const scope = AnalysisMode.capture();
     const active = () => dialog.open && box.isConnected && AnalysisMode.current(scope);
     const editable = () => editor.current(editor.graph) && !editor.pending(row.node);
-    const read = async () => (await api('workflows/tools/mcp','GET',undefined,AbortSignal.timeout(8000),scope)).bindings;
+    const read = () => api('workflows/tools/mcp','GET',undefined,AbortSignal.timeout(8000),scope);
     add(box,'strong',node.data.label+' · '+row.name);
     const status = add(box,'p','正在读取主 Agent 的只读授权…','hint');
     status.role = 'status';
@@ -112,7 +112,7 @@ window.WorkflowLinks = (() => {
     box.scrollIntoView({block:'nearest'});
     if (!editable()) {status.textContent = stale; return;}
     try {
-      const choices = await read();
+      const {bindings:choices} = await read();
       if (!active()) return;
       const entries = Object.entries(choices).filter(([id])=>id!==row.binding && replacement(node.data,row.binding,id));
       if (!entries.length) {
@@ -141,7 +141,7 @@ window.WorkflowLinks = (() => {
         if (!id || !active() || !reviewed || reviewed.id!==id) return;
         select.disabled = apply.disabled = true;
         try {
-          const latest = await read();
+          const {bindings:latest, definitions} = await read();
           if (!active()) return;
           if (!editable()) throw Error(stale);
           const fresh = await inspect(id);
@@ -151,6 +151,10 @@ window.WorkflowLinks = (() => {
           const config = replacement(node.data,row.binding,id);
           if (!config || !Object.hasOwn(latest,id) || latest[id]!==choices[id])
             throw Error('工具或授权已变化，请重新选择。');
+          const contract = definitions?.[id]?.contract;
+          if (!contract) throw Error('请重新读取工具契约。');
+          config.contracts = {...config.contracts, [id]:contract};
+          delete config.contracts[row.binding];
           const nodes = editor.graph.nodes.map(item=>item.id===row.node ? {...item,data:{...item.data,config}} : item);
           dialog.close();
           editor.focus(row.node);
