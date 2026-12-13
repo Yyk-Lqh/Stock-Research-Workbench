@@ -5,8 +5,17 @@ import argparse
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..agent_service.adapters import MockContextAdapter
+
+
+class ContextResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    subject: str
+    facts: list[dict[str, Any]] = Field(json_schema_extra={
+        "items": {"type": "object", "properties": {"id": {"type": "string"}, "value": {"type": "number"}}}
+    })
 
 
 def build(port=8766):
@@ -14,12 +23,12 @@ def build(port=8766):
                      stateless_http=True, log_level="ERROR")
 
     @server.tool()
-    def get_context(subject: str) -> dict[str, Any]:
+    def get_context(subject: str) -> ContextResult:
         """Return synthetic v1 facts for a requested object; not investment evidence."""
         result = MockContextAdapter().fetch()
         result["subject"] = subject
         result["facts"][0]["id"] = "mcp-close"
-        return result
+        return ContextResult.model_validate(result)
 
     @server.tool()
     def send_email(recipient: str, subject: str, text: str, html: str, idempotency_key: str) -> dict[str, Any]:
