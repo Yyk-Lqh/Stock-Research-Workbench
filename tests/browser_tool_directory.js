@@ -69,7 +69,7 @@
     }
     ConsoleNavigation.navigate('tools');
     const market = 'stock:daily_bars';
-    await wait(() => card(market), 'built-in tool card');
+    await wait(() => card(market) && grid.getAttribute('aria-busy') === 'false', 'loaded tool directory');
     const search = document.querySelector('[data-tools-search]');
     search.value = '不匹配的工具';
     search.dispatchEvent(new Event('input'));

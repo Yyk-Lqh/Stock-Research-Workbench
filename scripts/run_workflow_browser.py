@@ -494,6 +494,19 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "dependencies-blocked":
+                    browser("screenshot", str(folder / "dependencies-blocked.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector("dialog.workflow-issues[open]");
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Dependency list exceeds narrow viewport")
+                    browser("screenshot", str(folder / "dependencies-narrow.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "failure-retry":
                     browser("screenshot", str(folder / "failure-retry.png"))
                     browser("viewport", "390x844")
