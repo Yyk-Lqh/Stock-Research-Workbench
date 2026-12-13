@@ -815,6 +815,11 @@ class Orchestrator:
                     if synthetic is not None and type(synthetic) is not bool:
                         raise ServiceError("INVALID_TOOL_DATA", "工具合成标记无效")
                     incoming = analysis_tools.context_facts(raw, arguments)
+                    sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
+                    if any(source.lower().startswith("mock") for source in sources):
+                        synthetic = True
+                    if synthetic and not p["synthetic"]:
+                        raise ServiceError("TOOL_SYNTHETIC_MISMATCH", "合成工具资料不能用于非合成预测报告")
                     if {f["id"] for f in facts} & {f["id"] for f in incoming}:
                         raise ServiceError("INVALID_TOOL_DATA", "外部事实 ID 与已有事实冲突")
                 except ServiceError as exc:
@@ -839,9 +844,6 @@ class Orchestrator:
                 else:
                     series = series or extra
                 dates = sorted(point["at"] for s in (extra or {}).get("series", {}).values() for point in s["points"])
-                sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
-                if synthetic is None and sources and all(source.lower().startswith("mock") for source in sources):
-                    synthetic = True
                 record(binding, "returned" if incoming or dates else "empty",
                        source="、".join(sorted(sources))[:240] or (selected[binding]["source"] if selected is not None else ""),
                        as_of=max([*dates, *(item["observed_at"] for item in incoming)], default=""),

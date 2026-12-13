@@ -116,6 +116,31 @@ class PredictionAnalysisTests(unittest.TestCase):
         self.assertEqual(event["summary"]["archives"][0]["forecast_id"], owned)
         self.assertFalse(self.outbox())
 
+    def test_mcp_synthetic_facts_and_chart_data_cannot_enter_a_non_synthetic_report(self):
+        profile = self.f.mcp()
+        settings = self.store.settings()
+        settings["agents"]["main"]["tools"] = [profile["id"] + ":get_context"]
+        self.store.save_settings(settings)
+        for explicit in (True, False):
+            with self.subTest(explicit=explicit):
+                context = MockContextAdapter().fetch()
+                if explicit:
+                    context["synthetic"] = True
+                    context["facts"][0]["source"] = "本地测试"
+                    del context["chart_data"]
+                else:
+                    context["facts"] = []
+                payload = self.payload(self.flow)
+                payload["parameters"]["prediction"]["synthetic"] = False
+                with patch.object(self.server.engine.mcp, "call", return_value=context), patch.object(self.server.engine.models, "generate") as model:
+                    tid = self.submit(self.flow, payload)
+                    task = self.terminal(tid)
+                self.assertEqual(task["status"]["state"], "failed")
+                self.assertIn("TOOL_SYNTHETIC_MISMATCH", [e.get("code") for e in self.store.events(tid) if e["kind"] == "tool"])
+                model.assert_not_called()
+                self.assertFalse(task["artifacts"])
+                self.assertFalse(self.outbox())
+
     def test_empty_history_no_fabricated_values_and_invalid_basis_rejected(self):
         p, definition = inputs()
         payload = self.payload(self.flow, prediction=p, evaluation_definition={**definition, "unit": "USD"})
