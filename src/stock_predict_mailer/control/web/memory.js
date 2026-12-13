@@ -10801,7 +10801,9 @@ window.WorkflowNodeUI = (() => {
   function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='trained_prediction')return trainedSettings(host,config);
-    if(kind==='tool' && !cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error)return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});
+    if(kind==='tool' && (cfg.bindings || cfg.recovery || (!cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error))) {
+      return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});
+    }
     if(kind==='branch')return branchSettings(host,node,graph,cfg,refs,structure);
     if(kind==='template')return conversionSettings(host,config,refs);
     if(kind==='code')return codeSettings(host,config,refs);
@@ -14880,7 +14882,7 @@ window.DesktopWorkbench = (() => {
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
     const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
-    const tool=node.data.type==='tool' && NodeUI.isVariable(graph);
+    const tool=node.data.type==='tool' && NodeUI.isVariable(graph) && !node.data.config.arguments;
     const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
     if(!tool){
       form.elements.request.value = read(inputKey) ?? form.elements.request.value;
@@ -17829,23 +17831,7 @@ window.WorkflowChat = (() => {
         await loadCatalog();
         return {items:[...flows.values()].filter(item => item.builtin || item.id === 'system'), error:failedCatalog};
       },
-      async check(item) {
-        const selection = choices(context);
-        const workflow = {mode:item.mode, key:crypto.randomUUID()};
-        if (item.mode === 'custom') workflow.graph = item.graph;
-        const result = await api('workflows/validate', 'POST',
-          {workflow, include_dependencies:true, ...selection}, undefined, context);
-        return {result, selection};
-      },
-      async create(item, selection, current) {
-        const saved = await api(endpoint, 'POST', {name:item.name + ' 副本', description:item.description,
-          graph:item.graph, inputs:item.inputs, ...selection}, undefined, context);
-        if (!current()) return;
-        storeFlow({...saved, runnable:true});
-        if (!enterCanvas(saved)) throw Error('副本已保存，请从流程目录打开。');
-        layer.close();
-        requestAnimationFrame(window.DesktopWorkbench.fitCanvas);
-      },
+      context, choices, endpoint, storeFlow, enterCanvas,
       canvas(item, copy) {
         if (!enterCanvas(item)) return;
         layer.close();

@@ -7,7 +7,25 @@ window.WorkflowTemplates = (() => {
     ['人工复核', ['stock-market-recovery', 'stock-research-approval']]
   ]);
   const capabilities = {analysis:'模型', llm:'模型', knowledge:'知识库', 'knowledge-retrieval-v2':'知识库', document:'文档', human:'人工确认', delivery:'投递'};
-  function open({layer, body, mk, text, button, catalog, isCurrent, inputFields, canChat, check, create, canvas, chat}) {
+  function open({layer, body, mk, text, button, catalog, isCurrent, inputFields, canChat, canvas, chat,
+                 context, choices, endpoint, storeFlow, enterCanvas}) {
+    async function check(item) {
+      const selection = choices(context);
+      const workflow = {mode:item.mode, key:crypto.randomUUID()};
+      if (item.mode === 'custom') workflow.graph = item.graph;
+      const result = await api('workflows/validate', 'POST',
+        {workflow, include_dependencies:true, ...selection}, undefined, context);
+      return {result, selection};
+    }
+    async function create(item, selection, current) {
+      const saved = await api(endpoint, 'POST', {name:item.name + ' 副本', description:item.description,
+        graph:item.graph, inputs:item.inputs, ...selection}, undefined, context);
+      if (!current()) return;
+      storeFlow({...saved, runnable:true});
+      if (!enterCanvas(saved)) throw Error('副本已保存，请从流程目录打开。');
+      layer.close();
+      requestAnimationFrame(window.DesktopWorkbench.fitCanvas);
+    }
     layer.classList.add('wfcat-template-dialog');
     const current = () => layer.open && isCurrent();
     const toolbar = mk('div', 'wftpl-toolbar');
