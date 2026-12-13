@@ -687,6 +687,7 @@ globalThis.ToolsCenter = (() => {
     if (!root) return;
     const resources = records(); const matches = ToolDirectory.filtered(root, resources, activeTab);
     const grid = root.querySelector('#tools-resource-grid'); grid.replaceChildren(...matches.map(renderCard));
+    window.ToolHistory?.suggest();
     const empty = root.querySelector('#tools-empty');
     empty.hidden = !state.loaded || Boolean(loading) || Boolean(matches.length) || Boolean(Object.keys(state.errors).length);
     empty.querySelector('strong').textContent = activeTab === 'installed' && !resources.some(item => item.data.installed) ? '当前身份还没有安装工具。' :

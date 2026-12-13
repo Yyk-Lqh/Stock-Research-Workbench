@@ -30,21 +30,3 @@
 }
 .tools-resource-copy, .tools-resource-heading { min-width:0; overflow-wrap:anywhere; }
 .tools-facets button { min-height:36px; }
-
-#tool-history { border-block:1px solid var(--rule); padding:12px 0; margin:0 0 18px; font-size:13px; }
-#tool-history summary { cursor:pointer; font-weight:650; }
-#tool-history form { margin:14px 0 8px; }
-#tool-history input { flex:2 1 190px; min-width:0; }
-#tool-history :is(button,input) {
-  color:var(--ink); background:var(--surface); border:1px solid var(--rule);
-  border-radius:9px; padding:7px 12px; min-height:36px;
-}
-#tool-history button:enabled:hover { border-color:var(--accent); color:var(--accent); }
-#tool-history ol { padding:0; margin:10px 0; }
-#tool-history li {
-  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px 10px;
-  align-items:center; border-top:1px solid var(--rule); padding:10px 0; overflow-wrap:anywhere;
-}
-#tool-history li button { grid-column:2; grid-row:1/3; }
-#tool-history :is(p,span) { color:var(--ink-2); font-size:12px; }
-#tool-history button:disabled { opacity:.55; }

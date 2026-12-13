@@ -1,6 +1,8 @@
 /* Only keep the visible page. Responses from previous scopes must never repaint it. */
 window.ToolHistory = (() => {
-  const panel = document.getElementById('tool-history');
+  const panel = $('tool-history');
+  const toggle = $('history-toggle'), catalog = $('tools-catalog'), shortcut = $('history-shortcut');
+  const search = catalog.querySelector('[data-tools-search]');
   const form = panel.querySelector('form'), fields = form.elements;
   const rows = panel.querySelector('ol'), note = panel.querySelector('[role=status]');
   const more = panel.querySelector('[data-older]'), back = panel.querySelector('[data-newer]');
@@ -17,7 +19,7 @@ window.ToolHistory = (() => {
 
   function reset() {
     ++generation;
-    panel.open = false;
+    display(false);
     rows.replaceChildren();
     note.textContent = '';
     pages = [null];
@@ -28,22 +30,31 @@ window.ToolHistory = (() => {
 
   function entry(item, scope) {
     const row = document.createElement('li');
-    const name = document.createElement('strong'), detail = document.createElement('span');
-    const jump = document.createElement('button');
+    row.dataset.state = item.status;
+    function cell(value, extra) {
+      const el = document.createElement('span');
+      el.textContent = value;
+      if (extra) {
+        const hint = document.createElement('small');
+        hint.textContent = extra;
+        el.append(hint);
+      }
+      row.append(el);
+      return el;
+    }
     const binding = item.binding;
     const title = Object.hasOwn(names,binding) ? names[binding] : binding.split(':').pop();
-    const provider = item.source === 'mcp' ? ' · ' + binding.split(':')[0].slice(0,8) : '';
-    name.textContent = sources[item.source] + provider + ' · ' + title;
-    name.title = binding;
-    const parts = [new Date(item.timestamp).toLocaleString(), states[item.status], item.code,
-      item.duration_ms != null && item.duration_ms + ' ms',item.attempt && '第 ' + item.attempt + ' 次',
-      item.step && '步骤 ' + item.step];
-    detail.textContent = parts.filter(Boolean).join(' · ');
+    cell(title,item.step && '步骤 ' + item.step).title = binding;
+    cell(sources[item.source],item.source === 'mcp' && binding.split(':')[0].slice(0,8));
+    cell(states[item.status], item.code || (item.attempt && '第 ' + item.attempt + ' 次'));
+    cell(item.duration_ms == null ? '—' : item.duration_ms + ' ms');
+    cell(new Date(item.timestamp).toLocaleString());
+    const jump = document.createElement('button');
     jump.type = 'button';
     jump.textContent = '查看任务';
     jump.setAttribute('aria-label', '查看任务 ' + item.task.slice(0,8) + ' · ' + title);
     jump.onclick = () => { if (AnalysisMode.current(scope)) ConsoleNavigation.recordChanged(item.task); };
-    row.append(name,detail,jump);
+    row.append(jump);
     return row;
   }
 
@@ -55,13 +66,13 @@ window.ToolHistory = (() => {
     let scope;
     try {
       if (!AnalysisMode.capture().owner) await ensureBrowserMemory();
-      if (ticket !== generation || !panel.open) return;
+      if (ticket !== generation || panel.hidden) return;
       scope = AnalysisMode.capture();
       const params = new URLSearchParams({limit:10});
       for (const [key,value] of new FormData(form)) if (value.trim()) params.set(key,value.trim());
       if (target.at(-1)) params.set('before',target.at(-1));
       const data = await api('memory/tools/history?' + params,'GET',undefined,AbortSignal.timeout(10000),scope);
-      if (ticket !== generation || !panel.open || !AnalysisMode.current(scope)) return;
+      if (ticket !== generation || panel.hidden || !AnalysisMode.current(scope)) return;
       pages = target;
       next = data.next_before;
       const mode = scope.mode === 'professional' ? '专业模式' : '普通模式';
@@ -71,12 +82,39 @@ window.ToolHistory = (() => {
       more.disabled = !next;
       back.disabled = pages.length === 1;
     } catch (error) {
-      if (ticket !== generation || !panel.open || scope && !AnalysisMode.current(scope)) return;
+      if (ticket !== generation || panel.hidden || scope && !AnalysisMode.current(scope)) return;
       note.textContent = '读取失败，请重新查询。' + error.message;
     }
   }
 
-  panel.ontoggle = () => { if (panel.open) read(); else reset(); };
+  function display(open) {
+    catalog.hidden = open;
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.querySelector('span').textContent = open ? '返回工具目录' : '调用记录';
+  }
+  toggle.onclick = () => {
+    if (!panel.hidden) return reset();
+    display(true);
+    $('history-title').focus();
+    read();
+  };
+  function suggest() {
+    shortcut.hidden = !/^(工具)?(调用记录|调用历史|执行记录|调用日志)$/.test(search.value.replace(/\s/g,''));
+  }
+  search.addEventListener('input',suggest);
+  search.addEventListener('keydown',event => {
+    if (!event.isComposing && event.key === 'Enter' && !shortcut.hidden) shortcut.click();
+  });
+  shortcut.onclick = () => {
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    toggle.click();
+  };
+  form.onreset = () => {
+    const ticket = generation;
+    if (!panel.hidden) queueMicrotask(() => { if (ticket === generation && !panel.hidden) read(); });
+  };
   form.onsubmit = event => { event.preventDefault(); read(); };
   fields.source.onchange = fields.status.onchange = () => read();
   fields.q.oninput = () => {
@@ -87,5 +125,5 @@ window.ToolHistory = (() => {
   };
   back.onclick = () => read(pages.slice(0,-1));
   more.onclick = () => read([...pages,next]);
-  return {reset};
+  return {reset,suggest};
 })();

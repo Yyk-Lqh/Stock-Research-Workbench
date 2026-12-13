@@ -62,6 +62,7 @@ CONSOLE_ASSETS = {
     "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
     "/workflow-tools.css": ("workflow-tools.css", "text/css; charset=utf-8"),
     "/tools-center.js": ("modules/tools-center.js", "text/javascript; charset=utf-8"),
+    "/tool-history.css": ("tool-history.css", "text/css; charset=utf-8"),
     "/tools.css": ("tools.css", "text/css; charset=utf-8"),
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
