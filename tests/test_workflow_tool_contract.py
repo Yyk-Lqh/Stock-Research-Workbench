@@ -1,0 +1,250 @@
+"""Professional tool mappings, live authorization and history against an isolated console."""
+import asyncio
+import unittest
+import uuid
+from copy import deepcopy
+from unittest.mock import patch
+
+import test_workflow_nodes as helpers
+from stock_predict_mailer.agent_service.adapters import MockContextAdapter, MockPredictionAdapter
+from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.control import analysis_tools
+from test_workflow_chat import BASE, MODE
+from test_workflow_nodes import edge, node
+
+
+class WorkflowToolContractTests(unittest.TestCase):
+    tearDown = helpers.VariableWorkflowTests.tearDown
+    access = helpers.VariableWorkflowTests.access
+    submit = helpers.VariableWorkflowTests.submit
+    terminal = helpers.VariableWorkflowTests.terminal
+    events = helpers.VariableWorkflowTests.events
+    result = helpers.VariableWorkflowTests.result
+    save = helpers.VariableWorkflowTests.save
+    run_flow = helpers.VariableWorkflowTests.run_flow
+
+    def setUp(self):
+        helpers.VariableWorkflowTests.setUp(self)
+        self.access()
+        self.profile = self.f.mcp()
+        self.sid = self.profile["id"]
+        self.binding = self.sid + ":get_context"
+        self.grant(True)
+
+    def grant(self, enabled):
+        settings = self.server.store.settings()
+        settings["agents"]["main"]["tools"] = [self.binding] if enabled else []
+        self.server.store.save_settings(settings)
+
+    def review(self, token):
+        response = self.client.post(f"/api/mcp/{self.sid}/tool-review",
+                                    json={"tools": ["get_context"], "discovery_token": token})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def directory(self):
+        response = self.client.get("/api/workflows/tools/mcp", headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def validate(self, graph):
+        request = {"workflow": {"key": "validate", "mode": "custom", "graph": graph}}
+        response = self.client.post("/api/workflows/validate", headers=MODE, json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def graph(self, **overrides):
+        config = {"binding": self.binding, "arguments": {"subject": {"source": "start.message"}},
+                  "outputs": [{"name": "quote_id", "path": ["facts", 0, "id"], "type": "text"}], **overrides}
+        return {"version": 2, "nodes": [
+            node("start", "input", fields=[]), node("read", "tool", **config),
+            node("out", "output", format="json", source="read.quote_id"),
+        ], "edges": [edge("start", "read"), edge("read", "out", "quote_id")]}
+
+    def test_stdio_discover_review_debug_run_revoke_restore_and_endpoint_change(self):
+        discovery = self.client.post(f"/api/mcp/{self.sid}/test", json={})
+        self.assertEqual(discovery.status_code, 200, discovery.text)
+        unreviewed = self.directory()
+        self.assertNotIn(self.binding, unreviewed["bindings"])
+        self.assertIn("复核", unreviewed["definitions"][self.binding]["reason"])
+        self.assertFalse(self.validate(self.graph())["runnable"])
+        self.review(discovery.json()["discovery_token"])
+        definition = self.directory()["definitions"][self.binding]
+        self.assertEqual(definition["input_schema"]["properties"]["subject"]["type"], "string")
+        self.assertTrue(definition["available"])
+        self.assertNotIn(self.sid + ":send_email", self.directory()["definitions"])
+        flow = self.save("本地合成事实", self.graph())
+        config = flow["graph"]["nodes"][1]["data"]["config"]
+        self.assertEqual(config["contracts"], {self.binding: definition["contract"]})
+        debug = self.client.post("/api/tasks", headers=MODE, json={
+            "workflow": {"graph": flow["graph"], "mode": "custom", "key": "test-debug", "debug": "read"},
+            "message": "FIXTURE.SZ", "parameters": {}})
+        self.assertEqual(debug.status_code, 202, debug.text)
+        detail = self.terminal(debug.json()["id"])["artifacts"][0]["parts"][0]["data"]
+        self.assertEqual(detail["summary"]["read.quote_id"], "mcp-close")
+        task = self.run_flow(flow, "FIXTURE.SZ")
+        self.assertEqual(self.result(task), "mcp-close")
+        self.assertEqual(task["metadata"]["workflow"]["graph"]["nodes"][1]["data"]["config"], config)
+        self.grant(False)
+        request = {"revision": flow["revision"], "key": uuid.uuid4().hex, "message": "FIXTURE.SZ", "parameters": {}}
+        blocked = self.client.post(f"{BASE}/{flow['id']}/runs", headers=MODE, json=request)
+        self.assertEqual(blocked.status_code, 403, blocked.text)
+        self.grant(True)
+        self.assertEqual(self.result(self.run_flow(flow, "OTHER.SZ")), "mcp-close")
+        self.server.store.put("mcp", {**self.profile, "env": {"TOOLS_TEST": "new-instance"}}, self.sid)
+        self.assertFalse(self.validate(flow["graph"])["runnable"])
+        history = self.client.get(f"/api/tasks/{task['id']}", headers=MODE).json()
+        self.assertEqual(self.result(history), "mcp-close")
+
+    def test_mapping_schema_validation_falsy_values_template_paths_and_redaction(self):
+        schema = {"type": "object", "required": ["subject", "n", "flag"], "additionalProperties": False, "properties": {
+            "subject": {"type": "string"}, "flag": {"type": "boolean"}, "n": {"type": "integer", "enum": [0, 1]},
+            "list": {"type": "array"}, "input": {"type": "object"}, "nullable": {"type": ["string", "null"]},
+            "token": {"type": "string", "default": "sensitive-marker"}, "empty": {"type": "string"},
+        }}
+        tool = {"name": "get_context", "inputSchema": schema, "outputSchema": {"type": "object"}}
+        self.review(analysis_tools.record_discovery(self.server.store, self.profile, {"tools": [tool]}))
+        self.assertNotIn("sensitive-marker", str(self.directory()))
+        arguments = {"subject": {"template": "代码 {{start.message}}"}, "n": {"source": "start.rows", "path": [0, "n"]},
+                     "flag": {"value": False}, "input": {"value": {}}, "list": {"value": []},
+                     "nullable": {"value": None}, "empty": {"value": ""}}
+        graph = self.graph(arguments=arguments)
+        graph["nodes"][0]["data"]["config"]["fields"] = [{"name": "rows", "type": "list", "required": True}]
+        task_input = {"rows": [{"n": 0}]}
+        captured = []
+
+        async def invoke(sid, name, params, *, check_contract, before_call, **kwargs):
+            check_contract(tool)
+            before_call()
+            captured.append(params)
+            return {"facts": [{"id": "synthetic-id", "api_key": "sensitive-marker"}], "header": "Bearer sensitive-marker"}
+
+        with patch.object(self.server.engine.mcp, "call", side_effect=invoke):
+            flow = self.save("多类型参数", graph)
+            task = self.run_flow(flow, "TEST", **task_input)
+        self.assertEqual(captured, [{"subject": "代码 TEST", "n": 0, "flag": False, "list": [], "input": {}, "nullable": None, "empty": ""}])
+        self.assertEqual(self.result(task), "synthetic-id")
+        self.assertNotIn("sensitive-marker", str(self.events(task)))
+        for name, invalid in (("n", {"value": False}), ("n", {"value": 3}), ("n", {"source": "start.message"}),
+                              ("n", {"source": "unknown.message"}), ("flag", None), ("token", {"value": "private"})):
+            with self.subTest(name=name, invalid=invalid):
+                candidate = deepcopy(graph)
+                params = candidate["nodes"][1]["data"]["config"]["arguments"]
+                if invalid is None:
+                    del params[name]
+                else:
+                    params[name] = invalid
+                response = self.validate(candidate)
+                self.assertFalse(response["runnable"], response)
+                self.assertTrue(any(issue.get("field") == f"arguments.{name}" for issue in response["issues"]), response)
+
+    def test_contract_drift_blocks_even_with_error_branch_and_after_review(self):
+        tool = {"name": "get_context", "description": "fixture", "inputSchema": {"type": "object"}}
+        changed = {**tool, "description": "modified"}
+        self.review(analysis_tools.record_discovery(self.server.store, self.profile, {"tools": [tool]}))
+        graph = self.graph(on_error={"mode": "branch"}, retry=2)
+        graph["nodes"].append(node("fallback", "output", source="read.error", format="json"))
+        graph["edges"].append(edge("read", "fallback", "error"))
+        flow = self.save("契约变化", graph)
+        sent = []
+
+        async def drift(*args, check_contract, **kwargs):
+            check_contract(changed)
+            sent.append(args)
+
+        with patch.object(self.server.engine.mcp, "call", side_effect=drift) as call:
+            rejected = self.run_flow(flow, "TEST")
+        self.assertEqual(rejected["metadata"]["error"]["code"], "TOOL_CONTRACT_CHANGED")
+        self.assertEqual(sent, [])
+        call.assert_awaited_once()
+        self.assertNotIn(self.binding, self.directory()["bindings"])
+        self.review(analysis_tools.record_discovery(self.server.store, self.profile, {"tools": [changed]}))
+        stale = self.validate(flow["graph"])
+        self.assertFalse(stale["runnable"])
+        self.assertTrue(any(issue["code"] == "TOOL_CONTRACT_CHANGED" for issue in stale["issues"]))
+        self.assertTrue(self.validate(graph)["runnable"])
+
+    def test_retry_transient_failure_and_handle_missing_output(self):
+        graph = self.graph(on_error={"mode": "branch"}, retry=1)
+        graph["nodes"].append(node("fallback", "output", source="read.error", format="json"))
+        graph["edges"].append(edge("read", "fallback", "error"))
+        flow = self.save("错误分支", graph)
+        with patch.object(self.server.engine.mcp, "call", side_effect=[
+            ServiceError("MCP_UNAVAILABLE", "本地桩暂不可用", True), {"facts": [{"id": "retried"}]}, {}
+        ]) as call:
+            task = self.run_flow(flow, "TEST")
+            self.assertEqual(self.result(task), "retried")
+            self.assertTrue(any(event.get("retries") == 1 for event in self.events(task)))
+            missing = self.run_flow(flow, "TEST")
+            self.assertEqual(self.result(missing)["code"], "WORKFLOW_TOOL_OUTPUT")
+            self.assertEqual(call.await_count, 3)
+
+    def test_legacy_service_has_a_live_pin_and_is_not_silently_replaced(self):
+        graph = self.graph()
+        flow = self.save("旧版无发现记录的服务", graph)
+        tool = {"name": "get_context", "inputSchema": {"type": "object"}}
+
+        async def invoke(*args, check_contract, before_call, **kwargs):
+            check_contract(tool)
+            before_call()
+            return {"facts": [{"id": "initial"}]}
+
+        with patch.object(self.server.engine.mcp, "call", side_effect=invoke):
+            self.assertEqual(self.result(self.run_flow(flow, "TEST")), "initial")
+            tool["description"] = "已变化"
+            rejected = self.run_flow(flow, "TEST")
+            self.assertEqual(rejected["metadata"]["error"]["code"], "TOOL_CONTRACT_CHANGED")
+        self.server.store.put("mcp", {**self.profile, "env": {"MODE": "other"}}, self.sid)
+        self.assertFalse(self.validate(flow["graph"])["runnable"])
+        self.assertTrue(self.validate(graph)["runnable"])
+
+    def test_timeout_is_bounded_and_source_mapping_conflict_is_located(self):
+        for options in ({"timeout": 0}, {"retry": True}, {"retry": 3}, {"source": "start.message"},
+                        {"outputs": [{"name": "value", "type": "any", "path": [0]}]}):
+            with self.subTest(options=options):
+                result = self.validate(self.graph(**options))
+                self.assertFalse(result["runnable"])
+                self.assertTrue(any(item.get("node") == "read" and item.get("field") for item in result["issues"]))
+        graph = self.graph(timeout=1, on_error={"mode": "branch"})
+        graph["nodes"].append(node("fallback", "output", source="read.error", format="json"))
+        graph["edges"].append(edge("read", "fallback", "error"))
+        flow = self.save("调用超时", graph)
+
+        async def delay(*args, **kwargs):
+            await asyncio.sleep(10)
+
+        with patch.object(self.server.engine.mcp, "call", side_effect=delay):
+            task = self.run_flow(flow, "TEST")
+            self.assertEqual(self.result(task)["code"], "CALL_TIMEOUT")
+
+    def test_stock_projection_chart_and_workspace_shutdown(self):
+        market = "stock:daily_bars"
+        graph = self.graph(binding=market, arguments={"symbol": {"source": "start.message"}, "chart": {"value": True}},
+                           outputs=[{"name": "quote_id", "type": "number", "path": ["closes", 1, 1]}])
+        flow = self.save("合成行情结果", graph)
+        synthetic = {"status": "ok", "source": "合成样本", "symbol": "600519.SH", "as_of": "2026-11-02",
+                     "closes": [("2026-10-30", 101.25), ("2026-11-02", 102.50)]}
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=synthetic) as fetch:
+            task = self.run_flow(flow, "600519.SH")
+            self.assertEqual(self.result(task), 102.50)
+            self.assertEqual(fetch.call_args.args[1], "sh600519")
+            self.assertTrue(any(event["kind"] == "chart" and "合成样本" in event["caption"] for event in self.events(task)))
+        (self.server.store.root / "market.json").write_text('{"enabled":false}', encoding="utf-8")
+        self.assertFalse(self.directory()["definitions"][market]["available"])
+        self.assertFalse(self.validate(flow["graph"])["runnable"])
+
+    def test_prediction_readiness_routes_without_sending_check_details(self):
+        graph = {"version": 2, "nodes": [
+            node("input", "input"), node("validate", "validation"), node("audit", "tool", tool="facts_audit"),
+            node("yes", "analysis"), node("no", "analysis"), node("report", "report"),
+        ], "edges": [edge("input", "validate"), edge("validate", "audit"),
+                     {**edge("audit", "yes"), "condition": "tool_ready"}, {**edge("audit", "no"), "condition": "tool_not_ready"},
+                     edge("yes", "report"), edge("no", "report")]}
+        flow = self.save("事实盘点后分支", graph, inputs={"prediction": True, "context": False})
+        for expected, params in (("yes", {"context": {k: v for k, v in MockContextAdapter().fetch().items() if k != "chart_data"}}),
+                                 ("no", {})):
+            task = self.run_flow(flow, "TEST", prediction=MockPredictionAdapter().fetch(), **params)
+            self.assertEqual(task["status"]["state"], "completed", task["metadata"])
+            executed = {event["step"] for event in self.events(task) if event["kind"] == "step" and event["status"] == "completed"}
+            self.assertEqual(executed & {"yes", "no"}, {expected})
+        graph["edges"][0]["condition"] = "tool_ready"
+        self.assertFalse(self.validate(graph)["runnable"])
