@@ -213,11 +213,22 @@ def capture_tool_stage(browser, stage, folder):
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="light"]')
     elif stage == "history":
-        browser("viewport", "390x900")
-        if browser("js", "document.documentElement.scrollWidth > innerWidth + 1") == "true":
-            raise RuntimeError("Tool history overflows on mobile")
-        browser("screenshot", str(folder / "history-narrow.png"))
+        for width, height in ((1920, 1080), (1366, 768), (1024, 820), (390, 900)):
+            browser("viewport", f"{width}x{height}")
+            fits = browser("js", """(() => {
+              const panel = document.getElementById('tool-history');
+              return panel.clientWidth > 0 && panel.scrollWidth <= panel.clientWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth + 1;
+            })()""".replace("\n", " "))
+            if fits != "true":
+                raise RuntimeError(f"History is hidden or overflows at {width}px")
+            browser("screenshot", str(folder / f"history-{width}.png"))
         browser("viewport", "1600x1000")
+        browser("click", "#theme-toggle")
+        browser("wait", 'html[data-theme="dark"]')
+        browser("screenshot", str(folder / "history-dark.png"))
+        browser("click", "#theme-toggle")
+        browser("wait", 'html[data-theme="light"]')
     elif stage == "selection":
         browser("press", "Escape")
         if browser("js", "document.activeElement.id") != "composer-tools":
@@ -408,7 +419,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY):
         web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
         paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
-                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "app.js"]
+                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "app.js"]
         expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
         browser("js", """window.qaAssets = async names => {
           const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
