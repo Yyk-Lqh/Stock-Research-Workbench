@@ -255,7 +255,7 @@
     press(issues(),'关闭');
     const empty=structuredClone(graph);
     delete lookup({graph:empty}).source;
-    const missing=await submit('',{name:'空参数检查',graph:empty});
+    const missing=await submit('',{name:'空参数检查',graph:empty,draft:true});
     ConsoleNavigation.navigate('tools');
     await wait(service,'back for empty arguments');
     tab('mcp');
