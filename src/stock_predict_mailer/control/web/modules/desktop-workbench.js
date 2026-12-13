@@ -2337,10 +2337,27 @@ window.DesktopWorkbench = (() => {
       const current=()=>AnalysisMode.current(scope) && canvasVisible() &&
         (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)===runId;
       if (archive) {
-        const actions=text(host,'div','','actions');
+        const actions=document.createElement('div');
+        actions.className='actions';
+        const failed=WorkflowDiagnostics.failure(record.value,record.events,shownGraph().nodes);
+        if(failed && failed.id===node?.id) {
+          text(host,'strong',failed.title);
+          text(host,'p',failed.hint,'hint');
+          if(definition?.id && definition.id===workflow?.flow?.id &&
+              graph.nodes.some(item=>item.id===node.id && item.data.type===node.data.type)) {
+            actions.append(makeButton('在编辑画布检查',()=>{
+              if(!current() || !host.isConnected || !showingRun())return;
+              clearArchive();workSurface='edit';restoreEditorView();
+              selectedEdge=null;inspectorTab='config';deriveRuntime(task);updateWorkspaceTabs();
+              focusDownstream(node.id);setMessage('正在编辑 · '+nodeById(node.id).data.label);
+            }));
+          }
+        }
         actions.append(makeButton('查看任务详情',()=>{if(current())window.DesktopRecords.inspectRun(record.value);}));
         if (record.value.artifacts?.[0]?.parts?.[0]?.data?.analysis)
           actions.append(makeButton('查看分析报告',()=>window.WorkflowChat.showTaskReport(runId,scope,current)));
+        for (const button of actions.children) button.className='btn tiny';
+        host.append(actions);
       }
       NodeUI.humanAction(host,record.value,events,values=>{
         if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
@@ -2939,7 +2956,9 @@ window.DesktopWorkbench = (() => {
       (!restore || !archivedEvents.some(event=>event.request_id===mail.request_id));
     enterRunSurface();archived=value;archivedId=value.id;archivedEvents=events;
     if (!restore) {
-      selected=(nodeId && nodeById(nodeId) ? nodeId : value.metadata?.workflow?.debug) || shownGraph().nodes[0]?.id || '';
+      const failed=WorkflowDiagnostics.failure(value,events,shownGraph().nodes);
+      if(failed && !nodeId){selectedEdge=null;inspectorTab='runtime';}
+      selected=(nodeId && nodeById(nodeId) ? nodeId : failed?.id || value.metadata?.workflow?.debug) || shownGraph().nodes[0]?.id || '';
       showCanvasPanel('inspector',true);
     }
     if(openMail){selected=mail.step;selectedEdge=null;inspectorTab='runtime';showCanvasPanel('inspector',true);}
@@ -3100,6 +3119,9 @@ window.DesktopWorkbench = (() => {
   function updateWorkspaceTabs() {
     for(const button of focus.querySelectorAll('[data-workflow-surface]')) button.setAttribute('aria-pressed',String(button.dataset.workflowSurface===workSurface));
     focus.dataset.workflowSurface=workSurface;
+    const revision=archived?.metadata?.workflow?.flow?.revision;
+    put('desktop-workflow-message',archived && showingRun()
+      ? '运行记录 · 只读' + (revision ? ' · ' + revision.slice(0,10) : '') : message);
     for(const button of focus.querySelectorAll('[data-workflow-action]')) button.hidden=showingRun();
     syncCanvasPanels();
   }

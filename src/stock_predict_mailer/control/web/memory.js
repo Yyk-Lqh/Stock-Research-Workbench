@@ -14112,10 +14112,27 @@ window.DesktopWorkbench = (() => {
       const current=()=>AnalysisMode.current(scope) && canvasVisible() &&
         (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)===runId;
       if (archive) {
-        const actions=text(host,'div','','actions');
+        const actions=document.createElement('div');
+        actions.className='actions';
+        const failed=WorkflowDiagnostics.failure(record.value,record.events,shownGraph().nodes);
+        if(failed && failed.id===node?.id) {
+          text(host,'strong',failed.title);
+          text(host,'p',failed.hint,'hint');
+          if(definition?.id && definition.id===workflow?.flow?.id &&
+              graph.nodes.some(item=>item.id===node.id && item.data.type===node.data.type)) {
+            actions.append(makeButton('在编辑画布检查',()=>{
+              if(!current() || !host.isConnected || !showingRun())return;
+              clearArchive();workSurface='edit';restoreEditorView();
+              selectedEdge=null;inspectorTab='config';deriveRuntime(task);updateWorkspaceTabs();
+              focusDownstream(node.id);setMessage('正在编辑 · '+nodeById(node.id).data.label);
+            }));
+          }
+        }
         actions.append(makeButton('查看任务详情',()=>{if(current())window.DesktopRecords.inspectRun(record.value);}));
         if (record.value.artifacts?.[0]?.parts?.[0]?.data?.analysis)
           actions.append(makeButton('查看分析报告',()=>window.WorkflowChat.showTaskReport(runId,scope,current)));
+        for (const button of actions.children) button.className='btn tiny';
+        host.append(actions);
       }
       NodeUI.humanAction(host,record.value,events,values=>{
         if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
@@ -14714,7 +14731,9 @@ window.DesktopWorkbench = (() => {
       (!restore || !archivedEvents.some(event=>event.request_id===mail.request_id));
     enterRunSurface();archived=value;archivedId=value.id;archivedEvents=events;
     if (!restore) {
-      selected=(nodeId && nodeById(nodeId) ? nodeId : value.metadata?.workflow?.debug) || shownGraph().nodes[0]?.id || '';
+      const failed=WorkflowDiagnostics.failure(value,events,shownGraph().nodes);
+      if(failed && !nodeId){selectedEdge=null;inspectorTab='runtime';}
+      selected=(nodeId && nodeById(nodeId) ? nodeId : failed?.id || value.metadata?.workflow?.debug) || shownGraph().nodes[0]?.id || '';
       showCanvasPanel('inspector',true);
     }
     if(openMail){selected=mail.step;selectedEdge=null;inspectorTab='runtime';showCanvasPanel('inspector',true);}
@@ -14875,6 +14894,9 @@ window.DesktopWorkbench = (() => {
   function updateWorkspaceTabs() {
     for(const button of focus.querySelectorAll('[data-workflow-surface]')) button.setAttribute('aria-pressed',String(button.dataset.workflowSurface===workSurface));
     focus.dataset.workflowSurface=workSurface;
+    const revision=archived?.metadata?.workflow?.flow?.revision;
+    put('desktop-workflow-message',archived && showingRun()
+      ? '运行记录 · 只读' + (revision ? ' · ' + revision.slice(0,10) : '') : message);
     for(const button of focus.querySelectorAll('[data-workflow-action]')) button.hidden=showingRun();
     syncCanvasPanels();
   }
@@ -17827,65 +17849,6 @@ window.WorkflowChat = (() => {
     search.oninput = render;
     show();
   }
-  function revisionChanges(current, selected) {
-    const canonical = value => JSON.stringify(value, (_, item) =>
-      item && typeof item === 'object' && !Array.isArray(item)
-        ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
-    const differs = (left, right) => canonical(left) !== canonical(right);
-    const changes = [];
-    const previous = new Map(current.graph.nodes.map(node => [node.id, node]));
-    const next = new Map(selected.graph.nodes.map(node => [node.id, node]));
-    const name = node => node.data.label || node.id;
-    for (const [id, node] of next) {
-      const old = previous.get(id);
-      if (!old) { changes.push('新增节点 · ' + name(node)); continue; }
-      const fields = [];
-      const {label, type, ...config} = node.data;
-      const {label: oldLabel, type: oldType, ...oldConfig} = old.data;
-      if (label !== oldLabel) fields.push('名称');
-      if (type !== oldType) fields.push('类型');
-      if (differs(oldConfig, config)) fields.push('配置');
-      if (differs(old.position, node.position)) fields.push('画布位置');
-      if (fields.length) {
-        const label = name(old) === name(node) ? name(node) : name(old) + ' → ' + name(node);
-        changes.push('更新节点 · ' + label + ' · ' + fields.join('、'));
-      }
-    }
-    for (const [id, node] of previous) if (!next.has(id)) changes.push('移除节点 · ' + name(node));
-    if (differs([...previous.keys()].filter(id => next.has(id)), [...next.keys()].filter(id => previous.has(id))))
-      changes.push('调整节点顺序');
-    if ((previous.size !== current.graph.nodes.length || next.size !== selected.graph.nodes.length)
-        && differs(current.graph.nodes, selected.graph.nodes)) changes.push('节点 ID 重复，请核对画布中的节点');
-
-    function edges(graph) {
-      return graph.edges.map(({source, target, output = 'value', input = 'value', field = '', condition = 'always'}) =>
-        [source, output, field, target, input, condition]);
-    }
-    const oldEdges = edges(current.graph), newEdges = edges(selected.graph);
-    const unmatched = oldEdges.map(edge => JSON.stringify(edge));
-    const edgeLabel = ([source, output, field, target, input, condition], nodes) => {
-      const label = id => nodes.has(id) ? name(nodes.get(id)) : id;
-      return label(source) + '.' + output + (field && field !== output ? '［' + field + '］' : '') + ' → ' +
-        label(target) + '.' + input + (condition !== 'always' ? ' · ' + condition : '');
-    };
-    let added = false;
-    for (const edge of newEdges) {
-      const index = unmatched.indexOf(JSON.stringify(edge));
-      if (index !== -1) { unmatched.splice(index, 1); continue; }
-      changes.push('新增连线 · ' + edgeLabel(edge, next)); added = true;
-    }
-    for (const edge of unmatched) changes.push('移除连线 · ' + edgeLabel(JSON.parse(edge), previous));
-    if (!added && !unmatched.length && differs(oldEdges, newEdges)) changes.push('调整连线顺序');
-
-    for (const [key, label] of Object.entries({name:'名称', description:'描述', image:'图标', inputs:'分析输入'}))
-      if (differs(current[key] ?? null, selected[key] ?? null)) changes.push('更新流程' + label);
-    if (Boolean(current.draft) !== Boolean(selected.draft)) changes.push('保存时的草稿状态不同');
-    for (const [key, label] of Object.entries({notes:'注释', comments:'评论'}))
-      if (differs(current.graph.canvas?.[key] || [], selected.graph.canvas?.[key] || [])) changes.push('更新画布' + label);
-    if (differs(Object.fromEntries(current.draft_edits || []), Object.fromEntries(selected.draft_edits || [])))
-      changes.push('更新未提交的节点参数');
-    return changes;
-  }
   function showRevisions(item) {
     const {layer, body} = dialog('流程版本记录');
     const context = scope(), url = path(item.id, '/revisions');
@@ -17951,7 +17914,7 @@ window.WorkflowChat = (() => {
           try {
             const base = await compareAgainst();
             if (!visible() || request !== selection) return;
-            const changes = revisionChanges(base, version);
+            const changes = WorkflowDiagnostics.revisionChanges(base, version);
             const label = '当前 ' + base.revision.slice(0, 8) + ' → 所选 ' + version.revision.slice(0, 8);
             summary.textContent = label + (changes.length ? ' · 已保存内容的差异' : ' · 流程内容一致');
             if (changes.length) {
@@ -18282,7 +18245,37 @@ window.WorkflowChat = (() => {
     return {id:task.id, task, status:task.status, input:info.input, choices:info.choices, trigger:info.trigger, entry:info.entry, flow_id:info.id, version:info.revision || spec.version,
       started_at:spec.started_at, summary:info.input?.message || task.metadata.request?.subject || '分析运行'};
   }
+  function reviewRun(entry, retry = false) {
+    const {flowId, receipt} = entry, context = scope();
+    const {layer, body} = dialog(retry ? '确认重试此版本' : '对比执行版本');
+    const visible = () => layer.open && matches(flowId) && AnalysisMode.current(context) && runs.get(entry.id) === entry;
+    if (retry) {
+      text(body, 'p', '将使用原输入和版本 ' + receipt.version.slice(0, 10) + ' 从头运行，创建新任务。');
+      text(body, 'p', '工具可能再次执行。请先核对外部操作和投递回执。', 'warn');
+      if (entry.input.parameters?.notify && !entry.task.metadata.workflow.variables)
+        text(body, 'p', '本次重试已关闭分析邮件通知。', 'hint');
+    }
+    const comparison = mk('section', 'wfcat-revision-diff');
+    body.append(comparison);
+    if (flow()?.builtin) text(comparison, 'p', '内置模板不提供保存版本对比。', 'hint');
+    else WorkflowDiagnostics.compare(comparison, path(flowId, '/revisions'), receipt.version,
+      url => readRun(url, context), visible);
+    if (retry) {
+      const feedback = text(body, 'p', '', 'hint');
+      feedback.role = 'status';
+      body.append(button('确认新建任务', () => {
+        if (!visible()) return;
+        if (el('send').disabled || state().viewing || state().pending) {
+          feedback.textContent = '当前无法提交，请返回对话检查待确认的提交和运行状态。';
+          return;
+        }
+        layer.close();
+        send(entry);
+      }, 'btn primary'));
+    }
+  }
   async function send(retryEntry = null) {
+    if (retryEntry && (retryEntry.flowId !== current || state().pending || !retryEntry.receipt?.version)) return;
     const id = current, item = flow(), data = state();
     if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
@@ -18292,7 +18285,7 @@ window.WorkflowChat = (() => {
         const message = retryEntry?.input?.message ?? el('message').value.trim();
         if (!message && !Array.isArray(item.fields) && !retryEntry) { el('message').focus(); throw Error('请输入本轮需求。'); }
         const parameters = retryEntry?.input?.parameters ? {...retryEntry.input.parameters} : readParameters(item);
-        if(retryEntry && parameters.notify && !retryEntry.task?.metadata?.workflow?.variables) {
+        if(retryEntry && !retryEntry.task?.metadata?.workflow?.variables) {
           delete parameters.notify;
           delete parameters.recipients;
         }
@@ -18312,6 +18305,10 @@ window.WorkflowChat = (() => {
       accept(receiptOf(task), id).animateReplies = true;
       if (!data.ids.includes(task.id)) data.ids.push(task.id);
       data.ids = data.ids.slice(-20);
+      if (outgoing.fromDraft) {
+        data.draft.inputsOpen = false;
+        if (matches(id)) el('inputs').open = false;
+      }
       if (outgoing.fromDraft && data.draft.message.trim() === outgoing.body.message) data.draft.message = '';
       if (outgoing.fromDraft && outgoing.body.parameters?.notify === true && !Array.isArray(item.fields)) {
         delete data.draft.values.notify;
@@ -18619,7 +18616,7 @@ window.WorkflowChat = (() => {
     const entry = runState(id, current), task = entry.task, receipt = entry.receipt, context=scope();
     const currentArticle = articles.get(id) || mk('article', 'wfchat-run');
     articles.set(id, currentArticle);
-    const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, readonly, entry.input, receipt?.summary]);
+    const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, entry.drained, readonly, entry.input, receipt?.summary]);
     if (currentArticle.dataset.signature === signature) return currentArticle;
     const traceFocused = currentArticle.contains(document.activeElement) && document.activeElement.matches('.wfchat-trace > summary');
     const opened = new Set(Object.entries(read('trace.' + id) || {}).filter(([, open]) => open).map(([step]) => step));
@@ -18686,13 +18683,21 @@ window.WorkflowChat = (() => {
       text(progress, 'p', error?.message || '执行失败，请查看节点时间线。', 'warn');
     }
     if (terminal(task.status.state)) {
+      const failure = entry.drained && WorkflowDiagnostics.failure(task, entry.events.values());
+      if (failure) {
+        text(progress, 'p', failure.title, 'wfchat-result');
+        text(progress, 'p', failure.hint, 'hint');
+      }
       const actions = mk('div', 'actions wfchat-run-actions');
       if (receipt.report === 'research' || hasResearchReport(task, entry.events)) actions.append(action('下载研究报告', () =>
         downloadResearchReport(id, context, () => matches(entry.flowId) && currentArticle.isConnected)));
       actions.append(button('查看执行版本', () => showDefinition({graph:task.metadata.workflow.graph, revision:receipt.version}, true)));
-      if (canOpenRunCanvas(entry)) actions.append(button('在画布查看本次运行', () => openRunCanvas(id)));
-      if (!readonly && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
-        actions.append(button('重试此版本', () => send(entry)));
+      if (canOpenRunCanvas(entry)) {
+        if (!flow().builtin && receipt.version) actions.append(button('对比执行版本', () => reviewRun(entry)));
+        actions.append(button(failure ? '定位失败节点' : '在画布查看本次运行', () => openRunCanvas(id)));
+      }
+      if (!readonly && receipt.version && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
+        actions.append(button('重试此版本', () => task.status.state === 'failed' ? reviewRun(entry, true) : send(entry)));
       }
       progress.append(actions);
     }
