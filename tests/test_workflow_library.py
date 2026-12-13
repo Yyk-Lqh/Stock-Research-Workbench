@@ -1,0 +1,172 @@
+"""Exercise built-ins, copies and human pause/resume via the professional workflow API."""
+import unittest
+import uuid
+from datetime import UTC, datetime
+from unittest.mock import patch
+
+import test_workflow_extended_nodes as extended
+import test_workflow_nodes as nodes
+import test_workflow_research as research
+from stock_predict_mailer.agent_service.adapters import MockContextAdapter, MockPredictionAdapter
+from test_workflow_chat import BASE, MODE
+
+
+class TemplateLibraryTests(unittest.TestCase):
+    setUp = nodes.VariableWorkflowTests.setUp
+    tearDown = nodes.VariableWorkflowTests.tearDown
+    access = nodes.VariableWorkflowTests.access
+    submit = nodes.VariableWorkflowTests.submit
+    terminal = nodes.VariableWorkflowTests.terminal
+    waiting = extended.ExtendedWorkflowTests.waiting
+    result = nodes.VariableWorkflowTests.result
+    events = nodes.VariableWorkflowTests.events
+
+    def catalog(self):
+        return {item["id"]: item for item in self.client.get(BASE, headers=MODE).json()["items"]}
+
+    def start(self, flow, **parameters):
+        self.assertTrue(flow.get("runnable", True), flow.get("reason"))
+        return self.submit(flow, {"key": uuid.uuid4().hex, "revision": flow["revision"],
+                                  "message": "核查样例", "parameters": parameters})
+
+    def test_custom_templates_can_be_copied_without_starting_tasks(self):
+        self.access()
+        before = self.catalog()
+        copies = []
+        for flow in before.values():
+            if not flow.get("builtin") or flow["mode"] != "custom":
+                continue
+            with self.subTest(template=flow["id"]):
+                saved = nodes.VariableWorkflowTests.save(
+                    self, flow["name"] + " 副本", flow["graph"], inputs=flow["inputs"], description=flow["description"])
+                self.assertNotIn(saved["id"], before)
+                copies.append(saved["id"])
+                history = self.client.get(f"{BASE}/{saved['id']}/runs", headers=MODE)
+                self.assertEqual(history.json()["items"], [])
+        self.assertGreaterEqual(len(set(copies)), 7)
+        after = self.catalog()
+        for key, item in before.items():
+            self.assertEqual(after[key]["revision"], item["revision"])
+        self.access()
+        self.assertTrue(set(copies).isdisjoint(self.catalog()))
+
+    def test_review_without_model_and_copy(self):
+        self.access()
+        flow = self.catalog()["stock-forecast-review"]
+        self.assertTrue(flow["runnable"], flow.get("issues"))
+        copy = self.client.post(BASE, headers=MODE, json={"name": "样例复盘", "graph": flow["graph"]})
+        self.assertEqual(copy.status_code, 201, copy.text)
+        saved = copy.json()
+        self.assertNotEqual(saved["id"], flow["id"])
+        self.assertEqual(self.catalog()[flow["id"]]["revision"], flow["revision"])
+        for expected, actual, difference, direction in ((2.5, -1.2, -3.7, "不一致"), (0, 0, 0, "一致"),
+                                                        (-2, -1.4, 0.6, "一致"), (0, 3, 3, "不一致")):
+            tid = self.start(saved, symbol="FIXTURE.SZ", forecast=expected, observed=actual, period="样例区间", evidence="合成数据")
+            task = self.terminal(tid)
+            result = self.result(task)
+            self.assertEqual(result["actual_minus_forecast_pp"], difference)
+            self.assertEqual(result["absolute_error_pp"], abs(difference))
+            self.assertEqual(result["direction"], direction)
+            self.assertEqual(result["evidence"], "合成数据")
+            self.assertIn("个百分点", research.ResearchWorkflowTests.reply(task))
+            self.assertFalse(any(e["kind"] in ("tool", "model") for e in self.events(task)))
+
+    def test_recovery_with_quote(self):
+        self.access()
+        flow = self.catalog()["stock-market-recovery"]
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=research.BARS):
+            task = self.terminal(self.start(flow, symbol="600519.SH"))
+        self.assertEqual(self.result(task)["quote"]["source"], "样例市场")
+        self.assertIn("1490.0", research.ResearchWorkflowTests.reply(task))
+        self.assertFalse(any(e.get("status") == "needs_input" for e in self.events(task)))
+
+    def test_recovery_empty_and_invalid_symbol_require_manual_input(self):
+        self.access()
+        flow = self.catalog()["stock-market-recovery"]
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value={"status": "unavailable"}) as bars:
+            for symbol, code in (("600519.SH", "MARKET_UNAVAILABLE"), ("INVALID", "INVALID_SYMBOL")):
+                tid = self.start(flow, symbol=symbol)
+                waiting = self.waiting(tid, "review")
+                response = self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json={
+                    "node": "review", "action": "confirm", "request_id": waiting["request_id"], "values": {"note": "资料不足，待核对"}})
+                self.assertEqual(response.status_code, 202, response.text)
+                task = self.terminal(tid)
+                data = self.result(task)
+                self.assertEqual(data["issue"]["code"], code)
+                self.assertEqual(data["manual_note"], "资料不足，待核对")
+                self.assertNotIn("quote", data)
+                self.assertIn("人工复核意见", research.ResearchWorkflowTests.reply(task))
+            bars.assert_called_once()
+
+    def test_review_timeout_does_not_invent_a_note(self):
+        self.access()
+        tid = self.start(self.catalog()["stock-market-recovery"], symbol="INVALID")
+        waiting = self.waiting(tid, "review")
+        self.assertIn("INVALID_SYMBOL", waiting["prompt"])
+        self.assertEqual(self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json={
+            "node": "review", "action": "confirm", "request_id": waiting["request_id"], "values": {}}).status_code, 400)
+        with patch("stock_predict_mailer.control.orchestrator.utcnow",
+                   return_value=datetime.fromtimestamp(waiting["expires_at"], UTC)):
+            self.server.engine.expire_workflow_inputs()
+        task = self.terminal(tid)
+        data = self.result(task)
+        self.assertEqual(data["action"], "timeout")
+        self.assertNotIn("manual_note", data)
+        self.assertIn("超时", research.ResearchWorkflowTests.reply(task))
+
+    def test_prediction_report_copy_requires_explicit_delivery(self):
+        self.access()
+        settings = self.server.store.settings()
+        settings["mail"].update(transport="file", recipient_allowlist=["qa@example.invalid"], allow_synthetic=True)
+        self.server.store.save_settings(settings)
+        system = self.catalog()["system"]
+        graph = system["graph"]
+        # Same explicit conversion as customCopy in the canvas.
+        for node in graph["nodes"]:
+            data = node["data"]
+            data.pop("actualKey", None)
+            data.pop("detail", None)
+            if data["type"] == "chart":
+                data["config"]["renderer"] = "chart_bar"
+            if data["type"] == "report":
+                data["config"]["renderer"] = "report_dashboard"
+            if data["type"] == "merge":
+                data["enabled"] = False
+            if data["type"] == "analysis":
+                data["failurePolicy"] = "degrade"
+        flow = nodes.VariableWorkflowTests.save(self, "预测报告与模拟投递", graph, inputs={
+            **system["inputs"], "notify": False, "recipients": False})
+        context = MockContextAdapter().fetch()
+        charts = context.pop("chart_data")
+        prediction = MockPredictionAdapter().fetch()
+        for notify in (False, True):
+            task = self.terminal(self.start(flow, prediction=prediction, context=context,
+                                            chart_data=charts, recipients=["qa@example.invalid"], notify=notify))
+            self.assertEqual(task["status"]["state"], "completed", task.get("metadata", {}).get("error"))
+            result = task["artifacts"][0]["parts"][0]["data"]
+            self.assertTrue(result["analysis"]["charts"])
+            self.assertTrue(all(item["renderer"] == "chart_bar" for item in result["analysis"]["charts"]))
+            self.assertEqual(result["analysis"]["report_renderer"], "report_dashboard")
+            self.assertTrue(any(item["kind"] == "chart" for item in self.events(task)))
+            if notify:
+                self.assertEqual(result["mail"]["status"], "simulated")
+                self.assertTrue((self.f.root / "sent" / (result["mail"]["id"] + ".eml")).is_file())
+            else:
+                self.assertIsNone(result["mail"])
+
+    def test_preflight_is_local_and_catalog_scoped(self):
+        self.access()
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=AssertionError):
+            catalog = self.catalog()
+            for key in ("stock-market-snapshot", "stock-research", "stock-forecast-review", "stock-market-recovery"):
+                flow = catalog[key]
+                self.assertTrue(flow["builtin"])
+                response = self.client.post("/api/workflows/validate", headers=MODE, json={
+                    "workflow": {"mode": "custom", "key": "template", "graph": flow["graph"]}, "include_dependencies": True})
+                self.assertEqual(response.status_code, 200, response.text)
+                data = response.json()
+                if key != "stock-research":
+                    self.assertTrue(data["runnable"], data["issues"])
+                if key != "stock-forecast-review":
+                    self.assertTrue(any(item["kind"] == "market" for item in data["dependencies"]))
+        self.assertEqual(self.client.get(BASE, headers={"X-Analysis-Mode": "standard"}).status_code, 403)
