@@ -57,6 +57,7 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/tool-recovery.js": ("tool-recovery.js", "text/javascript; charset=utf-8"),
     "/tool-trace.js": ("tool-trace.js", "text/javascript; charset=utf-8"),
     "/tool-trace.css": ("tool-trace.css", "text/css; charset=utf-8"),
     "/tool-paths.js": ("tool-paths.js", "text/javascript; charset=utf-8"),

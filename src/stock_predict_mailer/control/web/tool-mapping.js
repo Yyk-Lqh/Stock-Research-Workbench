@@ -47,6 +47,7 @@ window.ToolMapping = (() => {
     status.role='status';
     const schema = add(host,'div','','tm-schema');
     const refresh = button(host,'刷新工具',load);
+    const recovery=ToolRecovery.editor(host,cfg,select,control);
     let fields=[], sequence=0;
     const validName = value=>/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(value);
     const changed = ()=>mode.dispatchEvent(new Event('input',{bubbles:true}));
@@ -118,7 +119,7 @@ window.ToolMapping = (() => {
     select.oninput=describe;
     load();
     return draft=>{
-      if(mode.value==='object')return {binding:select.value,...(source.value?{source:source.value}:{})};
+      if(mode.value==='object')return {binding:select.value,...recovery(draft),...(source.value?{source:source.value}:{})};
       const bindings=entries();
       if(!draft){
         const badPath=rows.querySelector('.tm-path input[data-path-error]:not([data-path-error=""])');
@@ -128,7 +129,7 @@ window.ToolMapping = (() => {
         if(bindings.some(item=>!validName(item.name)||!item.source))throw Error('请填写有效的参数名并选择上游变量。');
         if(new Set(bindings.map(item=>item.name)).size!==bindings.length)throw Error('参数名不能重复。');
       }
-      return {binding:select.value,bindings};
+      return {binding:select.value,bindings,...recovery(draft)};
     };
   }
 
@@ -207,6 +208,9 @@ window.ToolMapping = (() => {
     add(group,'strong',WorkflowLinks.toolName(binding));
     add(group,'p','预览只读取本地输入，不执行上游或工具。运行节点测试会执行实际调用。','hint');
     ToolPaths.describe(group,snapshot(),node.id);
+    const policy=node.data.config.recovery;
+    if(policy)add(group,'p','仅运行至当前节点。'+(policy.retries?'临时故障最多重试 '+policy.retries+' 次。':'')+
+      '测试备用工具或人工处理分支请运行完整流程。','hint');
     const action=button(group,'预览请求',check);
     const result=add(group,'div');
     result.role='status';

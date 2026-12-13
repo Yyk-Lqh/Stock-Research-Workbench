@@ -60,7 +60,7 @@ window.ToolTrace=(()=>{
     });
     return {时间:new Date(started(record)).toLocaleString('zh-CN',{hour12:false}),任务:record.value.id.slice(0,10),
       绑定:snapshot(record,id)?.data.config?.binding || '未记录',状态:name(state),节点耗时:elapsed,
-      工具调用:count+' 次 · '+duration,输入:inputs?.join('\n') || '无解析记录',
+      执行路径:ToolRecovery.timeline(events).join('\n') || '—',工具调用:count+' 次 · '+duration,输入:inputs?.join('\n') || '无解析记录',
       错误:[result?.code,result?.reason].filter(Boolean).join(' · ') || '—',
       输出摘要:result?.summary==null?'—':JSON.stringify(result.summary,null,2)};
   }
@@ -149,6 +149,7 @@ window.ToolTrace=(()=>{
     add(bar,'strong','参数追踪');
     const stopped=result.tool_trace?.some(row=>['missing','unavailable','wrong_type'].includes(row.state));
     add(bar,'span',count?count+' 次调用 · '+duration:stopped?'未调用工具':'无完整调用记录','hint');
+    ToolRecovery.trace(panel,events,ctx);
     if(!result.tool_trace?.length)add(panel,'p','此记录没有参数解析明细。','hint');
     for(const row of result.tool_trace || []){
       const block=add(panel,'div','','tt-field');

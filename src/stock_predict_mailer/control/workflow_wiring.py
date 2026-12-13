@@ -328,7 +328,8 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
             if values.human_routes(nodes[key]) and nodes[key]["config"].get("dialog"):
                 connected.update(("skip", "timeout"))
             for port in domains[key] - connected:
-                issues.append(issue("OPEN_BRANCH", f"出口 {port} 尚未连接下游", severity="warning", node=key, output=port))
+                severity = "error" if nodes[key]["type"] == "tool" else "warning"
+                issues.append(issue("OPEN_BRANCH", f"出口 {port} 尚未连接下游", severity=severity, node=key, output=port))
             for index, edge in outgoing[key]:
                 if signal[index] and not available(finished, signal[index]):
                     issues.append(issue("OUTPUT_PATH", "此分支有执行路径无法到达输出节点", **edge_location(edge, index)))

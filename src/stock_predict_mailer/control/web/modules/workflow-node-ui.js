@@ -100,6 +100,7 @@ window.WorkflowNodeUI = (() => {
   const label = kind => appearance.get(kind)?.label;
   function ports(node, variables) {
     const kind=node.data.type, cfg=node.data.config || {};
+    if(variables && kind==='tool' && cfg.recovery)return ToolRecovery.ports(cfg);
     if (variables && kind === 'output' && !cfg.continue_flow || kind === 'delivery') return [];
     if (variables && kind==='human' && Array.isArray(cfg.actions)) {
       return [...cfg.actions.map(item=>({id:item.id,label:item.id.toUpperCase(),route:true})),
@@ -170,6 +171,7 @@ window.WorkflowNodeUI = (() => {
       ...Object.fromEntries(Object.values(kind==='llm'?llmPorts(cfg):agentPorts(cfg)).map(({id,type})=>[id,type])),
       ...Object.fromEntries(configRows(cfg.fields).filter(field=>field.name && field.name!=='value').map(field=>[field.name,field.type]))};
     if (kind === 'trained_prediction') return {value:'object',prediction:'object',source:'object',score:'number'};
+    if (kind === 'tool' && cfg.recovery) return ToolRecovery.outputs(cfg);
     if (kind === 'tool') return {value:'object',
       ...Object.fromEntries(configRows(cfg.outputs).filter(item=>item.name).map(item=>[item.name,item.type])),
       ...(cfg.on_error?.mode==='branch'?{error:'object'}:{})};
@@ -204,6 +206,7 @@ window.WorkflowNodeUI = (() => {
       const error=['code','http','tool'].includes(kind) && cfg.on_error?.mode==='branch'?'error':
         (kind==='llm'?llmPorts(cfg):kind==='analysis'?agentPorts(cfg):{}).error?.id;
       for (const [field,type] of Object.entries(outputs(node,true))) {
+        if(kind==='tool' && cfg.recovery && !routes.get(node.id).has(field))continue;
         if(error && ![...routes.get(node.id)].some(port=>(port===error)===(field===error)))continue;
         result.push({ref:node.id+'.'+field,type,kind:node.data.type,label:node.data.label+' · '+field+' · '+(types[type] || type)});
       }

@@ -6,6 +6,15 @@
 .tt-origin:hover { text-decoration: underline; }
 .tt-sample, .tt-origin { font: 13px/1.5 Consolas, monospace; }
 .tt-error { color: var(--danger); }
+.tr-rule { margin: 10px 0; border-top: 1px solid var(--rule); min-width: 0; }
+.tr-rule summary { cursor: pointer; padding: 12px 0; color: var(--accent); }
+.tr-fields { display: grid; gap: 9px; grid-template-columns: minmax(0,1fr); }
+.tr-fields label[hidden] { display: none !important; }
+.tr-fields input, .tr-fields select { width: 100%; min-width: 0; }
+.tr-fields .hint { line-height: 1.65; margin: 0; }
+.tr-route { border-left: 3px solid var(--accent); padding: 6px 10px; line-height: 1.65; }
+.tr-route button { display: block; }
+.workflow-card-outlet.tr-active { color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 .tt-panel p { margin: 0; }
 .tt-actions .btn, .tt-dialog .btn { min-height: 34px; color: var(--accent); }
 .tt-dialog { box-sizing: border-box; width: min(860px,94vw); max-height: 88dvh; background: var(--surface); color: var(--ink);

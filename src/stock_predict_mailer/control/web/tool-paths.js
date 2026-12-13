@@ -56,7 +56,7 @@ window.ToolPaths = (() => {
       const manual='可手填路径，例如 '+example+'。';
       notice=manual;
       sync();
-      if(ref?.kind!=='tool')return;
+      if(ref?.kind!=='tool' || !ref.ref.endsWith('.value'))return;
       const binding=graph.nodes.find(node=>node.id===ref.ref.split('.')[0])?.data.config.binding;
       if(!binding)return;
       const valid=()=>sequence===id && row.isConnected && AnalysisMode.current(scope);
@@ -98,5 +98,5 @@ window.ToolPaths = (() => {
     line.textContent='涉及 '+tools.length+' 个工具节点 · '+tools.join('、')+'。实际调用取决于分支和权限。';
     group.append(line);
   }
-  return {mount,describe};
+  return {mount,describe,pathError};
 })();

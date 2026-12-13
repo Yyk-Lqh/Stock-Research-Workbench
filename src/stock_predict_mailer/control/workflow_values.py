@@ -7,6 +7,7 @@ import math
 import re
 from collections import defaultdict
 from datetime import date
+from functools import partial
 
 from jinja2 import TemplateError
 
@@ -29,6 +30,7 @@ from . import (
     workflow_subgraph,
     workflow_tool_fields,
     workflow_tools,
+    workflow_tool_recovery,
 )
 from .execution import LABELS, PRESETS
 from .models import response_usage
@@ -76,7 +78,7 @@ CONFIG = {
     workflow_knowledge.KIND: {"source", "source_mode", "limit", *workflow_knowledge.CONFIG},
     "llm": {"model", "template", "system", "assistant", "context", "parameters", "format", "fields", *workflow_llm.CONFIG},
     "analysis": {"model", "template", "format", "fields", "tools", "source", "contracts", *workflow_agent.CONFIG},
-    "tool": workflow_tool_fields.CONFIG,
+    "tool": {*workflow_tool_fields.CONFIG, "recovery"},
     "output": {"source", "format", "fields", "template", "continue_flow"},
     "answer": {"template"},
     "trained_prediction": {"version", "snapshot", "subject", "cutoff", "horizon"},
@@ -744,6 +746,8 @@ def validate_config(kind, config, key):
     if kind == "tool" and "bindings" in config:
         if config.get("source") or not tool_bindings(config, key):
             error(key, "请选择整对象或逐项映射，并至少填写一个参数", field="bindings")
+    if kind == "tool" and "recovery" in config:
+        workflow_tool_recovery.validate(config, key, error)
     if kind == "tool" and "binding" not in config:
         error(key, "请选择授权的只读工具", field="binding")
     return config
@@ -809,7 +813,7 @@ def outputs(node):
         return {"value": "text" if config["format"] == "text" else "any" if kind == "output" else "object"}
     if kind == "tool":
         return {"value": "object", **{row["name"]: row["type"] for row in config.get("outputs", ())},
-                **({"error": "object"} if error_branches(node) else {})}
+                **({"error": "object"} if config.get("on_error", {}).get("mode") == "branch" else {}), **workflow_tool_recovery.outputs(config)}
     if kind == "delivery":
         return {"value": "text", "receipt": "object"}
     return {"value": "text"}
@@ -871,6 +875,8 @@ def presence_branch(node):
 
 
 def error_branches(node):
+    if node["type"] == "tool" and "recovery" in node["config"]:
+        return bool(workflow_tool_recovery.outputs(node.get("config", {})))
     rule = node["config"].get("on_error")
     return node["type"] in ("llm", "analysis", "code", "http", "tool") and isinstance(rule, dict) and rule.get("mode") == "branch"
 
@@ -895,7 +901,7 @@ def human_choices(node, port):
 
 
 def route_port(node, port):
-    if not error_branches(node):
+    if node["type"] == "tool" or not error_branches(node):
         return port
     if node["type"] in ("code", "http", "tool"):
         return "error" if port == "error" else "value"
@@ -1541,7 +1547,7 @@ def tool_arguments(config, values, bound, key, *, trace=None):
     return arguments
 
 
-async def read_tool(engine, binding, arguments, budget, spec, key):
+async def read_tool(engine, binding, arguments, budget, spec, key, *, attempt=None, timeout=None):
     if binding == workflow_stock.TOOL:
         definition = workflow_tools.stock_definition(engine.store)
         if not definition["available"]:
@@ -1556,11 +1562,21 @@ async def read_tool(engine, binding, arguments, budget, spec, key):
         workflow_tools.check_contract(engine.store, binding, spec, key)
 
     authorize()
-    with progress.tool(key, name, tool=binding, transport="mcp"):
-        result = await engine.mcp.call(service, name, arguments, role_tools=[binding], before_call=authorize,
-                                       check_contract=lambda tool: workflow_tools.check_contract(engine.store, binding, spec, key, tool))
-        authorize()
-        return redact(result)
+    with progress.tool(key, name, tool=binding, transport="mcp", **({"attempt": attempt} if attempt else {})):
+        try:
+            async with asyncio.timeout(timeout):
+                result = await engine.mcp.call(
+                    service, name, arguments, role_tools=[binding], before_call=authorize,
+                    check_contract=lambda tool: workflow_tools.check_contract(engine.store, binding, spec, key, tool))
+                authorize()
+                return redact(result)
+        except TimeoutError:
+            authorize()
+            raise ServiceError("CALL_TIMEOUT", "工具单次调用超时", True) from None
+        except ServiceError as exc:
+            if attempt and exc.code in workflow_tool_recovery.ROUTABLE:
+                authorize()
+            raise
 
 
 _CREDENTIAL_KEYS = {"apikey", "authorization", "cookie", "setcookie", "password", "secret",
@@ -1789,7 +1805,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract", "tool", "analysis") else
                    summarize(session.mask(values) if session else values)}
         trace = {"tool_trace": []} if node["type"] == "tool" else {}
-        model_exit = code_exit = http_exit = None
+        model_exit = code_exit = http_exit = tool_exit = None
         count_step = not workflow_delivery.is_control(node)
         preview = reply_preview(key, node, nodes, incoming, progress) if show_replies else None
         try:
@@ -1828,7 +1844,13 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                     output = await workflow_delivery.send(engine, values, node["config"], request, budget, progress, key)
                 else:
                     bound = bind_edges(node, active, nodes, values, key, **trace)
-                    if node["type"] == "llm":
+                    if node["type"] == "tool" and "recovery" in node["config"]:
+                        cfg = node["config"]
+                        arguments = tool_arguments(cfg, values, bound, key, trace=trace["tool_trace"])
+
+                        invoke = partial(read_tool, engine, cfg["binding"], arguments, budget, spec, key)
+                        output, tool_exit = await workflow_tool_recovery.execute(cfg, budget, key, invoke)
+                    elif node["type"] == "llm":
                         output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings,
                                                                         budget, spec, key, reply_preview=preview)
                     elif node["type"] == "analysis" and workflow_agent.active(node["config"]):
@@ -1878,9 +1900,12 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                 selected[key] = http_exit
                 progress.emit("branch", step=key, selected=[http_exit], label=node["label"], strategy="http")
             progress.emit("workflow_http_exit", step=key, selected=http_exit)
-        if node["type"] == "tool" and error_branches(node):
+        if node["type"] == "tool" and not tool_exit and error_branches(node):
             selected[key] = "error" if "error" in output else "value"
             progress.emit("branch", step=key, selected=[selected[key]], label=node["label"], strategy="tool")
+        if tool_exit and error_branches(node):
+            selected[key] = tool_exit
+            progress.emit("branch", step=key, selected=[tool_exit], label=node["label"], strategy="tool")
         scopes[key] = {**values, **{key + "." + field: value for field, value in output.items()}}
         if "selected" in output and node["type"] in ("classifier", "branch"):
             selected[key] = output["selected"]
@@ -1892,6 +1917,8 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             port = workflow_agent.outputs(node["config"])["json"][0]
             if port in preview_output:
                 preview_output = {**preview_output, port: [{k: row[k] for k in ("round", "tool")} for row in preview_output[port]]}
+        if tool_exit in ("empty", "error"):
+            status = "degraded"
         progress.emit("node_result", step=key, status=status, label=node["label"], **trace,
                       summary=tool_summary(preview_output) if node["type"] == "tool" else summarize(preview_output),
                       **({"retries": progress.retries.get(key, 0)} if node["type"] == "tool" else {}))

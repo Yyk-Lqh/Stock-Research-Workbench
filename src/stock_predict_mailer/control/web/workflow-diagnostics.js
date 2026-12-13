@@ -5,7 +5,7 @@ window.WorkflowDiagnostics = (() => {
     ['工具与授权绑定', ['tool','tools','binding','target','library']],
     ['提示词与模板', ['instruction','system','assistant','template','prompt']],
     ['输入输出', ['source','sources','bindings','fields','format','value_type','context','prompt_variables']],
-    ['重试与超时', ['retry','timeout','wait_seconds']],
+    ['重试与超时', ['retry','timeout','wait_seconds','recovery']],
     ['异常处理', ['on_error','on_invalid']],
     ['触发方式', ['schedule','webhook','integration']],
     ['投递设置', ['recipient','channel']],

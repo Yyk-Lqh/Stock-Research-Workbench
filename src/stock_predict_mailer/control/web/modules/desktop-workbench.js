@@ -1132,7 +1132,7 @@ window.DesktopWorkbench = (() => {
         row.dataset.case=port.id;row.classList.toggle('matched',Boolean(details.branch?.includes(port.id)));
         text(row,'strong',port.label);row.append(makePort('out',port));continue;
       }
-      if(!NodeUI.branched(kind) && port.id==='value'){article.append(makePort('out',port));continue;}
+      if(!NodeUI.branched(kind) && port.id==='value' && !port.route){article.append(makePort('out',port));continue;}
       if(auxiliary){auxiliary.append(makePort('out',port));continue;}
       const row=text(article,'div',classifier || logic?'':port.label,'workflow-card-outlet');
       if(logic) {
@@ -1156,8 +1156,9 @@ window.DesktopWorkbench = (() => {
         if(description)text(summary,'small',description);
         row.append(makePort('out',port));continue;
       }
+      if(port.route && details.branch?.includes(port.id))row.classList.add('tr-active');
       if(port.type)text(row,'small',NodeUI.types[port.type] || port.type,'workflow-port-type');
-      const targets=valueGraph.edges.filter(edge=>edge.source===node.id&&edge.output===port.id)
+      const targets=valueGraph.edges.filter(edge=>edge.source===node.id&&(edge.output||'value')===port.id)
         .map(edge=>valueGraph.nodes.find(item=>item.id===edge.target)?.data.label);
       if(targets.length)text(row,'small',targets.join('、'));
       row.append(makePort('out',port));
