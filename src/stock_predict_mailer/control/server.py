@@ -385,6 +385,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
 
+                    if parts[2:] == ["predictions"] and method == "GET":
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output({"items": prediction_catalog.reusable(store, owner)})
+                        return
                     if len(parts) >= 3 and parts[2] == "definitions":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                         route = parts[3:]

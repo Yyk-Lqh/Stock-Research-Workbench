@@ -231,3 +231,28 @@ def verify(store, owner, generated):
     if saved["prediction"] != generated:
         raise ServiceError("INVALID_INPUT", "已生成的训练预测被修改，请重新生成或使用原结果")
     return saved["source"]
+
+
+def reusable(store, owner):
+    """Only return valid prediction inputs from the owner's recent professional runs."""
+    from .modes import PROFESSIONAL, TASK_MODE_SQL
+
+    with store.db() as con:
+        rows = con.execute(f"""
+            SELECT t.id, json_extract(t.body,'$.status.timestamp'),
+                   json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.prediction')
+            FROM tasks t JOIN memory_tasks m ON m.task=t.id
+            WHERE m.owner=? AND {TASK_MODE_SQL}=? AND json_extract(t.body,'$.contextId')=t.id
+              AND json_extract(t.body,'$.status.state')='completed'
+              AND json_type(t.body,'$.artifacts[0].parts[0].data.analysis.prediction')='object'
+            ORDER BY t.rowid DESC LIMIT 30
+            """, (owner, PROFESSIONAL)).fetchall()
+    items = []
+    for tid, completed_at, raw in rows:
+        try:
+            value = prediction(json.loads(raw))
+            verify(store, owner, value)
+        except ServiceError:
+            continue
+        items.append({"task_id": tid, "completed_at": completed_at, "prediction": value})
+    return items
