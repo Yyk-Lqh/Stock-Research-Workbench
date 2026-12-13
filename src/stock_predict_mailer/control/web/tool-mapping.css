@@ -1,0 +1,47 @@
+.tm-map, .tm-object, .tm-schema, .tm-preview { min-width: 0; overflow-wrap: anywhere; }
+.tm-map[hidden], .tm-object[hidden] { display: none !important; }
+.tm-map .tm-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px;
+  background: var(--surface-2); padding: 10px; border-radius: 10px; margin: 8px 0;
+}
+.tm-row > label { min-width: 0; }
+.tm-row > label:has(select), .tm-path { grid-column: 1 / -1; }
+.tm-path { display: grid; min-width: 0; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.tm-path label { min-width: 0; }
+.tm-path small.tm-error { color: var(--danger); }
+.tm-path small { color: var(--ink-2); line-height: 1.5; }
+.tm-map .tm-path[hidden], .tm-path label[hidden] { display: none !important; }
+.tm-chain { background: var(--surface-2); border-radius: 8px; padding: 8px; }
+.tm-row input, .tm-row select { min-width: 0; width: 100%; background: var(--surface); }
+.tm-row button { align-self: end; }
+.tm-buttons, .tm-schema > div {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px;
+}
+.tm-schema > div { padding: 6px 0; border-bottom: 1px solid var(--rule); }
+.tm-schema span { color: var(--ink-2); }
+.tm-preview { padding: 14px; border: 1px solid var(--rule); border-radius: 12px; line-height: 1.6; }
+.tm-preview p { margin: 6px 0; }
+.tm-preview .btn { min-height: 34px; color: var(--accent); }
+.tm-error { color: var(--danger); }
+.tm-json {
+  background: var(--surface-2); color: var(--ink); margin: 6px 0; padding: 10px;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; border-radius: 8px;
+  font: 13px/1.55 Consolas, monospace;
+}
+.workflow-run-dialog form:has(.tm-preview) { grid-template-columns: minmax(0, 1fr); }
+.workflow-run-dialog form:has(.tm-preview) textarea { min-height: 100px; max-height: 19vh; }
+
+.tm-json.tm-expanded { max-height: none; }
+.workflow-run-dialog form:has(.tm-preview) > button { min-height: 36px; border-radius: 8px; }
+.workflow-run-dialog form:has(.tm-preview) > button:disabled { opacity: .6; }
+.tm-preview .btn, .tm-buttons .btn { min-height: 36px; }
+.tm-map .tm-row .btn { min-height: 32px; }
+@media(max-width:760px) {
+  .tm-preview { padding: 10px; }
+  .workflow-run-dialog form:has(.tm-preview) textarea { max-height: 15vh; }
+}
+
+.tm-test > div:first-child { display: grid; gap: 8px; }
+.tm-test input, .tm-test select { min-height: 35px; min-width: 0; width: 100%; }
+.tm-test .btn { color: var(--accent); margin-top: 6px; }
+.workflow-run-dialog form:has(.tm-preview) label[hidden] { display: none; }

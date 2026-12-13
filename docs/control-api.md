@@ -1,5 +1,7 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+工具接口的增量契约见[工具开发与接入](plugin-development.md)。`GET /api/workflows/tools/mcp` 兼容原有字段，新增 `definitions`。`GET /api/memory/tools/{binding}/history` 返回当前身份和模式下的近期调用摘要。绑定标识按单个路径段编码，专业模式发送 `X-Analysis-Mode: professional`。
+
 这是现有 [预测/事实/分析契约](interfaces.md) 的扩展。所有接口仅在本机服务开放；JSON UTF-8，请求/业务响应最大 1 MiB；未知配置字段拒绝。时间沿用 UTC offset/Z 约定。错误为 `{"error":{"code":"…","message":"已脱敏说明","retryable":false}}`。HTTP 400 表示输入/配置/服务调用失败，403 越权，404 不存在；任务失败使用其 status/metadata，不把 failed 当成 HTTP 成功分析。
 
 ## 配置 API 与会话
@@ -31,6 +33,31 @@
 `POST /api/knowledge/documents` 接受 `metadata.companies`，`POST /api/knowledge/import/submit` 接受 `companies`。每份资料最多 40 个公司标签，每个最多 100 个字符。`POST /api/knowledge/companies/preview` 是同库只读预检，接受 `companies`、`limit` 和 `offset`，候选名单留空时使用本库已有标签。返回 `items`、`total` 和分页信息。`items[].status` 区分单一候选、多公司或名称重叠、未匹配、只检查部分分段、无候选和无分段。`items[].matches` 给出公司名称、摘录和 `citation_id`。该入口沿用库 ID、身份与会话校验。
 
 `POST /api/knowledge/documents/{id}/company-labels` 接受 `{"companies":["公司全称"]}`，将人工确认的标签提交为一个版本化处理任务。`{id}` 指预检时选中的已发布版本。待处理返回 `202`，已处理的同一确认可返回 `200` 和原任务回执。源版本变化或同一资料已有处理中版本时返回 `409`。预检列表通过 `label_version` 返回已提交版本的状态，文档详情的 `metadata.company_labels_from` 指向补标前版本。
+
+### 跨任务调用记录
+
+`GET /api/memory/tools/history` 属于个人控制台接口，要求会话与有效的 `X-Memory-Key`。`X-Analysis-Mode` 可选 `standard` 或 `professional`，缺省只读普通模式。拒绝 `legacy`。返回当前身份在该模式下按事件倒序排列的执行尝试和邮件结果。响应禁止缓存，缺少归属的任务不在列表内。
+
+|查询参数|含义|
+|---|---|
+|`limit`|每页 1 至 50 条，默认 20|
+|`before`|上一页返回的 `next_before` 字符串，首次不传。游标对应不包含在下一页内的事件序号，不提供访问授权|
+|`q`|按工具或插件标识查找字面子串，最多 128 字符，ASCII 忽略大小写|
+|`source`|`mcp`、`local`、`market`、`http`、`check`、`chart`、`report` 或 `mail`|
+|`status`|`completed`、`failed`、`canceled`、`simulated`、`submitted`、`partial`、`uncertain`、`retry` 或 `not_due`|
+
+例如 `GET /api/memory/tools/history?limit=10&source=mcp&q=price`。筛选可以组合，修改条件后从第一页开始。重复、未知参数及越界游标返回 400。响应含 `items` 及 `next_before`，后者为 `null` 时到达末页。每条记录含 `task`、`timestamp`、`step`、`source`、`binding`、`status`、`duration_ms`、`attempt` 和 `code`。无耗时、尝试序号或错误码时相应字段为 `null`。HTTP 及邮件仅显示通用标识。记录表示执行层的结果，业务结果和分收件人状态仍需打开原任务核对。
+
+[统一记录的范围和兼容性](tool-history-20261213.md)列出了事件来源与验收步骤。
+
+### 预测报告交付复核
+
+专业模式自定义预测图的 `delivery.config.review_seconds` 接受整数 900、3600 或 86400。省略保持原有行为。保存有效的复核流程会补齐可选输入 `notify` 和 `recipients`。任务启用通知时必须有所有者。预检显示条件执行，调试不投递。
+
+- 运行中的 `step` 事件带 `status=needs_input`、`dialog=prediction_review`、`step`、`request_id`、`expires_at` 和操作列表。任务本身仍为 `working`。
+- 所有者使用原会话的 `X-Memory-Key` 和 `X-Analysis-Mode: professional` 请求 `GET /api/tasks/{id}/delivery-review`。仅在等待期间返回 `request_id`、`analysis_id`、`sender`、`recipients`、`transport`、`synthetic`、`report` 和 `charts`。报告是纯文本，图表元素含标题、说明与 SVG。响应禁止缓存，图表按图片显示。
+- 经原会话 CSRF 保护的 `POST /api/tasks/{id}/continue` 接收 `{"node":"mail","request_id":"事件中的标识","action":"send","values":{}}`。节点 ID 用实际事件中的 `step`。操作仅限 `send` 和 `skip`，不接收新的地址或正文。`timeout` 只能由服务端触发。重复处理返回 `WORKFLOW_CONFLICT`。
+- 终态结果仍由 `report`、`analysis`、`mail` 接口读取。查看 `delivery_review` 事件区分确认、跳过和超时。投递结果以邮件回执为准。详见[使用与验证](prediction-review-20261213.md)。
 
 ### 专业模式的流程对话
 

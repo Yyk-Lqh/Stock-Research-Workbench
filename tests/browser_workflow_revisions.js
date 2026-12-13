@@ -28,14 +28,14 @@
       [middle, 'template', edited ? '新版核查' : '原版归档', {template:'{{template.value}}'}],
       ['reply', 'output', '输出', {source:middle + '.value', format:'text'}],
     ];
-    return {
+    return WorkflowNodeUpgrade.graph({
       version:2,
       nodes:nodes.map(([id, type, label, config], index) => ({
         id, position:{x:50+230*index, y:edited && id === 'template' ? 120 : 80}, data:{type, label, config},
       })),
       edges:[{source:'start', target:'template'}, {source:'template', target:middle}, {source:middle, target:'reply'}],
       ...(!edited ? {canvas:{notes:[{id:'note', x:20, y:20, width:260, height:150, font:16, color:'green', body:'原版说明'}]}} : {}),
-    };
+    });
   }
   const seeRevision = async (revision, label) => {
     const layer = dialog();

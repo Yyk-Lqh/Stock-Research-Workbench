@@ -22,7 +22,7 @@ from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
-from . import analysis_tools, finance_tools, market_context
+from . import analysis_tools, finance_tools, market_context, prediction_review
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -384,6 +384,8 @@ class Orchestrator:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
                 if owner:
                     request["_owner"] = owner
+            if not owner and workflow and request.get("notify") and prediction_review.review_node(workflow["graph"]):
+                raise ServiceError("FORBIDDEN", "交付复核需要可确认身份的运行所有者")
             expert_id = request.get("_expert", {}).get("id", "general")
             if expert_id != "general":
                 if not owner or expert_id not in expert_installations(self.store, owner):
@@ -520,6 +522,10 @@ class Orchestrator:
         try:
             state = self.pauses.checkpoint(pending) if checkpoint is None else checkpoint
             values = self.pauses.response(pending)
+            if checkpoint is None or values.get("@action") == "timeout":
+                from .workflow_dependencies import check_resume
+
+                check_resume(self, task["metadata"]["workflow"], pending, state, values)
         except ServiceError as exc:
             self.pauses.finish(pending, task, "failed", exc)
             return
@@ -532,6 +538,7 @@ class Orchestrator:
 
     def continue_workflow(self, tid, owner, body):
         from . import workflow_delivery
+        from .workflow_dependencies import check_resume
         from .workflow_values import bind_fields
 
         if (not owner or self.memory.task_owner(tid) != owner):
@@ -559,6 +566,11 @@ class Orchestrator:
                     raise ServiceError("INVALID_INPUT", "请选择有效的用户操作")
             elif "action" in body:
                 raise ServiceError("INVALID_INPUT", "旧版人工处理仅接受字段值")
+            if checkpoint.get("dialog") == prediction_review.DIALOG:
+                if body["values"]:
+                    raise ServiceError("INVALID_INPUT", "交付复核不能修改报告或收件人")
+                if action == "send":
+                    prediction_review.check_authorization(self.store, checkpoint["request"], checkpoint["runner"])
             mail_form = checkpoint.get("dialog") == workflow_delivery.RECIPIENT
             values = {} if mail_form and action == "skip" else bind_fields(checkpoint["fields"], body["values"], pending.node)
             if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
@@ -567,6 +579,11 @@ class Orchestrator:
                 values["recipient"] = workflow_delivery.recipient_for(values["recipient"], self.store.settings()["mail"])
             if "actions" in checkpoint:
                 values["@action"] = action
+            try:
+                check_resume(self, self.store.task(tid)["metadata"]["workflow"], pending, checkpoint, values)
+            except ServiceError as exc:
+                hint = "恢复授权后可在到期前重新提交。" if exc.code == "PERMISSION_DENIED" else "请核对原工具配置或取消本次运行。"
+                raise ServiceError(exc.code, f"{exc.message}。本次确认尚未提交，{hint}") from exc
             accepted = self.pauses.accept(pending, values, utcnow().timestamp())
             self._resume_paused(accepted, checkpoint)
         return {"status": "accepted"}
@@ -614,7 +631,9 @@ class Orchestrator:
                 elif workflow and workflow["mode"] == "custom":
                     from .workflow_runtime import run
 
-                    output = await run(self, workflow, request, settings, budget, progress)
+                    output = await run(self, workflow, request, settings, budget, progress, resume=resume)
+                    if output is None:
+                        return self.store.task(tid)
                 else:
                     output = await self.analyze(tid, request, settings, budget, progress)
                 with self.lock:
@@ -731,7 +750,9 @@ class Orchestrator:
                 with self.lock:
                     self.active.pop(tid, None)
 
-    async def collect(self, p, facts, series, tools, progress, notes, *, step="tools", request=None, receipts=None):
+    async def collect(self, p, facts, series, tools, progress, notes, *, step="tools", request=None, receipts=None, workflow_spec=None):
+        from . import workflow_agent, workflow_tools
+
         selected = (request or {}).get("_installed_tools")
 
         def record(binding, status, **details):
@@ -746,12 +767,17 @@ class Orchestrator:
 
             def authorize(binding=binding):
                 progress.budget.check()
+                if workflow_spec is not None:
+                    return workflow_tools.check_contract(self.store, binding, workflow_spec, step)
                 check_tool(self, binding, self.store.settings(), step)
                 if selected is not None:
                     analysis_tools.require_current(self.store, request, binding)
 
             def check_contract(tool, binding=binding):
-                analysis_tools.require_current(self.store, request, binding, tool)
+                if workflow_spec is not None:
+                    workflow_tools.check_contract(self.store, binding, workflow_spec, step, tool)
+                else:
+                    analysis_tools.require_current(self.store, request, binding, tool)
 
             def dispatch(binding=binding):
                 with self.store.lock:
@@ -762,19 +788,28 @@ class Orchestrator:
                 try:
                     progress.tool_attempt()
                 except ServiceError as exc:
-                    if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
+                    if workflow_spec is not None or exc.code in ("CANCELLED", "TASK_TIMEOUT"):
                         raise
                     notes.append(f"{exc.code}：停止补查，报告使用已校验的数据。")
                     progress.emit("adjustment", label=notes[-1], step=step, code=exc.code)
                     return facts, series
                 label = f"{'准备调用' if selected is not None else '调用'} {safe_name} 补充上下文"
-                progress.emit("tool", step=step, status="running", label=label, attempt=attempt)
+                started = time.monotonic()
+                details = {"tool": binding, "provider": sid, "transport": "mcp"}
+                progress.emit("tool", step=step, status="running", label=label, attempt=attempt, **details)
                 try:
-                    authorize()
-                    contract_check = {"check_contract": check_contract} if selected is not None else {}
+                    definition = authorize()
+                    contract_check = {"check_contract": check_contract} if selected is not None or workflow_spec is not None else {}
                     arguments = analysis_tools.call_arguments(request, binding, p["subject"])
+                    if definition and definition.get("input_schema"):
+                        arguments = analysis_tools._arguments(definition["input_schema"], p["subject"], p["generated_at"])
+                    if workflow_spec is not None:
+                        details.update(input_keys=list(arguments), retry_count=attempt - 1)
                     raw = await self.mcp.call(sid, name, arguments, role_tools=tools,
                                               before_call=dispatch, **contract_check)
+                    if workflow_spec is not None:
+                        authorize()
+                        details.update(output_keys=workflow_agent.receipt_keys(raw))
                     extra = chart_data(raw.get("chart_data"), p)
                     synthetic = raw.get("synthetic")
                     if synthetic is not None and type(synthetic) is not bool:
@@ -785,7 +820,10 @@ class Orchestrator:
                 except ServiceError as exc:
                     if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
                         raise
-                    progress.emit("tool", step=step, status="failed", label=f"{safe_name} 调用失败", code=exc.code, attempt=attempt)
+                    progress.emit("tool", step=step, status="failed", label=f"{safe_name} 调用失败", code=exc.code, attempt=attempt,
+                                  duration_ms=round((time.monotonic() - started) * 1000), **details)
+                    if workflow_spec is not None and exc.code in workflow_agent.TERMINAL:
+                        raise
                     retry = exc.retryable and attempt == 1 and progress.tools < progress.budget.limits["max_tool_calls"]
                     if retry:
                         progress.retries[step] = progress.retries.get(step, 0) + 1
@@ -813,6 +851,7 @@ class Orchestrator:
                     notes.append(f"{safe_name} 未返回当前标的的可用事实或序列，报告使用已有资料。")
                 detail = f"，覆盖 {dates[0][:10]} 至 {dates[-1][:10]} UTC" if dates else ""
                 progress.emit("tool", step=step, status="completed",
+                              attempt=attempt, duration_ms=round((time.monotonic() - started) * 1000), **details,
                               label=f"{safe_name} 返回 {len(incoming)} 条事实、{len(dates)} 个图表点{detail}")
                 if index + 1 < len(tools):
                     if facts and {"observed", "forecast", "backtest"} <= (series or {}).get("series", {}).keys():
@@ -1146,13 +1185,14 @@ class Orchestrator:
         return {"analysis": analysis, "children": children, "conflicts": conflicts, "usage": budget.snapshot(),
                 "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
 
-    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail"):
+    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail", expected=None):
+        options = {"expected": expected} if expected else {}
         if len(recipients) == 1:
-            return await self.notify(analysis, recipients[0], budget, progress, step=step)
+            return await self.notify(analysis, recipients[0], budget, progress, step=step, **options)
         deliveries = []
         for recipient in recipients:
             try:
-                result = await self.notify(analysis, recipient, budget, progress, step=step)
+                result = await self.notify(analysis, recipient, budget, progress, step=step, **options)
             except ServiceError as exc:
                 result = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
             deliveries.append({**result, "recipient": recipient})
@@ -1161,11 +1201,12 @@ class Orchestrator:
         return {"status": next(iter(statuses)) if len(statuses) == 1 else "partial",
                 "recipients": recipients, "deliveries": deliveries}
 
-    async def notify(self, analysis, recipient, budget, progress, *, step="mail"):
+    async def notify(self, analysis, recipient, budget, progress, *, step="mail", expected=None):
         def enqueue(service, profile=None):
             return service.enqueue(analysis, recipient, mcp_profile=profile)
 
-        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue, analysis=analysis, step=step)
+        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue,
+                                  analysis=analysis, step=step, expected=expected)
 
     async def notify_workflow(self, run, recipient, text, synthetic, budget, progress, *, step="mail"):
         def enqueue(service, profile=None):
@@ -1173,7 +1214,7 @@ class Orchestrator:
 
         return await self._notify(recipient, synthetic, budget, progress, enqueue, step=step)
 
-    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None, step="mail"):
+    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None, step="mail", expected=None):
         # Always reload authorization immediately before the external effect.
         policy = self.store.settings()["mail"]
         def check_recipient(current):
@@ -1181,6 +1222,8 @@ class Orchestrator:
                 raise ServiceError("PERMISSION_DENIED", "请核对收件人授权和邮件设置中的模拟结果许可")
 
         check_recipient(policy)
+        if expected:
+            prediction_review.check_route(self.store, policy, expected)
         service = MailService(self.store.root, policy)
         if policy["transport"] != "mcp":
             from ..mail_core.bindings import profile
@@ -1204,6 +1247,8 @@ class Orchestrator:
                 return historical
             require_new_prediction(service, analysis)
         selected = mcp_profile(self.store, policy)
+        if expected:
+            prediction_review.check_route(self.store, policy, expected, selected)
         queued = enqueue(service, selected)
 
         def authorize():

@@ -26,7 +26,7 @@ from ..plugins.errors import PluginError
 from ..private_knowledge.companies import preview_company_labels
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
-from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, prediction_catalog
+from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, prediction_catalog, tool_history
 from .a2a import SESSION_COOKIE, A2AService, card
 from .analysis_experts import CATALOG as ANALYSIS_EXPERTS
 from .analysis_experts import installations as expert_installations
@@ -56,7 +56,25 @@ CONSOLE_ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
+    "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/workflow-templates.js": ("workflow-templates.js", "text/javascript; charset=utf-8"),
+    "/workflow-templates.css": ("workflow-templates.css", "text/css; charset=utf-8"),
+    "/tool-recovery.js": ("tool-recovery.js", "text/javascript; charset=utf-8"),
+    "/tool-trace.js": ("tool-trace.js", "text/javascript; charset=utf-8"),
+    "/tool-trace.css": ("tool-trace.css", "text/css; charset=utf-8"),
+    "/tool-paths.js": ("tool-paths.js", "text/javascript; charset=utf-8"),
+    "/tool-mapping.js": ("tool-mapping.js", "text/javascript; charset=utf-8"),
+    "/tool-mapping.css": ("tool-mapping.css", "text/css; charset=utf-8"),
+    "/workflow-links.js": ("workflow-links.js", "text/javascript; charset=utf-8"),
+    "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
+    "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
+    "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
+    "/tool-history.js": ("tool-history.js", "text/javascript; charset=utf-8"),
+    "/prediction-review.js": ("prediction-review.js", "text/javascript; charset=utf-8"),
+    "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
+    "/workflow-tools.css": ("workflow-tools.css", "text/css; charset=utf-8"),
     "/tools-center.js": ("modules/tools-center.js", "text/javascript; charset=utf-8"),
+    "/tool-history.css": ("tool-history.css", "text/css; charset=utf-8"),
     "/tools.css": ("tools.css", "text/css; charset=utf-8"),
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
@@ -161,6 +179,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
             if not valid:
                 raise ServiceError("FORBIDDEN", "请从本机控制台建立会话")
             if mutation and not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), csrf):
+                # Reject first. Only same-origin console sessions may need a bounded drain on close.
+                self.drain_after_rejection = self.path.startswith("/api/")
                 raise ServiceError("FORBIDDEN", "缺少有效 CSRF token")
 
         def knowledge_owner(self):
@@ -314,6 +334,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
         def handle_request(self, method):
             self.body_read = False
             guarded_console_mutation = False
+            self.drain_after_rejection = False
             try:
                 path = urlsplit(self.path).path
                 for trigger in signed_triggers.values():
@@ -377,6 +398,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             self.output(workflow_chat.list(owner, model=model, tools=tools))
                         elif not route and method == "POST":
                             self.output(workflow_chat.save(owner, self.body()), 201)
+                        elif len(route) == 1 and method == "GET":
+                            self.output(workflow_chat.get(owner, route[0]))
                         elif len(route) == 1 and method == "PUT":
                             self.output(workflow_chat.save(owner, self.body(), flow_id=route[0]))
                         elif len(route) == 1 and method == "DELETE":
@@ -436,13 +459,28 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 raise ServiceError("NOT_FOUND", "触发管理接口不存在")
                         else:
                             raise ServiceError("NOT_FOUND", "流程对话接口不存在")
+                    elif method == "GET" and len(parts) == 5 and parts[2] == "impact":
+                        from . import plugin_impact
+
+                        require_mode(self.request_mode(), PROFESSIONAL)
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(plugin_impact.inspect(store, owner, parts[3], parts[4]))
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
-                    elif method == "GET" and parts[2:] == ["tools", "mcp"]:
-                        from .workflow_stock import TOOL, TOOL_NAME
-                        from .workflow_tools import authorized_mcp
+                    elif method == "POST" and parts[2:] == ["tools", "arguments"]:
+                        from . import workflow_contracts
 
-                        self.output({"bindings": authorized_mcp(store), "agent_tools": {TOOL: TOOL_NAME}})
+                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(workflow_contracts.arguments(store, self.body()))
+                    elif method == "POST" and parts[2:] == ["tools", "replacement"]:
+                        from . import workflow_contracts
+
+                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(workflow_contracts.preview(store, self.body()))
+                    elif method == "GET" and parts[2:] == ["tools", "mcp"]:
+                        from .workflow_tools import mcp_catalog
+
+                        self.output(mcp_catalog(store))
                     elif method == "GET" and parts[2:] == ["database", "discover"]:
                         from .workflow_database import discover
 
@@ -458,13 +496,19 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(inspect(store, self.body().get("path")))
                     elif method == "POST" and parts[2:] == ["validate"]:
                         body = self.body()
+                        current = store.settings()
                         try:
-                            settings = engine.execution_settings(store.settings(), body.get("model_id"), body.get("tools"))
+                            settings = engine.execution_settings(current, body.get("model_id"), body.get("tools"))
                             owner = self.validated_memory_owner(self.headers.get("X-Memory-Key", ""))
                             issues = workflow_issues(body.get("workflow"), engine, settings, owner=owner)
                         except ServiceError as error:
                             issues = [issue(error.code, error.message)]
-                        self.output({"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)})
+                        result = {"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)}
+                        if body.get("include_dependencies") is True:
+                            from .workflow_dependencies import report
+
+                            result["dependencies"] = report(engine, body.get("workflow"), body.get("tools"), current, issues)
+                        self.output(result)
                     elif method == "POST" and parts[2:] == ["preview"]:
                         body = self.body()
                         raw = body.get("request")
@@ -700,6 +744,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if kind == "memory" and route == ["tools"] and method == "GET":
                         self.output(analysis_tools.catalog(store, owner))
                         return
+                    if kind == "memory" and route == ["tools", "history"] and method == "GET":
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        self.output(tool_history.page(store, owner, self.request_mode() or STANDARD, query))
+                        return
+                    if kind == "memory" and method == "GET" and len(route) == 3 and route[0] == "tools" and route[2] == "history":
+                        self.output(analysis_tools.history(store, owner, unquote(route[1]), self.request_mode() or STANDARD))
+                        return
                     if kind == "memory" and route == ["tools", "preview"] and method == "POST":
                         require_mode(STANDARD, self.request_mode())
                         self.output(analysis_tools.preview(store, owner, self.body()))
@@ -850,6 +901,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         body = {"items": [with_task_mode(json.loads(r[1])) for r in rows[:limit]]}
                         body["next_before" if order == "desc" else "next_after"] = rows[limit - 1][0] if len(rows) > limit else None
                         self.output(body)
+                    elif method == "GET" and len(parts) == 4 and parts[3] == "delivery-review":
+                        from .prediction_review import preview as review_preview
+
+                        require_mode(PROFESSIONAL, self.request_mode(write=True))
+                        self.output(review_preview(engine, parts[2], owner))
                     elif method == "GET" and len(parts) == 4 and parts[3] in ("report", "analysis", "mail"):
                         task = store.task(parts[2])
                         if parts[3] == "report" and task["status"]["state"] in ("failed", "canceled"):
@@ -1002,10 +1058,21 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 elif method == "POST" and len(parts) == 2:
                     self.output(store.put(kind, self.body()), 201)
                 elif method == "PUT" and len(parts) == 3:
-                    self.output(store.put(kind, self.body(), parts[2]))
+                    body = self.body()
+                    if kind == "mcp" and isinstance(body, dict) and set(body) == {"enabled", "expected_revision"}:
+                        from .plugin_impact import reviewed_change
+
+                        self.output(reviewed_change(store, parts[2], body))
+                    else:
+                        self.output(store.put(kind, body, parts[2]))
                 elif method == "DELETE" and len(parts) == 3:
-                    store.delete(kind, parts[2])
-                    self.output({"status": "deleted"})
+                    if kind == "mcp" and self.headers.get("Content-Length") not in (None, "0"):
+                        from .plugin_impact import reviewed_change
+
+                        self.output(reviewed_change(store, parts[2], self.body(), delete=True))
+                    else:
+                        store.delete(kind, parts[2])
+                        self.output({"status": "deleted"})
                 elif method == "POST" and len(parts) == 4:
                     pid, action = parts[2:]
                     if kind == "mcp" and pid == "presets" and action == "local-finance":
@@ -1032,7 +1099,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             if profile["enabled"]:
                                 analysis_tools.record_discovery(store, profile, error=exc.code)
                             raise
-                        self.output({**result, "discovery_token": analysis_tools.record_discovery(store, profile, result)})
+                        from .mcp_layer import public_schema
+
+                        token = analysis_tools.record_discovery(store, profile, result)
+                        tools = [public_schema(tool) for tool in result["tools"]]
+                        self.output({**result, "tools": tools, "discovery_token": token})
                     elif kind == "mcp" and action == "tool-review":
                         self.output(analysis_tools.review(store, pid, self.body()))
                     elif kind == "mcp" and action == "call":
@@ -1052,6 +1123,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 if guarded_console_mutation and status in (403, 404):
                     self.discard_rejected_body()
                 self.output(exc.as_dict(), status)
+                if self.drain_after_rejection:
+                    # Avoid a reset from unread data on Windows, without delaying the 403.
+                    self.discard_rejected_body()
             except PluginError as exc:
                 self.output(exc.as_dict(), 404 if exc.code == "PLUGIN_NOT_FOUND" else 400)
             except Exception:

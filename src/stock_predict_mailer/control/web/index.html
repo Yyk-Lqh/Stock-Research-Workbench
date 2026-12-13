@@ -8,6 +8,12 @@
 <link rel="stylesheet" href="/models.css">
 <link rel="stylesheet" href="/experts.css">
 <link rel="stylesheet" href="/tools.css">
+<link rel="stylesheet" href="/workflow-templates.css">
+<link rel="stylesheet" href="/tool-history.css">
+<link rel="stylesheet" href="/workflow-tools.css">
+<link rel="stylesheet" href="/plugin-details.css">
+<link rel="stylesheet" href="/tool-trace.css">
+<link rel="stylesheet" href="/tool-mapping.css">
 </head>
 <body>
 <div class="animated-theme-background" aria-hidden="true">
@@ -1301,12 +1307,40 @@
     <div id="tools-center" class="tools-shell" aria-labelledby="tools-center-title">
       <header class="tools-page-head">
         <div>
-          <h1 id="tools-center-title">工具中心</h1>
+          <div class="tools-heading">
+            <h1 id="tools-center-title">工具中心</h1>
+            <button type="button" id="history-toggle" aria-controls="tool-history" aria-expanded="false">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.3 7.1M3 5v6h6M12 7v5l3.5 2"/></svg>
+              <span>调用记录</span>
+            </button>
+          </div>
           <p class="tools-page-copy">安装工具后，在普通分析的输入区选择本轮使用的工具。</p>
         </div>
         <div class="tools-page-meta" aria-live="polite"><span id="tools-resource-count">正在读取</span><button type="button" class="tools-icon-button" data-tools-refresh aria-label="刷新工具中心">↻</button></div>
       </header>
 
+      <section id="tool-history" hidden aria-labelledby="history-title">
+        <div class="history-heading">
+          <h2 id="history-title" tabindex="-1">调用记录</h2>
+          <p role="status"></p>
+        </div>
+        <form>
+          <input type="search" name="q" maxlength="128" placeholder="搜索工具或插件标识" aria-label="工具或插件标识" autocomplete="off">
+          <select name="source" aria-label="调用来源"><option value="">全部来源</option></select>
+          <select name="status" aria-label="执行结果"><option value="">全部结果</option></select>
+          <button type="submit">查询</button>
+          <button type="reset">重置</button>
+        </form>
+        <div class="history-columns" aria-hidden="true">
+          <span>工具或操作</span><span>来源</span><span>执行结果</span><span>耗时</span><span>执行时间</span><span>关联任务</span>
+        </div>
+        <ol aria-label="当前模式调用记录"></ol>
+        <footer>
+          <button type="button" data-newer disabled>上一页</button>
+          <button type="button" data-older disabled>下一页</button>
+        </footer>
+      </section>
+      <div id="tools-catalog">
       <div class="tools-toolbar">
         <div class="tools-tabs" role="tablist" aria-label="工具类别">
           <button type="button" role="tab" aria-selected="true" data-tools-tab="all">全部</button>
@@ -1324,6 +1358,19 @@
         </div>
       </div>
 
+      <button type="button" id="history-shortcut" hidden><span>查看当前模式的工具执行结果、耗时和关联任务</span><strong>打开调用记录 →</strong></button>
+      <div class="tools-facets" role="group" aria-label="目录筛选">
+        <select data-directory="source" aria-label="工具来源"></select>
+        <select data-directory="state" aria-label="安装和可用状态">
+          <option value="">全部状态</option><option value="installed">已安装</option><option value="pending">未安装</option>
+          <option value="ready">可用</option><option value="blocked">不可用</option>
+        </select>
+        <select data-directory="mode" aria-label="适用模式">
+          <option value="">全部模式</option><option>普通分析</option><option>通用流程</option><option>预测流程</option>
+        </select>
+        <select data-directory="node" aria-label="适用节点"></select>
+        <button class="tools-card-button" type="button" data-directory-reset>清空筛选</button>
+      </div>
       <section class="tools-actions-grid" aria-label="添加工具">
         <button type="button" class="tools-action-card" data-tools-action="finance-source">
           <span class="tools-action-icon tools-action-icon-mcp" aria-hidden="true">◒</span>
@@ -1352,6 +1399,7 @@
         <div id="tools-resource-grid" class="tools-resource-grid" role="tabpanel" aria-labelledby="tools-resource-title"></div>
         <div id="tools-empty" class="tools-empty" hidden><strong></strong></div>
       </section>
+      </div>
       <p id="tools-status" class="tools-status" role="status" aria-live="polite"></p>
     </div>
   </section>
@@ -1362,8 +1410,20 @@
   <div id="inspector-actions" class="actions"></div><div id="inspector-content"></div>
 </aside>
 
+<script src="/prediction-review.js" defer></script>
+<script src="/workflow-tool-fields.js" defer></script>
+<script src="/tool-directory.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>
+<script src="/workflow-diagnostics.js" defer></script>
+<script src="/tool-history.js" defer></script>
+<script src="/workflow-links.js" defer></script>
+<script src="/workflow-templates.js" defer></script>
+<script src="/tool-recovery.js" defer></script>
+<script src="/tool-trace.js" defer></script>
+<script src="/tool-paths.js" defer></script>
+<script src="/tool-mapping.js" defer></script>
+<script src="/plugin-details.js" defer></script>
 <script src="/tools-center.js" defer></script>
 <script src="/memory.js?v=company-labels" defer></script>
 <script src="/model-directory.js" defer></script>

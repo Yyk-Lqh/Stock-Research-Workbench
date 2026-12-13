@@ -513,6 +513,19 @@ class SocketIntegrationTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=2)
 
+    def test_http_error_closes_response_and_keeps_retry_policy(self):
+        from urllib.error import HTTPError
+
+        url = "http://127.0.0.1/fixture"
+        with patch("stock_predict_mailer.agent_service.adapters.build_opener") as opener:
+            for status, retry in ((403, False), (429, True), (503, True)):
+                payload = io.BytesIO(b"private response")
+                opener.return_value.open.side_effect = HTTPError(url, status, "failed", {}, payload)
+                with self.assertRaises(ServiceError) as caught:
+                    HttpAdapter(url).fetch()
+                self.assertTrue(payload.closed)
+                self.assertEqual(caught.exception.retryable, retry)
+
     def test_http_adapter_and_failure(self):
         from http.server import BaseHTTPRequestHandler, HTTPServer
 

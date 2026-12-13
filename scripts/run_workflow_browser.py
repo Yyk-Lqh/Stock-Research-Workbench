@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -68,6 +69,7 @@ GROUPS = {
         Scenario("subgraph", "subgraph", 20181, "workflowSubgraphQA"),
         Scenario("subgraph-default", "subgraph", 20181, "workflowSubgraphQA", query="?child-default"),
         Scenario("session", "session", 20181, "workflowSessionQA"),
+        Scenario("revisions", "revisions", 18851, "workflowRevisionsQA", signal="phase", success=("passed-refresh",)),
         Scenario("chat", "chat", 18773, "workflowChatQA", options=CHAT_DELAY, success=("ready-narrow",)),
         Scenario("recovery", "recovery", 18773, "workflowRecoveryQA", options=CHAT_DELAY),
         Scenario("validation", "validation", 18799, "validationQA"),
@@ -92,6 +94,7 @@ GROUPS = {
                  options=("--record-fixtures",), query="#records"),
     ),
     "templates": (
+        Scenario("library", "browser_workflow_library.js", 19618, "libraryQA", options=STOCK, query="#workflow-catalog"),
         Scenario("default-templates", "default_templates", 20196, "workflowTemplateQA", options=STOCK, query="#workflow-catalog"),
         Scenario("stock-research", "research", 20188, "researchWorkflowQA", options=STOCK),
         Scenario("stock-qa", "stock", 20188, "stockWorkflowQA", options=STOCK),
@@ -99,6 +102,14 @@ GROUPS = {
         Scenario("prediction-agent", "prediction_agent", 9328, "workflowAgentQA", options=("--agent-provider-port", "9428", "--agent-prediction")),
     ),
     "tools": (
+        Scenario("prediction-review", "prediction_review", 20198, "predictionReviewQA", options=STOCK),
+        Scenario("tool-fields", "tool_fields", 20197, "workflowToolFieldsQA", options=STOCK, query="#tools"),
+        Scenario("tool-recovery", "browser_tool_recovery.js", 19614, "recoveryQA",
+                 options=("--agent-provider-port", "19615", "--backup-service", "--tool-recovery"), query="#analysis"),
+        Scenario("tool-mapping", "browser_tool_mapping.js", 19598, "mappingQA",
+                 options=("--agent-provider-port", "19599", "--backup-service"), query="#analysis"),
+        Scenario("plugin-details", "browser_plugin_details.js", 19540, "pluginDetailQA",
+                 options=("--agent-provider-port", "19541", "--backup-service"), query="#analysis"),
         Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
                  options=("--expert-fixture", "--tool-http-port", "19531")),
         Scenario("tool-runtime", "browser_tool_runtime.js", 19550, "toolRuntimeQA", query="#analysis",
@@ -198,10 +209,32 @@ def capture_tool_stage(browser, stage, folder):
             if columns != str(expected):
                 raise RuntimeError(f"Tool directory at {width}px: expected {expected} columns, got {columns}")
             browser("screenshot", str(folder / f"{label}.png"))
+        for width in (1920, 1366, 1024, 768, 320):
+            browser("viewport", f"{width}x950")
+            if browser("js", "document.documentElement.scrollWidth > innerWidth + 1") == "true":
+                raise RuntimeError(f"Tool directory overflows at {width}px")
+            browser("screenshot", str(folder / f"directory-{width}.png"))
         browser("viewport", "1600x1000")
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="dark"]')
         browser("screenshot", str(folder / "dark.png"))
+        browser("click", "#theme-toggle")
+        browser("wait", 'html[data-theme="light"]')
+    elif stage == "history":
+        for width, height in ((1920, 1080), (1366, 768), (1024, 820), (390, 900)):
+            browser("viewport", f"{width}x{height}")
+            fits = browser("js", """(() => {
+              const panel = document.getElementById('tool-history');
+              return panel.clientWidth > 0 && panel.scrollWidth <= panel.clientWidth + 1 &&
+                document.documentElement.scrollWidth <= innerWidth + 1;
+            })()""".replace("\n", " "))
+            if fits != "true":
+                raise RuntimeError(f"History is hidden or overflows at {width}px")
+            browser("screenshot", str(folder / f"history-{width}.png"))
+        browser("viewport", "1600x1000")
+        browser("click", "#theme-toggle")
+        browser("wait", 'html[data-theme="dark"]')
+        browser("screenshot", str(folder / "history-dark.png"))
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="light"]')
     elif stage == "selection":
@@ -372,9 +405,15 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.name == "console-not-found":
         return check_console_not_found(browser, origin, folder)
     if scenario.name == "finance-source-template":
+        from datetime import timedelta
+
         from mcp_server.finance_context import demo_data
 
         dataset = demo_data()
+        # The console rounds the prediction cutoff down to the hour. Keep this
+        # fixture visible even in minutes 55–59, without changing live filtering.
+        dataset.quotes[0].observed_at -= timedelta(minutes=30)
+        dataset.quotes[0].available_at -= timedelta(minutes=30)
         dataset.namespace = "source-template"
         dataset.quotes[0].close = 105.75
         source = folder / "股票 资料.json"
@@ -385,6 +424,28 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", f"sessionStorage.setItem('finance-source-fixture', {json.dumps(paths)});")
     browser("goto", origin + "/" + scenario.query)
     browser("wait", "--networkidle")
+    if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY):
+        web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
+        paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
+                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "app.js"]
+        expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
+        browser("js", """window.qaAssets = async names => {
+          const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
+          const actual = {};
+          for (const name of names) {
+            const url = urls.find(item => item && new URL(item).pathname === '/' + name);
+            if (!url || !performance.getEntriesByName(url).length) continue;
+            const bytes = await (await fetch(url, {cache:'no-store'})).arrayBuffer();
+            const hash = await crypto.subtle.digest('SHA-256',bytes);
+            actual[name] = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2,'0')).join('');
+          }
+          return JSON.stringify(actual);
+        }""".replace("\n", " "))
+        digest = browser("js", "window.qaAssets(" + json.dumps(list(expected)) + ")")
+        actual = read_object(digest)
+        save_json(folder / "assets.json", actual)
+        if actual != expected:
+            raise RuntimeError("工作流浏览器加载的资源与本地构建不一致")
     if scenario.prepare:
         browser("js", scenario.prepare)
     browser("eval", "tests/" + script)
@@ -407,6 +468,12 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             last = stage
             if stage == "failed":
                 raise RuntimeError(json.dumps(result, ensure_ascii=False))
+            if scenario.name == "revisions" and stage == "preview":
+                browser("screenshot", str(folder / "revision-preview.png"))
+                restored = read_object(browser("js", "window.finishWorkflowRevisionQA().then(JSON.stringify)"))
+                if restored.get("phase") != "passed":
+                    raise RuntimeError("Revision restore failed")
+                stage = "reload"
             if stage == "reload" or (scenario.reload_on_pass and stage == "passed" and not reloaded):
                 browser("screenshot", str(folder / "before-reload.png"))
                 browser("reload")
@@ -433,6 +500,71 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "recovery-debug" and scenario.name == "tool-recovery":
+                    browser("screenshot", str(folder / "recovery-debug.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector("dialog.workflow-run-dialog[open]");
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Tool recovery dialog exceeds narrow viewport")
+                    browser("screenshot", str(folder / "recovery-debug-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage in ("mapping-preview", "mapping-chain", "mapping-compare") and scenario.name == "tool-mapping":
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector("dialog.workflow-run-dialog[open],dialog.tt-dialog[open]");
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Mapping preview exceeds narrow viewport")
+                    browser("screenshot", str(folder / f"{stage}-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "impact" and scenario.name == "plugin-details":
+                    browser("screenshot", str(folder / "impact.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector("dialog.pd-dialog[open]");
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          [...dialog.querySelectorAll(".pd-body,footer")].every(el=>el.scrollWidth<=el.clientWidth);
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Plugin impact dialog exceeds narrow viewport")
+                    browser("screenshot", str(folder / "impact-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage in ("dependencies-blocked", "replace-tool"):
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector("dialog.workflow-issues[open]");
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Dependency list exceeds narrow viewport")
+                    browser("screenshot", str(folder / ("dependencies-narrow.png" if stage == "dependencies-blocked" else "replace-tool-narrow.png")))
+                    browser("viewport", "1600x1000")
+                elif stage == "failure-retry":
+                    browser("screenshot", str(folder / "failure-retry.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector('dialog[aria-label="确认重试此版本"][open]');
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Retry dialog exceeds narrow viewport")
+                    browser("screenshot", str(folder / "failure-retry-narrow.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "template-picker":
                     browser("screenshot", str(folder / "template-picker.png"))
@@ -467,6 +599,16 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     narrow = read_object(browser("js", "window.checkResearchCanvasNarrow().then(JSON.stringify)"))
                     if not all(narrow.get(check) is True for check in ("fits", "hasMessage", "isolated")):
                         raise RuntimeError(f"Narrow canvas checks failed: {narrow}")
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "review-narrow":
+                    browser("viewport", "390x844")
+                    if browser("js", """(() => {
+                      const dlg = document.querySelector('dialog.prediction-review[open]');
+                      return dlg && dlg.scrollWidth <= dlg.clientWidth + 1 &&
+                        [...dlg.querySelectorAll('button[data-action]')].every(el => el.getBoundingClientRect().right <= innerWidth);
+                    })()""") != "true":
+                        raise RuntimeError("复核窗口超出窄屏宽度")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":

@@ -286,7 +286,88 @@ def research_approval():
                        "核对待复核结论、证据与数据日期，支持通过、退回、要求补证，并保存复核意见。", nodes, edges)
 
 
+def forecast_review():
+    nodes = [
+        _node("sample", "input", "填写同一观察期的数据", 0, fields=[
+            _field("symbol", "text", "证券代码", widget="short"),
+            _field("period", "text", "观察区间", widget="short", description="填写起止日期，确认两项涨跌幅使用相同基准和复权口径。"),
+            _field("forecast", "number", "预测涨跌幅（%）", description="上涨 2.5% 填 2.5，下跌 1% 填 -1。"),
+            _field("observed", "number", "实际涨跌幅（%）", description="使用同一观察区间的已核实结果。"),
+            _field("evidence", "text", "预测与实际数据来源", widget="short", description="例如预测记录编号和收盘行情出处。"),
+        ]),
+        _node("measure", "code", "计算偏差与方向", 1, bindings=_bindings(expected="sample.forecast", actual="sample.observed"),
+              program="""def main(expected, actual):
+    delta = actual - expected
+    magnitude = -delta if delta < 0 else delta
+    scaled = magnitude * 10000 + 0.5
+    absolute = (scaled - scaled % 1) / 10000
+    difference = -absolute if delta < 0 and absolute > 0 else absolute
+    first = "上涨" if expected > 0 else "下跌" if expected < 0 else "持平"
+    second = "上涨" if actual > 0 else "下跌" if actual < 0 else "持平"
+    return {"difference": difference, "absolute": absolute, "direction": "一致" if first == second else "不一致"}
+""", fields=[_field("difference", "number"), _field("absolute", "number"), _field("direction", "text")]),
+        _node("report", "answer", "生成单次预测复盘报告", 2,
+              template="""{{sample.symbol}} · 单次预测复盘
+观察区间 · {{sample.period}}
+预测涨跌幅 {{sample.forecast}}% · 实际涨跌幅 {{sample.observed}}%
+方向{{measure.direction}}。实际减预测为 {{measure.difference}} 个百分点，绝对误差 {{measure.absolute}} 个百分点。
+来源 · {{sample.evidence}}
+本次结果仅对应所填样本，不能据此推断长期准确率。"""),
+        _node("receipt", "output", "留存输入与误差口径", 3, format="json", fields=[
+            _field("symbol", "text", source="sample.symbol"), _field("period", "text", source="sample.period"),
+            _field("forecast_pct", "number", source="sample.forecast"), _field("observed_pct", "number", source="sample.observed"),
+            _field("actual_minus_forecast_pp", "number", source="measure.difference"),
+            _field("absolute_error_pp", "number", source="measure.absolute"), _field("direction", "text", source="measure.direction"),
+            _field("evidence", "text", source="sample.evidence"),
+        ]),
+    ]
+    return _definition("stock-forecast-review", "单次预测复盘报告",
+                       "输入同一观察期的预测与实际涨跌幅，核对方向、百分点误差及数据来源。无需模型。",
+                       nodes, [_edge("sample", "measure"), _edge("measure", "report"), _edge("report", "receipt")])
+
+
+def market_recovery():
+    nodes = [
+        _node("request", "input", "证券代码", 0, fields=[
+            _field("symbol", "text", "沪深证券代码", widget="short", description="例如 600519.SH。无可用行情时需人工复核。"),
+        ]),
+        _node("market", "tool", "查询日线并判断可用性", 1, binding=TOOL, bindings=_bindings(symbol="request.symbol"),
+              recovery={"empty": True, "error": True, "path": "closes"}),
+        _node("quote", "template", "整理可用行情", 2, y=30, mode="jinja2", bindings=_bindings(data="market.value"),
+              template="{{ data.symbol }} · 截至 {{ data.as_of }} 的收盘价为 {% for bar in data.closes %}{% if bar[0] == data.as_of %}{{ bar[1] }}{% endif %}{% endfor %} 元。来源 · {{ data.source }}"),
+        _node("answer", "answer", "返回收盘记录", 3, y=30, template="{{quote.output}}"),
+        _node("receipt", "output", "留存日线与来源", 4, y=30, format="json", fields=[
+            _field("quote", "object", source="market.value"),
+        ]),
+        _node("issue", "aggregate", "保留异常或空结果原因", 2, y=350, mode="exclusive", value_type="object", empty="error",
+              sources=["market.empty", "market.error"]),
+        _node("review", "human", "人工核对并补充说明", 3, y=350, channel="webapp", wait_seconds=900,
+              prompt="未取得 {{request.symbol}} 的可用行情。请核对证券代码和资料来源，填写处理意见。\n原因记录 · {{issue.value}}",
+              fields=[_field("note", "text", "复核意见与资料出处")],
+              actions=[{"id": "confirm", "label": "提交复核意见", "style": "primary"}]),
+        _node("manual", "answer", "说明资料缺口", 4, y=350,
+              template="未取得可用行情 · {{request.symbol}}\n人工复核意见 · {{review.note}}\n该意见仅作为补充说明。"),
+        _node("record", "output", "留存人工复核记录", 5, y=350, format="json", fields=[
+            _field("symbol", "text", source="request.symbol"), _field("issue", "object", source="issue.value"),
+            _field("manual_note", "text", source="review.note"),
+        ]),
+        _node("expired", "answer", "提示复核超时", 4, y=650, template="复核已超时，未取得可用行情或人工意见。"),
+        _node("timeout", "output", "留存超时原因", 5, y=650, format="json", fields=[
+            _field("symbol", "text", source="request.symbol"), _field("issue", "object", source="issue.value"),
+            _field("action", "text", source="review.__action_id"),
+        ]),
+    ]
+    edges = [_edge("request", "market"), _edge("market", "quote"), _edge("quote", "answer"), _edge("answer", "receipt"),
+             _edge("market", "issue", "empty"), _edge("market", "issue", "error"), _edge("issue", "review"),
+             _edge("review", "manual", "confirm"), _edge("manual", "record"),
+             _edge("review", "expired", "timeout"), _edge("expired", "timeout")]
+    return _definition("stock-market-recovery", "行情异常人工复核",
+                       "取得行情时返回最新收盘记录。行情缺失或代码有误时暂停，请人工补充意见并留存原因。", nodes, edges)
+
+
 DEFINITIONS = {
+    "stock-forecast-review": forecast_review,
+    "stock-market-recovery": market_recovery,
     "stock-market-snapshot": market_snapshot,
     "stock-filing-review": filing_review,
     "stock-research-approval": research_approval,

@@ -1,0 +1,106 @@
+/* Run only with the isolated recovery fixture and gstack /browse. */
+(()=>{
+  if(location.origin!=='http://127.0.0.1:19614')throw Error('Use the recovery fixture');
+  const assert=(value,message)=>{if(!value)throw Error(message);};
+  const wait=async(fn,label)=>{
+    for(let i=0;i<310;i++){
+      const value=fn();
+      if(value)return value;
+      await new Promise(resolve=>setTimeout(resolve,65));
+    }
+    throw Error('Timed out: '+label);
+  };
+  const stage=async name=>{
+    window.recoveryQA={stage:name};
+    await wait(()=>window.recoveryContinue===name,'capture '+name);
+  };
+  const set=(field,value)=>{
+    field.value=value;
+    assert(field.value===value,'Missing '+value);
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  };
+  const click=(host,title)=>{
+    const el=[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===title && !b.disabled && b.offsetWidth);
+    assert(el,'Missing '+title);
+    el.click();
+  };
+  const editor=()=>$('desktop-node-config');
+  const field=key=>editor().querySelector('[data-config-key="recovery.'+key+'"]');
+  const card=id=>document.querySelector('[data-workflow-node="'+id+'"]');
+  const trace=()=>$('desktop-node-runtime').querySelector('.tt-panel');
+  const select=id=>card(id).dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0}));
+  const run=async value=>{
+    click($('desktop-focus'),'运行流程');
+    const form=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'run form');
+    set(form.elements.message,value);
+    form.requestSubmit();
+    await wait(()=>document.querySelector('[data-workflow-surface=run][aria-pressed=true]'),'timeline');
+    select('fetch');
+  };
+  window.recoveryQA={stage:'starting'};
+  (async()=>{
+    await wait(()=>memoryKey && consoleConfigState==='ready','identity');
+    applyTheme('light',false);
+    const services=await api('mcp');
+    const read=name=>({binding:services.find(s=>s.name===name).id+':get_context',bindings:[{name:'subject',source:'start.message'}]});
+    const node=(id,type,label,config)=>({id,data:{type,label,config}});
+    const edge=(source,target,output='value')=>({source,target,output});
+    const graph={version:2,nodes:[
+      node('start','input','研究问题',{fields:[]}),
+      node('fetch','tool','主资料查询',{...read('演示资料'),recovery:{empty:true,error:true}}),
+      node('normal','output','正常输出',{source:'fetch.value',format:'json'}),
+      node('empty','output','提示补充资料',{source:'fetch.empty',format:'json'}),
+      node('backup','tool','备用资料查询',read('备用资料')),
+      node('other','output','备用输出',{source:'backup.value',format:'json'})],
+      edges:[edge('start','fetch'),edge('fetch','normal'),edge('fetch','empty','empty'),edge('fetch','backup','error'),edge('backup','other')]};
+    const positions=[[40,220],[320,220],[620,80],[620,250],[620,430],[905,430]];
+    graph.nodes.forEach((n,i)=>{const [x,y]=positions[i];n.position={x,y};});
+    const flow=await api('workflows/definitions','POST',{graph,name:'研究资料故障恢复'},undefined,{...AnalysisMode.capture(),mode:'professional'});
+    ConsoleNavigation.navigate('workflow-canvas');
+    assert(DesktopWorkbench.useDefinition(flow) && DesktopWorkbench.focusReference('fetch'),'open graph');
+    await wait(()=>editor().querySelector('.tm-schema')?.textContent.includes('subject'),'tool schema');
+    set(field('empty'),'normal');
+    assert(field('path').disabled,'hidden path still active');
+    set(field('empty'),'branch');
+    set(field('path'),'facts');
+    set(field('timeout'),'10');
+    set(field('retries'),'1');
+    set(field('interval_ms'),'200');
+    set(field('error'),'branch');
+    editor().querySelector('[type=submit]').click();
+    const rule=()=>DesktopWorkbench.canvasSnapshot().graph.nodes.find(n=>n.id==='fetch').data.config.recovery;
+    await wait(()=>rule().interval_ms===200 && rule().path==='facts','save policy');
+    assert(await DesktopWorkbench.checkWorkflow({requireClean:true}),'invalid recovery graph');
+    assert(card('fetch').querySelector('.out[data-port=error]') && card('fetch').querySelector('.out[data-port=empty]'),'missing ports');
+    DesktopWorkbench.fitCanvas();
+    assert(card('fetch').textContent.includes('成功'),'success outlet label');
+    field('timeout').scrollIntoView({block:'center'});
+    await stage('recovery-editor');
+    $('desktop-node-test').click();
+    const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open]'),'debug dialog');
+    assert(debug.textContent.includes('最多重试 1 次'),'retry disclosure');
+    await stage('recovery-debug');
+    click(debug,'关闭');
+    await run('FIXTURE.SZ');
+    await wait(()=>trace()?.textContent.includes('异常出口'),'failure route');
+    assert(trace().textContent.includes('2 次调用') && trace().textContent.includes('等待 200 ms') &&
+      trace().textContent.includes('连接失败') && $('desktop-node-runtime').textContent.includes('MCP_UNAVAILABLE'),'missing attempts');
+    await wait(()=>trace()?.querySelector('.tr-route button'),'downstream link');
+    trace().scrollIntoView({block:'start'});
+    await stage('recovery-retry');
+    trace().querySelector('.tr-route button').click();
+    await wait(()=>trace()?.textContent.includes('FIXTURE.SZ') && $('desktop-node-runtime').querySelector('.tm-json')?.textContent.includes('mcp-close'),'backup output');
+    assert(trace().textContent.includes('1 次调用'),'backup called more than once');
+    trace().scrollIntoView({block:'start'});
+    await stage('recovery-backup');
+    document.querySelector('[data-workflow-surface=edit]').click();
+    await run('NO-DATA');
+    await wait(()=>trace()?.textContent.includes('空结果出口'),'empty route');
+    assert(trace().textContent.includes('1 次调用') && trace().textContent.includes('未取得数据') && $('desktop-node-runtime').textContent.includes('TOOL_EMPTY'),'empty retry');
+    trace().scrollIntoView({block:'start'});
+    await stage('recovery-empty');
+    select('backup');
+    assert(!trace(),'backup was called for empty result');
+    window.recoveryQA={stage:'passed',primaryAttempts:2,backupAttempts:1,emptyAttempts:1,emptyBackup:false};
+  })().catch(error=>{window.recoveryQA={stage:'failed',error:error.stack};});
+})()

@@ -14,7 +14,8 @@ MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personal
 # The analysis inspector adapts prediction and fact fields to the panel width.
 # Knowledge recall includes cited answers, index readiness and external Embedding setup.
 # Includes the workflow template picker and linked task and document views.
-BUDGETS = {"memory.js": 3_265_000, "app.js": 109_500, "style.css": 332_000,
+BUDGETS = {"workflow-templates.js": 9_000, "workflow-templates.css": 2_000, "tool-recovery.js": 7_000, "tool-trace.js": 11_000, "tool-trace.css": 2_800, "tool-paths.js": 6_000, "tool-mapping.js": 13_000, "tool-mapping.css": 2_800, "workflow-links.js": 12_000, "plugin-details.js": 14_000, "plugin-details.css": 4_500, "workflow-diagnostics.js": 10_000, "tool-history.js": 6_000, "tool-history.css": 4_000, "prediction-review.js": 5_000, "modules/tool-directory.js": 12_000, "workflow-tool-fields.js": 32_000, "workflow-tools.css": 3_000,
+           "memory.js": 3_265_000, "app.js": 109_500, "style.css": 332_000,
            "experts.css": 3_600, "models.css": 7_000, "modules/model-directory.js": 14_500, "modules/tools-center.js": 49_500, "tools.css": 3_200, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
 
 

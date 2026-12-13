@@ -1,6 +1,12 @@
-"""Built-in read-only tools for the professional workflow."""
+"""Read-only prediction checks and contract pins for professional workflow tools."""
+import re
+
 from ..agent_service.contracts import ServiceError
+from . import analysis_tools, market_context, workflow_stock
+from .mcp_layer import public_schema
 from .workflow_database import DEFAULTS, query
+
+TOOL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}:[\w.-]{1,128}", re.ASCII)
 
 
 def _prediction(engine, state):
@@ -87,3 +93,146 @@ def authorized_mcp(store, selection=None):
             if binding in allowed and can_read_mcp(profile, tool):
                 bindings[binding] = f"{profile['name']} · {tool}"
     return bindings
+
+
+def _discovery(con, sid):
+    return (analysis_tools._state(con, "analysis-tool-discovery:" + sid, {}),
+            analysis_tools._state(con, "analysis-tool-review:" + sid, {}))
+
+
+def _definition(profile, name, discovery, reviews):
+    item = discovery.get("tools", {}).get(name, {})
+    revision = profile.get("analysis_revision", "")
+    reason = ""
+    if not can_read_mcp(profile, name):
+        reason = "请启用服务并授予只读权限"
+    elif discovery:
+        if discovery.get("revision") != revision or discovery.get("error"):
+            reason = "服务已变更或连接失败，请重新测试与发现"
+        elif not item:
+            reason = "最新发现已无此工具，请重新选择"
+        elif reviews.get(name) != item["contract"]:
+            reason = "请在工具中心重新测试与发现，并复核当前工具契约"
+    return {
+        "name": item.get("name", name), "source": profile["name"], "available": not reason, "reason": reason,
+        "description": item.get("description", "尚无发现记录，调用时校验参数。请先测试与发现以使用参数表单。"),
+        "input_schema": item.get("input"), "output_schema": item.get("output"),
+        "contract": analysis_tools.signature([profile["id"], name, revision, item.get("contract")]),
+        "reviewed": bool(item and not reason), "context": item.get("compatible"),
+    }
+
+
+def stock_definition(store):
+    schema = workflow_stock.DEFINITION["parameters"]
+    output = {"type": "object", "properties": {
+        "status": {"type": "string"}, "reason": {"type": "string"}, "source": {"type": "string"},
+        "symbol": {"type": "string"}, "as_of": {"type": "string"},
+        "closes": {"type": "array", "items": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "number"}]}},
+    }, "required": ["status"]}
+    enabled = market_context.enabled(store)
+    return {"name": workflow_stock.TOOL_NAME, "source": "内置行情", "available": enabled,
+            "reason": "" if enabled else "工作区已停用行情，请先启用行情源",
+            "description": "读取沪深日线收盘价，最多 20 个交易日。无数据时查看 status 和 reason。",
+            "input_schema": schema, "output_schema": output,
+            "contract": analysis_tools.signature([workflow_stock.TOOL, schema, output])}
+
+
+def mcp_catalog(store):
+    """Read one discovery snapshot per service. Never connect from a catalog request."""
+    stock = stock_definition(store)
+    definitions = {workflow_stock.TOOL: stock}
+    bindings = {}
+    with store.db() as con:
+        granted = set(store.settings()["agents"]["main"]["tools"])
+        for profile in store.list("mcp"):
+            discovery, reviews = _discovery(con, profile["id"])
+            for name in profile["allowed_tools"]:
+                binding = f"{profile['id']}:{name}"
+                if binding not in granted or not can_read_mcp(profile, name) or not TOOL_ID.fullmatch(binding):
+                    continue
+                definition = _definition(profile, name, discovery, reviews)
+                for field in ("input_schema", "output_schema"):
+                    definition[field] = public_schema(definition[field])
+                definitions[binding] = definition
+                if definition["available"]:
+                    bindings[binding] = f"{profile['name']} · {name}"
+    agent_tools = {workflow_stock.TOOL: workflow_stock.TOOL_NAME} if stock["available"] else {}
+    return {"bindings": bindings, "agent_tools": agent_tools, "definitions": definitions}
+
+
+def _checked(binding, definition, expected, key):
+    from .workflow_values import error
+
+    if not definition["available"]:
+        error(key, f"{binding} · {definition['reason']}", "PERMISSION_DENIED", field="contracts")
+    if expected is not None and expected != definition["contract"]:
+        error(key, f"{binding} · 服务或契约已变更，请核对权限、参数和输出后重新绑定",
+              "TOOL_CONTRACT_CHANGED", field="contracts")
+    return definition
+
+
+def pin(store, config, bindings, key, *, typed):
+    """Only explicit selections are pinned. Inherited permissions remain dynamic."""
+    from .workflow_values import error
+
+    saved = config.get("contracts", {})
+    selected = config.get("tools", bindings)
+    if (not isinstance(saved, dict) or set(saved) - set(selected)
+            or any(not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value) for value in saved.values())):
+        error(key, "绑定与工具版本不匹配，请重新选择工具", field="contracts")
+    contracts = dict(saved)
+    definition = None
+    if bindings:
+        with store.db() as con:
+            for binding in bindings:
+                if typed and binding == workflow_stock.TOOL:
+                    definition = stock_definition(store)
+                else:
+                    sid, name = binding.split(":", 1)
+                    definition = _definition(store.get("mcp", sid), name, *_discovery(con, sid))
+                _checked(binding, definition, saved.get(binding), key)
+                contracts[binding] = definition["contract"]
+    return ({**config, "contracts": contracts} if contracts else config), definition
+
+
+def check_contract(store, binding, spec, key, tool=...):
+    """Recheck immediately before dispatch, including after a pause or a retry."""
+    from ..agent_service.analysis import identity
+
+    sid, name = binding.split(":", 1)
+    config = next(node["data"]["config"] for node in spec["graph"]["nodes"] if node["id"] == key)
+    expected = config.get("contracts", {}).get(binding)
+    with store.db() as con:
+        try:
+            profile = store.get("mcp", sid)
+        except ServiceError as exc:
+            if exc.code != "NOT_FOUND":
+                raise
+            raise ServiceError("WORKFLOW_PROFILE", f"{key} · 服务已移除，请重新配置") from None
+        if binding not in store.settings()["agents"]["main"]["tools"] or not can_read_mcp(profile, name):
+            raise ServiceError("PERMISSION_DENIED", f"{key} · 主 Agent 或服务只读授权已撤销")
+        if identity(profile) != spec["bindings"]["mcp"].get(sid):
+            raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{key} · 服务配置已变化，请重新预检")
+        discovery, reviews = _discovery(con, sid)
+        definition = _checked(binding, _definition(profile, name, discovery, reviews), expected, key)
+        if tool is ...:
+            return definition
+        actual = analysis_tools._contract(tool) if tool is not None else None
+        if discovery:
+            signature = reviews.get(name)
+            if signature != actual:
+                analysis_tools.invalidate_review(con, sid, name, discovery, reviews, removed=tool is None)
+        else:
+            # Older profiles can predate discovery. Record the first live hash only,
+            # never tool arguments, credential values or remote descriptions.
+            slot = "workflow-tool-contract:" + definition["contract"]
+            signature = analysis_tools._state(con, slot, None)
+            if signature is None and actual is not None:
+                analysis_tools._save(con, slot, actual)
+                signature = actual
+    # Commit stale-review invalidation before signalling the failure.
+    if tool is None:
+        raise ServiceError("TOOL_NOT_FOUND", f"{key} · 服务已移除此工具，请重新测试与发现")
+    if signature != actual:
+        raise ServiceError("TOOL_CONTRACT_CHANGED", f"{key} · 工具用途或参数已变更，请重新测试与发现、复核并重新绑定")
+    return definition

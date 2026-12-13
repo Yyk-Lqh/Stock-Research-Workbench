@@ -316,142 +316,23 @@ window.WorkflowChat = (() => {
   function chooseTemplate() {
     const context = scope();
     const {layer, body} = dialog('默认流程模板');
-    layer.classList.add('wfcat-template-dialog');
-    const label = mk('label', 'field');
-    text(label, 'span', '搜索模板');
-    const search = mk('input');
-    search.type = 'search';
-    search.placeholder = '名称、用途或必填参数';
-    label.append(search);
-    const status = mk('p', 'hint wfcat-status');
-    status.role = 'status';
-    const listing = mk('div', 'wfchat-picker');
-    body.append(label, status, listing);
-    let templates = [];
     layer.addEventListener('close', () => {
       if (directoryActive()) directoryRoot.querySelector('[data-choose-template]')?.focus();
     });
-    function open(item, copy = false) {
-      if (!layer.open || !directoryActive() || !AnalysisMode.current(context) || !enterCanvas(item)) return;
-      layer.close();
-      if (copy) saveCanvas(window.DesktopWorkbench.canvasSnapshot());
-    }
-    function render() {
-      const normalize = value => value.normalize('NFKC').toLowerCase();
-      const terms = normalize(search.value).trim().split(/\s+/);
-      const results = templates.filter(({item, required}) => {
-        const description = normalize([item.name, item.description, ...required].join(' '));
-        return terms.every(term => description.includes(term));
-      });
-      status.textContent = results.length ? '' : templates.length ? '没有匹配的模板' : '当前没有默认模板';
-      listing.replaceChildren();
-      for (const {item, required} of results) {
-        const card = mk('article', 'wfchat-choice');
-        card.dataset.template = item.id;
-        text(card, 'strong', item.name);
-        if (item.description) text(card, 'p', item.description, 'hint');
-        if (required.length) text(card, 'p', '必填参数 · ' + required.join('、'), 'hint');
-        text(card, 'p', item.runnable ? '可运行' : item.reason || '运行前需要完成配置', item.runnable ? 'hint' : 'warn');
-        const actions = mk('div', 'actions');
-        const commands = [['打开画布', () => open(item)], ['另存为流程', () => open(item, true)]];
-        if (item.runnable && canChat(item)) commands.unshift(['在对话中使用', () => {
-          if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
-          layer.close();
-          openConversation(item.id);
-        }, 'btn primary tiny']);
-        for (const [name, action, style] of commands) {
-          const control = button(name, action, style);
-          control.setAttribute('aria-label', name + ' · ' + item.name);
-          actions.append(control);
-        }
-        card.append(actions);
-        listing.append(card);
+    window.WorkflowTemplates.open({
+      layer, body, mk, text, button, inputFields, canChat, chat:openConversation,
+      isCurrent:() => directoryActive() && AnalysisMode.current(context),
+      async catalog() {
+        await loadCatalog();
+        return {items:[...flows.values()].filter(item => item.builtin || item.id === 'system'), error:failedCatalog};
+      },
+      context, choices, endpoint, storeFlow, enterCanvas,
+      canvas(item, copy) {
+        if (!enterCanvas(item)) return;
+        layer.close();
+        if (copy) saveCanvas(window.DesktopWorkbench.canvasSnapshot());
       }
-    }
-    async function show() {
-      search.disabled = true;
-      status.classList.remove('warn');
-      status.textContent = '正在读取流程…';
-      listing.replaceChildren();
-      await loadCatalog();
-      if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
-      if (failedCatalog) {
-        status.classList.add('warn');
-        status.textContent = '读取失败 · ' + failedCatalog;
-        const retry = button('重新读取', show);
-        listing.append(retry);
-        retry.focus();
-        return;
-      }
-      templates = [...flows.values()].filter(item => item.builtin || item.id === 'system').map(item => ({
-        item,
-        required: inputFields(item).filter(field => field.required).map(field => field.label)
-      }));
-      search.disabled = false;
-      render();
-      search.focus();
-    }
-    search.oninput = render;
-    show();
-  }
-  function revisionChanges(current, selected) {
-    const canonical = value => JSON.stringify(value, (_, item) =>
-      item && typeof item === 'object' && !Array.isArray(item)
-        ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
-    const differs = (left, right) => canonical(left) !== canonical(right);
-    const changes = [];
-    const previous = new Map(current.graph.nodes.map(node => [node.id, node]));
-    const next = new Map(selected.graph.nodes.map(node => [node.id, node]));
-    const name = node => node.data.label || node.id;
-    for (const [id, node] of next) {
-      const old = previous.get(id);
-      if (!old) { changes.push('新增节点 · ' + name(node)); continue; }
-      const fields = [];
-      const {label, type, ...config} = node.data;
-      const {label: oldLabel, type: oldType, ...oldConfig} = old.data;
-      if (label !== oldLabel) fields.push('名称');
-      if (type !== oldType) fields.push('类型');
-      if (differs(oldConfig, config)) fields.push('配置');
-      if (differs(old.position, node.position)) fields.push('画布位置');
-      if (fields.length) {
-        const label = name(old) === name(node) ? name(node) : name(old) + ' → ' + name(node);
-        changes.push('更新节点 · ' + label + ' · ' + fields.join('、'));
-      }
-    }
-    for (const [id, node] of previous) if (!next.has(id)) changes.push('移除节点 · ' + name(node));
-    if (differs([...previous.keys()].filter(id => next.has(id)), [...next.keys()].filter(id => previous.has(id))))
-      changes.push('调整节点顺序');
-    if ((previous.size !== current.graph.nodes.length || next.size !== selected.graph.nodes.length)
-        && differs(current.graph.nodes, selected.graph.nodes)) changes.push('节点 ID 重复，请核对画布中的节点');
-
-    function edges(graph) {
-      return graph.edges.map(({source, target, output = 'value', input = 'value', field = '', condition = 'always'}) =>
-        [source, output, field, target, input, condition]);
-    }
-    const oldEdges = edges(current.graph), newEdges = edges(selected.graph);
-    const unmatched = oldEdges.map(edge => JSON.stringify(edge));
-    const edgeLabel = ([source, output, field, target, input, condition], nodes) => {
-      const label = id => nodes.has(id) ? name(nodes.get(id)) : id;
-      return label(source) + '.' + output + (field && field !== output ? '［' + field + '］' : '') + ' → ' +
-        label(target) + '.' + input + (condition !== 'always' ? ' · ' + condition : '');
-    };
-    let added = false;
-    for (const edge of newEdges) {
-      const index = unmatched.indexOf(JSON.stringify(edge));
-      if (index !== -1) { unmatched.splice(index, 1); continue; }
-      changes.push('新增连线 · ' + edgeLabel(edge, next)); added = true;
-    }
-    for (const edge of unmatched) changes.push('移除连线 · ' + edgeLabel(JSON.parse(edge), previous));
-    if (!added && !unmatched.length && differs(oldEdges, newEdges)) changes.push('调整连线顺序');
-
-    for (const [key, label] of Object.entries({name:'名称', description:'描述', image:'图标', inputs:'分析输入'}))
-      if (differs(current[key] ?? null, selected[key] ?? null)) changes.push('更新流程' + label);
-    if (Boolean(current.draft) !== Boolean(selected.draft)) changes.push('保存时的草稿状态不同');
-    for (const [key, label] of Object.entries({notes:'注释', comments:'评论'}))
-      if (differs(current.graph.canvas?.[key] || [], selected.graph.canvas?.[key] || [])) changes.push('更新画布' + label);
-    if (differs(Object.fromEntries(current.draft_edits || []), Object.fromEntries(selected.draft_edits || [])))
-      changes.push('更新未提交的节点参数');
-    return changes;
+    });
   }
   function showRevisions(item) {
     const {layer, body} = dialog('流程版本记录');
@@ -518,7 +399,7 @@ window.WorkflowChat = (() => {
           try {
             const base = await compareAgainst();
             if (!visible() || request !== selection) return;
-            const changes = revisionChanges(base, version);
+            const changes = WorkflowDiagnostics.revisionChanges(base, version);
             const label = '当前 ' + base.revision.slice(0, 8) + ' → 所选 ' + version.revision.slice(0, 8);
             summary.textContent = label + (changes.length ? ' · 已保存内容的差异' : ' · 流程内容一致');
             if (changes.length) {
@@ -849,7 +730,37 @@ window.WorkflowChat = (() => {
     return {id:task.id, task, status:task.status, input:info.input, choices:info.choices, trigger:info.trigger, entry:info.entry, flow_id:info.id, version:info.revision || spec.version,
       started_at:spec.started_at, summary:info.input?.message || task.metadata.request?.subject || '分析运行'};
   }
+  function reviewRun(entry, retry = false) {
+    const {flowId, receipt} = entry, context = scope();
+    const {layer, body} = dialog(retry ? '确认重试此版本' : '对比执行版本');
+    const visible = () => layer.open && matches(flowId) && AnalysisMode.current(context) && runs.get(entry.id) === entry;
+    if (retry) {
+      text(body, 'p', '将使用原输入和版本 ' + receipt.version.slice(0, 10) + ' 从头运行，创建新任务。');
+      text(body, 'p', '工具可能再次执行。请先核对外部操作和投递回执。', 'warn');
+      if (entry.input.parameters?.notify && !entry.task.metadata.workflow.variables)
+        text(body, 'p', '本次重试已关闭分析邮件通知。', 'hint');
+    }
+    const comparison = mk('section', 'wfcat-revision-diff');
+    body.append(comparison);
+    if (flow()?.builtin) text(comparison, 'p', '内置模板不提供保存版本对比。', 'hint');
+    else WorkflowDiagnostics.compare(comparison, path(flowId, '/revisions'), receipt.version,
+      url => readRun(url, context), visible);
+    if (retry) {
+      const feedback = text(body, 'p', '', 'hint');
+      feedback.role = 'status';
+      body.append(button('确认新建任务', () => {
+        if (!visible()) return;
+        if (el('send').disabled || state().viewing || state().pending) {
+          feedback.textContent = '当前无法提交，请返回对话检查待确认的提交和运行状态。';
+          return;
+        }
+        layer.close();
+        send(entry);
+      }, 'btn primary'));
+    }
+  }
   async function send(retryEntry = null) {
+    if (retryEntry && (retryEntry.flowId !== current || state().pending || !retryEntry.receipt?.version)) return;
     const id = current, item = flow(), data = state();
     if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
@@ -859,7 +770,7 @@ window.WorkflowChat = (() => {
         const message = retryEntry?.input?.message ?? el('message').value.trim();
         if (!message && !Array.isArray(item.fields) && !retryEntry) { el('message').focus(); throw Error('请输入本轮需求。'); }
         const parameters = retryEntry?.input?.parameters ? {...retryEntry.input.parameters} : readParameters(item);
-        if(retryEntry && parameters.notify && !retryEntry.task?.metadata?.workflow?.variables) {
+        if(retryEntry && !retryEntry.task?.metadata?.workflow?.variables) {
           delete parameters.notify;
           delete parameters.recipients;
         }
@@ -879,6 +790,10 @@ window.WorkflowChat = (() => {
       accept(receiptOf(task), id).animateReplies = true;
       if (!data.ids.includes(task.id)) data.ids.push(task.id);
       data.ids = data.ids.slice(-20);
+      if (outgoing.fromDraft) {
+        data.draft.inputsOpen = false;
+        if (matches(id)) el('inputs').open = false;
+      }
       if (outgoing.fromDraft && data.draft.message.trim() === outgoing.body.message) data.draft.message = '';
       if (outgoing.fromDraft && outgoing.body.parameters?.notify === true && !Array.isArray(item.fields)) {
         delete data.draft.values.notify;
@@ -1066,6 +981,7 @@ window.WorkflowChat = (() => {
       for (const event of node.events) {
         const sections = [['输入摘要', event.input_summary], ['输出摘要', event.summary], ['来源', event.source],
           ['字段提取',event.kind==='extraction'?{'已提取':event.extracted,'待补齐':event.missing,'校验失败':event.invalid}:null],
+          [event.kind?.startsWith('agent_')?'Agent 回执':'工具回执', WorkflowToolFields.receipt(event)],
           ['工具调用', event.kind==='tool'?WorkflowNodeUI.toolEvent(event):null],
           ['行情依据', event.kind==='market_observation'?event.label:null], ['原因', event.reason], ['错误', event.code]];
         for (const [label,value] of sections) if (value != null && value !== '') {
@@ -1138,6 +1054,12 @@ window.WorkflowChat = (() => {
     result.append(body);
     host.append(result);
   }
+  function showOutputs(data) {
+    const {body} = dialog('流程输出');
+    for (const reply of [...(data.workflow_replies || []), ...(data.workflow_outputs || [])]) {
+      renderReply({}, body, reply.node, reply, true);
+    }
+  }
   function hasResearchReport(task, events) {
     const workflow = task.metadata?.workflow, status = task.status.state;
     if (workflow?.debug || !['stock-qa', 'stock-research'].includes(workflow?.flow?.id)) return false;
@@ -1185,7 +1107,7 @@ window.WorkflowChat = (() => {
     const entry = runState(id, current), task = entry.task, receipt = entry.receipt, context=scope();
     const currentArticle = articles.get(id) || mk('article', 'wfchat-run');
     articles.set(id, currentArticle);
-    const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, readonly, entry.input, receipt?.summary]);
+    const signature = JSON.stringify([task?.status, entry.cursor, entry.error, entry.canceling, entry.drained, readonly, entry.input, receipt?.summary]);
     if (currentArticle.dataset.signature === signature) return currentArticle;
     const traceFocused = currentArticle.contains(document.activeElement) && document.activeElement.matches('.wfchat-trace > summary');
     const opened = new Set(Object.entries(read('trace.' + id) || {}).filter(([, open]) => open).map(([step]) => step));
@@ -1233,7 +1155,7 @@ window.WorkflowChat = (() => {
         const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,context);
         if (AnalysisMode.sameOwner(context) && matches(entry.flowId)) schedule(0);
         return result;
-      });
+      },context);
     for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
     if (!analysis) for (const event of entry.events.values()) {
       if (event.kind !== 'chart' || !event.svg) continue;
@@ -1252,13 +1174,21 @@ window.WorkflowChat = (() => {
       text(progress, 'p', error?.message || '执行失败，请查看节点时间线。', 'warn');
     }
     if (terminal(task.status.state)) {
+      const failure = entry.drained && WorkflowDiagnostics.failure(task, entry.events.values());
+      if (failure) {
+        text(progress, 'p', failure.title, 'wfchat-result');
+        text(progress, 'p', failure.hint, 'hint');
+      }
       const actions = mk('div', 'actions wfchat-run-actions');
       if (receipt.report === 'research' || hasResearchReport(task, entry.events)) actions.append(action('下载研究报告', () =>
         downloadResearchReport(id, context, () => matches(entry.flowId) && currentArticle.isConnected)));
       actions.append(button('查看执行版本', () => showDefinition({graph:task.metadata.workflow.graph, revision:receipt.version}, true)));
-      if (canOpenRunCanvas(entry)) actions.append(button('在画布查看本次运行', () => openRunCanvas(id)));
-      if (!readonly && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
-        actions.append(button('重试此版本', () => send(entry)));
+      if (canOpenRunCanvas(entry)) {
+        if (!flow().builtin && receipt.version) actions.append(button('对比执行版本', () => reviewRun(entry)));
+        actions.append(button(failure ? '定位失败节点' : '在画布查看本次运行', () => openRunCanvas(id)));
+      }
+      if (!readonly && receipt.version && flow() && entry.input && !receipt.trigger && task.metadata.workflow.flow && ['failed','canceled'].includes(task.status.state)) {
+        actions.append(button('重试此版本', () => task.status.state === 'failed' ? reviewRun(entry, true) : send(entry)));
       }
       progress.append(actions);
     }
@@ -1468,6 +1398,10 @@ window.WorkflowChat = (() => {
       const select = mk('select'); select.name = 'field-' + key;
       select.append(new Option('不使用', ''), new Option('选填', 'optional'), new Option('必填', 'required'));
       select.value = defaultFields[key] ? 'required' : key in defaultFields ? 'optional' : '';
+      if (['notify','recipients'].includes(key) && snapshot.graph.nodes.some(n=>n.data.type==='delivery' && n.data.config?.review_seconds)) {
+        if (!select.value) select.value='optional';
+        select.options[0].disabled=true;
+      }
       select.disabled = key === 'prediction';
       label.append(select); form.querySelector('fieldset').append(label);
     }
@@ -1576,6 +1510,7 @@ window.WorkflowChat = (() => {
     window.addEventListener('pagehide', () => { if (active()) persist(); });
     syncView();
   }
-  return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, hasResearchReport,
+  return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, showOutputs, hasResearchReport,
+    chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
     downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();

@@ -8,12 +8,14 @@ from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins.registry import renderer_options
 from . import (
+    prediction_review,
     workflow_agent,
     workflow_database,
     workflow_delivery,
     workflow_http,
     workflow_llm,
     workflow_stock,
+    workflow_tool_fields,
     workflow_tools,
     workflow_values,
     workflow_wiring,
@@ -39,7 +41,8 @@ NODES = {
 SYSTEM_STEPS = ("prediction", "evidence", "forecast", "knowledge", "context", "main", "merge", "charts", "report", "delivery")
 SYSTEM_TYPES = ("input", "validation", "forecast", "knowledge", "retrieval", "analysis", "merge", "chart", "report", "delivery")
 STEP_ID = dict(zip(SYSTEM_STEPS, ("input", "validate", "forecast", "knowledge", "tools", "main", "merge", "charts", "report", "mail"), strict=True))
-CONDITIONS = {"always": "始终", "has_facts": "有已校验事实", "no_facts": "没有已校验事实", "notify": "启用邮件通知", "no_notify": "未启用邮件通知"}
+CONDITIONS = {"always": "始终", "has_facts": "有已校验事实", "no_facts": "没有已校验事实", "notify": "启用邮件通知", "no_notify": "未启用邮件通知",
+              "tool_ready": "工具检查通过", "tool_not_ready": "工具未就绪"}
 TRIGGERS = {
     "schedule": {"label": "定时触发", "available": True, "reason": "每日按所选时区运行保存的变量流程"},
     "integration": {"label": "GitHub 集成事件", "available": True, "reason": "订阅 GitHub 仓库的分支推送或 Release 发布"},
@@ -48,7 +51,7 @@ TRIGGERS = {
 PASS_THROUGH = {"forecast", "knowledge", "retrieval", "merge", "chart", "database", "tool"}
 TEST_BLOCKED = {"forecast", "delivery"}
 _IDENT = re.compile(r"[A-Za-z0-9_-]{1,64}")
-_TOOL = re.compile(r"[A-Za-z0-9_-]{1,64}:[\w.-]{1,80}", re.ASCII)
+_TOOL = workflow_tools.TOOL_ID
 
 
 def system_position(index):
@@ -90,6 +93,8 @@ def graph_error(message, node=None):
 
 
 def condition_matches(condition, state):
+    if condition in ("tool_ready", "tool_not_ready"):
+        return bool(state.get("tool_result", {}).get("ready")) == (condition == "tool_ready")
     facts = bool(state["facts"])
     mail = state["request"]["notify"]
     return {"always": True, "has_facts": facts, "no_facts": not facts, "notify": mail, "no_notify": not mail}[condition]
@@ -115,7 +120,7 @@ def workflow_profile(engine, model, key, field, *, purpose="chat"):
         fail(key, exc.message, exc.code, field=field)
 
 
-def validate_node(item, engine, settings, dataflow):
+def validate_node(item, engine, settings, dataflow, *, definitions=None):
     key = item.get("id") if isinstance(item, dict) else None
     if not isinstance(key, str) or not _IDENT.fullmatch(key):
         graph_error("节点 ID 重复或格式无效")
@@ -137,15 +142,19 @@ def validate_node(item, engine, settings, dataflow):
         graph_error("启用状态或失败策略与端口不兼容", key)
     if not dataflow and kind in workflow_values.KINDS:
         graph_error("请先在用户输入节点启用自定义输入字段", key)
-    allowed = {"retrieval": {"binding"}, "analysis": workflow_agent.PREDICTION_KEYS, "merge": {"model"},
+    allowed = {"retrieval": {"binding", "contracts"}, "analysis": workflow_agent.PREDICTION_KEYS, "merge": {"model"},
                "database": workflow_database.FIELDS, "tool": {"tool", "required"},
-               "chart": {"renderer"}, "report": {"renderer"}}.get(kind, set())
+               "chart": {"renderer"}, "report": {"renderer"}, "delivery": {"review_seconds"}}.get(kind, set())
     if dataflow:
         if not enabled or failure != "stop":
             graph_error("变量流程节点须启用，失败时停止执行", key)
         config = workflow_values.validate_config(kind, config, key)
     elif not isinstance(config, dict) or set(config) - allowed:
         graph_error("包含未登记的配置项", key)
+    if not dataflow and kind == "delivery" and "review_seconds" in config:
+        seconds = config["review_seconds"]
+        if type(seconds) is not int or seconds not in prediction_review.DURATIONS:
+            workflow_values.error(key, "请选择等待复核的时间（15 分钟、1 小时或 24 小时）", field="review_seconds")
     if "renderer" in config and (not isinstance(config["renderer"], str) or config["renderer"] not in renderer_options(kind)):
         graph_error("请选择与节点类型匹配的内置渲染插件", key)
     if kind == "database":
@@ -166,6 +175,16 @@ def validate_node(item, engine, settings, dataflow):
             graph_error("工具须为已授权的服务 ID:工具名", key)
         if enabled and not (dataflow and kind == "tool" and binding == workflow_stock.TOOL):
             check_tool(engine, binding, settings, key)
+        if enabled:
+            config, definition = workflow_tools.pin(engine.store, config, [binding], key, typed=dataflow)
+            if kind == "tool":
+                workflow_tool_fields.validate(config, definition, key)
+                if definitions is not None:
+                    definitions[key] = definition
+            elif definition.get("context") is False:
+                workflow_values.error(key, "此工具不能提供预测上下文，请使用通用流程工具节点", field="binding")
+    elif kind == "retrieval" and config.get("contracts"):
+        workflow_values.error(key, "继承主 Agent 时请清除单工具绑定", field="contracts")
     if kind == "analysis":
         instruction, tools = config.get("instruction", ""), config.get("tools", [])
         if not isinstance(instruction, str) or len(instruction) > 2000:
@@ -183,6 +202,7 @@ def validate_node(item, engine, settings, dataflow):
         for tool in workflow_agent.enabled_tools(config):
             if not (dataflow and tool == workflow_stock.TOOL):
                 check_tool(engine, tool, settings, key)
+        config, _ = workflow_tools.pin(engine.store, config, workflow_agent.enabled_tools(config), key, typed=dataflow)
     if dataflow and workflow_values.uses_model(kind, config):
         if "model" in config and (not isinstance(config["model"], str) or not _IDENT.fullmatch(config["model"])):
             workflow_values.error(key, "模型须为已配置的模型 ID", field="model")
@@ -242,10 +262,10 @@ def validate_graph(raw, engine, settings, *, debug=None):
     vertices, edges = checked["nodes"], checked["edges"]
     graph, nodes = {"version": 2, "nodes": [], "edges": []}, {}
     dataflow = workflow_values.dataflow(checked)
-    errors = []
+    errors, definitions = [], {}
     for item in vertices:
         try:
-            node = validate_node(item, engine, settings, dataflow)
+            node = validate_node(item, engine, settings, dataflow, definitions=definitions)
         except ServiceError as error:
             key = item.get("id") if isinstance(item, dict) else None
             location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
@@ -263,10 +283,13 @@ def validate_graph(raw, engine, settings, *, debug=None):
     if debug and (debug not in nodes or nodes[debug]["data"]["type"] in TEST_BLOCKED or not nodes[debug]["data"]["enabled"]):
         graph_error("此节点不可单测", debug)
     if dataflow:
-        workflow_values.validate_references(nodes, order, parents, bound)
+        workflow_values.validate_references(nodes, order, parents, bound, definitions=definitions)
         workflow_delivery.validate_graph(graph, debug)
     if sum(node["data"]["type"] == "delivery" for node in nodes.values()) > 1:
         graph_error("整图最多一个邮件交付节点")
+    if not dataflow and (last := prediction_review.review_node(graph)):
+        # A reviewed delivery is terminal. Finish all other branches before parking.
+        order = [key for key in order if key != last] + [last]
     if len(json.dumps(graph, ensure_ascii=True)) > 32_768:
         graph_error("流程配置超过 32 KiB")
     return graph, order
@@ -275,10 +298,11 @@ def validate_graph(raw, engine, settings, *, debug=None):
 def check_tool(engine, binding, settings, node):
     sid, name = binding.split(":", 1)
     if binding not in settings["agents"]["main"]["tools"]:
-        raise ServiceError("PERMISSION_DENIED", f"{node} · 主 Agent 未获此 MCP 工具授权")
+        raise ServiceError("PERMISSION_DENIED", f"{node} · 主 Agent 未获此 MCP 工具授权或本轮未选用")
     profile = profile_for(engine, "mcp", sid, node)
     if not workflow_tools.can_read_mcp(profile, name):
         raise ServiceError("PERMISSION_DENIED", f"{node} · MCP 工具必须启用并授权为只读")
+    return profile
 
 
 def profile_for(engine, category, key, node):

@@ -1,4 +1,4 @@
-"""Frozen extension contracts: three narrow protocols and one declarative manifest.
+"""Frozen extension contracts: five narrow protocols and one declarative manifest.
 
 A plugin is a plain object that satisfies one of the protocols structurally. It
 does not inherit a base class, does not register hooks and cannot widen the task
@@ -46,26 +46,26 @@ def validate_manifest(manifest: PluginManifest) -> PluginManifest:
         raise PluginIncompatible("插件声明必须是 PluginManifest")
     if type(manifest.api_version) is not int or manifest.api_version != API_VERSION:
         raise PluginIncompatible(f"插件 {manifest.id} 使用不兼容的接口版本 {manifest.api_version}，当前为 {API_VERSION}")
-    if not isinstance(manifest.id, str) or not PLUGIN_ID.match(manifest.id):
+    if not isinstance(manifest.id, str) or not PLUGIN_ID.fullmatch(manifest.id):
         raise PluginIncompatible("插件 id 须为小写字母开头、下划线分隔的标识符")
     if manifest.kind not in KINDS:
         raise PluginIncompatible(f"插件 {manifest.id} 声明了不支持的用途：{manifest.kind}")
     if not isinstance(manifest.label, str) or not 1 <= len(manifest.label.strip()) <= MAX_LABEL:
         raise PluginIncompatible(f"插件 {manifest.id} 需要一个不超过 {MAX_LABEL} 字的显示名")
-    if not isinstance(manifest.capabilities, tuple) or not manifest.capabilities:
+    if not isinstance(manifest.capabilities, tuple) or not manifest.capabilities or not all(isinstance(v, str) for v in manifest.capabilities):
         raise PluginIncompatible(f"插件 {manifest.id} 必须声明至少一项能力")
     if len(set(manifest.capabilities)) != len(manifest.capabilities):
         raise PluginIncompatible(f"插件 {manifest.id} 重复声明了能力")
     unknown = [name for name in manifest.capabilities if name not in KIND_CAPABILITIES[manifest.kind]]
     if unknown:
         raise PluginIncompatible(f"插件 {manifest.id} 声明了该用途不支持的能力：{sorted(unknown)}")
-    if not isinstance(manifest.requires, tuple) or any(not MODULE_NAME.match(name) for name in manifest.requires):
+    if not isinstance(manifest.requires, tuple) or any(not isinstance(name, str) or not MODULE_NAME.fullmatch(name) for name in manifest.requires):
         raise PluginIncompatible(f"插件 {manifest.id} 的依赖须为模块名元组")
     if len(set(manifest.requires)) != len(manifest.requires):
         raise PluginIncompatible(f"插件 {manifest.id} 重复声明了依赖")
     if manifest.requires and not manifest.extra:
         raise PluginIncompatible(f"插件 {manifest.id} 声明了可选依赖，必须同时声明安装它的 extra 名称")
-    if manifest.extra and not MODULE_NAME.match(manifest.extra):
+    if not isinstance(manifest.extra, str) or (manifest.extra and not MODULE_NAME.fullmatch(manifest.extra)):
         raise PluginIncompatible(f"插件 {manifest.id} 的 extra 名称无效")
     return manifest
 

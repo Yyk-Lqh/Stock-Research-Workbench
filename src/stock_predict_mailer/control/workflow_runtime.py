@@ -9,7 +9,7 @@ from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.reporting import render, save_report
-from . import workflow_agent, workflow_llm
+from . import prediction_review, workflow_agent, workflow_tools
 from .execution import LABELS
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
@@ -87,7 +87,8 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
                     "observed_at": result["queried_at"], "available_at": result["queried_at"]}
             state["facts"] = [*facts, fact]
     elif kind == "tool":
-        state["tool_result"] = call_tool(engine, state, data["config"], key)
+        with progress.plugin(key, "check", data["config"]["tool"]):
+            state["tool_result"] = call_tool(engine, state, data["config"], key)
     elif kind == "knowledge":
         state["knowledge"] = await engine.analysis_knowledge(request, p["generated_at"][:10])
     elif kind == "retrieval":
@@ -104,7 +105,8 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)
         before = progress.tools
         notes = []
-        state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key)
+        state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key,
+                                                               workflow_spec=spec)
         state["attempts"] = progress.tools - before
         if notes and data["failurePolicy"] == "stop":
             raise ServiceError("WORKFLOW_MCP", "授权工具未能完整提供上下文；查看该节点的工具事件")
@@ -124,7 +126,14 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
                 check_tool(engine, tool, current, key)
                 _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)
             notes, before = [], progress.tools
-            state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key)
+            state["facts"], state["series"] = await engine.collect(p, facts, state["series"], tools, progress, notes, step=key,
+                                                                   workflow_spec=spec)
+            for tool in tools:
+                workflow_tools.check_contract(engine.store, tool, spec, key)
+            if main["endpoint_id"] and not model:
+                _check_binding(engine, spec["bindings"], "agents", main["endpoint_id"], key)
+            else:
+                _check_binding(engine, spec["bindings"], "models", model or main["model_id"] or settings["default_model_id"], key)
             state["attempts"] = progress.tools - before
             if notes and data["failurePolicy"] == "stop":
                 raise ServiceError("WORKFLOW_MCP", "Agent 的授权工具未完整提供上下文")
@@ -143,7 +152,9 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             analysis["charts"] = figures
         analysis["limitations"] += notes
         for chart in figures:
-            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=chart_svg(chart), caption=chart["caption"])
+            with progress.plugin(key, "chart", chart.get("renderer", "chart_line")):
+                svg = chart_svg(chart)
+            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=svg, caption=chart["caption"])
         state["analysis"] = analysis
     elif kind == "report":
         analysis = deepcopy(state["analysis"])
@@ -151,20 +162,14 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             analysis["report_renderer"] = renderer
         analysis["analysis_id"] = identity({k: v for k, v in analysis.items() if k != "analysis_id"})
         validate_analysis(analysis)
-        if debug:
-            render(analysis)
-        else:
-            state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
+        with progress.plugin(key, "report", analysis.get("report_renderer", "report_html")):
+            if debug:
+                render(analysis)
+            else:
+                state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
-        try:
-            receipt = await engine.notify_many(state["analysis"], request["recipients"], budget, progress, step=key)
-        except ServiceError as exc:
-            status = {"MAIL_UNCERTAIN": "uncertain", "CANCELLED": "canceled"}.get(exc.code, "failed")
-            progress.emit("mail", step=key, label=exc.message, status=status, code=exc.code)
-            raise
-        state["mail"] = receipt
-        progress.emit("mail", step=key, label=f"邮件状态：{receipt['status']}", status=receipt["status"])
+        state["mail"] = await prediction_review.deliver(engine, state["analysis"], request, budget, progress, key)
     return state
 
 
@@ -192,9 +197,11 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
                 settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
             result = await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key)
         results.append(result)
+        if kind == "analysis":
+            progress.emit("agent_evidence", step=key, evidence_ids=result.get("evidence_ids", []))
     except ServiceError as exc:
         if (data["failurePolicy"] != "degrade" or exc.code == "CANCELLED" or
-                use_strategy and (exc.code in workflow_llm.TERMINAL or exc.code == "PERMISSION_DENIED")):
+                use_strategy and exc.code in workflow_agent.TERMINAL):
             raise
         if use_strategy:
             progress.emit("agent_failure", step=key, policy="degrade", code=exc.code, reason=exc.message)
@@ -252,9 +259,11 @@ def preview(spec, request, settings):
                 continue
         dynamic = conditions and any(edge["condition"] != "always" or
                                      nodes[edge["source"]]["type"] in ("classifier", "branch") for edge in conditions)
+        review = node["type"] == "delivery" and "review_seconds" in node["config"]
+        detail = "本轮启用邮件时，生成报告后等待运行所有者复核" if review else "取决于运行中的上游输出" if dynamic else None
         statuses[key] = {"id": key, "state": "blocked" if key not in included else "skip" if reason else
-                         "conditional" if dynamic or (spec["mode"] == "system" and key == "merge") else "ready",
-                         "reason": reason or ("取决于运行中的上游输出" if dynamic else None)}
+                         "conditional" if review or dynamic or (spec["mode"] == "system" and key == "merge") else "ready",
+                         "reason": reason or detail}
     return {"version": spec["version"], "mode": spec["mode"], "nodes": list(statuses.values())}
 
 
@@ -281,7 +290,9 @@ def _node_summary(kind, state):
     return state[key] if key in state else summary(state)
 
 
-async def run(engine, spec, request, settings, budget, progress):
+async def run(engine, spec, request, settings, budget, progress, *, resume=None):
+    if resume is not None:
+        return await prediction_review.resume(engine, spec, resume, budget, progress)
     graph, order, debug = spec["graph"], spec["order"], spec["debug"]
     nodes, incoming = {node["id"]: node["data"] for node in graph["nodes"]}, defaultdict(list)
     for edge in graph["edges"]:
@@ -307,8 +318,9 @@ async def run(engine, spec, request, settings, budget, progress):
         if links and not selected:
             progress.emit("step", step=key, status="skipped", label=label, reason="没有匹配条件的上游输出")
             continue
-        upstream = values[selected[0]] if selected else initial
-        upstream = _join(upstream, [values[parent] for parent in selected[1:]], kind)
+        # The tool result drives outgoing edge conditions, without entering model prompts or join identity.
+        candidates = [{k: v for k, v in values[parent].items() if k != "tool_result"} for parent in selected]
+        upstream = _join(candidates[0] if candidates else initial, candidates[1:], kind)
         if upstream is None:
             progress.emit("step", step=key, status="failed", label=label, code="WORKFLOW_AMBIGUOUS_INPUT")
             raise ServiceError("WORKFLOW_AMBIGUOUS_INPUT", f"{key} · 多条分支同时提供不同输出，请使用互斥条件")
@@ -320,16 +332,17 @@ async def run(engine, spec, request, settings, budget, progress):
                 values[key] = upstream
             continue
         scoped = {k: value for k, value in upstream.items() if k not in ("attempts", "degraded", "error_code", "database", "tool_result")}
+        if kind == "delivery" and "review_seconds" in data["config"]:
+            prediction_review.park(engine, key, data, scoped, settings, budget, progress)
+            return None
         try:
             with progress.step(key, label, source=source, input_summary=summary(scoped)):
                 output = await _node(engine, key, data, scoped, settings, budget, progress, spec)
         except ServiceError as exc:
-            if data["failurePolicy"] != "skip" or exc.code in (
-                "CANCELLED", "STEP_LIMIT", "PERMISSION_DENIED", "WORKFLOW_PROFILE", "WORKFLOW_PROFILE_CHANGED"
-            ):
+            if data["failurePolicy"] != "skip" or exc.code in workflow_agent.TERMINAL:
                 raise
             output = {**scoped, "degraded": True, "error_code": exc.code}
-        values[key] = {k: v for k, v in output.items() if k not in ("database", "tool_result")}
+        values[key] = {k: v for k, v in output.items() if k != "database"}
         progress.emit("node_result", step=key, label=f"{label} · 输出摘要", status="degraded" if output.get("degraded") else "completed",
                       source=source, summary=_node_summary(kind, output),
                       code=output.get("error_code"), attempts=output.get("attempts", 0),

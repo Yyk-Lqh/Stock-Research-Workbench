@@ -169,7 +169,8 @@
     const analysis = task.artifacts[0].parts[0].data.analysis;
     assert(analysis.facts.some(fact => fact.id === 'local-finance.source-template.quote.close' && fact.value === 105.75) &&
       analysis.tool_receipts[0].status === 'returned' && analysis.tool_receipts[0].binding === binding,
-      'The actual report should contain only observations returned from the chosen JSON profile');
+      'The actual report should contain only observations returned from the chosen JSON profile ' +
+      JSON.stringify({ids:analysis.facts.map(fact => fact.id), receipts:analysis.tool_receipts.map(r => [r.status, r.code])}));
     state.task = {id:task.id, selected:submitted.payload.tools, receipts:analysis.tool_receipts, activity:task.metadata.tool_activity, facts:analysis.facts};
     $('report-open').click();
     AnalysisInput.open('report');

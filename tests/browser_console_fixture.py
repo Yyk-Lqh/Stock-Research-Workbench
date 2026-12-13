@@ -347,6 +347,8 @@ def main():
     parser.add_argument("--knowledge-embeddings", action="store_true", help="Require vectors and use the local Ollama model.")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
+    parser.add_argument("--backup-service", action="store_true")
+    parser.add_argument("--tool-recovery", action="store_true")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
     parser.add_argument("--expert-fixture", action="store_true", help="Return expert findings with synthetic source and tool evidence.")
@@ -487,6 +489,30 @@ def main():
         agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture,
                                                tool_timeline=tool_timeline)
                           if args.agent_provider_port or args.expert_fixture else None)
+        if args.backup_service:
+            from mock_tool_review import review_context
+
+            backup = server.store.put("mcp", {"name": "备用资料", "transport": "stdio", "command": sys.executable,
+                                             "args": ["-m", "stock_predict_mailer.control.mock_services"],
+                                             "allowed_tools": ["get_context"], "effects": {"get_context": "read"}})
+            settings = server.store.settings()
+            settings["agents"]["main"]["tools"].append(backup["id"] + ":get_context")
+            server.store.save_settings(settings)
+            for service in server.store.list("mcp"):
+                if service["name"] in ("演示资料", "备用资料"):
+                    review_context(server.store, service)
+        if args.tool_recovery:
+            primary = next(item["id"] for item in server.store.list("mcp") if item["name"] == "演示资料")
+            real_call = server.engine.mcp.call
+
+            async def simulate_source(sid, name, arguments, **kwargs):
+                if sid == primary and name == "get_context":
+                    if arguments["subject"] == "NO-DATA":
+                        return {"facts": []}
+                    raise ServiceError("MCP_UNAVAILABLE", "模拟本地连接故障")
+                return await real_call(sid, name, arguments, **kwargs)
+
+            server.engine.mcp.call = simulate_source
         tools = (start_tool_directory_provider(args.tool_http_port, tool_timeline, runtime_tools=args.tool_runtime_fixture)
                  if args.tool_http_port else None)
         finance_tools = start_finance_context_provider(args.finance_context_port) if args.finance_context_port else None

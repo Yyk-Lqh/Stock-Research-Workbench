@@ -69,15 +69,20 @@
     }
     ConsoleNavigation.navigate('tools');
     const market = 'stock:daily_bars';
-    await wait(() => card(market), 'built-in tool card');
+    await wait(() => card(market) && grid.getAttribute('aria-busy') === 'false', 'loaded tool directory');
     const search = document.querySelector('[data-tools-search]');
     search.value = '不匹配的工具';
     search.dispatchEvent(new Event('input'));
     assert(!$('tools-empty').hidden && !grid.childElementCount, 'no-match status');
     search.value = ''; search.dispatchEvent(new Event('input'));
     let writes = 0;
-    let failRead = false;
+    let failRead = false, failHistory = true;
     window.fetch = async (path, options) => {
+      if (String(path).startsWith('/api/memory/tools/history?')) {
+        if (failHistory) return Response.json({error:{message:'记录暂不可用'}}, {status:503});
+        // Exercise real cursor paging with the four executions in this small fixture.
+        path = path.replace('limit=10','limit=2');
+      }
       if (path === '/api/memory/tools' && failRead) return Response.json({error:{message:'夹具目录读取失败'}}, {status:503});
       if (path === '/api/memory/tools/' + encodeURIComponent(market) && options.method === 'PUT') {
         writes++;
@@ -140,6 +145,16 @@
     await shot('agents');
     history.back();
     await wait(() => location.hash === '#tools' && card(a)?.textContent.includes('可用于普通分析'), 'read and Agent permission reflected after returning');
+    for (const [key,value] of [['source',label],['mode','通用流程'],['node','工具'],['state','ready']]) {
+      const filter = document.querySelector('[data-directory=' + key + ']');
+      filter.value = value;
+      filter.dispatchEvent(new Event('change', {bubbles:true}));
+      assert(filter.value === value, 'missing filter ' + key);
+    }
+    assert(card(a) && card(b) && !card(incompatible) && grid.children.length === 2, 'combined filters');
+    assert(find(card(a),'加入工作流'), 'reviewed MCP tool has no target picker');
+    document.querySelector('[data-directory-reset]').click();
+    assert(card(incompatible), 'reset filters did not restore incompatible tool');
     card(a).querySelector('summary').click();
     document.querySelector('[data-tools-tab="installed"]').click();
     await shot('directory');
@@ -201,10 +216,64 @@
     await DesktopWorkbench.setMode('hall');
     await wait(() => $('conversation-id').value === cid && !$('task-form').inert, 'restoring ordinary mode');
     assert(ComposerControls.toolSnapshot().join() === b, 'mode change lost ordinary draft');
+    const historyPath = 'memory/tools/' + encodeURIComponent(a) + '/history';
+    const past = await api(historyPath, 'GET', undefined, undefined, AnalysisMode.capture());
+    assert(past.items.some(item => item.task === receipts[0].id && item.status === 'returned'), 'tool history missing return receipt');
+    ConsoleNavigation.navigate('tools');
+    const historyPanel = $('tool-history'), form = historyPanel.querySelector('form');
+    const entries = () => [...historyPanel.querySelectorAll('li')];
+    await wait(() => $('history-toggle').getClientRects().length, 'history panel');
+    assert($('history-toggle').textContent.includes('调用记录'), 'History entry is missing');
+    search.value = '调用记录';
+    search.dispatchEvent(new Event('input'));
+    assert($('history-shortcut').checkVisibility() && !$('tools-empty').checkVisibility(), 'History search shortcut missing');
+    await shot('history-search');
+    search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+    assert(!historyPanel.hidden && !search.value, 'Enter did not open history');
+    await wait(() => historyPanel.textContent.includes('读取失败'), 'history failure');
+    failHistory = false;
+    form.requestSubmit();
+    await wait(() => entries().length === 2, 'history retry');
+    historyPanel.querySelector('[data-older]').click();
+    await wait(() => historyPanel.textContent.includes('第 2 页') && entries().length === 2, 'older history');
+    historyPanel.querySelector('[data-newer]').click();
+    await wait(() => historyPanel.textContent.includes('第 1 页') && entries().length === 2, 'newer history');
+    form.elements.source.value = 'mcp';
+    form.elements.q.value = 'fundamentals';
+    form.requestSubmit();
+    await wait(() => entries().length === 1 && entries()[0].textContent.includes('fundamentals'), 'filtered history');
+    form.elements.status.value = 'failed';
+    form.elements.status.dispatchEvent(new Event('change'));
+    await wait(() => historyPanel.textContent.includes('没有已结束的调用'), 'empty history');
+    form.reset();
+    form.requestSubmit();
+    await wait(() => entries().length === 2, 'all history');
+    window.scrollTo(0,0);
+    await shot('history');
+    $('history-toggle').click();
+    assert(historyPanel.hidden && search.checkVisibility(), 'Cannot return to catalog');
+    $('history-toggle').click();
+    await wait(() => entries().length === 2, 'reopened desktop history');
+    checks.push('history error, retry, two pages, source, binding, status and empty state');
+    entries()[0].querySelector('button').click();
+    const latest = receipts[3].id;
+    await wait(() => location.hash === '#records/task/' + latest && $('record-detail').checkVisibility() &&
+      $('record-detail').textContent.includes(latest), 'history task deep link');
+    checks.push('history opens the exact task, ignoring the later unused selection');
+    ConsoleNavigation.navigate('tools');
+    await wait(() => $('history-toggle').getClientRects().length, 'reopen history');
+    $('history-toggle').click();
+    await wait(() => entries().length === 2, 'history before switching identity');
     const firstKey = memoryKey;
     const secondIdentity = await api('memory/access', 'POST', {});
     await useMemoryKey(secondIdentity.key);
+    assert(historyPanel.hidden && !entries().length && !form.elements.q.value, 'old history visible after identity change');
+    $('history-toggle').click();
+    await wait(() => historyPanel.textContent.includes('没有已结束的调用'), 'second owner history');
+    ConsoleNavigation.navigate('analysis', {analysisMode:'standard'});
     const otherCatalog = await ToolsCenter.loadInstalled();
+    const otherHistory = await api(historyPath, 'GET', undefined, undefined, AnalysisMode.capture());
+    assert(!otherHistory.items.length, 'history leaked across identities');
     assert(!ComposerControls.toolSnapshot().length && !otherCatalog.some(item => item.installed), 'tool installation or draft leaked to another identity');
     await useMemoryKey(firstKey);
     await wait(() => $('conversation-id').value === cid && !$('task-form').inert, 'restoring first identity');

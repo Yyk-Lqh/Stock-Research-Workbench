@@ -100,6 +100,7 @@ window.WorkflowNodeUI = (() => {
   const label = kind => appearance.get(kind)?.label;
   function ports(node, variables) {
     const kind=node.data.type, cfg=node.data.config || {};
+    if(variables && kind==='tool' && cfg.recovery)return ToolRecovery.ports(cfg);
     if (variables && kind === 'output' && !cfg.continue_flow || kind === 'delivery') return [];
     if (variables && kind==='human' && Array.isArray(cfg.actions)) {
       return [...cfg.actions.map(item=>({id:item.id,label:item.id.toUpperCase(),route:true})),
@@ -115,6 +116,7 @@ window.WorkflowNodeUI = (() => {
   function inputPorts(node,variables) {
     if(node.data.type==='input')return [];
     const kind=node.data.type, cfg=node.data.config || {};
+    if(variables && kind==='tool' && Array.isArray(cfg.bindings))return [{id:'value',label:'依赖',type:'any'}];
     if(variables && kind==='output' && Array.isArray(cfg.fields))return [{id:'value',label:'依赖',type:'any'},...cfg.fields.filter(field=>field?.name && !field.source && field.template===undefined)
       .map(field=>({id:field.name,label:field.label || field.name,type:field.type,required:field.required}))];
     if(variables && kind==='output' && Object.hasOwn(cfg,'template'))return [{id:'value',label:'依赖',type:'any'}];
@@ -169,7 +171,10 @@ window.WorkflowNodeUI = (() => {
       ...Object.fromEntries(Object.values(kind==='llm'?llmPorts(cfg):agentPorts(cfg)).map(({id,type})=>[id,type])),
       ...Object.fromEntries(configRows(cfg.fields).filter(field=>field.name && field.name!=='value').map(field=>[field.name,field.type]))};
     if (kind === 'trained_prediction') return {value:'object',prediction:'object',source:'object',score:'number'};
-    if (kind === 'tool') return {value:'object'};
+    if (kind === 'tool' && cfg.recovery) return ToolRecovery.outputs(cfg);
+    if (kind === 'tool') return {value:'object',
+      ...Object.fromEntries(configRows(cfg.outputs).filter(item=>item.name).map(item=>[item.name,item.type])),
+      ...(cfg.on_error?.mode==='branch'?{error:'object'}:{})};
     if (kind === 'human') return {value:'object',...(cfg.actions?{__action_id:'text',__action_value:'text',__rendered_content:'text'}:{}),...Object.fromEntries(configRows(cfg.fields)
       .filter(field=>field.name && field.name!=='value').map(field=>[field.name,field.type]))};
     if (kind === 'iteration') return {value:'list',processed:'number',skipped:'number'};
@@ -198,9 +203,10 @@ window.WorkflowNodeUI = (() => {
     const result=[];
     for (const node of graph.nodes.filter(node=>node.id!==id&&seen.has(node.id))) {
       const cfg=node.data.config || {}, kind=node.data.type;
-      const error=['code','http'].includes(kind) && cfg.on_error?.mode==='branch'?'error':
+      const error=['code','http','tool'].includes(kind) && cfg.on_error?.mode==='branch'?'error':
         (kind==='llm'?llmPorts(cfg):kind==='analysis'?agentPorts(cfg):{}).error?.id;
       for (const [field,type] of Object.entries(outputs(node,true))) {
+        if(kind==='tool' && cfg.recovery && !routes.get(node.id).has(field))continue;
         if(error && ![...routes.get(node.id)].some(port=>(port===error)===(field===error)))continue;
         result.push({ref:node.id+'.'+field,type,kind:node.data.type,label:node.data.label+' · '+field+' · '+(types[type] || type)});
       }
@@ -230,7 +236,7 @@ window.WorkflowNodeUI = (() => {
   function branchCase(index) {
     return {id:'case_'+crypto.randomUUID().slice(0,8),label:'CASE '+index,logic:'and',conditions:[]};
   }
-  function summary(node, graph, model) {
+  function summary(node, graph, model, historical=false) {
     const kind=node.data.type, cfg=node.data.config, variables=isVariable(graph);
     if (!variables && !variableTypes.includes(kind)) {
       if(kind==='input') return ['预测数据 · 客观事实'];
@@ -247,7 +253,7 @@ window.WorkflowNodeUI = (() => {
       ...(!cfg.source?['待配置 · 上游变量']:[]),...(!cfg.cases?.length?['待配置 · 添加出口']:[])];
     if(kind==='llm'||kind==='analysis') return [model(cfg.model),
       cfg.template ? (cfg.format==='json'?'输出 JSON 对象':'输出文本') : '待配置 · 提示词'];
-    if(kind==='tool') return [cfg.binding || '待配置 · 授权工具'];
+    if(kind==='tool') return [WorkflowLinks.toolName(cfg.binding,historical)];
     if(kind==='extract') return [cfg.strategy==='model'?model(cfg.model):'JSON 解析',`${cfg.fields?.length || 0} 个输出字段`];
     if(kind==='knowledge') return ['运行所选资料库',cfg.source?'最多 '+cfg.limit+' 段':'待配置 · 查询变量'];
     if(kind===multiKnowledge) return [`${cfg.libraries?.length || 0} 个知识库 · 最多 ${cfg.limit ?? 4} 段`];
@@ -930,20 +936,31 @@ window.WorkflowNodeUI = (() => {
     list.dataset.configKey='tools';list.tabIndex=-1;
     const picker=text(sections.tools,'div','','workflow-agent-tool-picker');picker.popover='auto';
     const search=control(picker,'','input','');search.placeholder='搜索授权工具';search.setAttribute('aria-label','搜索授权工具');
+    const provider=control(picker,'','select','',{'':'全部服务'});
+    provider.setAttribute('aria-label','按服务筛选工具');
+    provider.oninput=event=>{event.stopPropagation();drawChoices();};
     const choices=text(picker,'div','','workflow-agent-tool-choices');
     const retry=text(picker,'button','重新读取工具');
     retry.type='button';retry.onclick=loadTools;
     retry.hidden=true;
     const selected=new Map(configRows(cfg.tools).map(id=>[id,!configRows(cfg.disabled_tools).includes(id)]));
-    let catalog=null, loadError=null, loading=false;
+    const pins={...cfg.contracts};
+    let definitions={}, catalog=null, loadError=null, loading=false;
     const drawChoices=()=>{
       choices.replaceChildren();
       const matches=Object.entries(catalog || {}).filter(([id,name])=>!selected.has(id) &&
-        (name+' '+id).toLowerCase().includes(search.value.trim().toLowerCase()));
+        (!provider.value || id.split(':')[0]===provider.value) &&
+        (name+' '+id+' '+(definitions[id]?.description||'')).toLowerCase().includes(search.value.trim().toLowerCase()));
       if(!matches.length)text(choices,'p',loadError || (catalog?'没有可添加的授权工具。':'正在读取授权工具…'),'hint');
       for(const [id,name] of matches) {
         const row=text(choices,'button',name);row.type='button';
-        row.onclick=()=>{selected.set(id,true);drawTools();picker.hidePopover();change();};
+        row.onclick=()=>{
+          selected.set(id,true);
+          if(definitions[id]?.contract)pins[id]=definitions[id].contract;
+          drawTools();picker.hidePopover();change();
+        };
+        const info=text(choices,'div','','wf-tool-fields');
+        WorkflowToolFields.schemaInfo(info,definitions[id]);
       }
     };
     function drawTools() {
@@ -966,7 +983,10 @@ window.WorkflowNodeUI = (() => {
           count.textContent=Array.from(selected.values()).filter(Boolean).length+'/'+selected.size+' 启用';
         };
         const remove=text(row,'button','×');remove.type='button';remove.setAttribute('aria-label','删除 '+name);
-        remove.onclick=()=>{selected.delete(id);drawTools();change();};
+        remove.onclick=()=>{selected.delete(id);delete pins[id];drawTools();change();};
+        const info=text(list,'div','','wf-tool-fields');
+        if(!unavailable)WorkflowToolFields.bindingInfo(info,id,definitions[id],pins,()=>{drawTools();change();});
+        WorkflowToolFields.schemaInfo(info,definitions[id]);
       }
     }
     add.onclick=()=>{loadTools();picker.showPopover();search.focus();};
@@ -975,9 +995,12 @@ window.WorkflowNodeUI = (() => {
       if(loading)return;
       loading=true;catalog=null;loadError=null;retry.hidden=true;drawChoices();
       try{
-        const {bindings,agent_tools}=await window.ToolsCenter.loadMcpChoices();
+        const {bindings,agent_tools,definitions:specs}=await window.ToolsCenter.loadMcpChoices();
         if(!list.isConnected)return;
         catalog=prediction?bindings:{...bindings,...agent_tools};
+        definitions=specs||{};
+        const services=new Map(Object.entries(catalog).map(([id,label])=>[id.split(':')[0],label.split(' · ')[0]]));
+        provider.replaceChildren(new Option('全部服务',''),...Array.from(services,([id,label])=>new Option(label,id)));
         agentToolNames.clear();for(const [id,name] of Object.entries(catalog))agentToolNames.set(id,name);
         for(const icon of document.querySelectorAll('.workflow-agent-card-tools [data-agent-tool]'))
           styleToolBadge(icon,agentToolNames.get(icon.dataset.agentTool) || 'MCP');
@@ -991,6 +1014,7 @@ window.WorkflowNodeUI = (() => {
     loadTools();
     drawTools();
     readers.tools=()=>Array.from(selected.keys());
+    readers.contracts=()=>Object.keys(pins).length?pins:undefined;
     readers.disabled_tools=()=>{
       const disabled=Array.from(selected).filter(([,enabled])=>!enabled).map(([id])=>id);
       return disabled.length?disabled:undefined;
@@ -2973,6 +2997,9 @@ window.WorkflowNodeUI = (() => {
   function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='trained_prediction')return trainedSettings(host,config);
+    if(kind==='tool' && (cfg.bindings || cfg.recovery || (!cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error))) {
+      return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});
+    }
     if(kind==='branch')return branchSettings(host,node,graph,cfg,refs,structure);
     if(kind==='template')return conversionSettings(host,config,refs);
     if(kind==='code')return codeSettings(host,config,refs);
@@ -2991,6 +3018,8 @@ window.WorkflowNodeUI = (() => {
     }
     if(kind==='output')return outputSettings(host,graph,node,config,refs);
     if(kind==='extract')return extractSettings(host,node,graph,config,refs,models);
+    if(kind==='tool')return WorkflowToolFields.settings(host,cfg,refs,
+      graph.edges.some(edge=>edge.target===node.id && edge.input==='source'),{refField,templateField});
     if(kind==='http')return httpSettings(host,node,graph,cfg,refs,options);
     if(kind==='list')return listSettings(host,node,graph,config,refs);
     const readers={};
@@ -3129,34 +3158,6 @@ window.WorkflowNodeUI = (() => {
     if(modelNode) Object.assign(readers,modelSettings(sections.model,sections.modelParameters,output,cfg,models));
     if(kind==='llm')llmFeatures(sections,cfg,refs,models,readers);
     if(kind==='analysis')agentFeatures(sections,cfg,refs,models,readers);
-    if(kind==='tool') {
-      const select=control(host,'授权工具','select','',{'':'请选择'});
-      if(cfg.binding)select.append(new Option(cfg.binding,cfg.binding,true,true));
-      read('binding',select);
-      const status=text(host,'p','','hint');
-      status.setAttribute('role','status');
-      const refresh=text(host,'button','刷新工具','btn tiny');
-      refresh.type='button';refresh.onclick=loadTools;
-      async function loadTools(){
-        refresh.disabled=true;status.textContent='正在读取授权工具…';
-        try{
-          const {bindings,agent_tools}=await window.ToolsCenter.loadMcpChoices();
-          if(!select.isConnected)return;
-          const available={...bindings,...agent_tools}, selected=select.value;
-          select.replaceChildren(new Option('请选择',''),...Object.entries(available).map(([id,label])=>new Option(label,id)));
-          const invalid=selected && !Object.hasOwn(available,selected);
-          if(invalid)select.append(new Option('授权已失效 · '+selected,selected));
-          select.value=selected;
-          status.textContent=invalid ? '已保存的工具绑定失效，可重新授权或选择其他工具。' :
-            Object.keys(available).length ? '参数使用上游 JSON 对象，留空时传入空对象。' : '工作区暂无可用的只读工具。';
-        }catch(error){
-          status.textContent='工具读取失败，可刷新重试。'+error.message;
-        }finally{
-          refresh.disabled=false;
-        }
-      }
-      loadTools();
-    }
     if(kind==='aggregate') {
       reviewHeading(host,'聚合变量');
       const legacyMode=config.mode || (Object.hasOwn(config,'sources')?'list':'exclusive');
@@ -3214,7 +3215,8 @@ window.WorkflowNodeUI = (() => {
     return draft=>Object.fromEntries(Object.entries(readers).map(([name,get])=>[name,get(draft)]).filter(([,value])=>value!==undefined));
   }
   function references(config) {
-    const templates=[config?.mode==='jinja2'?null:config?.template,config?.system,config?.assistant,config?.instruction,config?.actions?config.prompt:null,...configRows(config?.messages).map(item=>item.content),
+    const args=Object.values(config?.arguments || {});
+    const templates=[...args.map(v=>v?.template),config?.mode==='jinja2'?null:config?.template,config?.system,config?.assistant,config?.instruction,config?.actions?config.prompt:null,...configRows(config?.messages).map(item=>item.content),
       config?.body?.content,...[...configRows(config?.headers),...configRows(config?.query)].map(item=>item.value),
       ...configRows(config?.fields).map(item=>item.template),
       ...(config?.prompt_variables?configRows(config?.cases).map(item=>item.description):[])];
@@ -3224,7 +3226,7 @@ window.WorkflowNodeUI = (() => {
     const branch=configRows(config?.cases).flatMap(item=>configRows(item.conditions)).flatMap(item=>[
       item.source,item.compare_ref,item.matchRaw?.trim().match(/^\{\{\s*([\w-]+\.[\w-]+)\s*\}\}$/)?.[1]]);
     const loop=configRows(config?.conditions).flatMap(item=>[item.source,item.compare_ref]).filter(ref=>typeof ref==='string' && !ref.startsWith('local.'));
-    return [config?.source,config?.recipient,config?.context,config?.allowed_tools,config?.vision?.source,config?.body?.source,config?.pipeline?.filter?.ref,...branch,...loop,...configRows(config?.variables).map(row=>row.source),...configRows(config?.sources),
+    return [...args.map(v=>v?.source),config?.source,config?.recipient,config?.context,config?.allowed_tools,config?.vision?.source,config?.body?.source,config?.pipeline?.filter?.ref,...branch,...loop,...configRows(config?.variables).map(row=>row.source),...configRows(config?.sources),
       ...configRows(config?.groups).flatMap(group=>configRows(group.sources)),
       ...[...configRows(config?.entries),...configRows(config?.bindings),...configRows(config?.fields),...configRows(config?.assignments)].map(entry=>entry.source),...templates.flatMap(value=>
       Array.from(String(value || '').matchAll(/\{\{\s*([\w-]+\.[\w-]+)\s*\}\}/g),match=>match[1])),...jinja].filter(Boolean);
@@ -3381,7 +3383,7 @@ window.WorkflowNodeUI = (() => {
     if(!request || events.some(event=>event.seq>request.seq && event.kind==='step' && event.step===request.step))return;
     return request;
   }
-  function humanAction(host, task, events, submit) {
+  function humanAction(host, task, events, submit, scope) {
     const request=pendingInput(task,events);
     if(!request)return;
     const form=element('form','workflow-human-action');
@@ -3414,6 +3416,7 @@ window.WorkflowNodeUI = (() => {
       button.type='submit';button.dataset.action=item.id || '';
       if(dialog && item.id==='skip')button.formNoValidate=true;
     }
+    if(request.dialog==='prediction_review')PredictionReview.show(dialog,task,request,buttons,scope);
     const actions=[...buttons.children];
     const feedback=text(form,'p','','warn');feedback.setAttribute('role','status');
     form.onsubmit=async event=>{
@@ -3428,13 +3431,14 @@ window.WorkflowNodeUI = (() => {
           spec.type==='boolean'?field.value==='true':field.value;}
         catch (_) {feedback.textContent=`${spec.label || spec.name} 的 JSON 格式无效`;field.focus();return;}
       }
-      for(const button of actions)button.disabled=true;
+      const enabled=actions.filter(button=>!button.disabled);
+      for(const button of enabled)button.disabled=true;
       try {
         await submit({node:request.step,request_id:request.request_id,values,...(request.actions?{action:action.dataset.action}:{})});
         feedback.textContent='已提交，等待流程继续。';
         dialog?.close();
       }
-      catch (error) {feedback.textContent=error.message;for(const button of actions)button.disabled=false;}
+      catch (error) {feedback.textContent=error.message;for(const button of enabled)button.disabled=false;}
     };
     if(!dialog){host.append(form);return;}
     const reopen=text(host,'button',request.label,'btn');reopen.type='button';

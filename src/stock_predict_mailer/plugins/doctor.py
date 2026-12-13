@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..control import market_feed
 from . import github, registry
+from .contract import API_VERSION
 from .errors import PluginError
 
 
@@ -21,6 +22,17 @@ def _plugin_rows(root):
         if missing:
             problems.append(f"缺少可选依赖 {list(missing)}，请安装 .[{entry['extra']}] 后重试")
         rows.append({**entry, "problems": problems})
+    for row in rows:
+        kind = row["kind"]
+        nodes = []
+        if kind == "chart_renderer":
+            nodes.append("chart")
+        if kind == "report_renderer" and "html" in row["capabilities"]:
+            nodes.append("report")
+        row.update(api_version=API_VERSION, source="builtin",
+                   workflow_nodes=nodes, permission={"market_source": "按行情配置读取行情源",
+                                                     "exporter": "通过 dataset-export 写入指定快照文件",
+                                                     "notifier": "需要独立交付授权"}.get(kind, "仅渲染已校验的分析数据"))
     return rows if root is None else rows + github.describe(root)
 
 
