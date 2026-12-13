@@ -3098,7 +3098,7 @@ window.DesktopWorkbench = (() => {
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
     const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
-    const tool=node.data.type==='tool' && NodeUI.isVariable(graph);
+    const tool=node.data.type==='tool' && NodeUI.isVariable(graph) && !node.data.config.arguments;
     const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
     if(!tool){
       form.elements.request.value = read(inputKey) ?? form.elements.request.value;

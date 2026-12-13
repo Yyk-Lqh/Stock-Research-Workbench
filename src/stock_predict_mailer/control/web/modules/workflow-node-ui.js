@@ -2997,7 +2997,9 @@ window.WorkflowNodeUI = (() => {
   function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='trained_prediction')return trainedSettings(host,config);
-    if(kind==='tool' && !cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error)return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});
+    if(kind==='tool' && (cfg.bindings || cfg.recovery || (!cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error))) {
+      return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});
+    }
     if(kind==='branch')return branchSettings(host,node,graph,cfg,refs,structure);
     if(kind==='template')return conversionSettings(host,config,refs);
     if(kind==='code')return codeSettings(host,config,refs);

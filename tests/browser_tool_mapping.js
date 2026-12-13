@@ -38,7 +38,7 @@
       node('fetch','tool','读取研究资料',{binding}),
       node('report','output','汇总资料',{source:'fetch.value',format:'json'})],
       edges:[{source:'start',target:'fetch'},{source:'fetch',target:'report'}]};
-    const flow=await api('workflows/definitions','POST',{graph,name:'研究资料查询'},undefined,{...AnalysisMode.capture(),mode:'professional'});
+    const flow=await api('workflows/definitions','POST',{graph,draft:true,name:'研究资料查询'},undefined,{...AnalysisMode.capture(),mode:'professional'});
     ConsoleNavigation.navigate('workflow-canvas');
     assert(DesktopWorkbench.useDefinition(flow) && DesktopWorkbench.focusReference('fetch'),'open graph');
     const form=()=>$('desktop-node-config');
@@ -99,7 +99,7 @@
     chain.nodes.splice(2,0,node('detail','tool','查询事实详情',{binding:backup.id+':get_context'}));
     chain.nodes[3].data.config.source='detail.value';
     chain.edges.splice(1,1,{source:'fetch',target:'detail'},{source:'detail',target:'report'});
-    const next=await api('workflows/definitions','POST',{graph:chain,name:'工具串联测试'},undefined,{...AnalysisMode.capture(),mode:'professional'});
+    const next=await api('workflows/definitions','POST',{graph:chain,draft:true,name:'工具串联测试'},undefined,{...AnalysisMode.capture(),mode:'professional'});
     assert(DesktopWorkbench.useDefinition(next) && DesktopWorkbench.focusReference('detail'),'open second tool');
     await wait(()=>form().querySelector('.tm-schema')?.textContent.includes('subject'),'second input');
     set(form().querySelector('[data-config-key=argumentMode]'),'mapped');

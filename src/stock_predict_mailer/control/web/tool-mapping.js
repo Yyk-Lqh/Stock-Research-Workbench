@@ -46,6 +46,9 @@ window.ToolMapping = (() => {
     const status = add(host,'p','','hint');
     status.role='status';
     const schema = add(host,'div','','tm-schema');
+    const pinInfo = add(host,'div');
+    const pins = {...cfg.contracts};
+    let definitions = {};
     const refresh = button(host,'刷新工具',load);
     const recovery=ToolRecovery.editor(host,cfg,select,control);
     let fields=[], sequence=0;
@@ -83,7 +86,8 @@ window.ToolMapping = (() => {
     async function describe() {
       const ticket=++sequence, binding=select.value;
       const valid=()=>ticket===sequence && select.isConnected && AnalysisMode.current(scope);
-      fields=[];schema.replaceChildren();sync();
+      fields=[];schema.replaceChildren();pinInfo.replaceChildren();sync();
+      WorkflowToolFields.bindingInfo(pinInfo,binding,definitions[binding],pins,()=>{describe();changed();});
       if(!binding){status.textContent='请选择已授权的只读工具。';return;}
       status.textContent='正在读取本地参数说明…';
       try {
@@ -104,8 +108,9 @@ window.ToolMapping = (() => {
       refresh.disabled=true;
       status.textContent='正在读取授权工具…';
       try {
-        const {bindings,agent_tools}=await ToolsCenter.loadMcpChoices();
+        const {bindings,agent_tools,definitions:catalog}=await ToolsCenter.loadMcpChoices();
         if(ticket!==sequence || !select.isConnected || !AnalysisMode.current(scope))return;
+        definitions=catalog || {};
         const available={...bindings,...agent_tools}, selected=select.value;
         select.replaceChildren(new Option('请选择',''),...Object.entries(available).map(([id,label])=>new Option(label,id)));
         if(selected && !Object.hasOwn(available,selected)){
@@ -119,7 +124,11 @@ window.ToolMapping = (() => {
     select.oninput=describe;
     load();
     return draft=>{
-      if(mode.value==='object')return {binding:select.value,...recovery(draft),...(source.value?{source:source.value}:{})};
+      const binding=select.value;
+      const pin=pins[binding];
+      if(!draft && pin && pin!==definitions[binding]?.contract)throw Error('契约已变更，请核对参数并确认绑定。');
+      const base={binding,...(pin?{contracts:{[binding]:pin}}:{})};
+      if(mode.value==='object')return {...base,...recovery(draft),...(source.value?{source:source.value}:{})};
       const bindings=entries();
       if(!draft){
         const badPath=rows.querySelector('.tm-path input[data-path-error]:not([data-path-error=""])');
@@ -129,7 +138,7 @@ window.ToolMapping = (() => {
         if(bindings.some(item=>!validName(item.name)||!item.source))throw Error('请填写有效的参数名并选择上游变量。');
         if(new Set(bindings.map(item=>item.name)).size!==bindings.length)throw Error('参数名不能重复。');
       }
-      return {binding:select.value,bindings,...recovery(draft)};
+      return {...base,bindings,...recovery(draft)};
     };
   }
 
