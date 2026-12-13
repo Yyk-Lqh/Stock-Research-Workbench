@@ -94,6 +94,7 @@ GROUPS = {
                  options=("--record-fixtures",), query="#records"),
     ),
     "templates": (
+        Scenario("library", "browser_workflow_library.js", 19618, "libraryQA", options=STOCK, query="#workflow-catalog"),
         Scenario("default-templates", "default_templates", 20196, "workflowTemplateQA", options=STOCK, query="#workflow-catalog"),
         Scenario("stock-research", "research", 20188, "researchWorkflowQA", options=STOCK),
         Scenario("stock-qa", "stock", 20188, "stockWorkflowQA", options=STOCK),
