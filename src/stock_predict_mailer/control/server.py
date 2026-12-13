@@ -1018,6 +1018,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(check(store.root))
                     elif method == "POST" and parts[2:] == ["github"]:
                         self.output(github.install(store.root, self.body().get("url")), 201)
+                    elif method == "POST" and len(parts) == 4 and parts[2] == "declarations" and parts[3] in ("preview", "apply"):
+                        self.output(github.change(store.root, self.body(), apply=parts[3] == "apply"))
                     elif method == "DELETE" and len(parts) == 4 and parts[2] == "github":
                         github.remove(store.root, parts[3])
                         self.output({"status": "deleted"})
