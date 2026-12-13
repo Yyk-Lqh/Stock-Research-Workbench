@@ -76,8 +76,13 @@
     assert(!$('tools-empty').hidden && !grid.childElementCount, 'no-match status');
     search.value = ''; search.dispatchEvent(new Event('input'));
     let writes = 0;
-    let failRead = false;
+    let failRead = false, failHistory = true;
     window.fetch = async (path, options) => {
+      if (String(path).startsWith('/api/memory/tools/history?')) {
+        if (failHistory) return Response.json({error:{message:'记录暂不可用'}}, {status:503});
+        // Exercise real cursor paging with the four executions in this small fixture.
+        path = path.replace('limit=10','limit=2');
+      }
       if (path === '/api/memory/tools' && failRead) return Response.json({error:{message:'夹具目录读取失败'}}, {status:503});
       if (path === '/api/memory/tools/' + encodeURIComponent(market) && options.method === 'PUT') {
         writes++;
@@ -214,9 +219,48 @@
     const historyPath = 'memory/tools/' + encodeURIComponent(a) + '/history';
     const past = await api(historyPath, 'GET', undefined, undefined, AnalysisMode.capture());
     assert(past.items.some(item => item.task === receipts[0].id && item.status === 'returned'), 'tool history missing return receipt');
+    ConsoleNavigation.navigate('tools');
+    const historyPanel = $('tool-history'), form = historyPanel.querySelector('form');
+    const entries = () => [...historyPanel.querySelectorAll('li')];
+    await wait(() => historyPanel.getClientRects().length, 'history panel');
+    historyPanel.querySelector('summary').click();
+    await wait(() => historyPanel.textContent.includes('读取失败'), 'history failure');
+    failHistory = false;
+    form.requestSubmit();
+    await wait(() => entries().length === 2, 'history retry');
+    historyPanel.querySelector('[data-older]').click();
+    await wait(() => historyPanel.textContent.includes('第 2 页') && entries().length === 2, 'older history');
+    historyPanel.querySelector('[data-newer]').click();
+    await wait(() => historyPanel.textContent.includes('第 1 页') && entries().length === 2, 'newer history');
+    form.elements.source.value = 'mcp';
+    form.elements.q.value = 'fundamentals';
+    form.requestSubmit();
+    await wait(() => entries().length === 1 && entries()[0].textContent.includes('fundamentals'), 'filtered history');
+    form.elements.status.value = 'failed';
+    form.elements.status.dispatchEvent(new Event('change'));
+    await wait(() => historyPanel.textContent.includes('没有已结束的调用'), 'empty history');
+    form.reset();
+    form.requestSubmit();
+    await wait(() => entries().length === 2, 'all history');
+    historyPanel.scrollIntoView({block:'start'});
+    await shot('history');
+    checks.push('history error, retry, two pages, source, binding, status and empty state');
+    entries()[0].querySelector('button').click();
+    const latest = receipts[3].id;
+    await wait(() => location.hash === '#records/task/' + latest && $('record-detail').checkVisibility() &&
+      $('record-detail').textContent.includes(latest), 'history task deep link');
+    checks.push('history opens the exact task, ignoring the later unused selection');
+    ConsoleNavigation.navigate('tools');
+    await wait(() => historyPanel.getClientRects().length, 'reopen history');
+    historyPanel.querySelector('summary').click();
+    await wait(() => entries().length === 2, 'history before switching identity');
     const firstKey = memoryKey;
     const secondIdentity = await api('memory/access', 'POST', {});
     await useMemoryKey(secondIdentity.key);
+    assert(!historyPanel.open && !entries().length && !form.elements.q.value, 'old history visible after identity change');
+    historyPanel.querySelector('summary').click();
+    await wait(() => historyPanel.textContent.includes('没有已结束的调用'), 'second owner history');
+    ConsoleNavigation.navigate('analysis', {analysisMode:'standard'});
     const otherCatalog = await ToolsCenter.loadInstalled();
     const otherHistory = await api(historyPath, 'GET', undefined, undefined, AnalysisMode.capture());
     assert(!otherHistory.items.length, 'history leaked across identities');

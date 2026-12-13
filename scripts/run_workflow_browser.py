@@ -212,6 +212,12 @@ def capture_tool_stage(browser, stage, folder):
         browser("screenshot", str(folder / "dark.png"))
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="light"]')
+    elif stage == "history":
+        browser("viewport", "390x900")
+        if browser("js", "document.documentElement.scrollWidth > innerWidth + 1") == "true":
+            raise RuntimeError("Tool history overflows on mobile")
+        browser("screenshot", str(folder / "history-narrow.png"))
+        browser("viewport", "1600x1000")
     elif stage == "selection":
         browser("press", "Escape")
         if browser("js", "document.activeElement.id") != "composer-tools":
@@ -399,10 +405,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", f"sessionStorage.setItem('finance-source-fixture', {json.dumps(paths)});")
     browser("goto", origin + "/" + scenario.query)
     browser("wait", "--networkidle")
-    if scenario.name in ("tool-fields", "prediction-review"):
+    if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY):
         web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
         paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
-                 "workflow-tools.css", "tools.css", "prediction-review.js"]
+                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "app.js"]
         expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
         browser("js", """window.qaAssets = async names => {
           const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
