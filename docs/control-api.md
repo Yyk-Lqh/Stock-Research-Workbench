@@ -34,6 +34,15 @@
 
 `POST /api/knowledge/documents/{id}/company-labels` 接受 `{"companies":["公司全称"]}`，将人工确认的标签提交为一个版本化处理任务。`{id}` 指预检时选中的已发布版本。待处理返回 `202`，已处理的同一确认可返回 `200` 和原任务回执。源版本变化或同一资料已有处理中版本时返回 `409`。预检列表通过 `label_version` 返回已提交版本的状态，文档详情的 `metadata.company_labels_from` 指向补标前版本。
 
+### 预测报告交付复核
+
+专业模式自定义预测图的 `delivery.config.review_seconds` 接受整数 900、3600 或 86400。省略保持原有行为。保存有效的复核流程会补齐可选输入 `notify` 和 `recipients`。任务启用通知时必须有所有者。预检显示条件执行，调试不投递。
+
+- 运行中的 `step` 事件带 `status=needs_input`、`dialog=prediction_review`、`step`、`request_id`、`expires_at` 和操作列表。任务本身仍为 `working`。
+- 所有者使用原会话的 `X-Memory-Key` 和 `X-Analysis-Mode: professional` 请求 `GET /api/tasks/{id}/delivery-review`。仅在等待期间返回 `request_id`、`analysis_id`、`sender`、`recipients`、`transport`、`synthetic`、`report` 和 `charts`。报告是纯文本，图表元素含标题、说明与 SVG。响应禁止缓存，图表按图片显示。
+- 经原会话 CSRF 保护的 `POST /api/tasks/{id}/continue` 接收 `{"node":"mail","request_id":"事件中的标识","action":"send","values":{}}`。节点 ID 用实际事件中的 `step`。操作仅限 `send` 和 `skip`，不接收新的地址或正文。`timeout` 只能由服务端触发。重复处理返回 `WORKFLOW_CONFLICT`。
+- 终态结果仍由 `report`、`analysis`、`mail` 接口读取。查看 `delivery_review` 事件区分确认、跳过和超时。投递结果以邮件回执为准。详见[使用与验证](prediction-review-20261213.md)。
+
 ### 专业模式的流程对话
 
 `GET /api/workflows/definitions` 返回当前所有者的命名流程、系统模板、开始节点的参数定义和可运行状态。`POST /api/workflows/definitions` 保存流程，`PUT /api/workflows/definitions/{id}` 使用 `base_revision` 更新，并保留以前的版本。提交 `draft: true` 可保存未通过执行校验的图，`draft_edits` 可保存尚未提交的节点表单。运行前会重新校验所提交的流程快照。
