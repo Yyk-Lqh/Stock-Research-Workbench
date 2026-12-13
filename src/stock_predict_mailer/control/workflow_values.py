@@ -22,6 +22,7 @@ from . import (
     workflow_knowledge,
     workflow_list,
     workflow_llm,
+    workflow_paths,
     workflow_schedule,
     workflow_session,
     workflow_stock,
@@ -335,6 +336,25 @@ def template_bindings(config, key, *, program=False):
             error(key, "请选择输入变量的上游来源", field="bindings")
         bindings[name] = source
     return bindings
+
+
+def tool_bindings(config, key):
+    rows = config.get("bindings")
+    if not isinstance(rows, list) or len(rows) > 12:
+        error(key, "最多绑定 12 个输入变量", field="bindings")
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() - {"name", "source", "path", "missing"}:
+            error(key, "工具参数映射格式无效", field="bindings")
+        if "path" in row:
+            try:
+                workflow_paths.parse(row["path"])
+            except ValueError as exc:
+                error(key, str(exc), field="bindings")
+        if "missing" in row and ("path" not in row or row["missing"] not in ("error", "omit", "null")):
+            error(key, "请选择有效的字段缺失处理方式", field="bindings")
+    plain = [{"name": row.get("name"), "source": row.get("source")} for row in rows]
+    template_bindings({"bindings": plain}, key, program=True)
+    return rows
 
 
 def validate_code(config, key):
@@ -722,7 +742,7 @@ def validate_config(kind, config, key):
             error(key, "HTTP 超时须为 1 至 30 秒", field="timeout")
         workflow_http.validate(config, key)
     if kind == "tool" and "bindings" in config:
-        if config.get("source") or not template_bindings(config, key, program=True):
+        if config.get("source") or not tool_bindings(config, key):
             error(key, "请选择整对象或逐项映射，并至少填写一个参数", field="bindings")
     if kind == "tool" and "binding" not in config:
         error(key, "请选择授权的只读工具", field="binding")
@@ -897,7 +917,7 @@ def reference_requirements(node, bound, key):
     if kind == "tool" and "arguments" in config:
         return [(ref, "any") for ref, _ in workflow_tool_fields.references(config)]
     if kind == "tool" and "bindings" in config:
-        return [(ref, "any") for ref in template_bindings(config, key, program=True).values()]
+        return [(row["source"], "any") for row in tool_bindings(config, key)]
     if kind == "delivery":
         return [(config.get(field), "text") for field in ("source", "recipient")]
     if kind == "llm":
@@ -1024,6 +1044,10 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
                 workflow_tool_fields.validate_types(config, actual_types, definitions[key], key)
             elif "bindings" not in config and not config.get("source") and "source" not in bound.get(key, ()):
                 workflow_tool_fields.validate({**config, "arguments": {}}, definitions[key], key)
+        if kind == "tool":
+            for row in config.get("bindings", []):
+                if "path" in row and not workflow_paths.check_root(actual_types[row["source"]], row["path"]):
+                    error(key, f"{row['name']} 的字段路径与来源类型不匹配", field="bindings")
         if kind == "branch":
             workflow_branch.validate_types(config, actual_types, key, wired_kind="any" if "source" in bound.get(key, ()) else None)
         if kind == "loop" and "variables" in config:
@@ -1467,7 +1491,25 @@ def tool_arguments(config, values, bound, key):
     if "bindings" in config:
         if "source" in bound or config.get("source"):
             error(key, "逐项映射不能同时传入参数对象", field="bindings")
-        return {name: resolve(values, ref, key) for name, ref in template_bindings(config, key, program=True).items()}
+        arguments = {}
+        for row in tool_bindings(config, key):
+            name, ref = row["name"], row["source"]
+            value = resolve(values, ref, key)
+            if "path" in row:
+                label = f"{name} ← {ref} · {row['path']}"
+                try:
+                    value = workflow_paths.read(value, row["path"])
+                except ValueError as exc:
+                    error(key, f"{label} · {exc}", "WORKFLOW_VALUE", field="bindings")
+                if value is workflow_paths.MISSING:
+                    policy = row.get("missing", "error")
+                    if policy == "omit":
+                        continue
+                    if policy == "error":
+                        error(key, f"{label} · 字段不存在或数组越界", "WORKFLOW_VARIABLE_MISSING", field="bindings")
+                    value = None
+            arguments[name] = value
+        return arguments
     arguments = bound.get("source", {})
     if "source" not in bound and config.get("source"):
         arguments = resolve(values, config["source"], key)
@@ -1506,7 +1548,7 @@ def redact(item):
     if isinstance(item, list):
         return [redact(child) for child in item]
     if isinstance(item, dict):
-        return {key: ("[已隐藏]" if re.sub(r"[^a-z]", "", str(key).rsplit(".", 1)[-1].lower()) in _CREDENTIAL_KEYS
+        return {key: ("[已隐藏]" if workflow_paths.sensitive(str(key).rsplit(".", 1)[-1])
                       else redact(child)) for key, child in item.items()}
     if isinstance(item, str):
         return re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [已隐藏]", item)

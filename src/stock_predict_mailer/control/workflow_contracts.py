@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from ..agent_service.contracts import ServiceError
-from . import analysis_tools, workflow_dependencies, workflow_stock, workflow_tools, workflow_wiring
+from . import analysis_tools, workflow_dependencies, workflow_paths, workflow_stock, workflow_tools, workflow_wiring
 from . import workflow_values as values
 from .workflow import _TOOL
 from .workflow_runtime import ancestors
@@ -59,7 +59,33 @@ def _upstream(edges, key):
     return ancestors(key, incoming) - {key}
 
 
-def _arguments(nodes, edges, key, typed, errors, warnings):
+def _mapped_types(store, nodes, rows, upstream):
+    origins = {}
+    for row in rows:
+        source, port = row["source"].split(".")
+        node = nodes.get(source, {})
+        if ("path" in row and source in upstream and port == "value" and node.get("type") == "tool"
+                and node.get("enabled", True)):
+            binding = node["config"].get("binding")
+            if isinstance(binding, str) and _TOOL.fullmatch(binding) and binding != workflow_stock.TOOL:
+                origins[source] = binding
+    if not origins:
+        return {}
+    with store.lock, store.db() as con:
+        granted = set(store.settings()["agents"]["main"]["tools"])
+        profiles = {item["id"]: item for item in store.list("mcp")}
+        paths = {}
+        for source, binding in origins.items():
+            sid, name = binding.split(":")
+            profile = profiles.get(sid)
+            if not profile or binding not in granted or not workflow_tools.can_read_mcp(profile, name):
+                raise ServiceError("PERMISSION_DENIED", "上游工具未启用或缺少主 Agent 只读授权")
+            tool, _ = _cached(con, profile, name)
+            paths[source] = (tool.get("output_shape") or {}).get("paths", [])
+    return paths
+
+
+def _arguments(store, nodes, edges, key, typed, errors, warnings):
     node = nodes[key]
     config = node["config"]
     if node["type"] == "analysis" and config.get("strategy", "fixed") != "fixed":
@@ -73,15 +99,29 @@ def _arguments(nodes, edges, key, typed, errors, warnings):
             errors.append("逐项映射与整对象输入冲突，请移除参数对象连线或变量。")
         mapped = {}
         upstream = _upstream(edges, key)
-        sources = values.template_bindings(config, key, program=True)
-        if not sources:
+        rows = values.tool_bindings(config, key)
+        if not rows:
             errors.append("请至少映射一个参数。")
-        for name, ref in sources.items():
+        paths = _mapped_types(store, nodes, rows, upstream)
+        labels = []
+        for row in rows:
+            name, ref = row["name"], row["source"]
+            origin = ref.split(".")[0]
             kind = _type(nodes, ref)
-            if not kind or ref.split(".")[0] not in upstream:
+            if not kind or origin not in upstream:
                 errors.append(f"{name} 缺少有效的上游变量。")
             mapped[name] = JSON_TYPES.get(kind)
-        return "逐项映射 · " + "、".join(name + " ← " + ref for name, ref in sources.items()), mapped
+            label = f"{name} ← {ref}"
+            if "path" in row:
+                path = row["path"]
+                if not workflow_paths.check_root(kind, path):
+                    errors.append(f"{name} 的字段路径与来源类型不匹配。")
+                types = workflow_paths.declared(paths.get(origin, []), path)
+                mapped[name] = types[0] if len(types) == 1 else None
+                policy = {"error": "报错", "omit": "省略", "null": "传 null"}[row.get("missing", "error")]
+                label += ("" if path.startswith("[") else ".") + path + f"（缺失时{policy}）"
+            labels.append(label)
+        return "逐项映射 · " + "、".join(labels), mapped
     if len(links) > 1:
         warnings.append("参数端口有多个来源，需核对分支实际输入。")
         return "分支连线", None
@@ -155,7 +195,7 @@ def _conflict(actual, expected):
 
 
 def _adjacent(nodes, edges, key):
-    """Only compare whole-object transfers, not control edges or model-generated arguments."""
+    """Find whole-object and mapped path transfers, excluding control edges."""
     neighbors = {}
     for target, node in nodes.items():
         if node.get("enabled", True) is False or node.get("type") not in ("tool", "analysis"):
@@ -163,6 +203,11 @@ def _adjacent(nodes, edges, key):
         if node["type"] == "analysis" and node["config"].get("strategy", "fixed") != "fixed":
             continue
         if node["type"] == "tool" and "bindings" in node["config"]:
+            rows = values.tool_bindings(node["config"], target)
+            if any(row["source"] == key + ".value" and "path" in row for row in rows):
+                binding = node["config"].get("binding")
+                if isinstance(binding, str) and _TOOL.fullmatch(binding):
+                    neighbors[target, False] = binding
             continue
         wires = [e for e in edges if e["target"] == target and e.get("input") == "source"]
         if len(wires) > 1:
@@ -183,6 +228,24 @@ def _adjacent(nodes, edges, key):
             if kind == "mcp":
                 neighbors[other, target == key] = binding
     return neighbors
+
+
+def _check_paths(key, consumer, output, schema, errors, warnings):
+    paths = (output or {}).get("paths", [])
+    for row in consumer["config"]["bindings"]:
+        if row["source"] != key + ".value" or "path" not in row:
+            continue
+        label = f"下游 {consumer.get('label') or row['name']} · {row['name']} ← {row['path']}"
+        kinds = workflow_paths.declared(paths, row["path"])
+        expected = (schema or {}).get("fields", {}).get(row["name"])
+        if not kinds:
+            warnings.append(label + " 未在候选输出中找到类型声明，请核对字段与缺失策略。")
+        elif not expected:
+            warnings.append(label + " 缺少参数类型声明，请在运行时确认。")
+        elif _conflict(kinds, expected):
+            errors.append(label + " 类型冲突：" + "/".join(kinds) + " → " + "/".join(expected))
+        elif any(_conflict([kind], expected) for kind in kinds):
+            warnings.append(label + " 仅部分类型匹配，请在运行时确认。")
 
 
 def _transfer(label, produced, accepted, errors, warnings):
@@ -263,7 +326,7 @@ def preview(store, raw):
         raise ServiceError("INVALID_WORKFLOW", "绑定不存在、已停用或候选工具已在节点内")
     errors, warnings = [], []
     try:
-        source, mapped = _arguments(nodes, graph["edges"], key, typed, errors, warnings)
+        source, mapped = _arguments(store, nodes, graph["edges"], key, typed, errors, warnings)
         users = _consumers(nodes, graph["edges"], key, typed, warnings)
         neighbors = _adjacent(nodes, graph["edges"], key) if typed else {}
     except (ServiceError, KeyError, ValueError, TypeError, AttributeError, IndexError):
@@ -288,6 +351,9 @@ def preview(store, raw):
             label = nodes[other].get("label") or other
             if upstream:
                 _transfer("上游 " + label, adjacent.get("output_shape"), inputs, errors, warnings)
+            elif "bindings" in nodes[other]["config"]:
+                schema = workflow_stock.DEFINITION["parameters"] if binding == workflow_stock.TOOL else adjacent.get("input")
+                _check_paths(key, nodes[other], outputs, analysis_tools.schema_outline(schema), errors, warnings)
             else:
                 _transfer("下游 " + label, outputs, analysis_tools.schema_outline(adjacent.get("input")), errors, warnings)
     if node["type"] == "analysis":
@@ -304,14 +370,15 @@ def arguments(store, raw):
         raise ServiceError("INVALID_INPUT", "请选择有效的工具")
     binding = raw["binding"]
     if binding == workflow_stock.TOOL:
-        schema, reason = workflow_stock.DEFINITION["parameters"], ""
+        schema, reason, candidate = workflow_stock.DEFINITION["parameters"], "", {}
     else:
         _, candidate, reason, _, _ = _snapshot(store, None, binding, {})
         if not candidate and not reason:
             raise ServiceError("TOOL_NOT_FOUND", "最近发现中无此工具，请重新测试与发现")
         schema = candidate.get("input")
     shape = analysis_tools.schema_outline(schema)
-    info = {"inputs": _fields(shape), "notice": reason}
+    info = {"inputs": _fields(shape), "notice": reason,
+            "paths": (candidate.get("output_shape") or {}).get("paths", [])}
     if "graph" not in raw:
         return info
 
@@ -325,7 +392,7 @@ def arguments(store, raw):
     if not isinstance(request, dict) or set(request) - {"message", "parameters", "tools"}:
         raise ServiceError("INVALID_INPUT", "请检查测试输入")
     selected = request.get("tools")
-    if binding != workflow_stock.TOOL and selected is not None and (not isinstance(selected, list) or binding not in selected):
+    if selected is not None and (not isinstance(selected, list) or binding != workflow_stock.TOOL and binding not in selected):
         raise ServiceError("PERMISSION_DENIED", "本轮未选择此工具")
     message, params = request.get("message", ""), request.get("parameters", {})
     if not isinstance(params, dict) or not isinstance(message, str) or len(message) > 4000:
@@ -339,14 +406,21 @@ def arguments(store, raw):
     values.validate_config("tool", config, key)
     errors, warnings = [], []
     try:
-        source, mapped = _arguments(nodes, graph["edges"], key, True, errors, warnings)
+        source, mapped = _arguments(store, nodes, graph["edges"], key, True, errors, warnings)
         links = [edge for edge in graph["edges"] if edge["target"] == key and edge.get("input") == "source"]
         refs = [values.edge_reference(nodes[e["source"]], e) for e in links] if links else [
             ref for ref, _ in values.reference_requirements(nodes[key], set(), key)
         ]
     except (KeyError, TypeError, ValueError, AttributeError, IndexError):
         raise ServiceError("INVALID_WORKFLOW", "请检查上游变量与连线") from None
-    pending = [ref for ref in refs if ref not in known]
+    if selected is not None:
+        for row in config.get("bindings", []):
+            origin = nodes.get(row["source"].split(".")[0], {})
+            if "path" in row and origin.get("type") == "tool":
+                tool = origin["config"].get("binding")
+                if tool != workflow_stock.TOOL and tool not in selected:
+                    raise ServiceError("PERMISSION_DENIED", "本轮未选择字段来源工具")
+    pending = list(dict.fromkeys(ref for ref in refs if ref not in known))
     sample = None
     if not errors and not pending and len(links) <= 1:
         bound = {"source": known[refs[0]]} if links else {}
@@ -358,5 +432,10 @@ def arguments(store, raw):
     if shape:
         _check_inputs(shape, mapped, errors, warnings)
     if pending:
+        for row in config.get("bindings", []):
+            if shape and row.get("missing") == "omit" and row["name"] in shape["required"]:
+                warnings.append(f"{row['name']} 是必填项，字段缺失时省略将导致调用失败。")
+            if shape and row.get("missing") == "null" and _conflict(["null"], shape["fields"].get(row["name"], [])):
+                warnings.append(f"{row['name']} 不接受 null，请检查缺失策略。")
         warnings.append("未取得变量值：" + "、".join(pending) + "。请补充测试输入或调试上游节点。")
     return {**info, "source": source, "arguments": sample, "pending": pending, "errors": errors[:12], "warnings": warnings[:12]}

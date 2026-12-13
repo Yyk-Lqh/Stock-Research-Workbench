@@ -140,6 +140,12 @@ def schema_outline(schema):
 
 
 def _tool(profile, tool):
+    from . import workflow_paths
+
+    output = tool.get("outputSchema")
+    shape = schema_outline(output)
+    if shape:
+        shape["paths"] = workflow_paths.outline(output)
     schema = tool["inputSchema"]
     required = set(schema.get("required", []))
     parameters = [{"name": name, "type": value.get("type", "JSON") if isinstance(value, dict) else "JSON",
@@ -153,7 +159,7 @@ def _tool(profile, tool):
             "description": (copy.get("description") or "服务发现的 MCP 工具")[:500],
             "parameters": parameters, "result": "同标的 v1 上下文：已校验事实、来源及观测日期，可附图表序列",
             "compatible": _compatible(tool), "contract": _contract(tool), "input": schema, "output": tool.get("outputSchema"),
-            "output_shape": schema_outline(tool.get("outputSchema"))}
+            "output_shape": shape}
 
 
 def record_discovery(store, profile, data=None, *, error=None):

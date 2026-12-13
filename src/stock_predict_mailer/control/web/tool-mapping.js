@@ -51,7 +51,7 @@ window.ToolMapping = (() => {
     const validName = value=>/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(value);
     const changed = ()=>mode.dispatchEvent(new Event('input',{bubbles:true}));
     const entries = ()=>Array.from(rows.children,row=>({
-      name:row.querySelector('input').value.trim(),source:row.querySelector('select').value
+      name:row.querySelector('input').value.trim(),source:row.querySelector('select').value,...row.readPath()
     }));
     function sync() {
       object.hidden=mode.value!=='object';
@@ -62,7 +62,7 @@ window.ToolMapping = (() => {
       required.disabled=plus.disabled || !missing.some(item=>validName(item.name));
       note.textContent=missing.length?'待映射的必填项 · '+missing.map(item=>item.name).join('、'):'最多 12 项，参数名与工具声明保持一致。';
     }
-    function append(name,ref,notify) {
+    function append(name,ref,notify,initial={}) {
       if(rows.children.length>=12)return;
       const row=add(rows,'div','','tm-row');
       const input=control(row,'参数名','input',name);
@@ -73,9 +73,10 @@ window.ToolMapping = (() => {
       input.oninput=sync;
       const field=refField(row,'上游变量',refs,ref);
       field.setAttribute('aria-label','上游变量');
+      row.readPath=ToolPaths.mount({row,field,initial,refs,graph,control,load:inspect,scope});
       if(notify){changed();input.focus();}
     }
-    for(const item of cfg.bindings||[])append(item.name,item.source,false);
+    for(const item of cfg.bindings||[])append(item.name,item.source,false,item);
     mode.addEventListener('input',sync);
     sync();
     async function describe() {
@@ -120,6 +121,8 @@ window.ToolMapping = (() => {
       if(mode.value==='object')return {binding:select.value,...(source.value?{source:source.value}:{})};
       const bindings=entries();
       if(!draft){
+        const badPath=rows.querySelector('.tm-path input[data-path-error]:not([data-path-error=""])');
+        if(badPath){badPath.focus();throw Error(badPath.dataset.pathError);}
         if(wired)throw Error('请先移除参数对象连线。');
         if(!bindings.length)throw Error('请至少映射一个参数。');
         if(bindings.some(item=>!validName(item.name)||!item.source))throw Error('请填写有效的参数名并选择上游变量。');
@@ -203,6 +206,7 @@ window.ToolMapping = (() => {
     form.querySelector('[type=submit]').before(group);
     add(group,'strong',WorkflowLinks.toolName(binding));
     add(group,'p','预览只读取本地输入，不执行上游或工具。运行节点测试会执行实际调用。','hint');
+    ToolPaths.describe(group,snapshot(),node.id);
     const action=button(group,'预览请求',check);
     const result=add(group,'div');
     result.role='status';

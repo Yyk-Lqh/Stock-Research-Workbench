@@ -57,6 +57,7 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/tool-paths.js": ("tool-paths.js", "text/javascript; charset=utf-8"),
     "/tool-mapping.js": ("tool-mapping.js", "text/javascript; charset=utf-8"),
     "/tool-mapping.css": ("tool-mapping.css", "text/css; charset=utf-8"),
     "/workflow-links.js": ("workflow-links.js", "text/javascript; charset=utf-8"),

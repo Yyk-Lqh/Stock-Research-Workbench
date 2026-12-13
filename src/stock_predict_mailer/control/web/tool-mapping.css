@@ -5,7 +5,13 @@
   background: var(--surface-2); padding: 10px; border-radius: 10px; margin: 8px 0;
 }
 .tm-row > label { min-width: 0; }
-.tm-row > label:last-child { grid-column: 1 / -1; }
+.tm-row > label:has(select), .tm-path { grid-column: 1 / -1; }
+.tm-path { display: grid; min-width: 0; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.tm-path label { min-width: 0; }
+.tm-path small.tm-error { color: var(--danger); }
+.tm-path small { color: var(--ink-2); line-height: 1.5; }
+.tm-map .tm-path[hidden], .tm-path label[hidden] { display: none !important; }
+.tm-chain { background: var(--surface-2); border-radius: 8px; padding: 8px; }
 .tm-row input, .tm-row select { min-width: 0; width: 100%; background: var(--surface); }
 .tm-row button { align-self: end; }
 .tm-buttons, .tm-schema > div {
