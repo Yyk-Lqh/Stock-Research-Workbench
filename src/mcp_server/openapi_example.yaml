@@ -1,0 +1,32 @@
+openapi: 3.0.3
+info:
+  title: 本地模拟行情
+  version: "1.0"
+paths:
+  /quotes/{symbol}:
+    parameters:
+      - name: symbol
+        in: path
+        required: true
+        schema: {type: string, enum: [DEMO.SZ]}
+    get:
+      operationId: demo_quote
+      parameters:
+        - name: days
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 5}
+        - name: X-Region
+          in: header
+          schema: {type: string, enum: [demo]}
+      responses:
+        "200":
+          description: 合成示例，所有合法请求返回同一结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [symbol, close]
+                properties:
+                  symbol: {type: string}
+                  close: {type: number}
+              example: {symbol: DEMO.SZ, close: 12.5}
