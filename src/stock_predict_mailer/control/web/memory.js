@@ -12124,9 +12124,9 @@ window.DesktopWorkbench = (() => {
     dialog.setAttribute('aria-label','流程校验结果');
     text(dialog,'h3','流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
-    else text(dialog,'p','校验通过，可以运行。');
+    else text(dialog,'p',dependencies.some(item=>item.binding)?'当前流程校验通过。工具参数将在调用时核对。':'校验通过，可以运行。');
     if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
-      graph, nodeById, focus:focusReference, check:checkWorkflow,
+      graph, snapshot:()=>canvasSnapshot().graph, nodeById, focus:focusReference, check:checkWorkflow,
       pending:id=>nodeDrafts.has(id),
       current:source=>source===graph && graph===checkedGraph && canvasVisible() && !showingRun(),
       replace:nodes=>commit({nodes},'已替换工具 · 本机草稿，可撤销')

@@ -119,6 +119,26 @@ def _compatible(tool):
             and (output.get("additionalProperties") is not False or context_fields <= set(fields)))
 
 
+def schema_outline(schema):
+    """Retain only the top-level structure, without examples, defaults or descriptions."""
+    if not isinstance(schema, dict):
+        return None
+
+    def types(value):
+        raw = value.get("type", []) if isinstance(value, dict) else []
+        return [raw] if isinstance(raw, str) else raw
+
+    properties = schema.get("properties", {})
+    return {
+        "types": types(schema),
+        "fields": {key: types(item) for key, item in properties.items()},
+        "required": schema.get("required", []),
+        "closed": schema.get("additionalProperties") is False and not schema.get("patternProperties"),
+        "complex": bool(schema.keys() - {"type", "title", "properties", "required", "description", "additionalProperties"})
+        or any(not isinstance(item, dict) or item.keys() - {"type", "title", "description"} for item in properties.values()),
+    }
+
+
 def _tool(profile, tool):
     schema = tool["inputSchema"]
     required = set(schema.get("required", []))
@@ -132,7 +152,8 @@ def _tool(profile, tool):
             "source": profile["name"], "server_id": profile["id"],
             "description": (copy.get("description") or "服务发现的 MCP 工具")[:500],
             "parameters": parameters, "result": "同标的 v1 上下文：已校验事实、来源及观测日期，可附图表序列",
-            "compatible": _compatible(tool), "contract": _contract(tool), "input": schema, "output": tool.get("outputSchema")}
+            "compatible": _compatible(tool), "contract": _contract(tool), "input": schema, "output": tool.get("outputSchema"),
+            "output_shape": schema_outline(tool.get("outputSchema"))}
 
 
 def record_discovery(store, profile, data=None, *, error=None):
@@ -242,7 +263,7 @@ def _entries(store, con, owner):
 
 
 def public(entry):
-    return {key: value for key, value in entry.items() if key not in ("input", "output", "contract", "revision", "compatible")}
+    return {key: value for key, value in entry.items() if key not in ("input", "output", "output_shape", "contract", "revision", "compatible")}
 
 
 def catalog(store, owner):

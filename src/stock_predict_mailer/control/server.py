@@ -459,6 +459,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(plugin_impact.inspect(store, owner, parts[3], parts[4]))
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
+                    elif method == "POST" and parts[2:] == ["tools", "replacement"]:
+                        from . import workflow_contracts
+
+                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(workflow_contracts.preview(store, self.body()))
                     elif method == "GET" and parts[2:] == ["tools", "mcp"]:
                         from .workflow_tools import mcp_catalog
 

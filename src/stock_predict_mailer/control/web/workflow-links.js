@@ -125,14 +125,29 @@ window.WorkflowLinks = (() => {
       select.setAttribute('aria-label','替换为只读工具');
       select.add(new Option('选择已授权的只读工具',''));
       for (const [id,label] of entries) select.add(new Option(label+' · '+id.split(':')[0].slice(0,8),id));
+      const panel = add(box,'div','','wl-check');
+      panel.setAttribute('aria-live','polite');
+      let request = 0, reviewed;
+      const inspect = after=>api('workflows/tools/replacement','POST',{
+        graph:editor.snapshot(),node:row.node,before:row.binding,after
+      },AbortSignal.timeout(8000),scope);
+      const describe = (label,fields)=>{
+        if (!fields.length) return;
+        const names = fields.map(field=>field.name+' ('+(field.types.join('/')||'JSON')+(field.required?'，必填':'')+')');
+        add(panel,'p',label+' · '+names.join('、')+(fields.length===20?' …':''));
+      };
       const apply = button(box,'应用并重新校验',async()=>{
         const id = select.value;
-        if (!id || !active()) return;
+        if (!id || !active() || !reviewed || reviewed.id!==id) return;
         select.disabled = apply.disabled = true;
         try {
           const latest = await read();
           if (!active()) return;
           if (!editable()) throw Error(stale);
+          const fresh = await inspect(id);
+          if (!active()) return;
+          if (!editable() || id!==select.value || fresh.revision!==reviewed.revision || fresh.errors.length)
+            throw Error('参数来源或工具契约已变化，请重新选择。');
           const config = replacement(node.data,row.binding,id);
           if (!config || !Object.hasOwn(latest,id) || latest[id]!==choices[id])
             throw Error('工具或授权已变化，请重新选择。');
@@ -142,11 +157,48 @@ window.WorkflowLinks = (() => {
           editor.replace(nodes);
           await editor.check({show:true});
         } catch (error) {
-          if (active()) status.textContent = error.message;
-        } finally { select.disabled = apply.disabled = false; }
+          if (active()) {
+            reviewed = null;
+            select.value = '';
+            panel.replaceChildren();
+            add(panel,'p',error.message,'wl-error');
+          }
+        } finally { select.disabled = false; }
       },'btn tiny primary');
       apply.disabled = true;
-      select.onchange = ()=>{apply.disabled = !select.value;};
+      select.onchange = async()=>{
+        const ticket = ++request, id = select.value;
+        reviewed = null;
+        apply.disabled = true;
+        panel.replaceChildren();
+        if (!id) return;
+        const valid = ()=>active() && ticket===request && select.value===id;
+        panel.textContent = '正在检查本地契约…';
+        try {
+          const info = await inspect(id);
+          if (!valid()) return;
+          if (!editable()) throw Error(stale);
+          const blocked = info.errors.length>0;
+          panel.replaceChildren();
+          add(panel,'strong','候选工具 · '+(blocked?'存在冲突，暂不能替换':info.warnings.length?'需要核对':'未发现静态冲突'));
+          add(panel,'p','参数来源 · '+info.source);
+          describe('输入',info.inputs);
+          describe('输出',info.outputs);
+          add(panel,'p','下游引用 · '+(info.downstream.join('、')||'未发现'));
+          for (const issue of info.errors) add(panel,'p',issue,'wl-error');
+          for (const note of info.warnings) add(panel,'p',note,'hint');
+          if (!blocked) {
+            reviewed = {id,revision:info.revision};
+            apply.disabled = false;
+          }
+          panel.scrollIntoView({block:'nearest'});
+        } catch (error) {
+          if (!valid()) return;
+          panel.replaceChildren();
+          add(panel,'p','检查失败。'+error.message,'wl-error');
+          button(panel,'重试检查',()=>select.onchange());
+        }
+      };
       button(box,'取消',()=>box.remove());
       box.scrollIntoView({block:'nearest'});
       select.focus({preventScroll:true});
