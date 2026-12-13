@@ -489,12 +489,21 @@ def main():
                                                tool_timeline=tool_timeline)
                           if args.agent_provider_port or args.expert_fixture else None)
         if args.backup_service:
+            from stock_predict_mailer.control import analysis_tools
+
             backup = server.store.put("mcp", {"name": "备用资料", "transport": "stdio", "command": sys.executable,
                                              "args": ["-m", "stock_predict_mailer.control.mock_services"],
                                              "allowed_tools": ["get_context"], "effects": {"get_context": "read"}})
             settings = server.store.settings()
             settings["agents"]["main"]["tools"].append(backup["id"] + ":get_context")
             server.store.save_settings(settings)
+            for service in server.store.list("mcp"):
+                if service["name"] in ("演示资料", "备用资料"):
+                    analysis_tools.record_discovery(server.store, service, {"tools": [{
+                        "name": "get_context",
+                        "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"]},
+                        "outputSchema": {"type": "object", "properties": {"facts": {"type": "array"}, "subject": {"type": "string"}}},
+                    }]})
         tools = (start_tool_directory_provider(args.tool_http_port, tool_timeline, runtime_tools=args.tool_runtime_fixture)
                  if args.tool_http_port else None)
         finance_tools = start_finance_context_provider(args.finance_context_port) if args.finance_context_port else None
