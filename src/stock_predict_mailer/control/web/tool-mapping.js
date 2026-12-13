@@ -225,7 +225,7 @@ window.ToolMapping = (() => {
     result.role='status';
     const field=form.elements.request;
     field.spellcheck=false;
-    const read=requestEditor(form,snapshot(),field);
+    const read=node.data.config.arguments?()=>JSON.parse(field.value):requestEditor(form,snapshot(),field);
     let ticket=0;
     form.addEventListener('input',()=>{
       ticket++;result.replaceChildren();action.disabled=false;

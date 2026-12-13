@@ -101,6 +101,11 @@
     $('desktop-node-test').click();
     const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug unavailable');
     set(debug.elements.request,JSON.stringify({message:'600519.SH',parameters:{}}));
+    click(debug,'预览请求');
+    await wait(()=>debug.querySelector('.tm-preview')?.textContent.includes('契约参数'),'参数来源错误');
+    const preview=debug.querySelector('.tm-preview pre')?.textContent;
+    assert(preview && JSON.parse(preview).chart===false && JSON.parse(preview).symbol==='600519.SH','预览丢失参数');
+    debug.requestSubmit();
     debug.requestSubmit();
     await wait(()=>runtime()?.textContent.includes('1490'),'Debug did not return close');
     state.checks.push('single node');

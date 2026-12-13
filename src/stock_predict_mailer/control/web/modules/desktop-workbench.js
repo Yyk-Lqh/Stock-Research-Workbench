@@ -3098,12 +3098,12 @@ window.DesktopWorkbench = (() => {
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
     const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
-    const tool=node.data.type==='tool' && NodeUI.isVariable(graph) && !node.data.config.arguments;
-    const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
-    if(!tool){
+    const tool=node.data.type==='tool' && NodeUI.isVariable(graph);
+    if(!tool || node.data.config.arguments){
       form.elements.request.value = read(inputKey) ?? form.elements.request.value;
       form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
     }
+    const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
     debugNode = node.id;
     let currentId=null, frozenKey=null, previous=null;
     const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
@@ -3114,7 +3114,9 @@ window.DesktopWorkbench = (() => {
     form.append(cancel);
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
     form.onsubmit=async event=>{
-      event.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
+      event.preventDefault();const submit=form.querySelector('[type=submit]');
+      if(submit.disabled)return;
+      submit.disabled=true;
       try {
         if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
           throw Error('画布或工作区已切换，请重新打开单节点调试。');

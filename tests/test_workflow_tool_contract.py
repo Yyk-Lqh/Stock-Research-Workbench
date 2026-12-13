@@ -118,6 +118,14 @@ class WorkflowToolContractTests(unittest.TestCase):
         graph = self.graph(arguments=arguments)
         graph["nodes"][0]["data"]["config"]["fields"] = [{"name": "rows", "type": "list", "required": True}]
         task_input = {"rows": [{"n": 0}]}
+        preview = self.client.post("/api/workflows/tools/arguments", headers=MODE, json={
+            "binding": self.binding, "node": "read", "graph": graph,
+            "request": {"message": "TEST", "parameters": task_input}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn("契约参数", preview.json()["source"])
+        self.assertEqual(preview.json()["errors"], [])
+        self.assertEqual(preview.json()["arguments"]["flag"], False)
+        self.assertEqual(preview.json()["arguments"]["n"], 0)
         captured = []
 
         async def invoke(sid, name, params, *, check_contract, before_call, **kwargs):

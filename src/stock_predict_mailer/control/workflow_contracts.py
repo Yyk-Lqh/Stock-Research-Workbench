@@ -94,6 +94,27 @@ def _arguments(store, nodes, edges, key, typed, errors, warnings):
     if not typed:
         return "预测标的", {"subject": "string"}
     links = [edge for edge in edges if edge["target"] == key and edge.get("input") == "source"]
+    if node["type"] == "tool" and "arguments" in config:
+        from . import workflow_tool_fields
+
+        if links or config.get("source"):
+            errors.append("契约参数与整对象输入冲突，请移除参数对象连线或变量。")
+        params = config["arguments"]
+        if not isinstance(params, dict):
+            raise ServiceError("INVALID_WORKFLOW", "工具参数应为对象")
+        upstream = _upstream(edges, key)
+        for ref, field in workflow_tool_fields.references(config):
+            if not _type(nodes, ref) or ref.split(".")[0] not in upstream:
+                errors.append(f"{field} 缺少有效的上游变量。")
+        mapped = {}
+        for name, item in params.items():
+            if "value" in item:
+                mapped[name] = next((kind for typ, kind in JSON_TYPES.items() if values.matches_type(item["value"], typ)), "null")
+            elif "template" in item:
+                mapped[name] = "string"
+            else:
+                mapped[name] = None if "path" in item else JSON_TYPES.get(_type(nodes, item["source"]))
+        return f"契约参数 · {len(mapped)} 项", mapped
     if node["type"] == "tool" and "bindings" in config:
         if links or config.get("source"):
             errors.append("逐项映射与整对象输入冲突，请移除参数对象连线或变量。")
