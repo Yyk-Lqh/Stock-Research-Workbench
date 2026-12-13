@@ -2376,6 +2376,15 @@ window.DesktopWorkbench = (() => {
         for (const button of actions.children) button.className='btn tiny';
         host.append(actions);
       }
+      if(node?.data.type==='tool' && node.data.config?.binding) ToolTrace.render(host,{
+        node,record,events,scope,current,loadRun,flow:definition?.id,ids:read(nodeRunKey()),graph,
+        locate:archive?id=>{selectNode(id,true);fitCanvas(id);}:id=>showRun(record.value,record.events,{nodeId:id}),
+        edit:debug=>{
+          if(archive){clearArchive();workSurface='edit';restoreEditorView();deriveRuntime(task);updateWorkspaceTabs();}
+          focusReference(node.id);
+          if(debug && readyToSave() && !$('desktop-node-test').hidden)$('desktop-node-test').click();
+        }
+      });
       NodeUI.humanAction(host,record.value,events,values=>{
         if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
         return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
@@ -2473,7 +2482,7 @@ window.DesktopWorkbench = (() => {
       ['耗时',(step?.duration_ms ?? info.duration)==null?null:(step?.duration_ms ?? info.duration)+' ms'],
       ['来源',info.source || step?.source],['错误或跳过原因',output?.reason || step?.reason || failure || info.failure || step?.code],
       ['运行时间',workflow?.started_at || record.value.status.timestamp]]));
-    if(input!=null && !compactRun) nodeSection(host,'输入摘要').append(terms([['输入',input]]));
+    if(input!=null && !compactRun) nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
     if(usedModel)nodeSection(host,'实际模型').append(terms([
       ['模型',usedModel.model_name],['供应商 / 模型',usedModel.provider+' / '+usedModel.model],
       ['模型来源',{node:'节点指定',shared:'共享模型配置',fallback:'备用模型',entry:'运行入口选择',main:'主角色模型',workspace:'工作区默认模型'}[usedModel.model_source]],
@@ -2508,7 +2517,10 @@ window.DesktopWorkbench = (() => {
       ['引用',search.citations]]));
     if(result!=null && !compactRun) {
       const section=nodeSection(host,'输出摘要');
-      if(node?.data.type==='tool' && node.data.config?.binding) ToolMapping.output(section,result);
+      if(node?.data.type==='tool' && node.data.config?.binding) {
+        ToolMapping.output(section,result);
+        host.querySelector('.tt-panel')?.after(section);
+      }
       else section.append(terms([['输出',result]]));
     }
     const branch=events.findLast(event=>event.kind==='branch');

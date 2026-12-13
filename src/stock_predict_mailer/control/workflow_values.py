@@ -1324,7 +1324,7 @@ def assign_variable(config, bound, values, key, progress, session):
     return {name: result}
 
 
-async def evaluate(engine, node, request, values, settings, budget, spec, key, bound, progress, session):
+async def evaluate(engine, node, request, values, settings, budget, spec, key, bound, progress, session, *, tool_trace=None):
     kind, cfg = node["type"], node["config"]
     if kind == "input":
         output = {"message": request["message"], **request["parameters"]}
@@ -1360,7 +1360,10 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         label = next((case["label"] for case in cfg["cases"] if case["id"] == port), "默认出口")
         return {"selected": port, "label": label, "class_name": description, "class_label": label, "class_id": port, "usage": usage}
     if kind == "tool":
-        return await workflow_tool_fields.execute(engine, cfg, values, bound, budget, spec, key)
+        if {"contracts", "arguments", "outputs", "timeout", "retry", "on_error"} & cfg.keys():
+            return await workflow_tool_fields.execute(engine, cfg, values, bound, budget, spec, key)
+        arguments = tool_arguments(cfg, values, bound, key, trace=tool_trace)
+        return {"value": await read_tool(engine, cfg["binding"], arguments, budget, spec, key)}
     if kind in ("template", "analysis", "answer") or kind == "output" and "template" in cfg:
         if kind == "template" and cfg.get("mode") == "jinja2":
             content = workflow_llm.render_message(cfg["template"], "jinja2", values, key, "template", budget,
@@ -1485,7 +1488,12 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
     return {"value": json_text(source) if cfg["format"] == "text" else source}
 
 
-def tool_arguments(config, values, bound, key):
+def tool_arguments(config, values, bound, key, *, trace=None):
+    """Trace resolution outcomes only. Never persist raw arguments or a copy of the upstream scope."""
+    def resolved(entry, value):
+        entry.update(state="resolved", type={str: "string", int: "number", float: "number", bool: "boolean",
+                                             list: "array", dict: "object", type(None): "null"}.get(type(value), "unknown"))
+
     if "arguments" in config:
         return workflow_tool_fields.arguments(config, values, key)
     if "bindings" in config:
@@ -1494,27 +1502,42 @@ def tool_arguments(config, values, bound, key):
         arguments = {}
         for row in tool_bindings(config, key):
             name, ref = row["name"], row["source"]
+            entry = {**row, "state": "unavailable"}
+            if trace is not None:
+                trace.append(entry)
             value = resolve(values, ref, key)
             if "path" in row:
                 label = f"{name} ← {ref} · {row['path']}"
                 try:
                     value = workflow_paths.read(value, row["path"])
                 except ValueError as exc:
+                    entry["state"] = "wrong_type"
                     error(key, f"{label} · {exc}", "WORKFLOW_VALUE", field="bindings")
                 if value is workflow_paths.MISSING:
                     policy = row.get("missing", "error")
-                    if policy == "omit":
-                        continue
+                    entry["state"] = {"omit": "omitted", "null": "fallback_null", "error": "missing"}[policy]
                     if policy == "error":
                         error(key, f"{label} · 字段不存在或数组越界", "WORKFLOW_VARIABLE_MISSING", field="bindings")
-                    value = None
+                    if policy == "null":
+                        arguments[name] = None
+                    continue
+            resolved(entry, value)
             arguments[name] = value
         return arguments
+    entry = {"source": config.get("source"), "state": "unavailable"}
+    if trace is not None:
+        if trace:
+            entry = trace[0]
+        else:
+            trace.append(entry)
     arguments = bound.get("source", {})
     if "source" not in bound and config.get("source"):
         arguments = resolve(values, config["source"], key)
     if not isinstance(arguments, dict):
+        entry["state"] = "wrong_type"
         error(key, "工具参数需要 JSON 对象", "WORKFLOW_VALUE")
+    resolved(entry, arguments)
+    entry["count"] = len(arguments)
     return arguments
 
 
@@ -1598,7 +1621,7 @@ def tool_summary(output, prefix=""):
     return result
 
 
-def bind_edges(node, links, nodes, values, key):
+def bind_edges(node, links, nodes, values, key, *, tool_trace=None):
     ports = {} if explicit_variable_source(node) else input_ports(node)
     if node["type"] == "aggregate" and node["config"].get("mode") == "groups":
         ports = {}
@@ -1610,6 +1633,8 @@ def bind_edges(node, links, nodes, values, key):
         ref = edge_reference(nodes[edge["source"]], edge)
         if ref in values:
             grouped[port].append(values[ref])
+            if port == "source" and tool_trace is not None:
+                tool_trace.append({"source": ref, "state": "unavailable"})
         elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "null":
             grouped[port].append(None)
         elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error":
@@ -1763,6 +1788,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         restored = resume is not None and index == start
         details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract", "tool", "analysis") else
                    summarize(session.mask(values) if session else values)}
+        trace = {"tool_trace": []} if node["type"] == "tool" else {}
         model_exit = code_exit = http_exit = None
         count_step = not workflow_delivery.is_control(node)
         preview = reply_preview(key, node, nodes, incoming, progress) if show_replies else None
@@ -1801,7 +1827,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                 elif node["type"] == "delivery":
                     output = await workflow_delivery.send(engine, values, node["config"], request, budget, progress, key)
                 else:
-                    bound = bind_edges(node, active, nodes, values, key)
+                    bound = bind_edges(node, active, nodes, values, key, **trace)
                     if node["type"] == "llm":
                         output, model_exit = await workflow_llm.evaluate(engine, node["config"], request, values, settings,
                                                                         budget, spec, key, reply_preview=preview)
@@ -1811,7 +1837,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                     elif node["type"] == "code" and "program" in node["config"]:
                         output, code_exit = await execute_code(node["config"], values, budget, progress, key)
                     else:
-                        output = await evaluate(engine, node, request, values, settings, budget, spec, key, bound, progress, session)
+                        output = await evaluate(engine, node, request, values, settings, budget, spec, key, bound, progress, session, **trace)
                 limit = 48 if node["type"] == "llm" else 16
                 measured = output
                 if node["type"] == "http":
@@ -1831,7 +1857,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         except ServiceError as exc:
             if preview:
                 preview.reset()
-            progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code,
+            progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code, **trace,
                           **({"field": exc.field} if isinstance(exc, FieldError) else {}))
             raise
         if node["type"] in ("classifier", "branch"):
@@ -1866,7 +1892,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             port = workflow_agent.outputs(node["config"])["json"][0]
             if port in preview_output:
                 preview_output = {**preview_output, port: [{k: row[k] for k in ("round", "tool")} for row in preview_output[port]]}
-        progress.emit("node_result", step=key, status=status, label=node["label"],
+        progress.emit("node_result", step=key, status=status, label=node["label"], **trace,
                       summary=tool_summary(preview_output) if node["type"] == "tool" else summarize(preview_output),
                       **({"retries": progress.retries.get(key, 0)} if node["type"] == "tool" else {}))
         if node["type"] == "output":
