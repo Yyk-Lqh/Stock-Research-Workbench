@@ -130,6 +130,27 @@ class ContractTests(unittest.TestCase):
         self.lookup["data"].update(type="retrieval", config={"binding": self.before})
         self.assertIn("缺少必填参数", str(self.inspect()["errors"]))
 
+    def test_replacement_detects_nested_changes_for_mapped_consumers(self):
+        self.prepare()
+        self.discover(self.old)
+        row = {"name": "subject", "source": "lookup.value", "path": "facts[2].id"}
+        self.graph["nodes"].append(node("detail", "tool", binding=self.before, bindings=[row]))
+        self.graph["edges"].append(edge("lookup", "detail"))
+        self.discover(self.new)
+        self.assertIn("facts[2].id", str(self.inspect()["warnings"]))
+
+        def check(kind):
+            item = {"type": "object", "properties": {"id": {"type": kind}}}
+            output = {"type": "object", "properties": {"facts": {"type": "array", "items": item}}}
+            analysis_tools.record_discovery(self.store, self.new, {"tools": [
+                {"name": "get_context", "inputSchema": {"type": "object"}, "outputSchema": output}]})
+            return self.inspect()
+
+        self.assertIn("facts[2].id 类型冲突", str(check("number")["errors"]))
+        self.assertFalse(check("string")["errors"])
+        self.graph["nodes"][-1]["data"]["enabled"] = False
+        self.assertFalse(check("number")["errors"])
+
     def test_whole_object_transfer_and_downstream_revision(self):
         self.prepare()
         self.discover(self.old)

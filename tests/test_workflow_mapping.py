@@ -3,7 +3,8 @@ import unittest
 from unittest.mock import patch
 
 import test_workflow_nodes as fixtures
-from stock_predict_mailer.control import analysis_tools
+from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.control import analysis_tools, workflow_paths, workflow_values
 from test_workflow_chat import MODE
 from test_workflow_nodes import edge, node
 
@@ -143,6 +144,125 @@ class ToolMappingTests(unittest.TestCase):
         changed = self.client.post("/api/workflows/tools/replacement", headers=MODE, json=body).json()
         self.assertIn("类型冲突", str(changed["errors"]))
         self.assertNotEqual(preview["revision"], changed["revision"])
+
+    def chain(self):
+        self.prepare()
+        self.row = {"name": "subject", "source": "fetch.value", "path": "facts[0].id"}
+        self.graph["nodes"].insert(2, node("second", "tool", binding=self.binding, bindings=[self.row]))
+        self.graph["nodes"][-1]["data"]["config"]["source"] = "second.value"
+        self.graph["edges"][1:] = [edge("fetch", "second"), edge("second", "out")]
+        self.payload["node"] = "second"
+        props = {"id": {"type": "string", "example": "hidden-sample"}, "value": {"type": "number"},
+                 "access_token": {"type": "string"}}
+        analysis_tools.record_discovery(self.store, self.service, {"tools": [{
+            "name": "get_context",
+            "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"]},
+            "outputSchema": {"type": "object", "properties": {
+                "facts": {"type": "array", "items": {"type": "object", "properties": props}}}},
+        }]})
+
+    def test_chain_declared_paths_and_real_stdio_calls(self):
+        self.chain()
+        info = self.preview()
+        self.assertFalse(info["errors"])
+        self.assertIsNone(info["arguments"])
+        self.assertEqual(info["pending"], ["fetch.value"])
+        self.assertIn("fetch.value.facts[0].id", info["source"])
+        self.assertIn({"path": "facts[0].id", "types": ["string"]}, info["paths"])
+        self.assertNotIn("access_token", str(info))
+        self.assertNotIn("hidden-sample", str(info))
+        flow = self.save("读取嵌套字段", self.graph)
+        self.assertEqual(flow["graph"]["nodes"][2]["data"]["config"]["bindings"][0], self.row)
+        actual = self.result(self.run_flow(flow, "串联", ticker="FIXTURE.SZ"))
+        self.assertEqual(actual["subject"], "mcp-close")
+
+    def test_chain_respects_source_scope_and_stale_cache(self):
+        self.chain()
+        self.graph["nodes"][2]["data"]["config"]["binding"] = self.payload["binding"] = "stock:daily_bars"
+        self.row["name"] = "symbol"
+        self.payload["request"]["tools"] = []
+        self.assertEqual(self.client.post(URL, headers=MODE, json=self.payload).status_code, 403)
+        self.payload["request"]["tools"] = [self.binding]
+        self.assertFalse(self.preview()["errors"])
+        analysis_tools.record_discovery(self.store, self.service, error="offline")
+        self.assertIn("运行时确认", str(self.preview()["warnings"]))
+        info = self.client.post(URL, headers=MODE, json={"binding": self.binding}).json()
+        self.assertEqual(info["paths"], [])
+        self.store.put("mcp", {**self.service, "enabled": False}, self.service["id"])
+        self.assertEqual(self.client.post(URL, headers=MODE, json=self.payload).status_code, 403)
+
+    def test_chain_array_type_and_missing_warnings(self):
+        self.chain()
+        self.row.update(path="facts[9].value", missing="omit")
+        preview = self.preview()
+        self.assertIn("类型冲突", str(preview["errors"]))
+        self.assertIn("必填", str(preview["warnings"]))
+        self.row.update(path="facts[9].id", missing="null")
+        self.assertIn("不接受 null", str(self.preview()["warnings"]))
+        self.row.update(path="facts[1].unknown", missing="error")
+        self.assertIn("运行时确认", str(self.preview()["warnings"]))
+
+    def test_entry_path_preview_and_runtime_match(self):
+        self.prepare()
+        self.input["data"]["config"]["fields"][0]["type"] = "list"
+        self.cfg["bindings"][0].update(path="[1].标的")
+        data = [{"标的": "TEST"}, {"标的": "FIXTURE.SZ"}]
+        self.payload["request"]["parameters"]["ticker"] = data
+        self.assertEqual(self.preview()["arguments"], {"subject": "FIXTURE.SZ"})
+        flow = self.save("数组入口", self.graph)
+        self.assertEqual(self.result(self.run_flow(flow, "读取", ticker=data))["subject"], "FIXTURE.SZ")
+        self.cfg["bindings"][0].update(path="[2].标的", missing="omit")
+        self.assertIn("缺少必填", str(self.preview()["errors"]))
+        self.cfg["bindings"][0]["missing"] = "null"
+        self.assertIn("类型冲突", str(self.preview()["errors"]))
+
+    def test_validate_malformed_paths_and_wrong_root(self):
+        self.prepare()
+        row = self.cfg["bindings"][0]
+        row["path"] = "id"
+        self.assertFalse(self.validate()["runnable"])
+        self.input["data"]["config"]["fields"][0]["type"] = "object"
+        self.assertTrue(self.validate()["runnable"])
+        for path in ["[0]", "a[-1]", "a[*]", "a..b", ".a", "a.", "api_key", "a.__proto__", "q[00]",
+                     "constructor", "a[10000]", "a().b", "x." * 8 + "z", "x" * 201, None, [], ""]:
+            row["path"] = path
+            self.assertFalse(self.validate()["runnable"], path)
+        row.update(path="id", missing="default")
+        self.assertFalse(self.validate()["runnable"])
+        row.pop("path")
+        row["missing"] = "omit"
+        self.assertFalse(self.validate()["runnable"])
+
+    def test_missing_distinct_from_null_wrong_type_and_unexecuted_branch(self):
+        row = {"source": "fetch.value", "name": "v", "path": "facts[0][0].id"}
+        cfg = {"bindings": [row]}
+
+        def read(data):
+            return workflow_values.tool_arguments(cfg, data, {}, "test")
+
+        absent = {"fetch.value": {"facts": [[]]}}
+        with self.assertRaises(ServiceError) as caught:
+            read(absent)
+        self.assertEqual(caught.exception.code, "WORKFLOW_VARIABLE_MISSING")
+        row["missing"] = "null"
+        self.assertEqual(read(absent), {"v": None})
+        row["missing"] = "omit"
+        self.assertEqual(read(absent), {})
+        for value in (0, False, None, ""):
+            self.assertIs(read({"fetch.value": {"facts": [[{"id": value}]]}})["v"], value)
+        for wrong in ({}, {"fetch.value": {"facts": [None]}}, {"fetch.value": {"facts": {}}}):
+            with self.assertRaises(ServiceError):
+                read(wrong)
+        with self.assertRaises(ServiceError):
+            workflow_values.template_bindings(cfg, "template", program=True)
+
+    def test_schema_outline_is_bounded(self):
+        props = {f"key{i}": {"type": "string"} for i in range(100)}
+        self.assertEqual(len(workflow_paths.outline({"properties": props})), 64)
+        nested = {"type": "number"}
+        for _ in range(10):
+            nested = {"type": "array", "items": nested}
+        self.assertEqual(len(workflow_paths.outline(nested)), 8)
 
     def test_large_summary_redacts_before_shortening(self):
         from stock_predict_mailer.control.workflow_values import summarize

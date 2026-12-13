@@ -502,7 +502,10 @@ def main():
                     analysis_tools.record_discovery(server.store, service, {"tools": [{
                         "name": "get_context",
                         "inputSchema": {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"]},
-                        "outputSchema": {"type": "object", "properties": {"facts": {"type": "array"}, "subject": {"type": "string"}}},
+                        "outputSchema": {"type": "object", "properties": {
+                            "facts": {"type": "array", "items": {"type": "object", "properties": {
+                                "id": {"type": "string"}, "value": {"type": "number"}}}},
+                            "subject": {"type": "string"}}},
                     }]})
         tools = (start_tool_directory_provider(args.tool_http_port, tool_timeline, runtime_tools=args.tool_runtime_fixture)
                  if args.tool_http_port else None)
