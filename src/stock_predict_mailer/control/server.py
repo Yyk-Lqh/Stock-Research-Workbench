@@ -69,6 +69,8 @@ CONSOLE_ASSETS = {
     "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
     "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
     "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
+    "/openapi-mock.js": ("openapi-mock.js", "text/javascript; charset=utf-8"),
+    "/tool-activity.js": ("tool-activity.js", "text/javascript; charset=utf-8"),
     "/tool-history.js": ("tool-history.js", "text/javascript; charset=utf-8"),
     "/prediction-review.js": ("prediction-review.js", "text/javascript; charset=utf-8"),
     "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
@@ -1082,6 +1084,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if kind == "mcp" and pid == "presets" and action == "local-finance":
                         profile, created = mcp_presets.create_local_finance(store, self.body())
                         self.output({"profile": profile, "created": created}, 201 if created else 200)
+                    elif kind == "mcp" and pid == "presets" and action == "openapi-mock":
+                        self.output(mcp_presets.open_api_mock(store, self.body()))
                     elif kind == "models" and action == "test":
                         profile = store.get("models", pid)
                         revision = profile.get("config_revision")

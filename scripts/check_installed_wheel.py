@@ -21,6 +21,7 @@ from stock_predict_mailer.operations.schema_models import catalogue
 package = Path(stock_predict_mailer.__file__).resolve().parent
 assert package.is_relative_to(Path(sys.prefix).resolve()), package
 assets = [STATIC / filename for filename, _ in CONSOLE_ASSETS.values()]
+assets.append(package.parent / "mcp_server" / "openapi_example.yaml")
 assets.extend([STATIC / "vendor" / "cobe-2.1.0.js", package / "web" / "index.html"])
 for asset in assets:
     assert asset.is_file() and asset.stat().st_size, asset
