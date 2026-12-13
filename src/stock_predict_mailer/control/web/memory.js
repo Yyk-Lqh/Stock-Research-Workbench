@@ -11178,7 +11178,7 @@ window.WorkflowNodeUI = (() => {
     if(!request || events.some(event=>event.seq>request.seq && event.kind==='step' && event.step===request.step))return;
     return request;
   }
-  function humanAction(host, task, events, submit) {
+  function humanAction(host, task, events, submit, scope) {
     const request=pendingInput(task,events);
     if(!request)return;
     const form=element('form','workflow-human-action');
@@ -11211,6 +11211,7 @@ window.WorkflowNodeUI = (() => {
       button.type='submit';button.dataset.action=item.id || '';
       if(dialog && item.id==='skip')button.formNoValidate=true;
     }
+    if(request.dialog==='prediction_review')PredictionReview.show(dialog,task,request,buttons,scope);
     const actions=[...buttons.children];
     const feedback=text(form,'p','','warn');feedback.setAttribute('role','status');
     form.onsubmit=async event=>{
@@ -11225,13 +11226,14 @@ window.WorkflowNodeUI = (() => {
           spec.type==='boolean'?field.value==='true':field.value;}
         catch (_) {feedback.textContent=`${spec.label || spec.name} 的 JSON 格式无效`;field.focus();return;}
       }
-      for(const button of actions)button.disabled=true;
+      const enabled=actions.filter(button=>!button.disabled);
+      for(const button of enabled)button.disabled=true;
       try {
         await submit({node:request.step,request_id:request.request_id,values,...(request.actions?{action:action.dataset.action}:{})});
         feedback.textContent='已提交，等待流程继续。';
         dialog?.close();
       }
-      catch (error) {feedback.textContent=error.message;for(const button of actions)button.disabled=false;}
+      catch (error) {feedback.textContent=error.message;for(const button of enabled)button.disabled=false;}
     };
     if(!dialog){host.append(form);return;}
     const reopen=text(host,'button',request.label,'btn');reopen.type='button';
@@ -11801,7 +11803,7 @@ window.DesktopWorkbench = (() => {
     merge:['汇总模型','汇总同一预测上下文中已完成的分析结果与证据。'],
     chart:['图表渲染','使用已校验的时间序列生成图表。'],
     report:['报告渲染','将分析、证据与图表写入报告。'],
-    delivery:['发送条件','报告完成后，按本轮通知设置和已授权收件人发送。'],
+    delivery:['发送条件','可在投递前查看报告、图表与收件人。只向本轮已授权的收件人发送。'],
     database:['只读查询',''],
     tool:['内置工具',''],
   };
@@ -11975,7 +11977,7 @@ window.DesktopWorkbench = (() => {
       const type = raw.version === 1 ? fallback[data.actualKey] || String(data.type || 'custom') : String(data.type || 'custom');
       const fields = type==='database' ? {source:'string',query:'string',scope:'string',path:'string',table:'string',
         symbol_column:'string',limit:'number',include_fact:'boolean'} : type==='tool' ? {tool:'string',required:'boolean'} :
-        ['chart','report'].includes(type) ? {renderer:'string'} : type==='analysis' ? {model:'string',shared_model:'string',
+        type==='delivery' ? {review_seconds:'number'} : ['chart','report'].includes(type) ? {renderer:'string'} : type==='analysis' ? {model:'string',shared_model:'string',
           instruction:'string',instruction_mode:'string',strategy:'string',max_iterations:'number',template:'string',context:'string'} :
           {model:'string',binding:'string'};
       const variable = NodeUI.variableTypes.includes(type) || typed && ['input','analysis','tool','knowledge','delivery'].includes(type);
@@ -12406,6 +12408,7 @@ window.DesktopWorkbench = (() => {
     const type=fields.type, config=type===node.data.type && !workflowCatalog?.nodes[type]?{...node.data.config}:{};
     if (fields.binding?.trim() && type==='retrieval')Object.assign(config,{binding:fields.binding.trim()},form.workflowBinding.read());
     if (fields.model && ['analysis','merge'].includes(type)) config.model=fields.model;
+    if (type==='delivery' && fields.review_seconds) config.review_seconds=Number(fields.review_seconds);
     if (fields.renderer && ['chart','report'].includes(type)) config.renderer=fields.renderer;
     if (type==='tool') Object.assign(config,{tool:fields.tool,required:form.elements.required.checked});
     if (type==='database') {
@@ -12740,6 +12743,7 @@ window.DesktopWorkbench = (() => {
     const tool=workflowCatalog?.nodes.tool?.options[node.data.config?.tool]?.label;
     const renderer=node.data.config?.renderer && workflowCatalog?.nodes[node.data.type]?.options?.[node.data.config.renderer];
     const configured=(node.data.type==='database' && query ? `${query} · 最多 ${node.data.config?.limit ?? database.defaults.limit} 条` : '') ||
+      (node.data.config?.review_seconds && '本人复核 · ' + PredictionReview.labels[node.data.config.review_seconds]) ||
       renderer || tool || node.data.config?.binding || (node.data.config?.model && safeProfiles().find(profile=>profile.id===node.data.config.model)?.name);
     const modelName=id=>safeProfiles().find(item=>item.id===(id||AnalysisMode.model()))?.name || '待配置 · 模型';
     const summaries=compact?[]:article.dataset.draft?['缺少执行器 · 更换节点类型']:NodeUI.summary(node,valueGraph,modelName);
@@ -13822,11 +13826,13 @@ window.DesktopWorkbench = (() => {
       '<label data-node-config="sqlite">标的列（可选）<input name="symbol_column" maxlength="128" placeholder="例如 symbol"></label>'+
       '<label data-node-config="database">返回条数<input name="limit" type="number" min="1" step="1" required></label>'+
       '<label data-node-config="database" class="desktop-flow-check"><input name="include_fact" type="checkbox"> 将返回条数作为事实传给下游</label>';
+    PredictionReview.configure(controls);
     form.querySelector('[data-reload-mcp]').onclick=()=>fillMcpTools(form,true);
     const policy=nodeSection(form,'执行策略');
     policy.innerHTML='<label>失败处理<select name="failurePolicy"><option value="stop">停止流程</option></select></label>'+
       '<label class="desktop-flow-check"><input name="enabled" type="checkbox"> 启用此节点</label>';
     const fields={...node.data,...node.data.config,...saved};
+    form.elements.review_seconds.value=fields.review_seconds || '';
     if(panel) {
       const metadata=text(form,'details','','workflow-connect-manual');
       text(metadata,'summary','节点设置');
@@ -13872,14 +13878,14 @@ window.DesktopWorkbench = (() => {
           }
         }
       }
-      controls.hidden=Boolean(panel && ['input','validation','forecast','knowledge','delivery'].includes(nodeType));
+      controls.hidden=Boolean(panel && ['input','validation','forecast','knowledge'].includes(nodeType));
       for(const label of form.querySelectorAll('[data-node-config]')) {
         const key=label.dataset.nodeConfig;
         const type=form.elements.type.value;
         const source=form.elements.source.value;
         const visible={database:type==='database',tasks:type==='database'&&source==='tasks',
           sqlite:type==='database'&&source==='sqlite',binding:type==='retrieval',tool:type==='tool',model:['analysis','merge'].includes(type),
-          renderer:['chart','report'].includes(type)};
+          review:type==='delivery',renderer:['chart','report'].includes(type)};
         label.hidden=!visible[key] || (label.contains(form.querySelector('[data-scan-folder]')) &&
           form.querySelector('[data-scan-scope]').value!=='directory');
         const control=label.querySelector('input,select,textarea');
@@ -14114,7 +14120,7 @@ window.DesktopWorkbench = (() => {
       NodeUI.humanAction(host,record.value,events,values=>{
         if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
         return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
-      });
+      },scope);
     }
     if(compactRun) {
       const final=events.findLast(event=>event.kind==='agent_iteration' && event.action==='final');
@@ -14467,6 +14473,8 @@ window.DesktopWorkbench = (() => {
       <button type="button" class="btn" data-close>关闭</button></div><p role="status"></p></form>`;
     const form=dialog.querySelector('form'), field=form.elements.request, status=form.querySelector('[role=status]');
     const submit=form.querySelector('[type=submit]');
+    const review=snapshot.graph.nodes.some(n=>n.data.type==='delivery' && n.data.config?.review_seconds);
+    const mail=review && run && PredictionReview.inputs(form);
     field.value=JSON.stringify(currentTestInput(),null,2);
     dialog.querySelector('[data-sample]').onclick=()=>{
       field.value=JSON.stringify(window.sample(),null,2);
@@ -14485,6 +14493,11 @@ window.DesktopWorkbench = (() => {
         if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error('预测输入需要使用 JSON 对象');
         const input=parsed.schema_version==='1' && parsed.prediction_id ? {prediction:parsed} : parsed;
         if (!input.prediction && !input.conversation_id) throw Error('请提供预测或可续用预测的专业会话');
+        const request={notify:false,...input};
+        if(review) {
+          if(mail)mail(request);
+          delete input.notify;delete input.recipient;delete input.recipients;
+        }
         write(inputKey,input,scope);
         if (!run) {
           dialog.close();
@@ -14492,7 +14505,6 @@ window.DesktopWorkbench = (() => {
           setMessage('预测流程输入已保存');
           return;
         }
-        const request={notify:false,...input};
         const next=JSON.stringify(request);
         if (next!==signature) {signature=next;key=crypto.randomUUID();newConversation=null;}
         submit.disabled=true;
@@ -18655,7 +18667,7 @@ window.WorkflowChat = (() => {
         const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,context);
         if (AnalysisMode.sameOwner(context) && matches(entry.flowId)) schedule(0);
         return result;
-      });
+      },context);
     for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
     if (!analysis) for (const event of entry.events.values()) {
       if (event.kind !== 'chart' || !event.svg) continue;
@@ -18890,6 +18902,10 @@ window.WorkflowChat = (() => {
       const select = mk('select'); select.name = 'field-' + key;
       select.append(new Option('不使用', ''), new Option('选填', 'optional'), new Option('必填', 'required'));
       select.value = defaultFields[key] ? 'required' : key in defaultFields ? 'optional' : '';
+      if (['notify','recipients'].includes(key) && snapshot.graph.nodes.some(n=>n.data.type==='delivery' && n.data.config?.review_seconds)) {
+        if (!select.value) select.value='optional';
+        select.options[0].disabled=true;
+      }
       select.disabled = key === 'prediction';
       label.append(select); form.querySelector('fieldset').append(label);
     }

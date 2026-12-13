@@ -3376,7 +3376,7 @@ window.WorkflowNodeUI = (() => {
     if(!request || events.some(event=>event.seq>request.seq && event.kind==='step' && event.step===request.step))return;
     return request;
   }
-  function humanAction(host, task, events, submit) {
+  function humanAction(host, task, events, submit, scope) {
     const request=pendingInput(task,events);
     if(!request)return;
     const form=element('form','workflow-human-action');
@@ -3409,6 +3409,7 @@ window.WorkflowNodeUI = (() => {
       button.type='submit';button.dataset.action=item.id || '';
       if(dialog && item.id==='skip')button.formNoValidate=true;
     }
+    if(request.dialog==='prediction_review')PredictionReview.show(dialog,task,request,buttons,scope);
     const actions=[...buttons.children];
     const feedback=text(form,'p','','warn');feedback.setAttribute('role','status');
     form.onsubmit=async event=>{
@@ -3423,13 +3424,14 @@ window.WorkflowNodeUI = (() => {
           spec.type==='boolean'?field.value==='true':field.value;}
         catch (_) {feedback.textContent=`${spec.label || spec.name} 的 JSON 格式无效`;field.focus();return;}
       }
-      for(const button of actions)button.disabled=true;
+      const enabled=actions.filter(button=>!button.disabled);
+      for(const button of enabled)button.disabled=true;
       try {
         await submit({node:request.step,request_id:request.request_id,values,...(request.actions?{action:action.dataset.action}:{})});
         feedback.textContent='已提交，等待流程继续。';
         dialog?.close();
       }
-      catch (error) {feedback.textContent=error.message;for(const button of actions)button.disabled=false;}
+      catch (error) {feedback.textContent=error.message;for(const button of enabled)button.disabled=false;}
     };
     if(!dialog){host.append(form);return;}
     const reopen=text(host,'button',request.label,'btn');reopen.type='button';

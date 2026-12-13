@@ -1,4 +1,4 @@
-"""Durable, encrypted checkpoints for a variable workflow awaiting human input."""
+"""Durable, encrypted checkpoints for a workflow awaiting human input."""
 from __future__ import annotations
 
 import json
@@ -68,6 +68,8 @@ class WorkflowPauses:
 
     def park(self, tid, request_id, node, label, config, checkpoint, now):
         deadline = now.timestamp() + config["wait_seconds"]
+        if "expires_at" in config:
+            deadline = min(deadline, config["expires_at"])
         form = {"actions": config["actions"], "prompt": config["prompt"]} if "actions" in config else {}
         dialog = {"dialog": config["dialog"]} if "dialog" in config else {}
         sealed = self._seal({"version": 1, **checkpoint, "paused_at": now.timestamp(), "fields": config["fields"], **form, **dialog})

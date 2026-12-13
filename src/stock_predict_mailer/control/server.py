@@ -57,6 +57,7 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/prediction-review.js": ("prediction-review.js", "text/javascript; charset=utf-8"),
     "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
     "/workflow-tools.css": ("workflow-tools.css", "text/css; charset=utf-8"),
     "/tools-center.js": ("modules/tools-center.js", "text/javascript; charset=utf-8"),
@@ -164,6 +165,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
             if not valid:
                 raise ServiceError("FORBIDDEN", "请从本机控制台建立会话")
             if mutation and not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), csrf):
+                # Host, origin and session are valid. Drain only bounded console JSON, without decoding it.
+                # Otherwise Windows can reset the connection before the 403 reaches the client.
+                if self.path.startswith("/api/"):
+                    self.discard_rejected_body()
                 raise ServiceError("FORBIDDEN", "缺少有效 CSRF token")
 
         def knowledge_owner(self):
@@ -855,6 +860,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         body = {"items": [with_task_mode(json.loads(r[1])) for r in rows[:limit]]}
                         body["next_before" if order == "desc" else "next_after"] = rows[limit - 1][0] if len(rows) > limit else None
                         self.output(body)
+                    elif method == "GET" and len(parts) == 4 and parts[3] == "delivery-review":
+                        from .prediction_review import preview as review_preview
+
+                        require_mode(PROFESSIONAL, self.request_mode(write=True))
+                        self.output(review_preview(engine, parts[2], owner))
                     elif method == "GET" and len(parts) == 4 and parts[3] in ("report", "analysis", "mail"):
                         task = store.task(parts[2])
                         if parts[3] == "report" and task["status"]["state"] in ("failed", "canceled"):

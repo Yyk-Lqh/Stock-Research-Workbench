@@ -1234,7 +1234,7 @@ window.WorkflowChat = (() => {
         const result = await api('tasks/'+encodeURIComponent(id)+'/continue','POST',values,undefined,context);
         if (AnalysisMode.sameOwner(context) && matches(entry.flowId)) schedule(0);
         return result;
-      });
+      },context);
     for (const [key, reply] of replies) renderReply(entry, progress, key, reply, readonly);
     if (!analysis) for (const event of entry.events.values()) {
       if (event.kind !== 'chart' || !event.svg) continue;
@@ -1469,6 +1469,10 @@ window.WorkflowChat = (() => {
       const select = mk('select'); select.name = 'field-' + key;
       select.append(new Option('不使用', ''), new Option('选填', 'optional'), new Option('必填', 'required'));
       select.value = defaultFields[key] ? 'required' : key in defaultFields ? 'optional' : '';
+      if (['notify','recipients'].includes(key) && snapshot.graph.nodes.some(n=>n.data.type==='delivery' && n.data.config?.review_seconds)) {
+        if (!select.value) select.value='optional';
+        select.options[0].disabled=true;
+      }
       select.disabled = key === 'prediction';
       label.append(select); form.querySelector('fieldset').append(label);
     }

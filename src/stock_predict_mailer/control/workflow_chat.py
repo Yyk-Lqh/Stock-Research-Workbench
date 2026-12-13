@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
-from . import workflow_entry, workflow_research, workflow_stock, workflow_templates
+from . import prediction_review, workflow_entry, workflow_research, workflow_stock, workflow_templates
 from .execution import PRESETS
 from .images import IMAGE_LIMIT, IMAGE_TYPES, image_value
 from .memory import LOCAL_KNOWLEDGE_OWNER
@@ -265,6 +265,9 @@ class WorkflowChat:
             variables = declared if isinstance(declared, list) else []
             typed = dataflow(saved)
             inputs = {} if typed else input_schema(raw.get("inputs", DEFAULT_INPUTS))
+            if not typed and not problems and prediction_review.review_node(saved):
+                # Make the controls available without opting a run into delivery.
+                inputs = {"notify": False, "recipients": False, **inputs}
             value = {"id": flow_id or uuid.uuid4().hex, "mode": "custom", "name": name.strip(),
                      "description": description.strip(), "graph": saved, "graph_version": version,
                      "start": start["id"] if start else None, "inputs": inputs,

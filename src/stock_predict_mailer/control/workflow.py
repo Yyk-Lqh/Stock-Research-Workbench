@@ -8,6 +8,7 @@ from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins.registry import renderer_options
 from . import (
+    prediction_review,
     workflow_agent,
     workflow_database,
     workflow_delivery,
@@ -143,13 +144,17 @@ def validate_node(item, engine, settings, dataflow, *, definitions=None):
         graph_error("请先在用户输入节点启用自定义输入字段", key)
     allowed = {"retrieval": {"binding", "contracts"}, "analysis": workflow_agent.PREDICTION_KEYS, "merge": {"model"},
                "database": workflow_database.FIELDS, "tool": {"tool", "required"},
-               "chart": {"renderer"}, "report": {"renderer"}}.get(kind, set())
+               "chart": {"renderer"}, "report": {"renderer"}, "delivery": {"review_seconds"}}.get(kind, set())
     if dataflow:
         if not enabled or failure != "stop":
             graph_error("变量流程节点须启用，失败时停止执行", key)
         config = workflow_values.validate_config(kind, config, key)
     elif not isinstance(config, dict) or set(config) - allowed:
         graph_error("包含未登记的配置项", key)
+    if not dataflow and kind == "delivery" and "review_seconds" in config:
+        seconds = config["review_seconds"]
+        if type(seconds) is not int or seconds not in prediction_review.DURATIONS:
+            workflow_values.error(key, "请选择等待复核的时间（15 分钟、1 小时或 24 小时）", field="review_seconds")
     if "renderer" in config and (not isinstance(config["renderer"], str) or config["renderer"] not in renderer_options(kind)):
         graph_error("请选择与节点类型匹配的内置渲染插件", key)
     if kind == "database":
@@ -282,6 +287,9 @@ def validate_graph(raw, engine, settings, *, debug=None):
         workflow_delivery.validate_graph(graph, debug)
     if sum(node["data"]["type"] == "delivery" for node in nodes.values()) > 1:
         graph_error("整图最多一个邮件交付节点")
+    if not dataflow and (last := prediction_review.review_node(graph)):
+        # A reviewed delivery is terminal. Finish all other branches before parking.
+        order = [key for key in order if key != last] + [last]
     if len(json.dumps(graph, ensure_ascii=True)) > 32_768:
         graph_error("流程配置超过 32 KiB")
     return graph, order

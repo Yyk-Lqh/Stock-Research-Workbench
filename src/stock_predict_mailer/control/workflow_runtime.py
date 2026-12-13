@@ -9,7 +9,7 @@ from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.reporting import render, save_report
-from . import workflow_agent, workflow_tools
+from . import prediction_review, workflow_agent, workflow_tools
 from .execution import LABELS
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
@@ -165,14 +165,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
-        try:
-            receipt = await engine.notify_many(state["analysis"], request["recipients"], budget, progress, step=key)
-        except ServiceError as exc:
-            status = {"MAIL_UNCERTAIN": "uncertain", "CANCELLED": "canceled"}.get(exc.code, "failed")
-            progress.emit("mail", step=key, label=exc.message, status=status, code=exc.code)
-            raise
-        state["mail"] = receipt
-        progress.emit("mail", step=key, label=f"邮件状态：{receipt['status']}", status=receipt["status"])
+        state["mail"] = await prediction_review.deliver(engine, state["analysis"], request, budget, progress, key)
     return state
 
 
@@ -262,9 +255,11 @@ def preview(spec, request, settings):
                 continue
         dynamic = conditions and any(edge["condition"] != "always" or
                                      nodes[edge["source"]]["type"] in ("classifier", "branch") for edge in conditions)
+        review = node["type"] == "delivery" and "review_seconds" in node["config"]
+        detail = "本轮启用邮件时，生成报告后等待运行所有者复核" if review else "取决于运行中的上游输出" if dynamic else None
         statuses[key] = {"id": key, "state": "blocked" if key not in included else "skip" if reason else
-                         "conditional" if dynamic or (spec["mode"] == "system" and key == "merge") else "ready",
-                         "reason": reason or ("取决于运行中的上游输出" if dynamic else None)}
+                         "conditional" if review or dynamic or (spec["mode"] == "system" and key == "merge") else "ready",
+                         "reason": reason or detail}
     return {"version": spec["version"], "mode": spec["mode"], "nodes": list(statuses.values())}
 
 
@@ -291,7 +286,9 @@ def _node_summary(kind, state):
     return state[key] if key in state else summary(state)
 
 
-async def run(engine, spec, request, settings, budget, progress):
+async def run(engine, spec, request, settings, budget, progress, *, resume=None):
+    if resume is not None:
+        return await prediction_review.resume(engine, spec, resume, budget, progress)
     graph, order, debug = spec["graph"], spec["order"], spec["debug"]
     nodes, incoming = {node["id"]: node["data"] for node in graph["nodes"]}, defaultdict(list)
     for edge in graph["edges"]:
@@ -331,6 +328,9 @@ async def run(engine, spec, request, settings, budget, progress):
                 values[key] = upstream
             continue
         scoped = {k: value for k, value in upstream.items() if k not in ("attempts", "degraded", "error_code", "database", "tool_result")}
+        if kind == "delivery" and "review_seconds" in data["config"]:
+            prediction_review.park(engine, key, data, scoped, settings, budget, progress)
+            return None
         try:
             with progress.step(key, label, source=source, input_summary=summary(scoped)):
                 output = await _node(engine, key, data, scoped, settings, budget, progress, spec)

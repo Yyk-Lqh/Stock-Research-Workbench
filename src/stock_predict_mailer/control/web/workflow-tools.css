@@ -55,3 +55,34 @@
   max-height: min(460px, 90dvh);
   overflow: auto;
 }
+
+.workflow-mail-dialog.prediction-review {
+  width: min(660px, calc(100vw - 32px));
+  max-height: 92dvh;
+  overflow: auto;
+}
+.prediction-review .workflow-human-action { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.prediction-review section { display: grid; gap: 6px; font-size: 14px; min-width: 0; }
+.prediction-review .review-content {
+  max-height: 38dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.65;
+  padding: 12px;
+  margin: 4px 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.prediction-review .review-content pre { margin: 6px 0 0; white-space: pre-wrap; font: inherit; }
+.prediction-review summary { cursor: pointer; color: var(--accent); }
+.prediction-review figure { margin: 8px 0; }
+.prediction-review figure img { width: 100%; background: white; }
+.prediction-review .workflow-response-actions { flex-wrap: wrap; justify-content: flex-end; }
+
+.prediction-review-inputs { display: grid; gap: 8px; }
+.workflow-run-dialog .prediction-review-inputs label:first-child { display: flex; align-items: center; gap: 8px; }
+.prediction-review-inputs label[hidden] { display: none; }

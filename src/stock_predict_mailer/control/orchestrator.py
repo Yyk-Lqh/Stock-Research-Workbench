@@ -22,7 +22,7 @@ from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
-from . import analysis_tools, finance_tools, market_context
+from . import analysis_tools, finance_tools, market_context, prediction_review
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -384,6 +384,8 @@ class Orchestrator:
                 request = self.prepare(raw, owner, knowledge_owner=knowledge_owner, mode=mode)
                 if owner:
                     request["_owner"] = owner
+            if not owner and workflow and request.get("notify") and prediction_review.review_node(workflow["graph"]):
+                raise ServiceError("FORBIDDEN", "交付复核需要可确认身份的运行所有者")
             expert_id = request.get("_expert", {}).get("id", "general")
             if expert_id != "general":
                 if not owner or expert_id not in expert_installations(self.store, owner):
@@ -559,6 +561,11 @@ class Orchestrator:
                     raise ServiceError("INVALID_INPUT", "请选择有效的用户操作")
             elif "action" in body:
                 raise ServiceError("INVALID_INPUT", "旧版人工处理仅接受字段值")
+            if checkpoint.get("dialog") == prediction_review.DIALOG:
+                if body["values"]:
+                    raise ServiceError("INVALID_INPUT", "交付复核不能修改报告或收件人")
+                if action == "send":
+                    prediction_review.check_authorization(self.store, checkpoint["request"], checkpoint["runner"])
             mail_form = checkpoint.get("dialog") == workflow_delivery.RECIPIENT
             values = {} if mail_form and action == "skip" else bind_fields(checkpoint["fields"], body["values"], pending.node)
             if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
@@ -614,7 +621,9 @@ class Orchestrator:
                 elif workflow and workflow["mode"] == "custom":
                     from .workflow_runtime import run
 
-                    output = await run(self, workflow, request, settings, budget, progress)
+                    output = await run(self, workflow, request, settings, budget, progress, resume=resume)
+                    if output is None:
+                        return self.store.task(tid)
                 else:
                     output = await self.analyze(tid, request, settings, budget, progress)
                 with self.lock:
@@ -1166,13 +1175,14 @@ class Orchestrator:
         return {"analysis": analysis, "children": children, "conflicts": conflicts, "usage": budget.snapshot(),
                 "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
 
-    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail"):
+    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail", expected=None):
+        options = {"expected": expected} if expected else {}
         if len(recipients) == 1:
-            return await self.notify(analysis, recipients[0], budget, progress, step=step)
+            return await self.notify(analysis, recipients[0], budget, progress, step=step, **options)
         deliveries = []
         for recipient in recipients:
             try:
-                result = await self.notify(analysis, recipient, budget, progress, step=step)
+                result = await self.notify(analysis, recipient, budget, progress, step=step, **options)
             except ServiceError as exc:
                 result = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
             deliveries.append({**result, "recipient": recipient})
@@ -1181,11 +1191,12 @@ class Orchestrator:
         return {"status": next(iter(statuses)) if len(statuses) == 1 else "partial",
                 "recipients": recipients, "deliveries": deliveries}
 
-    async def notify(self, analysis, recipient, budget, progress, *, step="mail"):
+    async def notify(self, analysis, recipient, budget, progress, *, step="mail", expected=None):
         def enqueue(service, profile=None):
             return service.enqueue(analysis, recipient, mcp_profile=profile)
 
-        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue, analysis=analysis, step=step)
+        return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue,
+                                  analysis=analysis, step=step, expected=expected)
 
     async def notify_workflow(self, run, recipient, text, synthetic, budget, progress, *, step="mail"):
         def enqueue(service, profile=None):
@@ -1193,7 +1204,7 @@ class Orchestrator:
 
         return await self._notify(recipient, synthetic, budget, progress, enqueue, step=step)
 
-    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None, step="mail"):
+    async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None, step="mail", expected=None):
         # Always reload authorization immediately before the external effect.
         policy = self.store.settings()["mail"]
         def check_recipient(current):
@@ -1201,6 +1212,8 @@ class Orchestrator:
                 raise ServiceError("PERMISSION_DENIED", "请核对收件人授权和邮件设置中的模拟结果许可")
 
         check_recipient(policy)
+        if expected:
+            prediction_review.check_route(self.store, policy, expected)
         service = MailService(self.store.root, policy)
         if policy["transport"] != "mcp":
             from ..mail_core.bindings import profile
@@ -1224,6 +1237,8 @@ class Orchestrator:
                 return historical
             require_new_prediction(service, analysis)
         selected = mcp_profile(self.store, policy)
+        if expected:
+            prediction_review.check_route(self.store, policy, expected, selected)
         queued = enqueue(service, selected)
 
         def authorize():
