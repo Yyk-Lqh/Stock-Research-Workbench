@@ -176,6 +176,58 @@ class ToolMappingTests(unittest.TestCase):
         actual = self.result(self.run_flow(flow, "串联", ticker="FIXTURE.SZ"))
         self.assertEqual(actual["subject"], "mcp-close")
 
+    def test_trace_captures_only_resolved_metadata(self):
+        self.chain()
+        run = self.run_flow(self.save("工具追踪", self.graph), "追踪", ticker="FIXTURE.SZ")
+        self.assertEqual(self.result(run)["subject"], "mcp-close")
+        events = fixtures.VariableWorkflowTests.events(self, run)
+        traces = {e["step"]: e["tool_trace"] for e in events if "tool_trace" in e}
+        self.assertEqual(set(traces), {"fetch", "second"})
+        self.assertEqual(traces["second"], [{**self.row, "state": "resolved", "type": "string"}])
+        self.assertNotIn("FIXTURE.SZ", str(traces))
+        self.assertNotIn("mcp-close", str(traces))
+        self.assertEqual(len([e for e in events if e["kind"] == "tool" and e["status"] == "completed"]), 2)
+
+    def test_trace_reports_lookup_failure_before_second_call(self):
+        self.chain()
+        self.row["path"] = "facts[999].id"
+        run = self.run_flow(self.save("路径失败", self.graph), "追踪", ticker="FIXTURE.SZ")
+        self.assertEqual(run["status"]["state"], "failed")
+        events = [e for e in fixtures.VariableWorkflowTests.events(self, run) if e.get("step") == "second"]
+        self.assertFalse(any(e["kind"] == "tool" for e in events))
+        failure = next(e for e in events if e["kind"] == "node_result")
+        self.assertEqual(failure["tool_trace"], [{**self.row, "state": "missing"}])
+        self.assertEqual(failure["field"], "bindings")
+        self.assertEqual(failure["code"], "WORKFLOW_VARIABLE_MISSING")
+
+    def test_trace_whole_object_wire_has_origin_without_raw_values(self):
+        self.prepare()
+        self.input["data"]["config"]["fields"][0]["type"] = "object"
+        self.cfg.pop("bindings")
+        self.graph["edges"][0].update(input="source", field="ticker")
+        run = self.run_flow(self.save("连线追踪", self.graph), "追踪", ticker={"subject": "FIXTURE.SZ"})
+        self.assertEqual(self.result(run)["subject"], "FIXTURE.SZ")
+        event = next(e for e in fixtures.VariableWorkflowTests.events(self, run) if "tool_trace" in e)
+        self.assertEqual(event["tool_trace"], [{"source": "start.ticker", "count": 1, "state": "resolved", "type": "object"}])
+
+    def test_trace_distinguishes_null_omitted_and_invalid(self):
+        rows = [{"name": name, "source": "fetch.value", "path": name, "missing": policy}
+                for name, policy in [("blank", "omit"), ("absent", "null"), ("skip", "omit"), ("flag", "error")]]
+        cfg = {"bindings": rows}
+        trace = []
+        data = {"fetch.value": {"blank": None, "flag": False, "secret": "not-in-trace"}}
+        args = workflow_values.tool_arguments(cfg, data, {}, "test", trace=trace)
+        self.assertEqual(args, {"blank": None, "absent": None, "flag": False})
+        self.assertEqual([item["state"] for item in trace], ["resolved", "fallback_null", "omitted", "resolved"])
+        self.assertEqual(trace[0]["type"], "null")
+        self.assertEqual(trace[-1]["type"], "boolean")
+        self.assertNotIn("not-in-trace", str(trace))
+        rows[0]["path"] = "blank[0]"
+        trace = []
+        with self.assertRaises(ServiceError):
+            workflow_values.tool_arguments(cfg, data, {}, "test", trace=trace)
+        self.assertEqual(trace, [{**rows[0], "state": "wrong_type"}])
+
     def test_chain_respects_source_scope_and_stale_cache(self):
         self.chain()
         self.graph["nodes"][2]["data"]["config"]["binding"] = self.payload["binding"] = "stock:daily_bars"
