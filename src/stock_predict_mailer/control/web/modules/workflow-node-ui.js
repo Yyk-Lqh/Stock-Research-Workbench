@@ -232,7 +232,7 @@ window.WorkflowNodeUI = (() => {
   function branchCase(index) {
     return {id:'case_'+crypto.randomUUID().slice(0,8),label:'CASE '+index,logic:'and',conditions:[]};
   }
-  function summary(node, graph, model) {
+  function summary(node, graph, model, historical=false) {
     const kind=node.data.type, cfg=node.data.config, variables=isVariable(graph);
     if (!variables && !variableTypes.includes(kind)) {
       if(kind==='input') return ['预测数据 · 客观事实'];
@@ -249,7 +249,7 @@ window.WorkflowNodeUI = (() => {
       ...(!cfg.source?['待配置 · 上游变量']:[]),...(!cfg.cases?.length?['待配置 · 添加出口']:[])];
     if(kind==='llm'||kind==='analysis') return [model(cfg.model),
       cfg.template ? (cfg.format==='json'?'输出 JSON 对象':'输出文本') : '待配置 · 提示词'];
-    if(kind==='tool') return [cfg.binding || '待配置 · 授权工具'];
+    if(kind==='tool') return [WorkflowLinks.toolName(cfg.binding,historical)];
     if(kind==='extract') return [cfg.strategy==='model'?model(cfg.model):'JSON 解析',`${cfg.fields?.length || 0} 个输出字段`];
     if(kind==='knowledge') return ['运行所选资料库',cfg.source?'最多 '+cfg.limit+' 段':'待配置 · 查询变量'];
     if(kind===multiKnowledge) return [`${cfg.libraries?.length || 0} 个知识库 · 最多 ${cfg.limit ?? 4} 段`];

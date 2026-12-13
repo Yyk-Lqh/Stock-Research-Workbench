@@ -32,7 +32,7 @@
 .pd-dialog p { margin-top: 5px; }
 .pd-dialog .pd-ok { color: var(--accent); }
 .pd-dialog .pd-warning { color: var(--danger); font-weight: 500; }
-.pd-dialog p.pd-warning { margin-top: 16px; padding: 8px 12px; border-left: 3px solid; }
+.pd-dialog p.pd-warning:not(.wl-ref p) { margin-top: 16px; padding: 8px 12px; border-left: 3px solid; }
 .pd-dialog .pd-empty, .pd-flow { margin-top: 12px; border-radius: 10px; padding: 12px 15px; background: var(--surface-2); }
 .pd-flow p { font-size: 13px; }
 .pd-dialog .pd-record { display: block; width: 100%; margin-top: 6px; text-align: left; }
@@ -49,3 +49,20 @@
   .pd-dialog h2 { font-size: 16px; }
   .pd-dialog > header button { flex-shrink: 0; }
 }
+
+.wl-ref, .wl-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.wl-ref { margin-top: 9px; justify-content: space-between; }
+.wl-ref .btn { color: var(--accent); background: var(--surface); }
+.wl-ref > div { flex: 1 1 140px; min-width: 0; }
+.wl-ref .btn, .wl-actions .btn { min-height: 34px; }
+.workflow-issues { grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
+.wl-actions { margin-bottom: 6px; }
+.wl-choice {
+  background: var(--surface-2); padding: 14px; border-radius: 12px;
+  flex: 1 1 100%; min-width: 0; line-height: 1.6;
+}
+.wl-choice p { margin: 6px 0 10px; font-size: 13px; }
+.wl-choice select { display: block; width: 100%; min-width: 0; margin-bottom: 12px; }
+.wl-choice button + button { margin-left: 6px; }

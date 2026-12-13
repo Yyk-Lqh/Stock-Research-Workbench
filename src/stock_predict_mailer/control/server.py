@@ -57,6 +57,7 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/workflow-links.js": ("workflow-links.js", "text/javascript; charset=utf-8"),
     "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
     "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
     "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
@@ -389,6 +390,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             self.output(workflow_chat.list(owner, model=model, tools=tools))
                         elif not route and method == "POST":
                             self.output(workflow_chat.save(owner, self.body()), 201)
+                        elif len(route) == 1 and method == "GET":
+                            self.output(workflow_chat.get(owner, route[0]))
                         elif len(route) == 1 and method == "PUT":
                             self.output(workflow_chat.save(owner, self.body(), flow_id=route[0]))
                         elif len(route) == 1 and method == "DELETE":

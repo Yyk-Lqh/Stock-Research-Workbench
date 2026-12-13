@@ -75,7 +75,7 @@ window.PluginDetails = (() => {
     add(host,'p','这里只检查本地配置。测试与发现会连接服务，并读取工具输入说明。','hint');
   }
 
-  function impact(host, flows) {
+  function impact(host, flows, context) {
     const total = new Set(flows.map(flow=>flow.id)).size;
     const count = flows.reduce((n,flow)=>n+flow.nodes.length,0);
     add(host,'h3','工作流引用 · ' + total + ' 个流程 · ' + count + ' 个节点');
@@ -86,7 +86,7 @@ window.PluginDetails = (() => {
       add(group,'strong',flow.name);
       add(group,'p',flow.origins.map(key=>origins[key]).join(' · ') + (flow.draft?' · 草稿':'') + ' · ' +
         flow.revision.slice(0,10),'hint');
-      for (const node of flow.nodes) add(group,'p',node.label + ' → ' + node.uses.join('、'));
+      WorkflowLinks.references(group,flow,context);
     }
   }
 
@@ -172,7 +172,7 @@ window.PluginDetails = (() => {
         add(info,'code',id,'hint');
         if (mcp) mcpInfo(info,data); else pluginInfo(info,data);
         const refs = add(body,'section','','pd-refs');
-        impact(refs,result.flows);
+        impact(refs,result.flows,{data,scope,visible,dialog,status,change});
         if (!change) recent(refs,data,scope,visible,dialog);
         status.textContent = '本地检查 · ' + new Date(result.checked_at).toLocaleTimeString();
         if (mcp && !change) {

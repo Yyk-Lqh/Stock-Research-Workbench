@@ -813,7 +813,7 @@ globalThis.ToolsCenter = (() => {
 
   document.addEventListener('click', handleGlobalAction, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
-  return {install, view, refresh: () => load(true), openAction: kind => open(kind),
+  return {install, view, service, refresh: () => load(true), openAction: kind => open(kind),
     activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog, loadInstalled, installedCatalog: scopeCatalog,
     identityChanged() { window.PluginDetails?.close(); window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
 })();

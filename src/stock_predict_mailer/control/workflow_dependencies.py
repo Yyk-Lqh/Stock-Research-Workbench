@@ -75,9 +75,11 @@ def report(engine, value, selected, settings, issues):
     for node in graph["nodes"]:
         key = node["id"]
         for kind, name in references(node["data"], typed):
+            link = {}
             status, message = "ready", "已授权"
             if kind == "mcp":
                 binding = name
+                link["binding"] = binding
                 sid, tool = binding.split(":", 1)
                 name = f"MCP {sid[:8]} · {tool}"
                 try:
@@ -92,6 +94,7 @@ def report(engine, value, selected, settings, issues):
             elif kind in ("chart", "report"):
                 try:
                     plugin = registry.resolve(name, kind + "_renderer")
+                    link["renderer"] = name
                     name = plugin.manifest.label
                     message = "渲染插件可用"
                 except PluginError:
@@ -103,7 +106,7 @@ def report(engine, value, selected, settings, issues):
                 # HTTP policy is verified during node validation. Don't probe a draft's target.
                 if any(i["severity"] == "error" and i.get("node") in (None, key) for i in issues):
                     status, message = "warning", "请先处理校验问题"
-            rows.append({"node": key, "kind": kind, "name": name, "status": status, "message": message})
+            rows.append({"node": key, "kind": kind, "name": name, "status": status, "message": message, **link})
     return rows
 
 

@@ -222,6 +222,9 @@ window.DesktopWorkbench = (() => {
           {legacy:safeLegacy(data.legacy || data)} : {})
       }};
     });
+    // Imported definitions without layout are serialized with all coordinates at the origin.
+    if(historical && nodes.length>1 && nodes.every(({position:p})=>!p.x && !p.y))
+      nodes.forEach((node,i)=>{node.position=systemPosition(i);});
     const edges = raw.edges.map(edge=>{
       if (!edge || typeof edge.source!=='string' || typeof edge.target!=='string') throw Error('流程文件中有无效连线');
       return {id:String(edge.id||[edge.source,edge.output,edge.target,edge.input,edge.field].filter(Boolean).join('-')),source:edge.source,target:edge.target,
@@ -345,26 +348,14 @@ window.DesktopWorkbench = (() => {
     text(dialog,'h3','流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
     else text(dialog,'p','校验通过，可以运行。');
-    if(dependencies.length) {
-      const blocked=dependencies.filter(row=>row.status==='blocked').length;
-      text(dialog,'h4','工具依赖 · '+dependencies.length+' 项'+(blocked?' · '+blocked+' 项受阻':''));
-      text(dialog,'p','按当前工作区和本轮选择检查。点击条目定位节点。','hint');
-      for(const row of dependencies) {
-        const node=nodeById(row.node);
-        if(!node)continue;
-        const link=makeButton([node.data.label,row.name,row.message].join(' · '),()=>{
-          dialog.close();
-          inspectorTab='config';focusDownstream(row.node);
-        });
-        link.className='btn desktop-flow-issue';
-        link.dataset.dependency=row.status;
-        link.dataset.severity=row.status==='blocked'?'error':row.status;
-        dialog.append(link);
-      }
-      const refresh=makeButton('重新检查授权',()=>{dialog.close();checkWorkflow({show:true});});
-      refresh.className='btn';dialog.append(refresh);
-    }
-    dialog.append(makeButton('关闭',()=>dialog.close()));
+    if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
+      graph, nodeById, focus:focusReference, check:checkWorkflow,
+      pending:id=>nodeDrafts.has(id),
+      current:source=>source===graph && graph===checkedGraph && canvasVisible() && !showingRun(),
+      replace:nodes=>commit({nodes},'已替换工具 · 本机草稿，可撤销')
+    });
+    const close=makeButton('关闭',()=>dialog.close());
+    close.className='btn';dialog.append(close);
     dialog.onclose=()=>{dialog.remove();if(issuesDialog===dialog)issuesDialog=null;};
     issuesDialog=dialog;document.body.append(dialog);dialog.showModal();
   }
@@ -950,7 +941,7 @@ window.DesktopWorkbench = (() => {
     article.dataset.status = status;
     article.dataset.type = node.data.type;
     const kind=node.data.type, entry=NodeUI.entryKind(node.data.config);
-    const typeLabel=entry==='manual'?nodeTypeLabel(kind):NodeUI.entryNames[entry];
+    const typeLabel=entry==='manual'?WorkflowLinks.toolType(node.data)||nodeTypeLabel(kind):NodeUI.entryNames[entry];
     const valueGraph=shownGraph(), variables=NodeUI.isVariable(valueGraph);
     const agent=kind==='analysis', classifier=variables && kind==='classifier', logic=variables && kind==='branch';
     const knowledge=variables && NodeUI.knowledgeKinds.includes(kind);
@@ -990,7 +981,7 @@ window.DesktopWorkbench = (() => {
       (node.data.config?.review_seconds && '本人复核 · ' + PredictionReview.labels[node.data.config.review_seconds]) ||
       renderer || tool || node.data.config?.binding || (node.data.config?.model && safeProfiles().find(profile=>profile.id===node.data.config.model)?.name);
     const modelName=id=>safeProfiles().find(item=>item.id===(id||AnalysisMode.model()))?.name || '待配置 · 模型';
-    const summaries=compact?[]:article.dataset.draft?['缺少执行器 · 更换节点类型']:NodeUI.summary(node,valueGraph,modelName);
+    const summaries=compact?[]:article.dataset.draft?['缺少执行器 · 更换节点类型']:NodeUI.summary(node,valueGraph,modelName,showingRun());
     if(!compact && !summaries.length && !NodeUI.branched(kind)) summaries.push(configured || details.source || workflowCatalog?.nodes[kind]?.detail || '待配置');
     const errorMark=text(head,'span','⚠','workflow-node-invalid');errorMark.hidden=true;errorMark.title='节点有校验错误';
     const badge = document.createElement('span');
@@ -1598,6 +1589,13 @@ window.DesktopWorkbench = (() => {
     remove.setAttribute('aria-label','删除与 '+label+' 的连线');row.append(remove);
   }
 
+  function focusReference(id) {
+    if(showingRun() || !nodeById(id))return false;
+    inspectorTab='config';
+    focusDownstream(id);
+    fitCanvas(id);
+    return true;
+  }
   function focusDownstream(id) {
     const node=nodeById(id);
     if(!node)return;
@@ -2190,7 +2188,7 @@ window.DesktopWorkbench = (() => {
       put('desktop-node-heading',nodeDrafts.get(id)?.label || node?.data.label || '节点详情');
       $('desktop-node-heading').onclick=null;
       const entry=NodeUI.entryKind(node?.data.config);
-      put('desktop-node-type',entry==='manual'?nodeTypeLabel(node?.data.type):NodeUI.entryNames[entry]);
+      put('desktop-node-type',entry==='manual'?WorkflowLinks.toolType(node?.data)||nodeTypeLabel(node?.data.type):NodeUI.entryNames[entry]);
       $('desktop-node-type').title=spec?.detail || '';
       $('desktop-node-heading').title=node?.data.label || '';
       $('desktop-node-icon').replaceChildren(...(node?[NodeUI.icon(node.data.type,agent)]:[]));
@@ -3659,9 +3657,10 @@ window.DesktopWorkbench = (() => {
     canvasUI?.sync();
   }
 
-  function fitCanvas() {
+  function fitCanvas(reference) {
     const canvas = $('desktop-workflow-canvas');
-    const {nodes,canvas:details}=shownGraph();
+    const view=typeof reference==='string'?nodeById(reference):null;
+    const {nodes,canvas:details}=view?{nodes:[view]}:shownGraph();
     const markers=[...(details?.notes || []),...(details?.comments || [])];
     if (!canvas.clientWidth || !canvas.clientHeight || !(nodes.length || markers.length)) return;
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -3953,7 +3952,7 @@ window.DesktopWorkbench = (() => {
     runtime.states.clear(); runtime.details.clear(); update();
   }
   return {update, panel, setMode, restoreWorkspace, saveIdentityState, resumeWorkspace, closeDialogs, clearRuntime, historyOpen: historyPanel,
-    useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, openTaskRun, fitCanvas, knowledgeScope, legacyDefinitions() {
+    focusReference, useDefinition, savedDefinition, canvasSnapshot, openRecordedRun, openTaskRun, fitCanvas, knowledgeScope, legacyDefinitions() {
       const current=read('workflow'), library=read('workflow-library') || [];
       return [...library, ...(current?.mode==='custom' ? [{label:'本机已保存流程', graph:current, key:'saved-canvas'}] : [])];
     },
