@@ -1,5 +1,7 @@
 # Documentation / 文档索引
 
+[插件开发、工具接入与示例](plugin-development.md) · [插件审计](plugin-audit-20261212.md) · [Dify 逐篇对照](plugin-dify-20261212.md) · [联合验收](plugin-acceptance-20261213.md)
+
 [English README](../README.md) · [中文首页](../README.zh-CN.md)
 
 ## Start and integrate
