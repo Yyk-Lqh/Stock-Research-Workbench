@@ -1,0 +1,23 @@
+.plugin-dialog.wfcat-template-dialog {
+  width: min(1080px, calc(100vw - 24px));
+  max-height: 90dvh;
+  padding: clamp(14px, 2vw, 24px);
+}
+.wfcat-template-dialog .wfchat-picker { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+.wfcat-template-dialog .wfchat-choice { gap: 9px; padding: 16px; line-height: 1.55; }
+.wfcat-template-dialog .wfchat-choice .actions { gap: 6px; }
+.wftpl-toolbar, .wftpl-filters, .wftpl-heading { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.wftpl-toolbar { gap: 12px; }
+.wftpl-toolbar input[type=search] { flex: 1 1 210px; width: auto; min-width: 0; margin: 0; }
+.wftpl-toolbar [aria-pressed=true] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
+.wftpl-heading { justify-content: space-between; font-size: 16px; }
+.wftpl-heading span { font-size: 13px; }
+.wftpl-ready { color: var(--accent); }
+.wftpl-check { background: var(--surface); border-left: 3px solid var(--accent); padding: 10px 12px; font-size: 13px; }
+.workflow-chat-dialog .wfchat-output pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.workflow-chat-dialog .wfchat-output + .wfchat-output { margin-top: 16px; }
+@media (max-width: 880px) {
+  .wfcat-template-dialog .wfchat-picker { grid-template-columns: minmax(0,1fr); }
+  .wfcat-template-dialog .wfchat-choice { padding: 12px; }
+  .wfcat-template-dialog .btn { min-height: 36px; }
+}

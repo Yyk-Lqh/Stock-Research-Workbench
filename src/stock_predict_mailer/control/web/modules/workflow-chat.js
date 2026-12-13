@@ -316,83 +316,39 @@ window.WorkflowChat = (() => {
   function chooseTemplate() {
     const context = scope();
     const {layer, body} = dialog('默认流程模板');
-    layer.classList.add('wfcat-template-dialog');
-    const label = mk('label', 'field');
-    text(label, 'span', '搜索模板');
-    const search = mk('input');
-    search.type = 'search';
-    search.placeholder = '名称、用途或必填参数';
-    label.append(search);
-    const status = mk('p', 'hint wfcat-status');
-    status.role = 'status';
-    const listing = mk('div', 'wfchat-picker');
-    body.append(label, status, listing);
-    let templates = [];
     layer.addEventListener('close', () => {
       if (directoryActive()) directoryRoot.querySelector('[data-choose-template]')?.focus();
     });
-    function open(item, copy = false) {
-      if (!layer.open || !directoryActive() || !AnalysisMode.current(context) || !enterCanvas(item)) return;
-      layer.close();
-      if (copy) saveCanvas(window.DesktopWorkbench.canvasSnapshot());
-    }
-    function render() {
-      const normalize = value => value.normalize('NFKC').toLowerCase();
-      const terms = normalize(search.value).trim().split(/\s+/);
-      const results = templates.filter(({item, required}) => {
-        const description = normalize([item.name, item.description, ...required].join(' '));
-        return terms.every(term => description.includes(term));
-      });
-      status.textContent = results.length ? '' : templates.length ? '没有匹配的模板' : '当前没有默认模板';
-      listing.replaceChildren();
-      for (const {item, required} of results) {
-        const card = mk('article', 'wfchat-choice');
-        card.dataset.template = item.id;
-        text(card, 'strong', item.name);
-        if (item.description) text(card, 'p', item.description, 'hint');
-        if (required.length) text(card, 'p', '必填参数 · ' + required.join('、'), 'hint');
-        text(card, 'p', item.runnable ? '可运行' : item.reason || '运行前需要完成配置', item.runnable ? 'hint' : 'warn');
-        const actions = mk('div', 'actions');
-        const commands = [['打开画布', () => open(item)], ['另存为流程', () => open(item, true)]];
-        if (item.runnable && canChat(item)) commands.unshift(['在对话中使用', () => {
-          if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
-          layer.close();
-          openConversation(item.id);
-        }, 'btn primary tiny']);
-        for (const [name, action, style] of commands) {
-          const control = button(name, action, style);
-          control.setAttribute('aria-label', name + ' · ' + item.name);
-          actions.append(control);
-        }
-        card.append(actions);
-        listing.append(card);
+    window.WorkflowTemplates.open({
+      layer, body, mk, text, button, inputFields, canChat, chat:openConversation,
+      isCurrent:() => directoryActive() && AnalysisMode.current(context),
+      async catalog() {
+        await loadCatalog();
+        return {items:[...flows.values()].filter(item => item.builtin || item.id === 'system'), error:failedCatalog};
+      },
+      async check(item) {
+        const selection = choices(context);
+        const workflow = {mode:item.mode, key:crypto.randomUUID()};
+        if (item.mode === 'custom') workflow.graph = item.graph;
+        const result = await api('workflows/validate', 'POST',
+          {workflow, include_dependencies:true, ...selection}, undefined, context);
+        return {result, selection};
+      },
+      async create(item, selection, current) {
+        const saved = await api(endpoint, 'POST', {name:item.name + ' 副本', description:item.description,
+          graph:item.graph, inputs:item.inputs, ...selection}, undefined, context);
+        if (!current()) return;
+        storeFlow({...saved, runnable:true});
+        if (!enterCanvas(saved)) throw Error('副本已保存，请从流程目录打开。');
+        layer.close();
+        requestAnimationFrame(window.DesktopWorkbench.fitCanvas);
+      },
+      canvas(item, copy) {
+        if (!enterCanvas(item)) return;
+        layer.close();
+        if (copy) saveCanvas(window.DesktopWorkbench.canvasSnapshot());
       }
-    }
-    async function show() {
-      search.disabled = true;
-      status.classList.remove('warn');
-      status.textContent = '正在读取流程…';
-      listing.replaceChildren();
-      await loadCatalog();
-      if (!layer.open || !directoryActive() || !AnalysisMode.current(context)) return;
-      if (failedCatalog) {
-        status.classList.add('warn');
-        status.textContent = '读取失败 · ' + failedCatalog;
-        const retry = button('重新读取', show);
-        listing.append(retry);
-        retry.focus();
-        return;
-      }
-      templates = [...flows.values()].filter(item => item.builtin || item.id === 'system').map(item => ({
-        item,
-        required: inputFields(item).filter(field => field.required).map(field => field.label)
-      }));
-      search.disabled = false;
-      render();
-      search.focus();
-    }
-    search.oninput = render;
-    show();
+    });
   }
   function showRevisions(item) {
     const {layer, body} = dialog('流程版本记录');
@@ -1114,6 +1070,12 @@ window.WorkflowChat = (() => {
     result.append(body);
     host.append(result);
   }
+  function showOutputs(data) {
+    const {body} = dialog('流程输出');
+    for (const reply of [...(data.workflow_replies || []), ...(data.workflow_outputs || [])]) {
+      renderReply({}, body, reply.node, reply, true);
+    }
+  }
   function hasResearchReport(task, events) {
     const workflow = task.metadata?.workflow, status = task.status.state;
     if (workflow?.debug || !['stock-qa', 'stock-research'].includes(workflow?.flow?.id)) return false;
@@ -1564,7 +1526,7 @@ window.WorkflowChat = (() => {
     window.addEventListener('pagehide', () => { if (active()) persist(); });
     syncView();
   }
-  return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, hasResearchReport,
+  return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, showOutputs, hasResearchReport,
     chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
     downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();

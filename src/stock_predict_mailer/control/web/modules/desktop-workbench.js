@@ -2372,7 +2372,10 @@ window.DesktopWorkbench = (() => {
           }
         }
         actions.append(makeButton('查看任务详情',()=>{if(current())window.DesktopRecords.inspectRun(record.value);}));
-        if (record.value.artifacts?.[0]?.parts?.[0]?.data?.analysis)
+        const data=record.value.artifacts?.[0]?.parts?.[0]?.data;
+        if(data?.workflow_replies?.length || data?.workflow_outputs?.length)
+          actions.append(makeButton('查看流程输出',()=>{if(current())window.WorkflowChat.showOutputs(data);}));
+        if (data?.analysis)
           actions.append(makeButton('查看分析报告',()=>window.WorkflowChat.showTaskReport(runId,scope,current)));
         for (const button of actions.children) button.className='btn tiny';
         host.append(actions);
