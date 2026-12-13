@@ -1330,6 +1330,17 @@
           <select name="status" aria-label="执行结果"><option value="">全部结果</option></select>
           <button type="submit">查询</button>
           <button type="reset">重置</button>
+          <details class="history-more">
+            <summary>按时间、任务、流程、节点或错误码筛选</summary>
+            <div>
+              <label>开始日期（北京时间）<input type="date" name="start"></label>
+              <label>结束日期（含当天）<input type="date" name="end"></label>
+              <label>任务标识<input type="search" name="task" maxlength="128" autocomplete="off"></label>
+              <label>流程标识<input type="search" name="workflow" maxlength="128" autocomplete="off"></label>
+              <label>节点标识<input type="search" name="step" maxlength="128" autocomplete="off"></label>
+              <label>错误码<input type="search" name="code" maxlength="64" autocomplete="off"></label>
+            </div>
+          </details>
         </form>
         <div class="history-columns" aria-hidden="true">
           <span>工具或操作</span><span>来源</span><span>执行结果</span><span>耗时</span><span>执行时间</span><span>关联任务</span>
@@ -1369,6 +1380,10 @@
           <option value="">全部模式</option><option>普通分析</option><option>通用流程</option><option>预测流程</option>
         </select>
         <select data-directory="node" aria-label="适用节点"></select>
+        <select data-tools-sort aria-label="工具排序">
+          <option value="">默认排序</option><option value="name">名称排序</option>
+          <option value="recent">最近调用</option><option value="count">调用次数</option>
+        </select>
         <button class="tools-card-button" type="button" data-directory-reset>清空筛选</button>
       </div>
       <section class="tools-actions-grid" aria-label="添加工具">
@@ -1416,6 +1431,7 @@
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>
 <script src="/workflow-diagnostics.js" defer></script>
+<script src="/tool-activity.js" defer></script>
 <script src="/tool-history.js" defer></script>
 <script src="/workflow-links.js" defer></script>
 <script src="/workflow-templates.js" defer></script>
