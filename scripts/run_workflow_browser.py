@@ -103,6 +103,8 @@ GROUPS = {
     "tools": (
         Scenario("prediction-review", "prediction_review", 20198, "predictionReviewQA", options=STOCK),
         Scenario("tool-fields", "tool_fields", 20197, "workflowToolFieldsQA", options=STOCK, query="#tools"),
+        Scenario("tool-mapping", "browser_tool_mapping.js", 19598, "mappingQA",
+                 options=("--agent-provider-port", "19599", "--backup-service"), query="#analysis"),
         Scenario("plugin-details", "browser_plugin_details.js", 19540, "pluginDetailQA",
                  options=("--agent-provider-port", "19541", "--backup-service"), query="#analysis"),
         Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
@@ -495,6 +497,19 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "mapping-preview" and scenario.name == "tool-mapping":
+                    browser("screenshot", str(folder / "mapping-preview.png"))
+                    browser("viewport", "390x844")
+                    fits = browser("js", """(() => {
+                        const dialog = document.querySelector("dialog.workflow-run-dialog[open]");
+                        const box = dialog.getBoundingClientRect();
+                        return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+                          dialog.scrollWidth <= dialog.clientWidth;
+                    })()""")
+                    if fits.strip() != "true":
+                        raise RuntimeError("Mapping preview exceeds narrow viewport")
+                    browser("screenshot", str(folder / "mapping-preview-narrow.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "impact" and scenario.name == "plugin-details":
                     browser("screenshot", str(folder / "impact.png"))
