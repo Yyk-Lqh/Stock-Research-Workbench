@@ -2507,8 +2507,9 @@ window.DesktopWorkbench = (() => {
         `${item.name} · ${({auto:'自动',lexical:'词法'})[item.retrieval] || item.retrieval} · ${item.candidates} 段`)],
       ['引用',search.citations]]));
     if(result!=null && !compactRun) {
-      if(node?.data.type==='tool')agentRunData(host,'输出摘要',result,true);
-      else nodeSection(host,'输出摘要').append(terms([['输出',result]]));
+      const section=nodeSection(host,'输出摘要');
+      if(node?.data.type==='tool' && node.data.config?.binding) ToolMapping.output(section,result);
+      else section.append(terms([['输出',result]]));
     }
     const branch=events.findLast(event=>event.kind==='branch');
     if(branch?.selected?.length)nodeSection(host,'实际出口').append(terms([
@@ -3081,8 +3082,12 @@ window.DesktopWorkbench = (() => {
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
     const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
-    form.elements.request.value = read(inputKey) ?? form.elements.request.value;
-    form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
+    const tool=node.data.type==='tool' && NodeUI.isVariable(graph);
+    const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
+    if(!tool){
+      form.elements.request.value = read(inputKey) ?? form.elements.request.value;
+      form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
+    }
     debugNode = node.id;
     let currentId=null, frozenKey=null, previous=null;
     const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
@@ -3097,7 +3102,9 @@ window.DesktopWorkbench = (() => {
       try {
         if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
           throw Error('画布或工作区已切换，请重新打开单节点调试。');
-        const raw=JSON.parse(form.elements.request.value), text=form.elements.request.value;
+        const raw=tool?readTool():JSON.parse(form.elements.request.value);
+        if(tool && AnalysisMode.read('tools'))raw.tools=AnalysisMode.tools();
+        const text=tool?JSON.stringify(raw):form.elements.request.value;
         if(previous!==text){previous=text;frozenKey=crypto.randomUUID();}
         const submission=Symbol();
         submissions.set(receiptKey,submission);
@@ -3127,7 +3134,7 @@ window.DesktopWorkbench = (() => {
       finally{submit.disabled=false;cancel.disabled=true;}
     };
     dialog.onclose=()=>{
-      write(inputKey, form.elements.request.value,scope);
+      if(!tool)write(inputKey, form.elements.request.value,scope);
       if (AnalysisMode.current(scope)) debugNode=null;
       if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
       dialog.remove();

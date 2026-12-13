@@ -57,6 +57,8 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/tool-mapping.js": ("tool-mapping.js", "text/javascript; charset=utf-8"),
+    "/tool-mapping.css": ("tool-mapping.css", "text/css; charset=utf-8"),
     "/workflow-links.js": ("workflow-links.js", "text/javascript; charset=utf-8"),
     "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
     "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
@@ -459,6 +461,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(plugin_impact.inspect(store, owner, parts[3], parts[4]))
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
+                    elif method == "POST" and parts[2:] == ["tools", "arguments"]:
+                        from . import workflow_contracts
+
+                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(workflow_contracts.arguments(store, self.body()))
                     elif method == "POST" and parts[2:] == ["tools", "replacement"]:
                         from . import workflow_contracts
 

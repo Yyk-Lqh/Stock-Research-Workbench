@@ -115,6 +115,7 @@ window.WorkflowNodeUI = (() => {
   function inputPorts(node,variables) {
     if(node.data.type==='input')return [];
     const kind=node.data.type, cfg=node.data.config || {};
+    if(variables && kind==='tool' && Array.isArray(cfg.bindings))return [{id:'value',label:'依赖',type:'any'}];
     if(variables && kind==='output' && Array.isArray(cfg.fields))return [{id:'value',label:'依赖',type:'any'},...cfg.fields.filter(field=>field?.name && !field.source && field.template===undefined)
       .map(field=>({id:field.name,label:field.label || field.name,type:field.type,required:field.required}))];
     if(variables && kind==='output' && Object.hasOwn(cfg,'template'))return [{id:'value',label:'依赖',type:'any'}];
@@ -2993,6 +2994,7 @@ window.WorkflowNodeUI = (() => {
   function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='trained_prediction')return trainedSettings(host,config);
+    if(kind==='tool' && !cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error)return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});
     if(kind==='branch')return branchSettings(host,node,graph,cfg,refs,structure);
     if(kind==='template')return conversionSettings(host,config,refs);
     if(kind==='code')return codeSettings(host,config,refs);

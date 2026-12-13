@@ -721,6 +721,9 @@ def validate_config(kind, config, key):
         if type(timeout) is not int or not 1 <= timeout <= 30:
             error(key, "HTTP 超时须为 1 至 30 秒", field="timeout")
         workflow_http.validate(config, key)
+    if kind == "tool" and "bindings" in config:
+        if config.get("source") or not template_bindings(config, key, program=True):
+            error(key, "请选择整对象或逐项映射，并至少填写一个参数", field="bindings")
     if kind == "tool" and "binding" not in config:
         error(key, "请选择授权的只读工具", field="binding")
     return config
@@ -795,6 +798,8 @@ def outputs(node):
 def input_ports(node):
     kind, config = node["type"], node["config"]
     if kind == "tool" and "arguments" in config:
+        return {}
+    if kind == "tool" and "bindings" in config:
         return {}
     if kind in ("tool", "analysis"):
         return {"source": {"type": "object", "required": False, "single": True}}
@@ -891,6 +896,8 @@ def reference_requirements(node, bound, key):
     config, kind = node["config"], node["type"]
     if kind == "tool" and "arguments" in config:
         return [(ref, "any") for ref, _ in workflow_tool_fields.references(config)]
+    if kind == "tool" and "bindings" in config:
+        return [(ref, "any") for ref in template_bindings(config, key, program=True).values()]
     if kind == "delivery":
         return [(config.get(field), "text") for field in ("source", "recipient")]
     if kind == "llm":
@@ -1015,7 +1022,7 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
         if kind == "tool" and definitions:
             if "arguments" in config:
                 workflow_tool_fields.validate_types(config, actual_types, definitions[key], key)
-            elif not config.get("source") and "source" not in bound.get(key, ()):
+            elif "bindings" not in config and not config.get("source") and "source" not in bound.get(key, ()):
                 workflow_tool_fields.validate({**config, "arguments": {}}, definitions[key], key)
         if kind == "branch":
             workflow_branch.validate_types(config, actual_types, key, wired_kind="any" if "source" in bound.get(key, ()) else None)
@@ -1457,6 +1464,10 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
 def tool_arguments(config, values, bound, key):
     if "arguments" in config:
         return workflow_tool_fields.arguments(config, values, key)
+    if "bindings" in config:
+        if "source" in bound or config.get("source"):
+            error(key, "逐项映射不能同时传入参数对象", field="bindings")
+        return {name: resolve(values, ref, key) for name, ref in template_bindings(config, key, program=True).items()}
     arguments = bound.get("source", {})
     if "source" not in bound and config.get("source"):
         arguments = resolve(values, config["source"], key)
@@ -1502,15 +1513,34 @@ def redact(item):
     return item
 
 
-def summarize(value):
+def summarize(value, *, structured=False):
     preview = redact(value)
     encoded = json.dumps(preview, ensure_ascii=False, allow_nan=False)
-    return preview if len(encoded) <= 1400 else encoded[:1400] + "…"
+    if len(encoded) <= 1400:
+        return preview
+    if structured:
+        # Preserve the object shape for the inspector without storing a full tool response.
+        def compact(item, depth=0):
+            if isinstance(item, dict):
+                if depth >= 4:
+                    return f"… 共 {len(item)} 个字段"
+                rows = {name: compact(child, depth + 1) for name, child in list(item.items())[:8]}
+                if len(item) > 8:
+                    rows["…"] = f"另有 {len(item) - 8} 个字段"
+                return rows
+            if isinstance(item, list):
+                return [compact(child, depth + 1) for child in item[:2]] + ([f"… 另有 {len(item) - 2} 项"] if len(item) > 2 else [])
+            return item[:120] + "…" if isinstance(item, str) and len(item) > 120 else item
+
+        reduced = compact(preview)
+        if len(json.dumps(reduced, ensure_ascii=False)) <= 1400:
+            return reduced
+    return encoded[:1400] + "…"
 
 
 def tool_summary(output, prefix=""):
     """Keep named fields usable even if the raw MCP object exceeds the preview limit."""
-    preview = summarize(output)
+    preview = summarize(output, structured=True)
     if isinstance(preview, dict):
         return preview
     result = {}

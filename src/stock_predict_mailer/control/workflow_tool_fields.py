@@ -6,7 +6,7 @@ import time
 from ..agent_service.contracts import ServiceError
 from . import mcp_layer
 
-CONFIG = {"binding", "source", "contracts", "arguments", "outputs", "timeout", "retry", "on_error"}
+CONFIG = {"binding", "bindings", "source", "contracts", "arguments", "outputs", "timeout", "retry", "on_error"}
 _TYPES = {"string": "text", "number": "number", "integer": "number", "boolean": "boolean", "object": "object", "array": "list"}
 _RECOVERABLE = {"CALL_TIMEOUT", "MCP_UNAVAILABLE", "TOOL_FAILED", "INVALID_TOOL_DATA", "WORKFLOW_TOOL_OUTPUT"}
 _JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean", int: "integer", float: "number", type(None): "null"}
