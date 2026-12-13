@@ -6,7 +6,7 @@ from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from ..plugins import registry
 from ..plugins.errors import PluginError
-from . import workflow_agent, workflow_http, workflow_stock, workflow_values, workflow_wiring
+from . import prediction_review, workflow_agent, workflow_http, workflow_stock, workflow_values, workflow_wiring
 from .market_feed import _settings, _sources
 from .workflow import _TOOL, check_tool
 
@@ -133,6 +133,9 @@ def resume_nodes(spec, pending, runner, answer):
 
 def check_resume(engine, spec, pending, checkpoint, answer):
     """Reject changed permissions before consuming a pending confirmation."""
+    if checkpoint.get("dialog") == prediction_review.DIALOG:
+        # Prediction delivery has its own route and authorization checkpoint.
+        return
     settings = engine.store.settings()
     frozen = spec.get("bindings", {})
     for key, data in resume_nodes(spec, pending, checkpoint["runner"], answer):
