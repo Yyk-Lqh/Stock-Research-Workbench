@@ -522,6 +522,10 @@ class Orchestrator:
         try:
             state = self.pauses.checkpoint(pending) if checkpoint is None else checkpoint
             values = self.pauses.response(pending)
+            if checkpoint is None or values.get("@action") == "timeout":
+                from .workflow_dependencies import check_resume
+
+                check_resume(self, task["metadata"]["workflow"], pending, state, values)
         except ServiceError as exc:
             self.pauses.finish(pending, task, "failed", exc)
             return
@@ -534,6 +538,7 @@ class Orchestrator:
 
     def continue_workflow(self, tid, owner, body):
         from . import workflow_delivery
+        from .workflow_dependencies import check_resume
         from .workflow_values import bind_fields
 
         if (not owner or self.memory.task_owner(tid) != owner):
@@ -574,6 +579,11 @@ class Orchestrator:
                 values["recipient"] = workflow_delivery.recipient_for(values["recipient"], self.store.settings()["mail"])
             if "actions" in checkpoint:
                 values["@action"] = action
+            try:
+                check_resume(self, self.store.task(tid)["metadata"]["workflow"], pending, checkpoint, values)
+            except ServiceError as exc:
+                hint = "恢复授权后可在到期前重新提交。" if exc.code == "PERMISSION_DENIED" else "请核对原工具配置或取消本次运行。"
+                raise ServiceError(exc.code, f"{exc.message}。本次确认尚未提交，{hint}") from exc
             accepted = self.pauses.accept(pending, values, utcnow().timestamp())
             self._resume_paused(accepted, checkpoint)
         return {"status": "accepted"}

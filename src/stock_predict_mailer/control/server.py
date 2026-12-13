@@ -467,13 +467,19 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(inspect(store, self.body().get("path")))
                     elif method == "POST" and parts[2:] == ["validate"]:
                         body = self.body()
+                        current = store.settings()
                         try:
-                            settings = engine.execution_settings(store.settings(), body.get("model_id"), body.get("tools"))
+                            settings = engine.execution_settings(current, body.get("model_id"), body.get("tools"))
                             owner = self.validated_memory_owner(self.headers.get("X-Memory-Key", ""))
                             issues = workflow_issues(body.get("workflow"), engine, settings, owner=owner)
                         except ServiceError as error:
                             issues = [issue(error.code, error.message)]
-                        self.output({"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)})
+                        result = {"issues": issues, "runnable": not any(item["severity"] == "error" for item in issues)}
+                        if body.get("include_dependencies") is True:
+                            from .workflow_dependencies import report
+
+                            result["dependencies"] = report(engine, body.get("workflow"), body.get("tools"), current, issues)
+                        self.output(result)
                     elif method == "POST" and parts[2:] == ["preview"]:
                         body = self.body()
                         raw = body.get("request")

@@ -298,10 +298,11 @@ def validate_graph(raw, engine, settings, *, debug=None):
 def check_tool(engine, binding, settings, node):
     sid, name = binding.split(":", 1)
     if binding not in settings["agents"]["main"]["tools"]:
-        raise ServiceError("PERMISSION_DENIED", f"{node} · 主 Agent 未获此 MCP 工具授权")
+        raise ServiceError("PERMISSION_DENIED", f"{node} · 主 Agent 未获此 MCP 工具授权或本轮未选用")
     profile = profile_for(engine, "mcp", sid, node)
     if not workflow_tools.can_read_mcp(profile, name):
         raise ServiceError("PERMISSION_DENIED", f"{node} · MCP 工具必须启用并授权为只读")
+    return profile
 
 
 def profile_for(engine, category, key, node):

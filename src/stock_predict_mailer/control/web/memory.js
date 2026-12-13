@@ -12113,13 +12113,32 @@ window.DesktopWorkbench = (() => {
       }
     }
   }
-  function showIssues(items=activeIssues()) {
+  function showIssues(items=activeIssues(), dependencies=[]) {
     if(issuesDialog?.open)issuesDialog.close();
     const dialog=document.createElement('dialog');dialog.className='plugin-dialog workflow-run-dialog workflow-issues';
     dialog.setAttribute('aria-label','流程校验结果');
     text(dialog,'h3','流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
     else text(dialog,'p','校验通过，可以运行。');
+    if(dependencies.length) {
+      const blocked=dependencies.filter(row=>row.status==='blocked').length;
+      text(dialog,'h4','工具依赖 · '+dependencies.length+' 项'+(blocked?' · '+blocked+' 项受阻':''));
+      text(dialog,'p','按当前工作区和本轮选择检查。点击条目定位节点。','hint');
+      for(const row of dependencies) {
+        const node=nodeById(row.node);
+        if(!node)continue;
+        const link=makeButton([node.data.label,row.name,row.message].join(' · '),()=>{
+          dialog.close();
+          inspectorTab='config';focusDownstream(row.node);
+        });
+        link.className='btn desktop-flow-issue';
+        link.dataset.dependency=row.status;
+        link.dataset.severity=row.status==='blocked'?'error':row.status;
+        dialog.append(link);
+      }
+      const refresh=makeButton('重新检查授权',()=>{dialog.close();checkWorkflow({show:true});});
+      refresh.className='btn';dialog.append(refresh);
+    }
     dialog.append(makeButton('关闭',()=>dialog.close()));
     dialog.onclose=()=>{dialog.remove();if(issuesDialog===dialog)issuesDialog=null;};
     issuesDialog=dialog;document.body.append(dialog);dialog.showModal();
@@ -12128,7 +12147,7 @@ window.DesktopWorkbench = (() => {
     clearTimeout(validationTimer);
     const id=++validationRequest, source=graph, scope=AnalysisMode.capture();
     try {
-      const data={workflow:graphSubmission(crypto.randomUUID())};
+      const data={workflow:graphSubmission(crypto.randomUUID()),include_dependencies:show||requireClean};
       const model=AnalysisMode.read('model');
       if(model)data.model_id=model;
       if(AnalysisMode.read('tools'))data.tools=AnalysisMode.tools();
@@ -12136,7 +12155,7 @@ window.DesktopWorkbench = (() => {
       if(!AnalysisMode.current(scope) || graph!==source || id!==validationRequest || showingRun())return false;
       checkedGraph=source;diagnostics=result.issues;markIssues();
       const items=activeIssues(), valid=!items.some(item=>item.severity==='error');
-      if(show || requireClean && !valid)showIssues(items);
+      if(show || requireClean && !valid)showIssues(items,result.dependencies);
       return valid;
     } catch(error) {
       if(AnalysisMode.current(scope) && graph===source && (show || requireClean)) {

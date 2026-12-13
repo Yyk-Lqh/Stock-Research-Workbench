@@ -850,6 +850,16 @@ def error_branches(node):
     return node["type"] in ("llm", "analysis", "code", "http", "tool") and isinstance(rule, dict) and rule.get("mode") == "branch"
 
 
+def matches_exit(edge, nodes, selected):
+    source, port = edge["source"], edge.get("output", "value")
+    if source not in selected:
+        return True
+    origin = nodes[source]
+    if human_routes(origin):
+        return selected[source] in human_choices(origin, port)
+    return selected[source] == route_port(origin, port)
+
+
 def human_routes(node):
     return node["type"] == "human" and "actions" in node["config"]
 
@@ -1673,16 +1683,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
     for index, key in enumerate(order[start:], start):
         budget.check()
         node, links = nodes[key], incoming[key]
-        def matches_exit(edge):
-            source, port = edge["source"], edge.get("output", "value")
-            if source not in selected:
-                return True
-            origin = nodes[source]
-            if human_routes(origin):
-                return selected[source] in human_choices(origin, port)
-            return selected[source] == route_port(origin, port)
-
-        active = [edge for edge in links if edge["source"] in scopes and matches_exit(edge)]
+        active = [edge for edge in links if edge["source"] in scopes and matches_exit(edge, nodes, selected)]
         if links and not active:
             progress.emit("step", step=key, status="skipped", label=node["label"], reason="上游出口未命中")
             continue
