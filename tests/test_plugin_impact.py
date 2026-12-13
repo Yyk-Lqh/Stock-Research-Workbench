@@ -42,7 +42,11 @@ class PluginImpactTests(unittest.TestCase):
     def test_owner_filter_current_and_pinned_trigger_without_graph_or_secrets(self):
         self.prepare()
         original = self.save("原始流程", self.graph)
+        current = BASE + "/" + original["id"]
+        self.assertEqual(self.client.get(current, headers=MODE).json()["revision"], original["revision"])
+        self.assertEqual(self.client.get(current, headers={"X-Analysis-Mode": "standard"}).status_code, 403)
         self.access()
+        self.assertEqual(self.client.get(current, headers=MODE).status_code, 404)
         self.save("其他所有者", self.graph)
         self.client.headers["X-Memory-Key"] = self.key
         with patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError):

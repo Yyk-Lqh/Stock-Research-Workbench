@@ -72,7 +72,7 @@ class DependencyTests(unittest.TestCase):
             ready = self.validate()
             self.assertTrue(ready["runnable"], ready)
             self.assertEqual(
-                ready["dependencies"], [{"node": "fetch", "kind": "mcp", "name": "Mock MCP · get_context", "status": "ready", "message": "已授权只读"}]
+                ready["dependencies"], [{"node": "fetch", "binding": self.binding, "kind": "mcp", "name": "Mock MCP · get_context", "status": "ready", "message": "已授权只读"}]
             )
             missing = self.validate(tools=[])
             self.assertFalse(missing["runnable"])
@@ -198,6 +198,7 @@ class DependencyTests(unittest.TestCase):
         self.graph = prediction_graph()
         plugins = self.validate()["dependencies"]
         self.assertEqual([(item["kind"], item["status"]) for item in plugins], [("chart", "ready"), ("report", "ready")])
+        self.assertEqual([item["renderer"] for item in plugins], ["chart_line", "report_html"])
         self.graph["nodes"][4]["data"]["config"]["renderer"] = "nonexistent_renderer"
         result = self.validate()
         self.assertFalse(result["runnable"])
