@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "catalogue_revision": "6",
+  "catalogue_revision": "7",
   "app_version": "0.6.0",
   "database_markers": {
     "application_id": 1397771569,
@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "375803d136f0fc39ca1285cef16f40f0bfa7bc13f018ace06be22fb08f82731a",
+      "source_id": "67211cc9d494338a20984317acfe0b15405c9306b28d520de979798f6bfdbb1e",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -51,9 +51,18 @@
         "CREATE TABLE IF NOT EXISTS task_events (seq INTEGER PRIMARY KEY, task_id TEXT NOT NULL, body TEXT NOT NULL);",
         "CREATE INDEX IF NOT EXISTS task_events_lookup ON task_events(task_id,seq);"
       ],
-      "additions": [],
+      "additions": [
+        {
+          "id": "control.task_execution_history",
+          "object": "index:task_execution_history",
+          "sql": "CREATE INDEX IF NOT EXISTS task_execution_history ON task_events(seq) WHERE CASE WHEN json_valid(body) THEN\n                  json_extract(body,'$.kind') IN ('tool','plugin','mail')\n                  AND json_extract(body,'$.status') != 'running'\n              ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        }
+      ],
       "initialize_when_absent": false,
-      "target_revision": "1"
+      "target_revision": "2"
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",
