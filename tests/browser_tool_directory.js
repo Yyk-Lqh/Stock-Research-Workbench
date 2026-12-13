@@ -248,10 +248,25 @@
     form.reset();
     form.requestSubmit();
     await wait(() => entries().length === 2, 'all history');
+    form.querySelector('details').open = true;
+    form.elements.task.value = receipts[3].id;
+    form.elements.task.dispatchEvent(new Event('input'));
+    assert(!entries().length && historyPanel.querySelector('[data-older]').disabled, 'edited filter kept stale page');
+    form.requestSubmit();
+    await wait(() => entries().length === 1 && entries()[0].textContent.includes(receipts[3].id), 'task filter');
+    entries()[0].querySelector('summary').click();
+    assert(entries()[0].querySelector('details').open && entries()[0].textContent.includes(a), 'call detail binding');
     window.scrollTo(0,0);
     await shot('history');
     $('history-toggle').click();
     assert(historyPanel.hidden && search.checkVisibility(), 'Cannot return to catalog');
+    document.querySelector('[data-directory-reset]').click();
+    const sort = document.querySelector('[data-tools-sort]');
+    sort.value = 'count';
+    sort.dispatchEvent(new Event('change'));
+    await wait(() => grid.firstElementChild === card(a) && card(a).textContent.includes('3 次 · 最近') &&
+      card(b).textContent.includes('1 次 · 最近'), 'usage sort');
+    checks.push('history filters by exact task, displays full binding, sorts by completed attempts');
     $('history-toggle').click();
     await wait(() => entries().length === 2, 'reopened desktop history');
     checks.push('history error, retry, two pages, source, binding, status and empty state');
@@ -267,6 +282,7 @@
     const firstKey = memoryKey;
     const secondIdentity = await api('memory/access', 'POST', {});
     await useMemoryKey(secondIdentity.key);
+    assert(!grid.textContent.includes('次 · 最近'), 'usage visible after identity change');
     assert(historyPanel.hidden && !entries().length && !form.elements.q.value, 'old history visible after identity change');
     $('history-toggle').click();
     await wait(() => historyPanel.textContent.includes('没有已结束的调用'), 'second owner history');

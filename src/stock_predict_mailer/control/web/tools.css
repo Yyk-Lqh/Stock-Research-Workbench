@@ -30,3 +30,14 @@
 }
 .tools-resource-copy, .tools-resource-heading { min-width:0; overflow-wrap:anywhere; }
 .tools-facets button { min-height:36px; }
+.tools-facets + small:not([hidden]) { display:block; margin:-4px 0 14px; }
+#tool-history details { grid-column:1/-1; flex:1 0 100%; min-width:0; }
+#tool-history summary { cursor:pointer; color:var(--accent); }
+#tool-history details p { margin:6px 0; color:var(--ink-2); }
+#tool-history .history-more div {
+  display:grid; gap:10px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));
+  padding:14px 0 0;
+}
+#tool-history .history-more label { display:grid; gap:5px; min-width:0; color:var(--ink-2); }
+#tool-history .history-more input { width:100%; box-sizing:border-box; }

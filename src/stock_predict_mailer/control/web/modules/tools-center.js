@@ -670,6 +670,7 @@ globalThis.ToolsCenter = (() => {
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
     ToolDirectory.decorate(item, copy, footer, actionButton, details);
+    if (item.usage) tags.append(node('small', 'hint', item.usage));
     if (item.source) tags.append(node('small', 'hint', item.source));
     append(card, icon, copy, tags, node('span', 'tools-resource-status tools-card-state', item.status), footer, details); return card;
   }
@@ -677,6 +678,7 @@ globalThis.ToolsCenter = (() => {
   function render() {
     if (!root) return;
     const resources = records(); const matches = ToolDirectory.filtered(root, resources, activeTab);
+    ToolActivity.sort(matches);
     const grid = root.querySelector('#tools-resource-grid'); grid.replaceChildren(...matches.map(renderCard));
     window.ToolHistory?.suggest();
     const empty = root.querySelector('#tools-empty');
@@ -745,6 +747,7 @@ globalThis.ToolsCenter = (() => {
       if (loading === request) { loading = null; render(); }
     });
     loading = request;
+    ToolActivity.reload();
     render();
     return loading;
   }
@@ -772,7 +775,8 @@ globalThis.ToolsCenter = (() => {
       open(button.dataset.toolsAction);
     });
     root.querySelector('[data-tools-refresh]').onclick = () => load(true);
-    ToolDirectory.bind(root, render, () => { activeTab = 'all'; render(); });
+    ToolActivity.bind(render);
+    ToolDirectory.bind(root, render, () => { activeTab = 'all'; ToolActivity.reset(); render(); });
     root.querySelector('[data-tools-search]').oninput = render;
     root.querySelector('[data-tools-tag]').onchange = render;
     const tabs = [...root.querySelectorAll('[data-tools-tab]')];
