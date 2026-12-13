@@ -197,7 +197,7 @@ const AnalysisMode = (() => {
     } catch (_) { /* Storage can be unavailable. */ }
     return true;
   }
-  function activate(value) { mode = value; ++epoch; window.MemoryManagement?.reset(); }
+  function activate(value) { mode = value; ++epoch; window.ToolHistory?.reset(); window.MemoryManagement?.reset(); }
   function capture() { return {workspace, owner, mode, epoch, key:memoryKey, knowledgeScope:window.KnowledgeUI?.taskScope() || 'local'}; }
   const current = token => sameOwner(token) && token.mode === mode && token.epoch === epoch;
   const model = () => read('model') || settings?.agents?.main?.model_id || settings?.default_model_id;

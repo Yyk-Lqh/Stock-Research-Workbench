@@ -1308,6 +1308,19 @@
         <div class="tools-page-meta" aria-live="polite"><span id="tools-resource-count">正在读取</span><button type="button" class="tools-icon-button" data-tools-refresh aria-label="刷新工具中心">↻</button></div>
       </header>
 
+      <details id="tool-history">
+        <summary>调用记录</summary>
+        <form class="tools-facets">
+          <select name="source" aria-label="调用来源"><option value="">全部来源</option></select>
+          <select name="status" aria-label="执行结果"><option value="">全部结果</option></select>
+          <input type="search" name="q" maxlength="128" placeholder="搜索工具或插件标识" aria-label="工具或插件标识">
+          <button type="submit">查询</button>
+        </form>
+        <p role="status"></p>
+        <ol aria-label="当前模式调用记录"></ol>
+        <button type="button" data-newer disabled>上一页</button>
+        <button type="button" data-older disabled>下一页</button>
+      </details>
       <div class="tools-toolbar">
         <div class="tools-tabs" role="tablist" aria-label="工具类别">
           <button type="button" role="tab" aria-selected="true" data-tools-tab="all">全部</button>
@@ -1380,6 +1393,7 @@
 <script src="/tool-directory.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>
+<script src="/tool-history.js" defer></script>
 <script src="/tools-center.js" defer></script>
 <script src="/memory.js?v=company-labels" defer></script>
 <script src="/model-directory.js" defer></script>

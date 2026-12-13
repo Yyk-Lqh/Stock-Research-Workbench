@@ -815,6 +815,7 @@ globalThis.ToolsCenter = (() => {
     if (!root) safeInstall();
     document.body.classList.toggle('tools-center-view', name === 'tools');
     root?.closest('[data-view-pane]')?.classList.toggle('tools-page-active', name === 'tools');
+    if (name !== 'tools') window.ToolHistory?.reset();
     if (name === 'tools') load().catch(error => { root.querySelector('#tools-status').textContent = error.message; });
   }
 
@@ -822,5 +823,5 @@ globalThis.ToolsCenter = (() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
   return {install, view, refresh: () => load(true), openAction: kind => open(kind),
     activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog, loadInstalled, installedCatalog: scopeCatalog,
-    identityChanged() { personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
+    identityChanged() { window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
 })();
