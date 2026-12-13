@@ -29,8 +29,8 @@ from . import (
     workflow_stock,
     workflow_subgraph,
     workflow_tool_fields,
-    workflow_tools,
     workflow_tool_recovery,
+    workflow_tools,
 )
 from .execution import LABELS, PRESETS
 from .models import response_usage
@@ -743,6 +743,8 @@ def validate_config(kind, config, key):
         if type(timeout) is not int or not 1 <= timeout <= 30:
             error(key, "HTTP 超时须为 1 至 30 秒", field="timeout")
         workflow_http.validate(config, key)
+    if kind == "tool" and {"bindings", "recovery"} & config.keys() and {"arguments", "outputs", "timeout", "retry", "on_error"} & config.keys():
+        error(key, "请使用同一套参数映射和错误处理设置", field="bindings")
     if kind == "tool" and "bindings" in config:
         if config.get("source") or not tool_bindings(config, key):
             error(key, "请选择整对象或逐项映射，并至少填写一个参数", field="bindings")
@@ -901,7 +903,7 @@ def human_choices(node, port):
 
 
 def route_port(node, port):
-    if node["type"] == "tool" or not error_branches(node):
+    if not error_branches(node) or (node["type"] == "tool" and "recovery" in node["config"]):
         return port
     if node["type"] in ("code", "http", "tool"):
         return "error" if port == "error" else "value"
@@ -1366,7 +1368,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         label = next((case["label"] for case in cfg["cases"] if case["id"] == port), "默认出口")
         return {"selected": port, "label": label, "class_name": description, "class_label": label, "class_id": port, "usage": usage}
     if kind == "tool":
-        if {"contracts", "arguments", "outputs", "timeout", "retry", "on_error"} & cfg.keys():
+        if {"arguments", "outputs", "timeout", "retry", "on_error"} & cfg.keys():
             return await workflow_tool_fields.execute(engine, cfg, values, bound, budget, spec, key)
         arguments = tool_arguments(cfg, values, bound, key, trace=tool_trace)
         return {"value": await read_tool(engine, cfg["binding"], arguments, budget, spec, key)}
