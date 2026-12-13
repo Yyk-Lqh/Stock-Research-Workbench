@@ -203,6 +203,11 @@ class PredictionReviewTests(unittest.TestCase):
         self.assertIn("<title>来源核对</title>", Path(data["report_path"]).read_text(encoding="utf8"))
         self.assertEqual(data["mail"]["status"], "simulated")
         self.assertEqual(data["usage"]["calls"], checkpoint["calls"] + 1)
+        history = self.client.get("/api/memory/tools/history", headers=MODE).json()["items"]
+        self.assertEqual([row["binding"] for row in reversed(history) if row["source"] == "check"], checks)
+        self.assertIn(("report", "report_evidence"), [(item["source"], item["binding"]) for item in history])
+        self.assertIn(("chart", "chart_line"), [(item["source"], item["binding"]) for item in history])
+        self.assertEqual((history[0]["source"], history[0]["status"]), ("mail", "simulated"))
         self.assertEqual([e["step"] for e in self.server.store.events(self.tid)
                           if e["kind"] == "step" and e["status"] == "completed" and e["step"] in checks], checks)
 

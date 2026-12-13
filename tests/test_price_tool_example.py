@@ -58,6 +58,9 @@ class PriceToolExampleTests(unittest.TestCase):
         with patch.object(workflow_stock, "daily_bars", return_value=synthetic):
             task = self.run_flow(flow, "600519.SH")
         self.assertEqual(self.result(task), 25)
+        events = self.client.get("/api/memory/tools/history", headers=MODE).json()["items"]
+        self.assertEqual([(row["source"], row["binding"]) for row in events],
+                         [("mcp", bindings[0]), ("market", workflow_stock.TOOL)])
         path = "/api/memory/tools/" + bindings[0] + "/history"
         history = self.client.get(path, headers=MODE).json()["items"]
         self.assertEqual([(item["task"], item["status"]) for item in history], [(task["id"], "completed")])

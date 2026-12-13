@@ -893,13 +893,20 @@ class ConsoleAPITests(unittest.TestCase):
     def test_rejected_console_write_discards_body_without_parsing_or_dispatch(self):
         handler = self.server.RequestHandlerClass
         original = handler.discard_rejected_body
-        with (patch.object(handler, "discard_rejected_body", autospec=True, side_effect=original) as discard,
+        drained = threading.Event()
+
+        def observe(request):
+            original(request)
+            drained.set()
+
+        with (patch.object(handler, "discard_rejected_body", autospec=True, side_effect=observe) as discard,
               patch.object(handler, "body", side_effect=AssertionError("must not decode rejected requests")),
               patch("stock_predict_mailer.plugins.github._download") as download):
             response = self.client.post("/api/plugins/github", content=b"{" * 70000,
                                         headers={"X-CSRF-Token": "", "Content-Type": "application/json"})
             self.assertEqual(response.status_code, 403)
             self.assertEqual(response.json()["error"]["code"], "FORBIDDEN")
+            self.assertTrue(drained.wait(3))
             discard.assert_called_once()
             download.assert_not_called()
 
