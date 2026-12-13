@@ -388,7 +388,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildCustomDialog(existing = null) {
-    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '保存 OpenAPI 或 Swagger 接口摘要供查阅。', 'custom');
+    const dialog = dialogShell(existing ? '编辑自定义工具' : '创建自定义工具', '仅在本机保存接口摘要，不保存令牌，不执行请求或绑定工作流。', 'custom');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const name = input('text', '例如：公司天气服务', existing?.name || ''); name.required = true;
     const icon = node('select', 'tools-input'); [['spark', '✦ 星标'], ['chart', '◒ 图表'], ['database', '▦ 数据'], ['globe', '◎ 网络']].forEach(([value, label]) => icon.add(new Option(label, value))); icon.value = existing?.icon || 'spark';
@@ -572,7 +572,7 @@ globalThis.ToolsCenter = (() => {
   }
 
   function editableSchema(record) {
-    const paths = {};
+    const paths = Object.create(null);
     for (const tool of record.tools || []) {
       const method = String(tool.method || 'GET').toLowerCase();
       const path = tool.path || '/tool';
@@ -586,7 +586,7 @@ globalThis.ToolsCenter = (() => {
     const result = [];
     for (const item of scopeCatalog() || []) {
       const tags = item.kind === 'builtin' ? item.tags || ['内置工具'] :
-        [item.state === 'email' ? '邮件投递' : '上下文', 'MCP 工具'];
+        [item.state === 'email' ? '邮件投递' : item.state === 'incompatible' ? '专业工具' : '上下文', 'MCP 工具'];
       const status = item.available ? item.expert_only ? '已安装 · 适用专家' : '可用于普通分析' :
         [item.installed ? '已安装' : '可安装', item.reason].filter(Boolean).join(' · ');
       result.push({type: item.kind, id: item.id, label: item.name, description: item.description, source: item.source, tags, status, data: item});
@@ -596,7 +596,7 @@ globalThis.ToolsCenter = (() => {
       const assigned = state.settings?.agents?.main?.tools;
       const ready = item.enabled ? grants.filter(name => assigned?.includes(item.id + ':' + name)).length : 0;
       const usage = state.errors.mcp || state.errors.settings || !assigned ? '工具配置待确认' :
-        `${grants.length} 个只读授权 · ${ready} 个可用于分析`;
+        `${grants.length} 个只读授权 · ${ready} 个可用于分析（主 Agent 授权，实际使用还需检查契约）`;
       const endpoint = item.transport === 'stdio' ? '本地 stdio 服务' : item.url;
       result.push({type: 'mcp', id: item.id, label: item.name, description: `${endpoint} · ${usage}`,
         tags: ['服务连接', 'MCP'], source: 'MCP 服务', status: item.enabled ? '已启用' : '已停用', data: item});
@@ -607,31 +607,6 @@ globalThis.ToolsCenter = (() => {
     for (const [id, item] of Object.entries(options)) result.push({type: 'workflow', id: `workflow-tool-${id}`, label: item.label, description: item.detail, tags: ['工作流', '内置工具'], source: '专业节点注册表', status: '可加入流程', data: {id, ...item}});
     result.push({type: 'workflow', id: 'workflow-canvas', label: '专业工作流画布', description: '编排资料、MCP、分析、报告和邮件交付节点', tags: ['工作流', '编排'], status: '可编辑', data: {canvas: true}});
     return result;
-  }
-
-  function renderTags(resources) {
-    const select = root.querySelector('[data-tools-tag]');
-    const current = select.value;
-    const tags = [...new Set(resources.flatMap(item => item.tags || []))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-    select.replaceChildren(new Option('全部标签', ''));
-    tags.forEach(tag => select.add(new Option(tag, tag)));
-    select.value = tags.includes(current) ? current : '';
-  }
-
-  function filtered(resources) {
-    const query = root.querySelector('[data-tools-search]').value.trim().toLowerCase();
-    const tag = root.querySelector('[data-tools-tag]').value;
-    return resources.filter(item => {
-      const tabMatch = activeTab === 'all' || item.type === activeTab ||
-        (activeTab === 'installed' && item.data.installed) ||
-        (activeTab === 'finance' && item.tags.includes('金融股票')) ||
-        (activeTab === 'mcp' && item.type === 'mcp-tool') ||
-        (activeTab === 'analysis' && ['builtin', 'mcp-tool'].includes(item.type) && item.data.state !== 'email');
-      const tagMatch = !tag || item.tags.includes(tag);
-      const searchable = [item.label, item.description, item.source, item.id, ...(item.tags || [])].join(' ').normalize('NFKC').toLowerCase();
-      const textMatch = query.normalize('NFKC').split(/\s+/).every(term => searchable.includes(term));
-      return tabMatch && tagMatch && textMatch;
-    });
   }
 
   function actionButton(label, fn, className = 'tools-card-button') {
@@ -655,9 +630,9 @@ globalThis.ToolsCenter = (() => {
       details = node('details', 'tools-contract'); details.open = expanded.has(item.id);
       details.append(node('summary', '', '查看详情'),
         node('p', '', tool.expert_only ? '适用专家按需补查' : tool.general_only ? '通用分析行情补充' :
-          tool.state === 'email' ? '邮件投递' : '普通分析只读上下文'),
+          tool.state === 'email' ? '邮件投递' : tool.state === 'incompatible' ? '仅支持专业工具契约' : '普通分析只读上下文'),
         node('p', '', '输入 · ' + tool.parameters.map(parameter => `${parameter.name}（${parameter.type}${parameter.required ? '，必填' : ''}）`).join('、')),
-        node('p', '', '返回 · ' + tool.result),
+        node('p', '', '返回 · ' + (tool.state === 'incompatible' ? '按服务发现的输出结构校验' : tool.result)),
         node('p', '', item.type === 'builtin' ? tool.requirements :
           `需要服务只读授权、当前契约复核及主 Agent 读取权限。调用传入本轮标的${cutoff ? '及预测截止时间' : ''}。`));
       details.querySelector('summary').onclick = event => {
@@ -703,13 +678,14 @@ globalThis.ToolsCenter = (() => {
       } else footer.append(node('small', 'hint', '随控制台提供'));
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
+    ToolDirectory.decorate(item, copy, footer, actionButton, details);
     if (item.source) tags.append(node('small', 'hint', item.source));
     append(card, icon, copy, tags, node('span', 'tools-resource-status tools-card-state', item.status), footer, details); return card;
   }
 
   function render() {
     if (!root) return;
-    const resources = records(); renderTags(resources); const matches = filtered(resources);
+    const resources = records(); const matches = ToolDirectory.filtered(root, resources, activeTab);
     const grid = root.querySelector('#tools-resource-grid'); grid.replaceChildren(...matches.map(renderCard));
     const empty = root.querySelector('#tools-empty');
     empty.hidden = !state.loaded || Boolean(loading) || Boolean(matches.length) || Boolean(Object.keys(state.errors).length);
@@ -804,6 +780,7 @@ globalThis.ToolsCenter = (() => {
       open(button.dataset.toolsAction);
     });
     root.querySelector('[data-tools-refresh]').onclick = () => load(true);
+    ToolDirectory.bind(root, render, () => { activeTab = 'all'; render(); });
     root.querySelector('[data-tools-search]').oninput = render;
     root.querySelector('[data-tools-tag]').onchange = render;
     const tabs = [...root.querySelectorAll('[data-tools-tab]')];

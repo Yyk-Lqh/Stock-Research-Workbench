@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="/models.css">
 <link rel="stylesheet" href="/experts.css">
 <link rel="stylesheet" href="/tools.css">
+<link rel="stylesheet" href="/workflow-tools.css">
 </head>
 <body>
 <div class="animated-theme-background" aria-hidden="true">
@@ -1324,6 +1325,18 @@
         </div>
       </div>
 
+      <div class="tools-facets" role="group" aria-label="目录筛选">
+        <select data-directory="source" aria-label="工具来源"></select>
+        <select data-directory="state" aria-label="安装和可用状态">
+          <option value="">全部状态</option><option value="installed">已安装</option><option value="pending">未安装</option>
+          <option value="ready">可用</option><option value="blocked">不可用</option>
+        </select>
+        <select data-directory="mode" aria-label="适用模式">
+          <option value="">全部模式</option><option>普通分析</option><option>通用流程</option><option>预测流程</option>
+        </select>
+        <select data-directory="node" aria-label="适用节点"></select>
+        <button class="tools-card-button" type="button" data-directory-reset>清空筛选</button>
+      </div>
       <section class="tools-actions-grid" aria-label="添加工具">
         <button type="button" class="tools-action-card" data-tools-action="finance-source">
           <span class="tools-action-icon tools-action-icon-mcp" aria-hidden="true">◒</span>
@@ -1362,6 +1375,8 @@
   <div id="inspector-actions" class="actions"></div><div id="inspector-content"></div>
 </aside>
 
+<script src="/workflow-tool-fields.js" defer></script>
+<script src="/tool-directory.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>
 <script src="/tools-center.js" defer></script>

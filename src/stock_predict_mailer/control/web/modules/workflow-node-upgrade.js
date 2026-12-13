@@ -81,6 +81,10 @@ window.WorkflowNodeUpgrade = (() => {
       .replace(/(\bvars\s*\[\s*['"])([\w-]+\.[A-Za-z_]\w*)(['"]\s*\])/g,(_,start,key,end)=>start+ref(key)+end):value;
     for(const key of ['source','context','allowed_tools'])if(reference.test(config[key] || ''))config[key]=ref(config[key]);
     for(const key of ['template','instruction','system','assistant','prompt'])if(typeof config[key]==='string')config[key]=template(config[key]);
+    for(const mapping of Object.values(config.arguments||{})){
+      if(mapping?.source)mapping.source=ref(mapping.source);
+      if(mapping?.template)mapping.template=template(mapping.template);
+    }
     if(config.vision?.source)config.vision.source=ref(config.vision.source);
     if(config.body?.source)config.body.source=ref(config.body.source);
     if(config.pipeline?.filter?.ref)config.pipeline.filter.ref=ref(config.pipeline.filter.ref);

@@ -1066,6 +1066,7 @@ window.WorkflowChat = (() => {
       for (const event of node.events) {
         const sections = [['输入摘要', event.input_summary], ['输出摘要', event.summary], ['来源', event.source],
           ['字段提取',event.kind==='extraction'?{'已提取':event.extracted,'待补齐':event.missing,'校验失败':event.invalid}:null],
+          [event.kind?.startsWith('agent_')?'Agent 回执':'工具回执', WorkflowToolFields.receipt(event)],
           ['工具调用', event.kind==='tool'?WorkflowNodeUI.toolEvent(event):null],
           ['行情依据', event.kind==='market_observation'?event.label:null], ['原因', event.reason], ['错误', event.code]];
         for (const [label,value] of sections) if (value != null && value !== '') {
@@ -1577,5 +1578,6 @@ window.WorkflowChat = (() => {
     syncView();
   }
   return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, hasResearchReport,
+    chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
     downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();
