@@ -133,7 +133,8 @@ def _row(plugin: DeclarativeExporter, repository: str, raw: bytes) -> dict:
     manifest = plugin.manifest
     return {"id": manifest.id, "kind": manifest.kind, "label": manifest.label,
             "capabilities": list(manifest.capabilities), "requires": [], "extra": "", "available": True,
-            "problems": [], "github_url": f"https://github.com/{repository}", "manifest_sha256": digest(raw)}
+            "api_version": manifest.api_version, "source": "github", "workflow_nodes": [],
+            "permission": "通过 dataset-export 写入指定快照文件", "problems": [], "github_url": f"https://github.com/{repository}", "manifest_sha256": digest(raw)}
 
 
 def describe(root: Path) -> list[dict]:
