@@ -465,7 +465,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_workflow_tool_catalog_debug_and_required_checks(self):
         options = catalog()["nodes"]["tool"]["options"]
-        self.assertEqual(len(options), 5)
+        self.assertEqual(len(options), 6)
         request = self.request("tools")
         value = request["workflow"]["graph"]
         data = {"type": "tool", "label": "内置工具", "config": {"tool": "facts_audit"}}
@@ -505,6 +505,7 @@ class WorkflowTests(unittest.TestCase):
             "facts_audit": ("sources", ["mock"]),
             "series_audit": ("unit", "CNY"),
             "forecast_history": ("row_count", 1),
+            "forecast_performance": ("paired_count", 4),
             "mail_check": ("authorized", 1),
         }
         self.assertEqual(set(expected), set(catalog()["nodes"]["tool"]["options"]))

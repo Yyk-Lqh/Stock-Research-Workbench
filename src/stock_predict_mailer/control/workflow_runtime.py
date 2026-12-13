@@ -88,7 +88,13 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             state["facts"] = [*facts, fact]
     elif kind == "tool":
         with progress.plugin(key, "check", data["config"]["tool"]):
-            state["tool_result"] = call_tool(engine, state, data["config"], key)
+            result = state["tool_result"] = call_tool(engine, state, data["config"], key)
+            if result["tool"] == "forecast_performance":
+                if result["ready"]:
+                    combined = [*facts, *result["facts"]]
+                    state["facts"] = context(_context(p, combined), p["subject"])["facts"]
+                else:
+                    state["notes"] = [*state["notes"], result["reason"] + "，未估算历史表现。"]
     elif kind == "knowledge":
         state["knowledge"] = await engine.analysis_knowledge(request, p["generated_at"][:10])
     elif kind == "retrieval":

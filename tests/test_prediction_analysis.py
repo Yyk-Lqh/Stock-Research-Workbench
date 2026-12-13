@@ -1,0 +1,128 @@
+"""在隔离的专业工作区内执行完整预测分析、复核、模拟交付和历史回放。"""
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import test_finance_tools as finance
+import test_prediction_review as reviews
+import test_workflow_chat as chat
+from stock_predict_mailer.agent_service.adapters import MockContextAdapter
+from stock_predict_mailer.agent_service.contracts import instant
+from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
+from test_forecast_tasks import inputs
+from test_prediction_review import ADDRESS
+from test_workflow_chat import BASE, MODE
+
+
+class PredictionAnalysisTests(unittest.TestCase):
+    tearDown = chat.WorkflowChatTests.tearDown
+    access = chat.WorkflowChatTests.access
+    payload = chat.WorkflowChatTests.payload
+    save = chat.WorkflowChatTests.save
+    submit = chat.WorkflowChatTests.submit
+    terminal = chat.WorkflowChatTests.terminal
+    policy = reviews.PredictionReviewTests.policy
+    await_review = reviews.PredictionReviewTests.await_review
+    restart_console = reviews.PredictionReviewTests.restart_console
+    review = reviews.PredictionReviewTests.review
+    respond = reviews.PredictionReviewTests.respond
+    outbox = reviews.PredictionReviewTests.outbox
+    completed = reviews.PredictionReviewTests.completed
+    put_task = finance.FinanceToolTests.put_task
+    archived = finance.FinanceToolTests.archived
+
+    def setUp(self):
+        chat.WorkflowChatTests.setUp(self)
+        self.key = self.access()
+        self.store = self.server.store
+        self.policy(transport="file", recipient_allowlist=[ADDRESS], allow_synthetic=True)
+        self.flow = self.client.get(BASE + "/stock-prediction-analysis", headers=MODE).json()
+
+    def test_copy_review_restart_and_history_keep_paired_sample_and_one_delivery(self):
+        base = self.flow
+        self.flow = self.save("完整预测分析与报告 副本", base["graph"], inputs=base["inputs"])
+        self.assertNotEqual(self.flow["id"], base["id"])
+        context = MockContextAdapter().fetch()
+        p, definition = inputs()
+        self.cutoff = instant(p["generated_at"])
+        owner = self.server.engine.memory.owner(self.key)
+        key = self.archived(p, definition, 113, ForecastArchive(self.f.root), suffix="history")
+        self.put_task(owner, "history", key, mode="professional")
+        context["facts"][0].update(observed_at=p["generated_at"], available_at=p["generated_at"])
+        series = context.pop("chart_data")
+        series["series"]["forecast"]["points"] = [{"at": definition["target_at"], "value": p["value"]}]
+        payload = self.payload(self.flow, notify=True, recipients=[ADDRESS], context=context, chart_data=series,
+                               prediction=p, evaluation_definition=definition)
+        with patch.object(self.server.engine.models, "generate", wraps=self.server.engine.models.generate) as model:
+            self.await_review(payload)
+            facts = model.call_args.args[2]["facts"]
+            self.assertEqual(model.call_count, 1)
+        self.assertEqual(self.submit(self.flow, payload), self.tid)
+        preview = self.review().json()
+        self.assertIn("输入序列平均绝对误差", preview["report"])
+        self.assertEqual(len(preview["charts"]), 2)
+        self.assertTrue(preview["synthetic"])
+        self.restart_console(self.key)
+        self.assertEqual(self.review().json(), preview)
+        self.policy(recipient_allowlist=[])
+        self.assertEqual(self.respond("send").status_code, 403)
+        self.assertFalse(self.outbox())
+        self.policy(recipient_allowlist=[ADDRESS])
+        self.assertEqual(self.respond("send").status_code, 202)
+        self.assertEqual(self.respond("send").json()["error"]["code"], "WORKFLOW_CONFLICT")
+        result = self.completed()
+        self.assertEqual(result["mail"]["status"], "simulated")
+        analysis = result["analysis"]
+        self.assertEqual(analysis["facts"], facts)
+        values = {item["id"]: item["value"] for item in facts}
+        self.assertEqual(values["forecast_performance:mae"], 3)
+        self.assertEqual(values["forecast_performance:sample"], 1)
+        self.assertAlmostEqual(values["forecast_performance:paired_mae"], .05)
+        self.assertEqual(values["forecast_performance:pairs"], 4)
+        self.assertIn("平均绝对误差 0.05", analysis["charts"][1]["caption"])
+        self.assertEqual(analysis["analysis_id"], preview["analysis_id"])
+        report = Path(result["report_path"])
+        self.assertIn("输入序列平均绝对误差", report.read_text(encoding="utf8"))
+        self.assertTrue((report.parent / "renderers.json").is_file())
+        receipt = self.client.get(f"{BASE}/{self.flow['id']}/runs/{self.tid}", headers=MODE).json()
+        self.assertEqual(receipt["version"], self.flow["revision"])
+        self.assertEqual(receipt["task"]["artifacts"][0]["parts"][0]["data"], result)
+        self.assertEqual(len(self.outbox()), 1)
+
+    def test_archive_summary_uses_only_visible_comparable_observations(self):
+        p, definition = inputs()
+        self.cutoff = instant(p["generated_at"])
+        owner = self.server.engine.memory.owner(self.key)
+        archive = ForecastArchive(self.f.root)
+        owned = self.archived(p, definition, 113, archive, suffix="own")
+        self.put_task(owner, "completed", owned, mode="professional")
+        self.put_task(owner, "twice", owned, mode="professional")
+        for label, kwargs in (("ordinary", {"mode": "standard"}), ("future", {"when": self.cutoff + timedelta(seconds=1)}),
+                              ("other", {"owner": self.server.engine.memory.create_owner()["owner"]})):
+            key = self.archived(p, definition, 90, archive, suffix=label)
+            self.put_task(tid=label, key=key, **{"owner": owner, "mode": "professional", **kwargs})
+        payload = self.payload(self.flow, prediction=p, evaluation_definition=definition)
+        self.tid = self.submit(self.flow, payload)
+        result = self.completed()
+        analysis = result["analysis"]
+        self.assertEqual(analysis["forecast_evidence"]["definition"]["metric"], definition["metric"])
+        facts = {item["id"]: item["value"] for item in analysis["facts"]}
+        self.assertEqual(facts["forecast_performance:sample"], 1)
+        self.assertEqual(facts["forecast_performance:mae"], 3)
+        self.assertEqual(facts["forecast_performance:bias"], 3)
+        event = next(e for e in self.store.events(self.tid) if e["kind"] == "node_result" and e["step"] == "history")
+        self.assertEqual(event["summary"]["archive_count"], 1)
+        self.assertEqual(event["summary"]["archives"][0]["forecast_id"], owned)
+        self.assertFalse(self.outbox())
+
+    def test_empty_history_no_fabricated_values_and_invalid_basis_rejected(self):
+        p, definition = inputs()
+        payload = self.payload(self.flow, prediction=p, evaluation_definition={**definition, "unit": "USD"})
+        response = self.client.post(f"{BASE}/{self.flow['id']}/runs", headers=MODE, json=payload)
+        self.assertEqual(response.status_code, 400)
+        self.tid = self.submit(self.flow, self.payload(self.flow, prediction=p))
+        result = self.completed()
+        self.assertFalse(result["analysis"]["facts"])
+        self.assertTrue(any("未估算历史表现" in item for item in result["analysis"]["limitations"]))
+        self.assertFalse(self.outbox())

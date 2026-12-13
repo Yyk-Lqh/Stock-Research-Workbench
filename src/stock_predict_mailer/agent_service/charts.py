@@ -52,6 +52,13 @@ def chart_data(raw, prediction):
     return {"unit": unit, "series": normalized}
 
 
+def backtest_pairs(series):
+    actual = {p["at"]: p["value"] for p in series.get("observed", {}).get("points", [])}
+    pairs = [p for p in series.get("backtest", {}).get("points", []) if p["at"] in actual]
+    mae = sum(abs(actual[p["at"]] - p["value"]) for p in pairs) / len(pairs) if pairs else None
+    return pairs, mae
+
+
 def build_charts(data):
     if not data:
         return [], ["缺少 chart_data.unit 与时间序列，无法绘制预测走势图。"]
@@ -65,11 +72,9 @@ def build_charts(data):
         notes.append("走势至少需要两个观测或预测时间点。")
     if not any("lower" in p for p in series.get("forecast", {}).get("points", [])):
         notes.append("未提供预测点的 lower/upper，未绘制预测区间。")
-    actual = {p["at"]: p["value"] for p in series.get("observed", {}).get("points", [])}
-    pairs = [p for p in series.get("backtest", {}).get("points", []) if p["at"] in actual]
+    pairs, mae = backtest_pairs(series)
     if pairs:
         paired = {p["at"] for p in pairs}
-        mae = sum(abs(actual[p["at"]] - p["value"]) for p in pairs) / len(pairs)
         charts.append({"title": "实际值与历史预测", "unit": data["unit"],
                        "series": {"observed": {**series["observed"], "points": [p for p in series["observed"]["points"] if p["at"] in paired]},
                                   "backtest": {**series["backtest"], "points": pairs}},

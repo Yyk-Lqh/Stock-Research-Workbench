@@ -84,7 +84,7 @@ def price_observations(binding, series, cutoff):
     return [(key, name, round(value, 6), metric_unit) for key, name, value, metric_unit in values], points[-1]["at"], observed["source"]
 
 
-def _numeric_errors(views, request, source):
+def numeric_errors(views, request, source):
     p = request["prediction"]
     definition = request.get("evaluation_definition")
     groups = {}
@@ -117,18 +117,26 @@ def _numeric_errors(views, request, source):
     return values, as_of, source
 
 
-def archive_observations(store, request, binding, cutoff):
-    source = "工作区预测归档"
+def archive_views(store, request, cutoff):
+    """Read a bounded set, enforcing the run's owner, mode and prediction time."""
     rows = query(store, request, {**DEFAULTS, "query": "archived", "limit": 20}, archive_before=cutoff.isoformat())["rows"]
     keys = list(dict.fromkeys(row["forecast_id"] for row in rows if instant(row["completed_at"]) <= cutoff))[:10]
     if not keys:
-        return [], "", source
+        return []
     reader = Reader(store)
     views = [reader.view(key, as_of=cutoff.isoformat()) for key in keys]
     p = request["prediction"]
     if any(view["record"]["prediction"]["subject"].casefold() != p["subject"].casefold()
            or view["record"]["prediction"]["synthetic"] != p["synthetic"] for view in views):
         raise ServiceError("FINANCE_ARCHIVE_SCOPE", "关联归档的标的或合成标记与本轮不一致")
+    return views
+
+
+def archive_observations(store, request, binding, cutoff):
+    source = "工作区预测归档"
+    views = archive_views(store, request, cutoff)
+    if not views:
+        return [], "", source
     if binding == ARCHIVE:
         latest = max((view["record"] for view in views), key=lambda record: instant(record["prediction"]["generated_at"]))
         values = [("count", "最近窗口中的去重预测归档数量", len(views), "条"),
@@ -137,7 +145,7 @@ def archive_observations(store, request, binding, cutoff):
             values.append(("direction", "最新历史预测方向", {"up": "上升", "down": "下降", "flat": "持平"}[direction], "方向"))
         return values, latest["registered_at"], source
     if binding == ERRORS:
-        return _numeric_errors(views, request, source)
+        return numeric_errors(views, request, source)
     evaluated = [view["evaluations"][-1] for view in views if view["evaluations"]]
     if not evaluated:
         return [], "", source
