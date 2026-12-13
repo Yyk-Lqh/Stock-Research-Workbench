@@ -87,7 +87,8 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
                     "observed_at": result["queried_at"], "available_at": result["queried_at"]}
             state["facts"] = [*facts, fact]
     elif kind == "tool":
-        state["tool_result"] = call_tool(engine, state, data["config"], key)
+        with progress.plugin(key, "check", data["config"]["tool"]):
+            state["tool_result"] = call_tool(engine, state, data["config"], key)
     elif kind == "knowledge":
         state["knowledge"] = await engine.analysis_knowledge(request, p["generated_at"][:10])
     elif kind == "retrieval":
@@ -151,7 +152,9 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             analysis["charts"] = figures
         analysis["limitations"] += notes
         for chart in figures:
-            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=chart_svg(chart), caption=chart["caption"])
+            with progress.plugin(key, "chart", chart.get("renderer", "chart_line")):
+                svg = chart_svg(chart)
+            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=svg, caption=chart["caption"])
         state["analysis"] = analysis
     elif kind == "report":
         analysis = deepcopy(state["analysis"])
@@ -159,10 +162,11 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             analysis["report_renderer"] = renderer
         analysis["analysis_id"] = identity({k: v for k, v in analysis.items() if k != "analysis_id"})
         validate_analysis(analysis)
-        if debug:
-            render(analysis)
-        else:
-            state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
+        with progress.plugin(key, "report", analysis.get("report_renderer", "report_html")):
+            if debug:
+                render(analysis)
+            else:
+                state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
         state["mail"] = await prediction_review.deliver(engine, state["analysis"], request, budget, progress, key)

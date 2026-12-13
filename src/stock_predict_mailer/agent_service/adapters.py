@@ -42,6 +42,7 @@ def http_json(url, *, payload=None, timeout=15, token_env=""):
                 raise ServiceError("UPSTREAM_UNAVAILABLE", "服务返回非 200 响应", True)
             return decode(response.read(1024 * 1024 + 1))
     except HTTPError as exc:
+        exc.close()
         raise ServiceError("UPSTREAM_UNAVAILABLE", "服务拒绝请求", exc.code == 429 or exc.code >= 500) from None
     except (URLError, OSError, ValueError, HTTPException):
         raise ServiceError("UPSTREAM_UNAVAILABLE", "服务调用失败或超时", True) from None

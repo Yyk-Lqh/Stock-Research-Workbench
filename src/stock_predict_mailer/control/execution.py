@@ -40,21 +40,28 @@ class Progress:
         self.budget.reserve()
         self.tools += 1
 
-    @contextmanager
     def tool(self, step, label, **details):
-        self.tool_attempt()
+        return self._operation("tool", step, label, **details)
+
+    def plugin(self, step, category, binding):
+        return self._operation("plugin", step, binding, tool=binding, transport=category)
+
+    @contextmanager
+    def _operation(self, kind, step, label, **details):
+        if kind == "tool":
+            self.tool_attempt()
         started = time.monotonic()
-        self.emit("tool", step=step, label=label, status="running", **details)
+        self.emit(kind, step=step, label=label, status="running", **details)
         try:
             yield
         except BaseException as exc:
             code = exc.code if isinstance(exc, ServiceError) else type(exc).__name__
             status = "canceled" if isinstance(exc, asyncio.CancelledError) or code == "CANCELLED" else "failed"
-            self.emit("tool", step=step, label=label, status=status, code=code,
+            self.emit(kind, step=step, label=label, status=status, code=code,
                       duration_ms=round((time.monotonic() - started) * 1000), **details)
             raise
         else:
-            self.emit("tool", step=step, label=label, status="completed",
+            self.emit(kind, step=step, label=label, status="completed",
                       duration_ms=round((time.monotonic() - started) * 1000), **details)
 
     def emit(self, kind, **data):

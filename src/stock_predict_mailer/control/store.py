@@ -15,6 +15,11 @@ from ..agent_service.contracts import ServiceError
 from ..naming import env, env_key
 from .schemas import AgentEndpoint, MCPProfile, ModelProfile, Settings
 
+HISTORY_INDEX = """CREATE INDEX IF NOT EXISTS task_execution_history ON task_events(seq) WHERE CASE WHEN json_valid(body) THEN
+                  json_extract(body,'$.kind') IN ('tool','plugin','mail')
+                  AND json_extract(body,'$.status') != 'running'
+              ELSE 0 END"""
+
 TYPES = {"models": ModelProfile, "mcp": MCPProfile, "agents": AgentEndpoint}
 SECRETS = {"models": {"api_key"}, "mcp": {"auth_token", "env"}, "agents": {"auth_token"}}
 
@@ -62,6 +67,7 @@ class Store:
                     con.execute("INSERT INTO state VALUES ('vault_check',?)", (self.cipher.encrypt(b"stock-control-v1").decode(),))
             except InvalidToken:
                 raise ServiceError("SECRET_CONFIG", "主密钥无法解密已有工作区，请恢复原主密钥") from None
+            con.execute(HISTORY_INDEX)
 
     @contextmanager
     def db(self):

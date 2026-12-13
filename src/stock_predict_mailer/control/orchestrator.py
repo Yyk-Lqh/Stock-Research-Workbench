@@ -785,7 +785,7 @@ class Orchestrator:
                     return facts, series
                 label = f"{'准备调用' if selected is not None else '调用'} {safe_name} 补充上下文"
                 started = time.monotonic()
-                details = {"tool": binding, "provider": sid} if workflow_spec is not None else {}
+                details = {"tool": binding, "provider": sid, "transport": "mcp"}
                 progress.emit("tool", step=step, status="running", label=label, attempt=attempt, **details)
                 try:
                     definition = authorize()

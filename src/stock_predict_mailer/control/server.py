@@ -26,7 +26,7 @@ from ..plugins.errors import PluginError
 from ..private_knowledge.companies import preview_company_labels
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
-from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, prediction_catalog
+from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, prediction_catalog, tool_history
 from .a2a import SESSION_COOKIE, A2AService, card
 from .analysis_experts import CATALOG as ANALYSIS_EXPERTS
 from .analysis_experts import installations as expert_installations
@@ -57,6 +57,7 @@ CONSOLE_ASSETS = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/memory.js": ("memory.js", "text/javascript; charset=utf-8"),
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
+    "/tool-history.js": ("tool-history.js", "text/javascript; charset=utf-8"),
     "/prediction-review.js": ("prediction-review.js", "text/javascript; charset=utf-8"),
     "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
     "/workflow-tools.css": ("workflow-tools.css", "text/css; charset=utf-8"),
@@ -165,10 +166,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
             if not valid:
                 raise ServiceError("FORBIDDEN", "请从本机控制台建立会话")
             if mutation and not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), csrf):
-                # Host, origin and session are valid. Drain only bounded console JSON, without decoding it.
-                # Otherwise Windows can reset the connection before the 403 reaches the client.
-                if self.path.startswith("/api/"):
-                    self.discard_rejected_body()
+                # Reject first. Only same-origin console sessions may need a bounded drain on close.
+                self.drain_after_rejection = self.path.startswith("/api/")
                 raise ServiceError("FORBIDDEN", "缺少有效 CSRF token")
 
         def knowledge_owner(self):
@@ -322,6 +321,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
         def handle_request(self, method):
             self.body_read = False
             guarded_console_mutation = False
+            self.drain_after_rejection = False
             try:
                 path = urlsplit(self.path).path
                 for trigger in signed_triggers.values():
@@ -707,6 +707,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if kind == "memory" and route == ["tools"] and method == "GET":
                         self.output(analysis_tools.catalog(store, owner))
                         return
+                    if kind == "memory" and route == ["tools", "history"] and method == "GET":
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        self.output(tool_history.page(store, owner, self.request_mode() or STANDARD, query))
+                        return
                     if kind == "memory" and method == "GET" and len(route) == 3 and route[0] == "tools" and route[2] == "history":
                         self.output(analysis_tools.history(store, owner, unquote(route[1]), self.request_mode() or STANDARD))
                         return
@@ -1071,6 +1075,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 if guarded_console_mutation and status in (403, 404):
                     self.discard_rejected_body()
                 self.output(exc.as_dict(), status)
+                if self.drain_after_rejection:
+                    # Avoid a reset from unread data on Windows, without delaying the 403.
+                    self.discard_rejected_body()
             except PluginError as exc:
                 self.output(exc.as_dict(), 404 if exc.code == "PLUGIN_NOT_FOUND" else 400)
             except Exception:
