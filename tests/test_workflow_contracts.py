@@ -124,6 +124,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(target["node"], "report")
         self.assertEqual(target["causes"], [{"source": "lookup", "relation": "reference", "whole": True}])
         self.assertFalse(self.impact["incomplete"])
+        self.assertEqual(self.impact["links"], ["plain", "plain"])
         self.assertEqual((row["change"], row["status"]), ("changed", "compared"))
         fields = {field["name"]: field for field in row["field_diff"]["changes"]}
         self.assertEqual(set(fields), {"ticker", "legacy", "subject", "facts"})

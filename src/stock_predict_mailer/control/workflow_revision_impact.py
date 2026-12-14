@@ -93,6 +93,17 @@ def _reachable(outgoing, seeds):
     return seen
 
 
+def _link_kind(node, edge):
+    if node.get("enabled", True):
+        if node["type"] in ("branch", "classifier"):
+            return node["type"]
+        if values.human_routes(node):
+            return "human"
+        if values.error_branches(node):
+            return "error"
+    return "condition" if edge.get("condition", "always") != "always" else "plain"
+
+
 def analyze(before, after, tools):
     from .workflow import PASS_THROUGH
 
@@ -108,20 +119,22 @@ def analyze(before, after, tools):
                         _signature(old[key]) != _signature(data))}
 
     outgoing, incoming, branches = defaultdict(set), defaultdict(list), set()
-    for edge in after["edges"]:
+    # Indexes refer to the exact target revision, including parallel edges and invalid gaps.
+    links = [None] * len(after["edges"])
+    for index, edge in enumerate(after["edges"]):
         source, target = edge["source"], edge["target"]
         if source not in nodes or target not in nodes or source in blocked or target in blocked:
             incomplete = True
             continue
         outgoing[source].add(target)
         incoming[target].append(edge)
-        node = nodes[source]
         try:
-            if (edge.get("condition", "always") != "always" or node["type"] in ("branch", "classifier")
-                    or values.human_routes(node) or values.error_branches(node)):
-                branches.add(target)
+            links[index] = _link_kind(nodes[source], edge)
         except _DRAFT_ERRORS:
             incomplete = True
+            links[index] = "unknown"
+        if links[index] not in ("plain", "unknown"):
+            branches.add(target)
     conditional = _reachable(outgoing, branches)
     downstream = {key: _reachable(outgoing, outgoing[key]) for key in nodes}
     if any(key in others for key, others in downstream.items()):
@@ -164,4 +177,7 @@ def analyze(before, after, tools):
             causes.append(cause)
         if causes or key in rewired:
             targets.append({"node": key, "rewired": key in rewired, "conditional": key in conditional, "causes": causes})
-    return {"targets": targets, "incomplete": incomplete}
+    result = {"targets": targets, "incomplete": incomplete}
+    if targets:
+        result["links"] = links
+    return result

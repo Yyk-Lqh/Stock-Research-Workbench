@@ -63,6 +63,49 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(targets["reply"]["causes"][0]["relation"], "indirect")
         self.assertTrue(targets["reply"]["conditional"])
 
+    def test_links_follow_target_edge_order_and_keep_parallel_exits(self):
+        before = classification()
+        after = deepcopy(before)
+        after["nodes"][0]["data"]["config"]["fields"][0]["default"] = 8
+        after["edges"][2]["target"] = "quote"
+        after["edges"].insert(1, edge("missing", "route", "PRIVATE"))
+        after["edges"].append(edge("route", "gone"))
+        result = analyze(before, after, [])
+        self.assertEqual(result["links"], ["plain", None, "classifier", "classifier",
+                                           "plain", "plain", "plain", None])
+        self.assertTrue(result["incomplete"])
+        self.assertNotIn("PRIVATE", str(result))
+        self.assertNotIn("missing", str(result))
+
+    def test_link_categories_do_not_expose_draft_conditions_or_labels(self):
+        for kind, config, category in [
+            ("branch", {"cases": []}, "branch"),
+            ("tool", {"on_error": {"mode": "branch"}}, "error"),
+            ("human", {"actions": [{"id": "PRIVATE"}]}, "human"),
+            ("forecast", {}, "condition"),
+        ]:
+            with self.subTest(kind=kind):
+                after = {"nodes": [node("start", "input"), node("gate", kind, **config), node("out", "output")],
+                         "edges": [edge("start", "gate"), edge("gate", "out", "PRIVATE")]}
+                if category == "condition":
+                    after["edges"][1]["condition"] = "PRIVATE"
+                before = deepcopy(after)
+                before["nodes"][1]["data"]["config"]["x"] = True
+                result = analyze(before, after, [])
+                self.assertEqual(result["links"], ["plain", category])
+                self.assertTrue(result["targets"][0]["conditional"])
+                self.assertNotIn("PRIVATE", str(result))
+
+    def test_rewire_without_changed_source_retains_current_entry_only(self):
+        before = classification()
+        after = deepcopy(before)
+        after["edges"][-1] = edge("quote", "reply")
+        impact = analyze(before, after, [])
+        target, = impact["targets"]
+        self.assertEqual((target["node"], target["rewired"], target["causes"]), ("reply", True, []))
+        self.assertEqual(impact["links"][-1], "plain")
+        self.assertEqual(len(impact["links"]), len(after["edges"]))
+
     def test_replacement_does_not_traverse_deleted_path(self):
         before = graph(node("a", "template", template="a"), node("b", "template", template="b"))
         before["nodes"].append(node("out", "output", source="b.value"))
@@ -88,6 +131,7 @@ class ImpactTests(unittest.TestCase):
         target, = analyze(before, after, [])["targets"]
         self.assertEqual(target["node"], "out")
         self.assertTrue(target["conditional"])
+        self.assertEqual(analyze(before, after, [])["links"], ["plain", "condition"])
         self.assertEqual(target["causes"], [{"source": "start", "relation": "indirect"}])
         self.assertEqual(compare(before)["targets"], [])
         after["nodes"][0] = before["nodes"][0]
