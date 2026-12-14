@@ -11862,8 +11862,8 @@ window.WorkflowCanvasUI = (() => {
   return {install,normalize,decorate,markdown};
 })();
 
-/* 编辑输入副本。应用时仍由任务入口校验时间、契约和训练版本。 */
-window.PredictionBasis = (field, replace, current) => {
+/* 先验证编辑副本，任务入口仍独立核对时间、契约和训练版本。 */
+window.PredictionBasis = (field, replace, current, scope, initialError) => {
   const original=field.value;
   const raw=JSON.parse(original);
   const data=raw?.prediction_id?{prediction:raw}:raw;
@@ -11898,7 +11898,7 @@ window.PredictionBasis = (field, replace, current) => {
       <div data-calendar><label>交易日历来源<input name="calendar"></label>
       <label>后续交易日（YYYY-MM-DD，每行一个）<textarea name="sessions" rows="3"></textarea></label></div>
     </div></section>
-    <p role="alert"></p>
+    <p role="alert" id="basis-problem"></p>
     <div class="actions"><button class="btn primary" type="submit">应用到输入</button>
     <button class="btn" type="button">取消</button></div>
   </form>`;
@@ -11908,12 +11908,53 @@ window.PredictionBasis = (field, replace, current) => {
   const ref=d?.reference;
   const initial={period:p.horizon.value,periodUnit:p.horizon.unit,target:d?.target_at,timezone:d?.timezone??'Asia/Shanghai',
     metric:d?.metric,unit:d?.unit??p.value_unit,tolerance:d?.flat_tolerance,reference:ref?.value,source:ref?.source,
-    observed:ref?.observed_at,available:ref?.available_at,calendar:d?.calendar?.source,sessions:d?.calendar?.sessions?.join('\n')};
+    observed:ref?.observed_at,available:ref?.available_at,calendar:d?.calendar?.source,sessions:Array.isArray(d?.calendar?.sessions)?d.calendar.sessions.join('\n'):''};
   for(const [key,val] of Object.entries(initial))f[key].value=val??'';
   f.period.disabled=f.periodUnit.disabled=locked;
   f.archive.checked=!!d;
   const trading=()=>f.periodUnit.value==='trading_days';
-  form.oninput=()=>{form.querySelector('[role=alert]').textContent='';};
+  const submit=form.querySelector('[type=submit]'), alert=form.querySelector('[role=alert]');
+  const paths=new Map([
+    ['prediction.horizon.value','period'],['prediction.horizon.unit','periodUnit'],
+    ...Object.entries({target_at:'target',timezone:'timezone',metric:'metric',unit:'unit',flat_tolerance:'tolerance',
+      'reference.value':'reference','reference.source':'source','reference.observed_at':'observed',
+      'reference.available_at':'available','calendar.source':'calendar','calendar.sessions':'sessions'})
+      .map(([path,name])=>['evaluation_definition.'+path,name])
+  ]);
+  let pending, marked;
+  function clear(){
+    pending?.abort();
+    pending=null;
+    submit.disabled=false;
+    submit.textContent='应用到输入';
+    marked?.removeAttribute('aria-invalid');
+    marked?.removeAttribute('aria-describedby');
+    marked=null;
+    alert.textContent='';
+    submit.closest('.actions').before(alert);
+  }
+  function invalid(key,message){
+    clear();
+    const input=key && f.namedItem(key);
+    if(input && !input.disabled){
+      marked=input;
+      input.setAttribute('aria-invalid','true');
+      input.setAttribute('aria-describedby',alert.id);
+      input.after(alert);
+      input.focus({preventScroll:true});
+    }
+    alert.textContent=message;
+    (marked?.closest('label') || alert).scrollIntoView({block:'center'});
+  }
+  function reveal(){
+    if(marked && document.activeElement===marked && dialog.open)
+      marked.closest('label').scrollIntoView({block:'center'});
+  }
+  function report(error){
+    const message=error.name==='TimeoutError'?'校验超时，输入已保留，请重试。':error.message.replace(/^INVALID_INPUT · /,'');
+    invalid(paths.get(error.field),message);
+  }
+  form.oninput=clear;
   function sync(){
     const section=form.querySelector('section');
     section.hidden=!f.archive.checked;
@@ -11928,16 +11969,21 @@ window.PredictionBasis = (field, replace, current) => {
   const close=()=>dialog.close();
   const parent=field.closest('dialog');
   form.querySelector('[type=button]').onclick=close;
-  dialog.onclose=()=>{parent.removeEventListener('close',close);dialog.remove();};
+  window.addEventListener('resize',reveal);
+  dialog.onclose=()=>{
+    pending?.abort();
+    parent.removeEventListener('close',close);
+    window.removeEventListener('resize',reveal);
+    dialog.remove();
+  };
   parent.addEventListener('close',close,{once:true});
-  form.onsubmit=event=>{
+  const active=()=>current() && parent.open && dialog.open && field.value===original;
+  form.onsubmit=async event=>{
     event.preventDefault();
-    if(!current() || !parent.open || field.value!==original){close();return;}
+    if(pending)return;
+    if(!active()){close();return;}
+    clear();
     const val=key=>f[key].value.trim();
-    const invalid=(key,message)=>{
-      form.querySelector('[role=alert]').textContent=message;
-      f[key].focus();
-    };
     const period=Number(val('period'));
     if(!Number.isInteger(period) || period<1 || period>365 || !val('periodUnit'))return invalid('period','请核对预测周期。');
     if(!locked)p.horizon={value:period,unit:val('periodUnit')};
@@ -11958,11 +12004,26 @@ window.PredictionBasis = (field, replace, current) => {
       }
       data.evaluation_definition=next;
     }else delete data.evaluation_definition;
-    close();
-    replace(data);
+    const ticket=pending=new AbortController();
+    submit.disabled=true;
+    submit.textContent='正在校验…';
+    try{
+      const signal=AbortSignal.any([ticket.signal,AbortSignal.timeout(10000)]);
+      const payload={prediction:p,evaluation_definition:data.evaluation_definition};
+      const result=await api('workflows/predictions/validate','POST',payload,signal,scope);
+      if(pending!==ticket || !active())return;
+      if(result?.valid!==true)throw Error('未能确认复盘口径，请重试。');
+      close();
+      replace(data);
+    }catch(error){
+      if(pending===ticket && active())report(error);
+    }finally{
+      if(pending===ticket)clear();
+    }
   };
   document.body.append(dialog);
   dialog.showModal();
+  if(initialError)report(initialError);
 };
 
 /* Desktop professional workflow canvas. Mobile keeps the original shell. */
@@ -14729,7 +14790,7 @@ window.DesktopWorkbench = (() => {
     }
     panel.querySelector('[data-basis]').onclick=()=>{
       ++generation;
-      try{PredictionBasis(request,replace,current);}
+      try{PredictionBasis(request,replace,current,scope);}
       catch(error){status.textContent=error instanceof SyntaxError?'请检查预测输入 JSON 格式。':error.message;}
     };
     load.onclick=async()=>{
@@ -14796,8 +14857,9 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || !dialog.open || !ownsCanvas()) return;
+      const submitted=field.value;
       try {
-        const parsed=JSON.parse(field.value);
+        const parsed=JSON.parse(submitted);
         if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error('预测输入需要使用 JSON 对象');
         const input=parsed.schema_version==='1' && parsed.prediction_id ? {prediction:parsed} : parsed;
         if (!input.prediction && !input.conversation_id) throw Error('请提供预测或可续用预测的专业会话');
@@ -14835,8 +14897,12 @@ window.DesktopWorkbench = (() => {
         setMessage('本次结果与进度见运行记录');
         scheduleArchive(0);
       } catch(error) {
+        if (!dialog.open || !ownsCanvas() || field.value!==submitted) return;
         status.textContent=error instanceof SyntaxError ? '预测输入 JSON 无法解析，请检查格式' : error.message;
-        if (run && ownsCanvas()) explainError(error);
+        if (error.field && !document.querySelector('[data-prediction-basis][open]')) {
+          try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
+          catch { field.focus(); }
+        } else if (run && !error.field) explainError(error);
       } finally { submit.disabled=false; }
     };
     document.body.append(dialog);

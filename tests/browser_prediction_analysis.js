@@ -14,6 +14,12 @@
     await new Promise(resolve=>setTimeout(resolve,220));
     const dialog=document.querySelector('[data-prediction-basis][open]') || document.querySelector('dialog[open]');
     const rect=dialog.getBoundingClientRect();
+    if(state.stage==='basis-error'){
+      const field=dialog.querySelector('[aria-invalid=true]'), alert=dialog.querySelector('[role=alert]');
+      const top=field.getBoundingClientRect().top, bottom=alert.getBoundingClientRect().bottom;
+      if(top<rect.top || bottom>dialog.querySelector('.actions').getBoundingClientRect().top ||
+         !alert.textContent || document.activeElement!==field)throw Error('错误信息不可见 '+innerWidth+' '+top+' '+bottom);
+    }
     const buttons=[...dialog.querySelectorAll('button')].filter(b=>b.offsetWidth);
     return JSON.stringify({width:innerWidth,height:innerHeight,rect,
       overflow:Math.max(document.documentElement.scrollWidth-innerWidth,dialog.scrollWidth-dialog.clientWidth),
@@ -66,14 +72,77 @@
     f.sessions.dispatchEvent(new Event('input',{bubbles:true}));
     basis.closest('dialog').scrollTop=0;
     await shot('basis');
+    const untouched=form.elements.request.value;
+    const set=(input,value)=>{
+      input.value=value;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    const checkError=async(key,value)=>{
+      const input=f[key], old=input.value;
+      set(input,value);
+      basis.requestSubmit();
+      await wait(()=>input.getAttribute('aria-invalid')==='true','未定位 '+key);
+      if(document.activeElement!==input || !input.getAttribute('aria-describedby') ||
+         !basis.querySelector('[role=alert]').textContent || form.elements.request.value!==untouched)
+        throw Error('错误焦点或原始输入异常 '+key);
+      if(key==='available')await shot('basis-error');
+      set(input,old);
+      if(input.hasAttribute('aria-invalid'))throw Error('修改后未清除提示');
+    };
+    await checkError('timezone','Bad/Market');
+    await checkError('target',new Date(Date.parse(target)+86400000).toISOString());
+    await checkError('available',target);
+    await checkError('unit','USD');
+    const rawFetch=window.fetch;
+    let release,checks=0;
+    window.fetch=async(url,init)=>{
+      if(url!=='/api/workflows/predictions/validate')return rawFetch(url,init);
+      if(Object.keys(JSON.parse(init.body)).some(k=>!['prediction','evaluation_definition'].includes(k)))throw Error('预检传入无关资料');
+      checks++;
+      return new Promise(resolve=>{release=()=>resolve(Response.json({valid:true}));});
+    };
+    try{
+      basis.requestSubmit();basis.requestSubmit();
+      await wait(()=>release,'等待预检请求');
+      if(checks!==1)throw Error('预检重复发送');
+      set(f.source,'修改后的合成来源');
+      release();
+      await new Promise(resolve=>setTimeout(resolve,100));
+      if(form.elements.request.value!==untouched || !basis.closest('dialog').open)throw Error('过期响应覆盖编辑');
+    }finally{window.fetch=rawFetch;}
     basis.requestSubmit();
+    await wait(()=>!basis.closest('dialog')?.open,'预检未通过');
     const edited=JSON.parse(form.elements.request.value);
     if(edited.evaluation_definition?.calendar.sessions.length!==5 || edited.evaluation_definition?.flat_tolerance!==0 ||
+       edited.evaluation_definition.reference.source!=='修改后的合成来源' ||
        !edited.evaluation_definition.reference.synthetic || !edited.chart_data)throw Error('评价口径写回异常');
     click(form,'设置复盘口径');
     const reopened=document.querySelector('[data-prediction-basis][open] form');
     if(reopened.elements.sessions.value!==days.join('\n'))throw Error('日历未回填');
-    click(reopened,'取消');
+    let finish;
+    window.fetch=async(url,init)=>url==='/api/workflows/predictions/validate'?
+      new Promise(resolve=>{finish=()=>resolve(Response.json({valid:true}));}):rawFetch(url,init);
+    try{
+      const prior=form.elements.request.value;
+      set(reopened.elements.source,'已取消的来源');
+      reopened.requestSubmit();
+      await wait(()=>finish,'取消前预检未发起');
+      click(reopened,'取消');
+      finish();
+      await new Promise(resolve=>setTimeout(resolve,100));
+      if(form.elements.request.value!==prior)throw Error('取消后写回输入');
+    }finally{window.fetch=rawFetch;}
+    const bad=structuredClone(edited);
+    bad.evaluation_definition.unit='USD';
+    set(form.elements.request,JSON.stringify(bad));
+    form.requestSubmit();
+    const fixed=await wait(()=>document.querySelector('[data-prediction-basis][open] [name=unit][aria-invalid=true]'),'任务提交错误未回到表单');
+    if(document.activeElement!==fixed || fixed.value!=='USD')throw Error('提交失败后输入丢失');
+    set(fixed,edited.evaluation_definition.unit);
+    fixed.form.requestSubmit();
+    await wait(()=>!document.querySelector('[data-prediction-basis][open]'),'修正后重新校验');
+    if(JSON.stringify(JSON.parse(form.elements.request.value))!==JSON.stringify(edited))throw Error('修正后其他输入被更改');
+    state.basis={fields:['timezone','target','available','unit'],staleResponseIgnored:true,canceled:true,correctedAdmission:true};
     form.elements.reviewNotify.click();
     form.elements.reviewTo.value='qa@example.invalid';
     await shot('inputs');

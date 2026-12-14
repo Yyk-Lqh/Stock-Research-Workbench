@@ -2762,7 +2762,7 @@ window.DesktopWorkbench = (() => {
     }
     panel.querySelector('[data-basis]').onclick=()=>{
       ++generation;
-      try{PredictionBasis(request,replace,current);}
+      try{PredictionBasis(request,replace,current,scope);}
       catch(error){status.textContent=error instanceof SyntaxError?'请检查预测输入 JSON 格式。':error.message;}
     };
     load.onclick=async()=>{
@@ -2829,8 +2829,9 @@ window.DesktopWorkbench = (() => {
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || !dialog.open || !ownsCanvas()) return;
+      const submitted=field.value;
       try {
-        const parsed=JSON.parse(field.value);
+        const parsed=JSON.parse(submitted);
         if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error('预测输入需要使用 JSON 对象');
         const input=parsed.schema_version==='1' && parsed.prediction_id ? {prediction:parsed} : parsed;
         if (!input.prediction && !input.conversation_id) throw Error('请提供预测或可续用预测的专业会话');
@@ -2868,8 +2869,12 @@ window.DesktopWorkbench = (() => {
         setMessage('本次结果与进度见运行记录');
         scheduleArchive(0);
       } catch(error) {
+        if (!dialog.open || !ownsCanvas() || field.value!==submitted) return;
         status.textContent=error instanceof SyntaxError ? '预测输入 JSON 无法解析，请检查格式' : error.message;
-        if (run && ownsCanvas()) explainError(error);
+        if (error.field && !document.querySelector('[data-prediction-basis][open]')) {
+          try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
+          catch { field.focus(); }
+        } else if (run && !error.field) explainError(error);
       } finally { submit.disabled=false; }
     };
     document.body.append(dialog);
