@@ -1,5 +1,7 @@
 # Documentation / 文档索引
 
+[开发路线与 Dify 对照](development-roadmap.md) · [本轮交接与验收](development-handoff.md) · [完整预测分析](prediction-1214.md) · [工具历史与统计](tools-1214.md) · [OpenAPI 模拟服务](openapi-1214.md)
+
 [统一调用记录与稳定性验收](tool-history-20261213.md) · [预测报告交付复核与验收](prediction-review-20261213.md) · [插件开发、工具接入与示例](plugin-development.md) · [插件审计](plugin-audit-20261212.md) · [Dify 逐篇对照](plugin-dify-20261212.md) · [联合验收](plugin-acceptance-20261213.md)
 
 [English README](../README.md) · [中文首页](../README.zh-CN.md)
