@@ -11971,7 +11971,51 @@ window.WorkflowBindingPreview = (() => {
     return null;
   }
 
-  return {compare, show, replacement};
+  function request({graph,definition}, rebind) {
+    const data = {graph};
+    if (rebind) {
+      data.rebind = true;
+      if (definition?.id && definition.revision && !definition.builtin) {
+        data.baseline = {id:definition.id, revision:definition.revision};
+      }
+    }
+    return data;
+  }
+
+  function fields(panel, info) {
+    const add = (tag,value,host=panel) => {
+      const item = document.createElement(tag);
+      item.textContent = value;
+      host.append(item);
+      return item;
+    };
+    const diff = info.field_diff;
+    const labels = {input:'输入',output:'输出'};
+    const format = value => (value.types.join('/') || '未声明类型') + (value.required ? ' · 必填' : ' · 可选');
+    if (diff) {
+      const box = add('details','');
+      box.open = true;
+      add('summary','与保存版对照 · 顶层字段变化 '+diff.changes.length+' 项',box);
+      for (const row of diff.changes) {
+        const action = !row.before ? '新增' : !row.after ? '移除' : '变更';
+        const detail = [row.before,row.after].filter(Boolean).map(format).join(' → ');
+        const line = add('p','',box);
+        add('strong',labels[row.side]+' · '+action+' '+row.name,line);
+        add('span',detail,line);
+      }
+      if (diff.partial.length) {
+        add('p',diff.partial.map(key=>labels[key]).join('和')+'的字段记录不完整，仅列出可确认的差异。',box).className='hint';
+      } else if (!diff.changes.length) {
+        add('p','顶层字段一致，仍需核对嵌套结构、约束与服务配置。',box).className='hint';
+      }
+    }
+    for (const [label,items] of [['输入',info.inputs],['输出',info.outputs]]) {
+      if (!items.length) continue;
+      const names = items.map(field=>field.name+' ('+(field.types.join('/')||'JSON')+(field.required?'，必填':'')+')');
+      add('p',label+' · '+names.join('、')+(items.length===20?' …':''));
+    }
+  }
+  return {compare, show, replacement, request, fields};
 })();
 
 /* Local-only import into the editable copy. Admission remains authoritative. */
@@ -12645,7 +12689,7 @@ window.DesktopWorkbench = (() => {
       focusReference(id);
     });
     if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
-      graph, snapshot:()=>canvasSnapshot().graph, nodeById, focus:focusReference, check:checkWorkflow,
+      graph, snapshot:canvasSnapshot, nodeById, focus:focusReference, check:checkWorkflow,
       pending:id=>nodeDrafts.has(id),
       current:source=>source===graph && graph===checkedGraph && canvasVisible() && !showingRun(),
       replace:(nodes,rebind)=>commit({nodes},(rebind?'已重新绑定':'已替换工具')+' · 本机草稿，可撤销')

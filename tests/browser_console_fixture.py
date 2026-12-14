@@ -348,6 +348,7 @@ def main():
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
     parser.add_argument("--backup-service", action="store_true")
+    parser.add_argument("--contract-history", action="store_true")
     parser.add_argument("--tool-recovery", action="store_true")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
@@ -501,6 +502,16 @@ def main():
             for service in server.store.list("mcp"):
                 if service["name"] in ("演示资料", "备用资料"):
                     review_context(server.store, service)
+        if args.contract_history:
+            from stock_predict_mailer.control import analysis_tools
+
+            # Save the old, reviewed declaration before the browser rediscovers the local stdio tool.
+            profile = next(item for item in server.store.list("mcp") if item["name"] == "演示资料")
+            old = {"name": "get_context", "inputSchema": {"type": "object", "properties": {
+                       "subject": {"type": "string"}, "market": {"type": "string", "default": "PRIVATE_VALUE"}}},
+                   "outputSchema": {"type": "object", "properties": {"facts": {"type": "object"}}}}
+            token = analysis_tools.record_discovery(server.store, profile, {"tools": [old]})
+            analysis_tools.review(server.store, profile["id"], {"tools": ["get_context"], "discovery_token": token})
         if args.tool_recovery:
             primary = next(item["id"] for item in server.store.list("mcp") if item["name"] == "演示资料")
             real_call = server.engine.mcp.call

@@ -355,7 +355,7 @@ window.DesktopWorkbench = (() => {
       focusReference(id);
     });
     if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
-      graph, snapshot:()=>canvasSnapshot().graph, nodeById, focus:focusReference, check:checkWorkflow,
+      graph, snapshot:canvasSnapshot, nodeById, focus:focusReference, check:checkWorkflow,
       pending:id=>nodeDrafts.has(id),
       current:source=>source===graph && graph===checkedGraph && canvasVisible() && !showingRun(),
       replace:(nodes,rebind)=>commit({nodes},(rebind?'已重新绑定':'已替换工具')+' · 本机草稿，可撤销')

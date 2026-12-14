@@ -122,13 +122,8 @@ window.WorkflowLinks = (() => {
       panel.setAttribute('aria-live','polite');
       let request = 0, reviewed;
       const inspect = after=>api('workflows/tools/replacement','POST',{
-        graph:editor.snapshot(),node:row.node,before:row.binding,after,...(rebind?{rebind}:{})
+        ...WorkflowBindingPreview.request(editor.snapshot(),rebind),node:row.node,before:row.binding,after
       },AbortSignal.timeout(8000),scope);
-      const describe = (label,fields)=>{
-        if (!fields.length) return;
-        const names = fields.map(field=>field.name+' ('+(field.types.join('/')||'JSON')+(field.required?'，必填':'')+')');
-        add(panel,'p',label+' · '+names.join('、')+(fields.length===20?' …':''));
-      };
       const apply = button(box,'应用并重新校验',async()=>{
         const id = select.value;
         if (!id || !active() || !reviewed || reviewed.id!==id) return;
@@ -181,8 +176,7 @@ window.WorkflowLinks = (() => {
           if (rebind && info.current_contract!==row.current_contract) throw Error('契约已变化，请重新检查授权。');
           add(panel,'strong',(rebind?'当前契约 · '+row.current_contract.slice(0,12)+' · ':'候选工具 · ')+(blocked?'存在冲突，暂不能替换':info.warnings.length?'需要核对':'未发现静态冲突'));
           add(panel,'p','参数来源 · '+info.source);
-          describe('输入',info.inputs);
-          describe('输出',info.outputs);
+          WorkflowBindingPreview.fields(panel,info);
           add(panel,'p','下游引用 · '+(info.downstream.join('、')||'未发现'));
           for (const issue of info.errors) add(panel,'p',issue,'wl-error');
           for (const note of info.warnings) add(panel,'p',note,'hint');

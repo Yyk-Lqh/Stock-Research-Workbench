@@ -110,6 +110,8 @@ GROUPS = {
                  options=("--agent-provider-port", "19615", "--backup-service", "--tool-recovery"), query="#analysis"),
         Scenario("tool-mapping", "browser_tool_mapping.js", 19598, "mappingQA",
                  options=("--agent-provider-port", "19599", "--backup-service"), query="#analysis"),
+        Scenario("contract-history", "browser_contract_history.js", 19647, "contractHistoryQA",
+                 options=("--agent-provider-port", "19648", "--contract-history"), query="#analysis"),
         Scenario("plugin-details", "browser_plugin_details.js", 19540, "pluginDetailQA",
                  options=("--agent-provider-port", "19541", "--backup-service"), query="#analysis"),
         Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
@@ -578,6 +580,29 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     if fits.strip() != "true":
                         raise RuntimeError("Mapping preview exceeds narrow viewport")
                     browser("screenshot", str(folder / f"{stage}-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "field-diff" and scenario.name == "contract-history":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-issues[open]');
+                            const diff=dialog.querySelector('.wl-check details');
+                            diff.scrollIntoView({block:'center'});
+                            const rect=diff.getBoundingClientRect();
+                            return diff.open && rect.top>=0 && rect.bottom<=innerHeight &&
+                                dialog.scrollWidth<=dialog.clientWidth+1 && diff.scrollWidth<=diff.clientWidth+1;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"工具字段变化未完整显示 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        reachable = browser("js", """(() => {
+                            const button=document.querySelector('.wl-choice .primary:not(:disabled)');
+                            button.scrollIntoView({block:'center'});
+                            const r=button.getBoundingClientRect();
+                            return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===button;
+                        })()""".replace("\n", " "))
+                        if reachable != "true":
+                            raise RuntimeError(f"工具字段变化确认按钮不可达 {size}")
                     browser("viewport", "1600x1000")
                 elif stage in ("draft-bindings", "contract-drift", "contract-rebind") and scenario.name == "plugin-details":
                     for size in ("1366x768", "390x844"):
