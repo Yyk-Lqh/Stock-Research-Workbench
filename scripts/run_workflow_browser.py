@@ -465,7 +465,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (300 if scenario.name == "viewports" else 145)
+    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis") else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -500,7 +500,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name == "viewports":
+                if scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "inputs", "approval", "history")):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
                                  "1280x800", "1024x768", "768x1024", "390x844", "375x812")
                     for size in viewports:
@@ -511,6 +511,8 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         if layout["overflow"] > 1 or not layout["visible"]:
                             raise RuntimeError(f"{stage} {size} 布局异常 {layout}")
                     browser("viewport", "1600x1000")
+                    if scenario.name == "prediction-analysis":
+                        browser("screenshot", str(folder / f"{stage}.png"))
                 elif scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
                 elif stage == "model-services-mobile":

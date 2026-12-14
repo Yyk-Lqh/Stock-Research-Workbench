@@ -22,6 +22,8 @@
   };
   try{
     await wait(()=>memoryKey && consoleConfigState==='ready');
+    ConsoleNavigation.navigate('overview');
+    await capture('overview','[data-view-pane="overview"]');
     ConsoleNavigation.navigate('analysis',{analysisMode:'standard'});
     await capture('analysis','#analysis-composer');
     ConsoleNavigation.navigate('tools');
@@ -29,6 +31,16 @@
     await capture('directory','#tools-resource-grid');
     $('history-toggle').click();
     await capture('history','#tool-history');
+    ConsoleNavigation.navigate('analysis',{analysisMode:'professional'});
+    DesktopWorkbench.setMode('focus');
+    await capture('professional','[data-view-pane="analysis"]');
+    const flow=await api('workflows/definitions/stock-forecast-review');
+    DesktopWorkbench.useDefinition(flow);
+    WorkflowChat.showCanvas();
+    await capture('canvas','[data-workflow-node]');
+    document.querySelector('[data-workflow-node]').click();
+    $('workflow-node-config-tab').click();
+    await capture('node','#workflow-node-editor');
     ConsoleNavigation.navigate('settings');
     await capture('settings','[data-view-pane="settings"]');
     state.stage='passed';

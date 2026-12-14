@@ -10,6 +10,16 @@
     }
     throw Error(label);
   };
+  window.measureViewport=async()=>{
+    await new Promise(resolve=>setTimeout(resolve,220));
+    const dialog=document.querySelector('dialog[open]');
+    const rect=dialog.getBoundingClientRect();
+    const buttons=[...dialog.querySelectorAll('button')].filter(b=>b.offsetWidth);
+    return JSON.stringify({width:innerWidth,height:innerHeight,rect,
+      overflow:Math.max(document.documentElement.scrollWidth-innerWidth,dialog.scrollWidth-dialog.clientWidth),
+      visible:rect.width>0 && rect.left>=-1 && rect.right<=innerWidth+1 && rect.top>=-1 && rect.bottom<=innerHeight+1 &&
+        buttons.every(b=>b.getBoundingClientRect().left>=-1 && b.getBoundingClientRect().right<=innerWidth+1)});
+  };
   const shot=async name=>{state.stage=name;await wait(()=>window.predictionAnalysisContinue===name,name);};
   const click=(host,name)=>{
     const button=[...host.querySelectorAll('button')].find(b=>b.textContent.trim()===name && b.offsetWidth && !b.disabled);
