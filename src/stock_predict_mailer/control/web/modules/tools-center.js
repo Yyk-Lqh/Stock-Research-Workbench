@@ -461,13 +461,16 @@ globalThis.ToolsCenter = (() => {
   }
 
   function buildPluginDialog() {
-    const dialog = dialogShell('添加插件', '从可信的公开 GitHub 仓库导入声明式数据导出插件。', 'plugin');
+    const dialog = dialogShell('添加插件', '导入本地或公开 GitHub 仓库中的数据导出声明。', 'plugin');
     const form = node('form', 'tools-dialog-form'); form.noValidate = true;
     const url = input('url', 'https://github.com/owner/repo'); url.required = true;
     const status = statusLine();
     const help = node('div', 'tools-plugin-help'); append(help, node('strong', '', '安装要求'), node('p', '', '仓库默认分支根目录需要包含 stock-predict-mailer-plugin.json。当前后端支持 exporter 类型插件。'));
     const footer = dialogFooter(dialog, '添加插件', status);
     append(form, field('GitHub 仓库地址', url), help, footer.footer); dialog.append(form);
+    const local = PonyPluginBoard.declarationActions();
+    local.firstChild.addEventListener('click', () => dialog.close());
+    help.append(local);
     form.addEventListener('submit', async event => {
       event.preventDefault(); status.textContent = '';
       if (!url.checkValidity()) { status.textContent = '请输入有效的 GitHub 仓库地址。'; return; }
@@ -592,7 +595,7 @@ globalThis.ToolsCenter = (() => {
         tags: ['服务连接', 'MCP'], source: 'MCP 服务', status: item.enabled ? '已启用' : '已停用', data: item});
     }
     for (const item of state.custom) result.push({type: 'custom', id: item.id, label: item.name, description: `${item.tools.length} 个 OpenAPI 接口 · ${item.schemaTitle}`, tags: ['接口摘要', ...(item.tags || [])], source: '本地 OpenAPI', status: '可查看接口', data: item});
-    for (const item of state.plugins) result.push({type: 'plugin', id: item.id, label: item.label, description: item.capabilities?.join(' · ') || '插件能力', tags: ['插件', item.kind || '扩展'], source: item.github_url || '内置插件', status: item.available ? '可用' : '缺依赖', data: item});
+    for (const item of state.plugins) result.push({type: 'plugin', id: item.id, label: item.label, description: item.capabilities?.join(' · ') || '插件能力', tags: ['插件', item.kind || '扩展'], source: item.github_url || (item.manifest_sha256?'本地声明':'内置插件'), status: item.available ? '可用' : item.manifest_sha256?'已停用':'缺依赖', data: item});
     const options = state.catalog?.nodes?.tool?.options || {};
     for (const [id, item] of Object.entries(options)) result.push({type: 'workflow', id: `workflow-tool-${id}`, label: item.label, description: item.detail, tags: ['工作流', '内置工具'], source: '专业节点注册表', status: '可加入流程', data: {id, ...item}});
     result.push({type: 'workflow', id: 'workflow-canvas', label: '专业工作流画布', description: '编排资料、MCP、分析、报告和邮件交付节点', tags: ['工作流', '编排'], status: '可编辑', data: {canvas: true}});
@@ -663,9 +666,13 @@ globalThis.ToolsCenter = (() => {
       if (item.data.github_url) {
         const link = node('a', 'tools-resource-link', '查看来源 ↗');
         link.href = item.data.github_url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        footer.append(link);
+      }
+      if(item.data.manifest_sha256){
+        footer.append(PonyPluginBoard.declarationActions(item.data));
         const remove = actionButton('移除', () => removePlugin(item.data), 'tools-card-button tools-card-button-danger');
         remove.disabled = Boolean(state.errors.plugin);
-        append(footer, link, remove);
+        footer.append(remove);
       } else footer.append(node('small', 'hint', '随控制台提供'));
     }
     if (item.type === 'workflow') append(footer, actionButton(item.data.canvas ? '打开画布' : '加入工作流', () => item.data.canvas ? openWorkflow() : addWorkflowTool(item.data.id)));
@@ -817,7 +824,7 @@ globalThis.ToolsCenter = (() => {
 
   document.addEventListener('click', handleGlobalAction, true);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
-  return {install, view, service, refresh: () => load(true), openAction: kind => open(kind),
+  return {install, view, service, refresh: body => load(true,body?.plugins?body:null), openAction: kind => open(kind),
     activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog, loadInstalled, installedCatalog: scopeCatalog,
     identityChanged() { window.PluginDetails?.close(); window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
 })();

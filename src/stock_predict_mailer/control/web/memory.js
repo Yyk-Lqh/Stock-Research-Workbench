@@ -5732,6 +5732,97 @@ globalThis.PonyPluginBoard=(()=>{
     return source;
   }
 
+  function declarationActions(plugin) {
+    const actions=document.createDocumentFragment();
+    function command(action,title) {
+      const button=document.createElement('button');
+      button.type='button';
+      button.dataset.declaration=action;
+      button.className='tools-card-button';
+      button.textContent=title;
+      button.onclick=()=>openDeclaration(plugin,action,title);
+      actions.append(button);
+    }
+    if(!plugin)command('local','导入本地声明');
+    else {
+      command(plugin.github_url?'update':'local',plugin.github_url?'检查更新':'更新声明');
+      if(plugin.previous_sha256)command('rollback','回退上一版');
+      command(plugin.available?'disable':'enable',plugin.available?'停用':'启用');
+    }
+    return actions;
+  }
+
+  function openDeclaration(plugin,action,title) {
+    const dialog=document.createElement('dialog'), scope=AnalysisMode.capture();
+    dialog.className='plugin-dialog workflow-run-dialog';
+    dialog.setAttribute('aria-label',title);
+    dialog.innerHTML=`<form>
+      <h3></h3>
+      <p class="hint">只支持声明式 JSON 或 CSV 数据导出。操作影响当前工作区后续导出，不改变历史文件。更新保留上一版，回退后不可撤销。</p>
+      <label>清单文件（UTF-8，最多 8 KiB）<input type="file" accept=".json,application/json"></label>
+      <label>或粘贴声明 JSON<textarea name="manifest" rows="5" required></textarea></label>
+      <p role="status"></p>
+      <div class="actions"><button class="btn primary" type="submit">预检</button>
+        <button type="button" class="btn" data-close>关闭</button></div></form>`;
+    const form=dialog.querySelector('form'), raw=form.elements.manifest, file=form.querySelector('input');
+    const submit=form.querySelector('[type=submit]'),status=form.querySelector('[role=status]');
+    form.querySelector('h3').textContent=title+(plugin?' · '+plugin.label:'');
+    raw.placeholder='{"id":"export_sample","kind":"exporter","label":"示例导出","api_version":1,"export":{"format":"json"}}';
+    for(const field of [raw,file])field.parentElement.hidden=field.disabled=action!=='local';
+    const current=()=>dialog.open && AnalysisMode.current(scope);
+    let preview=null, generation=0;
+    function reset(){
+      generation++;preview=null;submit.textContent='预检';submit.disabled=false;status.textContent='';
+    }
+    raw.oninput=reset;
+    file.onchange=async()=>{
+      reset();
+      const source=file.files[0], ticket=generation;
+      if(!source)return;
+      raw.value='';file.value='';
+      try{
+        if(source.size>8192)throw Error('文件超过 8 KiB。');
+        const content=new TextDecoder('utf-8',{fatal:true}).decode(await source.arrayBuffer());
+        if(current() && ticket===generation)raw.value=content;
+      }catch(error){if(current() && ticket===generation)status.textContent=error.message;}
+    };
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(!current() || submit.disabled)return;
+      const applying=Boolean(preview);
+      const payload=action==='local'?{action,manifest:raw.value}:{action,id:plugin.id};
+      if(applying)payload.expected=preview.expected;
+      raw.readOnly=file.disabled=submit.disabled=true;
+      status.textContent=applying?'正在确认变更…':'正在校验声明…';
+      try{
+        const result=await api('plugins/declarations/'+(applying?'apply':'preview'),'POST',payload,AbortSignal.timeout(20000),scope);
+        if(applying){
+          submit.hidden=true;
+          status.textContent='已保存，正在刷新目录…';
+          const body=await refresh();
+          if(document.body.dataset.view==='tools')await ToolsCenter.refresh(body);
+          dialog.close();
+          return;
+        }
+        if(!current())return;
+        if(plugin && (plugin.id!==result.id || plugin.manifest_sha256!==result.expected.current))
+          throw Error('清单标识或版本不一致，请刷新目录并选择同一插件。');
+        if(!result.changed){status.textContent='内容和状态均无变化。';return;}
+        const stamp=value=>value?.slice(0,12)||'未安装';
+        const diff=[result.before,result.after].map(value=>value?JSON.stringify(value):'无').join(' → ');
+        status.textContent=[result.label+' ('+result.id+')',stamp(result.expected.current)+' → '+stamp(result.expected.candidate),
+          '导出配置 '+diff, result.enabled?'确认后启用':'确认后停用'].join(' · ');
+        preview=result;submit.textContent='确认'+title;
+      }catch(error){
+        reset();
+        status.textContent=(submit.hidden?'已保存，请手动刷新目录。':'')+error.message;
+      }finally{raw.readOnly=false;file.disabled=action!=='local';submit.disabled=false;}
+    };
+    form.querySelector('[data-close]').onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    document.body.append(dialog);dialog.showModal();
+  }
+
   function removePlugin(plugin,container) {
     const button=document.createElement('button');
     button.type='button';button.textContent='移除';
@@ -5757,8 +5848,8 @@ globalThis.PonyPluginBoard=(()=>{
     for(const capability of plugin.capabilities){const item=document.createElement('li');item.textContent=capability;caps.append(item);}
     const missing=plugin.requires.length?` · 需 ${plugin.requires.join(', ')}`:'';
     const meta=node.querySelector('.plugin-meta');
-    if(plugin.github_url){
-      meta.append(githubSource(plugin),` · ${plugin.manifest_sha256.slice(0,8)} `,removePlugin(plugin,container));
+    if(plugin.manifest_sha256){
+      meta.append(plugin.github_url?githubSource(plugin):'本地声明',` · ${plugin.manifest_sha256.slice(0,8)} `,removePlugin(plugin,container));
     }else{
       const signature=plugin.module_digest?.slice(0,8)||'—';
       meta.textContent=`${plugin.available?'可用':'缺依赖'}${missing} · 模块 ${signature}`;
@@ -5786,8 +5877,8 @@ globalThis.PonyPluginBoard=(()=>{
     const meta=document.createElement('div');meta.className='plugin-entry-meta';
     meta.append(PluginDetails.button(plugin.id));
     if(plugin.default)text(meta,'span','默认行情链');
-    const state=text(meta,'span',plugin.available?'可用':'缺依赖','plugin-entry-state');state.dataset.available=String(plugin.available);
-    if(plugin.github_url)meta.append(githubSource(plugin),removePlugin(plugin,container));
+    const state=text(meta,'span',plugin.available?'可用':plugin.manifest_sha256?'已停用':'缺依赖','plugin-entry-state');state.dataset.available=String(plugin.available);
+    if(plugin.manifest_sha256)meta.append(plugin.github_url?githubSource(plugin):'本地声明',declarationActions(plugin),removePlugin(plugin,container));
     else text(meta,'span','内置');
     const kindForNode=plugin.kind==='chart_renderer'?'chart':plugin.kind==='report_renderer'&&plugin.capabilities.includes('html')?'report':null;
     if(kindForNode && plugin.available){
@@ -5957,7 +6048,7 @@ globalThis.PonyPluginBoard=(()=>{
         <section id="plugin-catalog" data-plugin-pane="catalog" aria-label="插件列表">
           <div class="plugin-filters">
             <select aria-label="插件类别" data-plugin-kind><option value="">全部类别</option></select>
-            <select aria-label="插件来源" data-plugin-source><option value="">全部来源</option><option value="builtin">内置</option><option value="github">GitHub</option></select>
+            <select aria-label="插件来源" data-plugin-source><option value="">全部来源</option><option value="builtin">内置</option><option value="github">GitHub</option><option value="local">本地声明</option></select>
             <input type="search" aria-label="搜索插件" placeholder="搜索名称、标识或能力" data-plugin-search>
             <span data-plugin-matches role="status"></span>
           </div>
@@ -5978,14 +6069,14 @@ globalThis.PonyPluginBoard=(()=>{
     importer.querySelector('summary').textContent='＋ 从 GitHub 导入';
     const importFields=document.createElement('div');importFields.className='plugin-import-fields';
     importFields.append(importer.querySelector('form'),importer.querySelector('p'));importer.append(importFields);
-    refreshButton.before(importer);
+    refreshButton.before(declarationActions(),importer);
     for(const [value,label] of Object.entries(KINDS))kind.add(new Option(label,value));
 
     let plugins=[], view='catalog';
     function drawCatalog() {
       const query=search.value.trim().toLowerCase();
       const matches=plugins.filter(plugin=>{
-        const origin=plugin.github_url?'github':'builtin';
+        const origin=plugin.manifest_sha256?plugin.source:'builtin';
         return (!kind.value||plugin.kind===kind.value)&&(!source.value||origin===source.value)&&
           [plugin.label,plugin.id,KINDS[plugin.kind],plugin.github_url,...plugin.capabilities.map(value=>CAPABILITIES[value]||value),...plugin.capabilities].join(' ').toLowerCase().includes(query);
       });
@@ -6081,7 +6172,7 @@ globalThis.PonyPluginBoard=(()=>{
     if(event.matches)requestAnimationFrame(install);
     else document.querySelector('.plugin-workspace[open]')?.close();
   });
-  return{install, catalog:load, refresh};
+  return{install, catalog:load, refresh, declarationActions};
 })();
 
 /* Articulated SVG office; backend state is never inferred from animation. */

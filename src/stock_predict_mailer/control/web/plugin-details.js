@@ -38,7 +38,7 @@ window.PluginDetails = (() => {
     const plain = data.kind === 'report_renderer' && !data.capabilities.includes('html');
     const [scope, input, output, help] = uses[data.kind] || ['扩展', '', '', ''];
     const list = add(host, 'dl');
-    pair(list,'来源',data.github_url || '工作台内置');
+    pair(list,'来源',data.github_url || (data.manifest_sha256?'本地声明':'工作台内置'));
     pair(list,'接口版本','v' + data.api_version);
     pair(list,'内容指纹',(data.manifest_sha256 || data.module_digest)?.slice(0,12));
     pair(list,'插件能力',data.capabilities.join(' · '));
@@ -51,7 +51,7 @@ window.PluginDetails = (() => {
     }
     if (plain) {
       add(host,'p','用于生成纯文本报告，不能绑定到 HTML 报告节点。','hint');
-    } else if (data.github_url) add(host,'p','使用已导入的声明式导出配置。只处理导出数据，不加载仓库代码。','hint');
+    } else if (data.manifest_sha256) add(host,'p','使用已导入的声明式导出配置。只处理导出数据，不加载仓库代码。','hint');
     else add(host,'p',help,'hint');
     for (const reason of data.problems) add(host,'p',reason,'pd-warning');
   }
