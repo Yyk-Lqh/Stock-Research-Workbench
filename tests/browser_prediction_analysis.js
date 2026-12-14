@@ -12,7 +12,7 @@
   };
   window.measureViewport=async()=>{
     await new Promise(resolve=>setTimeout(resolve,220));
-    const dialog=document.querySelector('dialog[open]');
+    const dialog=document.querySelector('[data-prediction-basis][open]') || document.querySelector('dialog[open]');
     const rect=dialog.getBoundingClientRect();
     const buttons=[...dialog.querySelectorAll('button')].filter(b=>b.offsetWidth);
     return JSON.stringify({width:innerWidth,height:innerHeight,rect,
@@ -46,6 +46,34 @@
     const form=await open();
     click(form,'载入合成示例');
     if(!JSON.parse(form.elements.request.value).prediction.synthetic)throw Error('合成标识丢失');
+    const saved=JSON.parse(form.elements.request.value);
+    click(form,'设置复盘口径');
+    const basis=document.querySelector('[data-prediction-basis] form'), f=basis.elements;
+    if(f.period.value!=='5' || f.archive.checked)throw Error('预测口径初始值错误');
+    f.archive.click();
+    const ref=saved.context.facts[0], target=saved.chart_data.series.forecast.points.at(-1).at;
+    const initial={target,timezone:'UTC',metric:'close_unadjusted',tolerance:'0',reference:String(ref.value),source:ref.source,
+      observed:ref.observed_at,available:ref.available_at,calendar:'合成工作日',sessions:target.slice(0,10)};
+    for(const [key,value] of Object.entries(initial))f[key].value=value;
+    basis.requestSubmit();
+    if(!basis.querySelector('[role=alert]').textContent.includes('交易日'))throw Error('接受了不完整的交易日清单');
+    const days=[];
+    for(let dt=new Date(saved.prediction.generated_at);days.length<5;){
+      dt.setUTCDate(dt.getUTCDate()+1);
+      if(dt.getUTCDay()%6)days.push(dt.toISOString().slice(0,10));
+    }
+    f.sessions.value=days.join('\n');
+    f.sessions.dispatchEvent(new Event('input',{bubbles:true}));
+    basis.closest('dialog').scrollTop=0;
+    await shot('basis');
+    basis.requestSubmit();
+    const edited=JSON.parse(form.elements.request.value);
+    if(edited.evaluation_definition?.calendar.sessions.length!==5 || edited.evaluation_definition?.flat_tolerance!==0 ||
+       !edited.evaluation_definition.reference.synthetic || !edited.chart_data)throw Error('评价口径写回异常');
+    click(form,'设置复盘口径');
+    const reopened=document.querySelector('[data-prediction-basis][open] form');
+    if(reopened.elements.sessions.value!==days.join('\n'))throw Error('日历未回填');
+    click(reopened,'取消');
     form.elements.reviewNotify.click();
     form.elements.reviewTo.value='qa@example.invalid';
     await shot('inputs');

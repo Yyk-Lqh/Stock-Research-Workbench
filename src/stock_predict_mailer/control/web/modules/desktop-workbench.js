@@ -2739,6 +2739,7 @@ window.DesktopWorkbench = (() => {
     const panel=document.createElement('section');
     panel.className='prediction-sources';
     panel.innerHTML=`<div class="actions"><button type="button" class="btn tiny" data-history>选择已有预测</button>
+      <button type="button" class="btn tiny" data-basis>设置复盘口径</button>
       <label class="btn tiny">导入 JSON<input type="file" accept=".json,application/json" aria-label="导入预测 JSON"></label></div>
       <label hidden>最近完成且仍有效的专业预测<select></select></label>
       <details><summary>观察区间与复盘口径</summary>
@@ -2759,6 +2760,11 @@ window.DesktopWorkbench = (() => {
       status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+'已载入预测。请核对资料并重新确认本轮授权。';
       request.focus();
     }
+    panel.querySelector('[data-basis]').onclick=()=>{
+      ++generation;
+      try{PredictionBasis(request,replace,current);}
+      catch(error){status.textContent=error instanceof SyntaxError?'请检查预测输入 JSON 格式。':error.message;}
+    };
     load.onclick=async()=>{
       const ticket=++generation;
       select.parentElement.hidden=true;
