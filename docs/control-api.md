@@ -49,6 +49,8 @@
 
 例如 `GET /api/memory/tools/history?limit=10&source=mcp&q=price`。筛选可以组合，修改条件后从第一页开始。重复、未知参数及越界游标返回 400。响应含 `items` 及 `next_before`，后者为 `null` 时到达末页。每条记录含 `task`、`timestamp`、`step`、`source`、`binding`、`status`、`duration_ms`、`attempt` 和 `code`。无耗时、尝试序号或错误码时相应字段为 `null`。HTTP 及邮件仅显示通用标识。记录表示执行层的结果，业务结果和分收件人状态仍需打开原任务核对。
 
+专业模式下，包含可识别流程、保存版本、任务及节点标识的记录可附带字符串 `event_id`。它对应单条已结束的调用事件，同一节点重试的编号不同。编号仅供本工作区的这条任务使用。没有编号时仍可查看原任务，不能据工具名称推断节点。读取时还要重新校验保存版本和任务是否可见。
+
 完成的工具事件可能额外返回 `argument_count`、`fact_count`、`point_count`，分别表示参数项、有效事实和序列点的数量。只返回该次调用实际采集的计数。未记录时省略字段，零值表示已采集且数量为零。Agent 回执的 `input_count` 和 `output_count` 仍按回执字段计算。
 
 [统一记录的范围和兼容性](tool-history-20261213.md)列出了事件来源与验收步骤。
@@ -108,9 +110,9 @@
 **对照目标版本的运行记录**
 
 - `GET /api/workflows/definitions/{id}/revisions/{revision}/runs` 返回 `revision`、`items` 和 `next_before`。每次按任务插入顺序从新到旧读取至多 20 条，下一页传 `?before={next_before}`。每条只含任务 `id`、`state` 和状态时间 `timestamp`。
-- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 返回 `revision`、`run` 和以节点 ID 为键的 `nodes`，不接受查询参数。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
+- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 默认返回 `revision`、`run` 和以节点 ID 为键的 `nodes`。可选参数 `call` 用于下文的单次调用定位。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
 - 需要专业模式、当前记忆身份、未删除的自定义流程及可见的保存版本。任务必须由该身份持有，记录中包含相同流程 ID 与版本号，且为非调试的独立任务。无显式归属或仅图指纹相同的旧任务不纳入。目标不存在或无权访问则返回 `NOT_FOUND`。
-- 详情在同一个只读快照中读取任务和事件。无节点事件时返回空对象。每个节点的字段都可能缺失，不能将缺失解释为跳过。
+- 不带 `call` 的详情在同一个只读快照中读取任务和事件。无节点事件时返回空对象。每个节点的字段都可能缺失，不能将缺失解释为跳过。
 
 | 字段 | 证据来源 | 含义 |
 |---|---|---|
@@ -119,6 +121,14 @@
 | `inputs` | 工具节点 `node_result.tool_trace` | 按上游节点 ID `source` 与解析结果 `state` 去重。只提供可识别的显式来源，不含字段路径、参数值或错误正文 |
 
 `inputs` 的 `resolved` 表示读取并解析了上游参数。`omitted`、`fallback_null`、`missing`、`wrong_type`、`unavailable` 分别表示省略、填空值、缺失、类型不符或未能解析。参数解析成功无法证明外部工具收到了数据或业务执行成功。详见[历史运行与路径对照](workbench-34.md)。
+
+**定位单次调用**
+
+`GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}?call={event_id}` 只接受一个正整数事件编号，范围为 1 至 9223372036854775807。响应包含 `revision`、`run`、`call` 和 `location`。其中 `call` 使用与调用记录相同的字段投影。此参数仅适用于单项任务详情，不能用于运行列表。
+
+`location.name` 是历史流程名称。`location.node` 含节点 `id`、`label` 和任务内节点状态 `state`。缺少状态时为 `null`。`upstream`、`downstream` 按保存版节点顺序列出直接邻接或有明确参数解析证据的节点，另含 `linked` 布尔值和 `inputs` 状态列表。上游用来核对当前节点读取了什么来源，下游用来核对其他节点是否读取当前节点的输出。空列表表示没有可用的读取证据。
+
+`call.status` 对应一次尝试，节点状态和输入证据属于该次任务，可能覆盖多次尝试。服务停用或执行授权撤回不影响有权查看的本人历史，也不会触发重新发现、执行或授权。无关任务的事件、进行中的调用、缺失或重复的节点、已删除流程均不可定位。详见[历史调用节点验收](workbench-35.md)。
 
 `DELETE /api/workflows/definitions/{id}` 接收当前的 `base_revision`。流程所有者确认删除后，目录移除该自定义流程，自动触发停止，运行记录保留。内置流程受保护。
 
