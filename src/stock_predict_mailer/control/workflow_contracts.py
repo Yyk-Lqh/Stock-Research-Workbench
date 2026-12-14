@@ -3,7 +3,7 @@ import re
 from collections import defaultdict
 
 from ..agent_service.contracts import ServiceError
-from . import analysis_tools, workflow_dependencies, workflow_paths, workflow_stock, workflow_tools, workflow_wiring
+from . import analysis_tools, workflow_contract_history, workflow_dependencies, workflow_paths, workflow_stock, workflow_tools, workflow_wiring
 from . import workflow_values as values
 from .workflow import _TOOL
 from .workflow_runtime import ancestors
@@ -313,7 +313,7 @@ def _check_inputs(schema, mapped, errors, warnings):
             warnings.append(f"{name} 的实际类型需运行时确认。")
 
 
-def _check_outputs(old, new, warnings, errors):
+def _check_outputs(old, new, warnings, errors, *, compared=False):
     if not new:
         warnings.append("候选工具未声明输出结构，或需重新发现以读取输出。")
         return
@@ -321,6 +321,8 @@ def _check_outputs(old, new, warnings, errors):
         warnings.append("输出字段未完整声明或有复杂约束，请在运行时核对。")
     if new["types"] and "object" not in new["types"]:
         errors.append("工作流要求工具返回 JSON 对象。")
+    if compared:
+        return
     if not old:
         warnings.append("缺少原工具输出说明，无法比较输出字段。")
         return
@@ -339,11 +341,13 @@ def _fields(shape):
     return [{"name": name[:80], "types": shape["fields"].get(name, []), "required": name in required} for name in names[:20]]
 
 
-def preview(store, raw):
+def preview(store, raw, *, owner=None):
     rebind = isinstance(raw, dict) and raw.get("rebind") is True
     fields = {"graph", "node", "before", "after"}
     if rebind:
         fields.add("rebind")
+        if "baseline" in raw:
+            fields.add("baseline")
     if (not isinstance(raw, dict) or set(raw) != fields
             or not all(isinstance(raw[k], str) and _TOOL.fullmatch(raw[k]) for k in ("before", "after"))
             or not isinstance(raw["node"], str) or (raw["before"] == raw["after"]) != rebind):
@@ -370,6 +374,7 @@ def preview(store, raw):
     except (ServiceError, KeyError, ValueError, TypeError, AttributeError, IndexError):
         raise ServiceError("INVALID_WORKFLOW", "无法解析草稿中的参数或连线，请先校验流程") from None
     previous, candidate, reason, stamp, cached, definition = _snapshot(store, before, after, neighbors)
+    comparison = None
     if rebind:
         current = definition["contract"]
         if current == old_pin:
@@ -382,7 +387,11 @@ def preview(store, raw):
             except ServiceError as exc:
                 errors.append(exc.message)
         stamp.extend([old_pin, current, analysis_tools.signature(graph)])
-        warnings.append("仅保留旧版指纹，无法还原旧版字段。请核对当前输入、输出和下游引用。")
+        if "baseline" in raw:
+            comparison = workflow_contract_history.compare(store, owner, raw["baseline"], key, before, old_pin, definition)
+            stamp.append(raw["baseline"])
+        if comparison is None:
+            warnings.append("仅保留旧版指纹，无法还原旧版字段。请核对当前输入、输出和下游引用。")
     inputs = analysis_tools.schema_outline(candidate.get("input"))
     outputs = candidate.get("output_shape")
     if reason:
@@ -396,7 +405,7 @@ def preview(store, raw):
             added = set(inputs["required"]) - set(prior.get("required", []))
             if added:
                 warnings.append("新增必填参数：" + "、".join(sorted(added)[:12]))
-        _check_outputs(previous.get("output_shape"), outputs, warnings, errors)
+        _check_outputs(previous.get("output_shape"), outputs, warnings, errors, compared=comparison is not None)
         for (other, upstream), binding in neighbors.items():
             adjacent = cached.get(binding, {})
             label = nodes[other].get("label") or other
@@ -413,6 +422,8 @@ def preview(store, raw):
               "errors": errors, "warnings": list(dict.fromkeys(warnings))}
     if rebind:
         report["current_contract"] = current
+        if comparison is not None:
+            report["field_diff"] = comparison
     return {**report, "revision": analysis_tools.signature([stamp, report])}
 
 

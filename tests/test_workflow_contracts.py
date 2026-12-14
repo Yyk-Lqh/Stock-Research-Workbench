@@ -1,10 +1,13 @@
 """Local-only checks for candidate MCP bindings on the professional canvas."""
+import json
 import unittest
 from unittest.mock import patch
 
 import test_workflow_chat as fixtures
+from stock_predict_mailer.agent_service.contracts import ServiceError
 from stock_predict_mailer.control import analysis_tools
-from test_workflow_chat import MODE
+from stock_predict_mailer.control import workflow_contract_history as history
+from test_workflow_chat import BASE, MODE
 from test_workflow_nodes import edge, node
 
 URL = "/api/workflows/tools/replacement"
@@ -50,6 +53,159 @@ class ContractTests(unittest.TestCase):
             result = self.client.post(URL, json=self.payload, headers=MODE)
         self.assertEqual(result.status_code, 200, result.text)
         return result.json()
+
+    def reviewed(self, fields, required, outputs):
+        tool = {"name": "get_context", "description": "PRIVATE_TEXT", "inputSchema": {
+            "type": "object", "properties": fields, "required": required},
+            "outputSchema": {"type": "object", "properties": outputs}}
+        token = analysis_tools.record_discovery(self.store, self.old, {"tools": [tool]})
+        analysis_tools.review(self.store, self.old["id"], {"tools": ["get_context"], "discovery_token": token})
+
+    def save_baseline(self):
+        self.graph["nodes"][0] = node("start", "input", fields=[{"name": "args", "type": "object", "required": True}])
+        self.graph["nodes"][-1] = node("report", "output", source="lookup.value", format="json")
+        response = self.client.post(BASE, headers=MODE, json={"name": "资料对照", "graph": self.graph})
+        self.assertEqual(response.status_code, 201, response.text)
+        flow = response.json()
+        self.payload.update(graph=flow["graph"], after=self.before, rebind=True,
+                            baseline={"id": flow["id"], "revision": flow["revision"]})
+        return flow
+
+    def test_missing_or_unreviewed_schema_does_not_backfill_legacy_versions(self):
+        self.prepare()
+        saved = self.save_baseline()
+        with self.store.db() as con:
+            self.assertFalse(con.execute("SELECT body FROM state WHERE id LIKE 'workflow-fields-v1:%'").fetchall())
+        self.reviewed({"subject": {"type": "string"}}, ["subject"], {})
+        result = self.inspect()
+        self.assertNotIn("field_diff", result)
+        self.assertIn("旧版指纹", str(result["warnings"]))
+        self.assertNotIn("field_diff", str(saved))
+
+    def test_saved_field_changes_and_owner_scope(self):
+        self.prepare()
+        text = {"type": "string"}
+        self.reviewed({"subject": text, "legacy": text}, [], {"facts": {"type": "object"}})
+        flow = self.save_baseline()
+        self.reviewed({"subject": text, "market": text}, ["subject"], {"facts": {"type": "array"}})
+        result = self.inspect()
+        diff = result["field_diff"]
+        self.assertEqual(diff["partial"], [])
+        rows = {row["name"]: row for row in diff["changes"]}
+        self.assertEqual(set(rows), {"legacy", "market", "subject", "facts"})
+        self.assertIsNone(rows["legacy"]["after"])
+        self.assertIsNone(rows["market"]["before"])
+        self.assertFalse(rows["subject"]["before"]["required"])
+        self.assertTrue(rows["subject"]["after"]["required"])
+        self.assertEqual(rows["facts"]["side"], "output")
+        self.assertEqual(rows["facts"]["before"]["types"], ["object"])
+        self.assertEqual(rows["facts"]["after"]["types"], ["array"])
+        self.assertNotIn("旧版指纹", str(result))
+        self.assertNotIn("legacy", str(flow))
+        self.assertNotIn("legacy", self.client.get(BASE, headers=MODE).text)
+        self.assertNotIn("legacy", self.client.get(BASE + "/" + flow["id"], headers=MODE).text)
+        self.assertEqual(self.inspect()["revision"], result["revision"])
+        other = self.server.engine.memory.create_owner()["key"]
+        denied = self.client.post(URL, json=self.payload, headers={**MODE, "X-Memory-Key": other})
+        self.assertEqual(denied.status_code, 404, denied.text)
+        self.assertNotIn("legacy", denied.text)
+        self.assertEqual(self.client.post(URL, json=self.payload, headers={"X-Analysis-Mode": "standard"}).status_code, 403)
+        denied = self.client.post(URL, json={**self.payload, "baseline": {**self.payload["baseline"], "extra": True}}, headers=MODE)
+        self.assertEqual(denied.status_code, 400)
+        settings = self.store.settings()
+        settings["agents"]["main"]["tools"] = []
+        self.store.save_settings(settings)
+        denied = self.client.post(URL, json=self.payload, headers=MODE)
+        self.assertEqual(denied.status_code, 403)
+        self.assertNotIn("legacy", denied.text)
+
+    def test_field_history_is_bounded_and_private(self):
+        self.prepare()
+        fields = {f"p{i:02}": {"type": "string", "default": "PRIVATE_DEFAULT", "examples": ["PRIVATE_EXAMPLE"]}
+                  for i in range(24)}
+        fields.update({"access_token": {}, "serviceApiKey": {}, "constructor": {}, "internal.cookie": {},
+                       "secret_key": {}, "nested": {"type": "object", "properties": {"privateField": {}}}})
+        self.reviewed(fields, ["nested", "secret_key", "serviceApiKey"], {"facts": {"type": "array"}})
+        flow = self.save_baseline()
+        with self.store.db() as con:
+            body, = con.execute("SELECT body FROM state WHERE id LIKE 'workflow-fields-v1:%'").fetchone()
+        self.assertLessEqual(len(body.encode()), history.MAX_BYTES)
+        self.assertEqual(len(next(iter(json.loads(body).values()))["input"]["fields"]), 20)
+        for private in ("PRIVATE", "secret", "serviceApiKey", "constructor", "cookie", "privateField", "token"):
+            self.assertNotIn(private, body)
+        self.reviewed({"p23": {"type": "string"}}, [], {})
+        diff = self.inspect()["field_diff"]
+        self.assertIn("input", diff["partial"])
+        self.assertNotIn("p23", str(diff["changes"]))
+        with patch.object(history, "MAX_BYTES", 64):
+            self.save_baseline()
+        with self.store.db() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM state WHERE id LIKE 'workflow-fields-v1:%'").fetchone()[0], 1)
+        self.reviewed({"another": {"type": "string"}}, [], {})
+        self.assertIn("旧版指纹", str(self.inspect()["warnings"]))
+        self.assertNotEqual(self.payload["baseline"]["id"], flow["id"])
+
+    def test_summary_failure_rolls_back_revision_and_no_schema_change_is_reported_as_empty(self):
+        self.prepare()
+        text = {"subject": {"type": "string", "default": "first"}}
+        self.reviewed(text, [], {})
+        first = self.save_baseline()
+        url = BASE + "/" + first["id"]
+        body = {"base_revision": first["revision"], "graph": first["graph"], "name": "写入中断"}
+        save = history.save
+
+        def abort(*args):
+            save(*args)
+            raise ServiceError("INVALID_INPUT", "模拟提交前中断")
+
+        with patch.object(history, "save", side_effect=abort):
+            self.assertEqual(self.client.put(url, headers=MODE, json=body).status_code, 400)
+        self.assertEqual(self.client.get(url, headers=MODE).json()["revision"], first["revision"])
+        with self.store.db() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM state WHERE id LIKE 'workflow-fields-v1:%'").fetchone()[0], 1)
+        text["subject"]["default"] = "second"
+        self.reviewed(text, [], {})
+        self.assertEqual(self.inspect()["field_diff"], {"changes": [], "partial": []})
+
+    def test_draft_cannot_transfer_fields_to_a_different_binding(self):
+        self.prepare()
+        self.reviewed({"former": {"type": "string"}}, [], {})
+        first = self.save_baseline()
+        token = self.discover(self.new)
+        analysis_tools.review(self.store, self.new["id"], {"tools": ["get_context"], "discovery_token": token})
+        cfg = first["graph"]["nodes"][1]["data"]["config"]
+        cfg["binding"] = self.after
+        cfg["contracts"] = {self.after: cfg["contracts"][self.before]}
+        url = BASE + "/" + first["id"]
+        draft = self.client.put(url, headers=MODE, json={"name": "切换服务", "graph": first["graph"],
+                                "draft": True, "base_revision": first["revision"]}).raise_for_status().json()
+        self.assertTrue(draft["draft"])
+        self.payload.update(before=self.after, after=self.after, graph=draft["graph"])
+        self.payload["baseline"]["revision"] = draft["revision"]
+        result = self.inspect()
+        self.assertNotIn("field_diff", result)
+        self.assertNotIn("former", str(result))
+
+    def test_draft_restore_and_deleted_baseline(self):
+        self.prepare()
+        self.reviewed({"original": {"type": "string"}}, [], {})
+        first = self.save_baseline()
+        self.reviewed({"updated": {"type": "string"}}, [], {})
+        url = BASE + "/" + first["id"]
+        saved = self.client.put(url, headers=MODE, json={"graph": self.graph, "name": "新版", "base_revision": first["revision"]})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIn("original", str(self.inspect()["field_diff"]))
+        restored = self.client.post(url + "/revisions/" + first["revision"] + "/restore", headers=MODE,
+                                    json={"base_revision": saved.json()["revision"]})
+        self.assertEqual(restored.status_code, 201, restored.text)
+        self.assertTrue(restored.json()["draft"])
+        self.payload["baseline"]["revision"] = restored.json()["revision"]
+        self.assertIn("original", str(self.inspect()["field_diff"]))
+        self.payload["baseline"]["revision"] = saved.json()["revision"]
+        self.assertNotIn("field_diff", self.inspect())
+        self.payload["baseline"]["revision"] = first["revision"]
+        self.client.request("DELETE", url, headers=MODE, json={"base_revision": restored.json()["revision"]}).raise_for_status()
+        self.assertEqual(self.client.post(URL, json=self.payload, headers=MODE).status_code, 404)
 
     def test_rebind_requires_stale_pin_review_and_current_access(self):
         self.prepare()
