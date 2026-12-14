@@ -3,7 +3,7 @@ import json
 import re
 
 from ..agent_service.contracts import ServiceError
-from . import analysis_tools, workflow_dependencies, workflow_paths, workflow_stock, workflow_tools, workflow_values
+from . import analysis_tools, workflow_dependencies, workflow_paths, workflow_revision_impact, workflow_stock, workflow_tools, workflow_values
 
 MAX_BYTES = 32 * 1024
 MAX_FIELDS = 20
@@ -179,10 +179,10 @@ def compare_versions(chat, owner, flow, query):
             group = (binding, kind, change, left.get(key), right.get(key))
             groups.setdefault(group, []).append(node)
         result = {"from": source, "to": target, "tools": []}
-        if not groups:
-            return result
-        access = _access(con, store, {binding for _, binding, kind in left.keys() | right.keys() if kind == "mcp"})
-        old, new = (analysis_tools._state(con, _slot(owner, flow, rev), {}) for rev in (source, target))
+        if groups:
+            bindings = {binding for binding, kind, *_ in groups if kind == "mcp"}
+            access = _access(con, store, bindings)
+            old, new = (analysis_tools._state(con, _slot(owner, flow, rev), {}) for rev in (source, target))
         for (binding, kind, change, before, after), nodes in groups.items():
             row = {"nodes": nodes, "binding": binding, "change": change}
             result["tools"].append(row)
@@ -200,4 +200,5 @@ def compare_versions(chat, owner, flow, query):
                     row["status"] = "partial" if row["field_diff"]["partial"] else "compared"
                 else:
                     row["status"] = "missing"
-        return result
+    result["impact"] = workflow_revision_impact.analyze(versions[0]["graph"], versions[1]["graph"], result["tools"])
+    return result

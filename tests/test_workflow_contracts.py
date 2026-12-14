@@ -103,6 +103,7 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("710938", response.text)
         self.assertNotIn("PRIVATE_TEXT", response.text)
+        self.impact = response.json()["impact"]
         return response.json()["tools"]
 
     def test_two_historical_versions_ignore_current_schema_and_leave_no_writes(self):
@@ -119,6 +120,10 @@ class ContractTests(unittest.TestCase):
         before = snapshot()
         row, = self.pair()
         self.assertEqual(row["nodes"], ["lookup"])
+        target, = self.impact["targets"]
+        self.assertEqual(target["node"], "report")
+        self.assertEqual(target["causes"], [{"source": "lookup", "relation": "reference", "whole": True}])
+        self.assertFalse(self.impact["incomplete"])
         self.assertEqual((row["change"], row["status"]), ("changed", "compared"))
         fields = {field["name"]: field for field in row["field_diff"]["changes"]}
         self.assertEqual(set(fields), {"ticker", "legacy", "subject", "facts"})
@@ -143,6 +148,8 @@ class ContractTests(unittest.TestCase):
         row, = self.pair()
         self.assertEqual(row["status"], "denied")
         self.assertNotIn("legacy", str(row))
+        self.assertNotIn("facts", str(self.impact))
+        self.assertEqual(self.impact["targets"][0]["causes"], [{"source": "lookup", "relation": "reference"}])
         settings["agents"]["main"]["tools"] = [self.before]
         self.store.save_settings(settings)
         self.assertIn("field_diff", self.pair()[0])
