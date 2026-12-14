@@ -17,7 +17,7 @@
   const poolFrame = () => getComputedStyle(pool, '::before');
   const actors = Array.from(pool.querySelectorAll('.pool-character'));
   const actorStyles = () => actors.map(actor => getComputedStyle(actor));
-  const waterArtwork = () => poolFrame().backgroundImage.match(/url\("(data:image\/webp;base64,[^"]+)"\)/)?.[1];
+  const waterArtwork = () => poolFrame().backgroundImage.match(/url\("([^"]*\/theme-pool-water\.webp)"\)/)?.[1];
   const check = mode => {
     assert(root.dataset.theme === (mode === 'ocean-glow' ? 'dark' : 'light') && root.dataset.themeMode === mode,
       `Incorrect resolved theme: ${mode}`);
@@ -74,7 +74,7 @@
     }
     const artwork = document.getElementById('pool-character-art').getAttribute('href');
     const water = waterArtwork();
-    assert(artwork?.startsWith('data:image/webp;base64,') && water && artwork !== water, 'Pool actors need separate water artwork');
+    assert(artwork === '/theme-pool-drift.webp' && new URL(water).origin === location.origin && water && artwork !== water, 'Pool actors need separate water artwork');
     assert(getComputedStyle(find(last).nextElementSibling).backgroundImage.includes(artwork), 'Pool thumbnail fallback is missing');
     for (const source of [artwork, water]) {
       const image = new Image();
@@ -116,8 +116,8 @@
       const layers = mode === 'flame-wave' ? flameStrips : [getComputedStyle(animated, '::before')];
       assert(layers.every(layer => layer.backgroundImage !== 'none'), 'New theme paints no background: ' + mode);
       if (mode === 'flame-wave') {
-        const source = layers[0].backgroundImage.match(/url\("(data:image\/webp;base64,[^"]+)"\)/)?.[1];
-        assert(source && getComputedStyle(preview).backgroundImage.includes(source), 'Flames must use the supplied artwork');
+        const source = layers[0].backgroundImage.match(/url\("([^"]*\/theme-flame-wave\.webp)"\)/)?.[1];
+        assert(source && new URL(source).origin === location.origin && getComputedStyle(preview).backgroundImage.includes(source), 'Flames must use the supplied artwork');
         assert(layers.length === 4 && embers.length === 6, 'Flame artwork needs its independent flame and ember layers');
         const image = new Image();
         image.src = source;

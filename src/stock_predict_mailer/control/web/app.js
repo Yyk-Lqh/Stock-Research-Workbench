@@ -74,6 +74,9 @@ function applyTheme(mode, options) {
   }
   root.dataset.theme = theme;
   root.dataset.themeMode = themeMode;
+  if (themeMode === 'pool-drift') {
+    document.getElementById('pool-character-art')?.setAttribute('href', '/theme-pool-drift.webp');
+  }
   themeChoices.forEach(choice => {
     const selected = choice.dataset.themeChoice === themeMode;
     if (choice.tagName === 'INPUT') choice.checked = selected;

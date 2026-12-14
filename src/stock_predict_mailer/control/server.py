@@ -85,6 +85,8 @@ CONSOLE_ASSETS = {
     "/model-directory.js": ("modules/model-directory.js", "text/javascript; charset=utf-8"),
     "/experts.css": ("experts.css", "text/css; charset=utf-8"),
     "/404.css": ("404.css", "text/css; charset=utf-8"),
+    **{f"/theme-{name}.webp": (f"theme-{name}.webp", "image/webp")
+       for name in ("pool-drift", "pool-water", "flame-wave")},
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
                     "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},
