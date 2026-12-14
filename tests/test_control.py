@@ -730,6 +730,21 @@ class ConsoleAPITests(unittest.TestCase):
         self.thread.join(timeout=2)
         self.f.close()
 
+    def test_parallel_console_assets_arrive_intact_on_cold_load(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+
+        from stock_predict_mailer.control import server
+
+        paths = [name for name in server.CONSOLE_ASSETS if name.endswith((".js", ".css"))]
+        self.assertIn("/tools-center.js", paths)
+        self.assertIn("/openapi-mock.js", paths)
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for name, response in zip(paths, pool.map(self.client.get, paths), strict=True):
+                self.assertEqual(response.status_code, 200, name)
+                file, _ = server.CONSOLE_ASSETS[name]
+                self.assertEqual(response.content, (Path(server.__file__).parent / "web" / file).read_bytes(), name)
+
     def test_model_connection_test_is_bound_to_the_saved_revision(self):
         model = self.client.post("/api/models", json={"name": "Revision Mock", "provider": "mock"}).json()
         path = f"/api/models/{model['id']}"

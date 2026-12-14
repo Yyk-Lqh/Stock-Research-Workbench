@@ -1144,6 +1144,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 self.output({"error": {"code": "INTERNAL_ERROR", "message": "本地操作失败，请检查配置或工作区", "retryable": False}}, 500)
 
     class ConsoleServer(ThreadingHTTPServer):
+        # A cold browser opens several connections before the first asset is served.
+        # Leave room for parallel tabs and the first round of session requests.
+        request_queue_size = 64
+
         def server_close(self):
             schedules.close()
             super().server_close()
