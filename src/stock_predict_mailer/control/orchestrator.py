@@ -16,7 +16,6 @@ from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent,
 from ..agent_service.charts import build_charts, chart_data, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction, utcnow
 from ..agent_service.forecast_archive import ForecastArchive
-from ..agent_service.forecast_contracts import definition as forecast_definition
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import save_report
 from ..delivery import address
@@ -211,13 +210,12 @@ class Orchestrator:
             self.knowledge.library_owner(request["_knowledge_owner"], request["knowledge_library"])
         if request["prediction"] is None:
             raise ServiceError("INVALID_INPUT", "请先提供该会话的预测结果")
-        request["prediction"] = prediction(request["prediction"])
-        from .prediction_catalog import verify
+        from .prediction_catalog import prepare_basis
 
-        if receipt := verify(self.store, owner, request["prediction"]):
+        request["prediction"], request["evaluation_definition"], receipt = prepare_basis(
+            self.store, owner, request["prediction"], request["evaluation_definition"])
+        if receipt:
             request["_prediction_run"] = receipt
-        if request["evaluation_definition"] is not None:
-            request["evaluation_definition"] = forecast_definition(request["evaluation_definition"], request["prediction"], utcnow())
         if any(not item or len(item) > 240 for item in request["constraints"]):
             raise ServiceError("INVALID_INPUT", "每条约束须为 1 至 240 字符")
         request["context"] = context(request["context"], request["prediction"]["subject"])

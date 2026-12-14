@@ -141,6 +141,71 @@ class PredictionAnalysisTests(unittest.TestCase):
                 self.assertFalse(task["artifacts"])
                 self.assertFalse(self.outbox())
 
+    def test_basis_validation_is_private_read_only_and_matches_admission(self):
+        p, d = inputs()
+        url = "/api/workflows/predictions/validate"
+        body = {"prediction": p, "evaluation_definition": d}
+        with self.store.db() as con:
+            before = con.execute("SELECT count(*) FROM tasks").fetchone()
+        with patch.object(ForecastArchive, "register", side_effect=AssertionError):
+            self.assertEqual(self.client.post(url, headers=MODE, json=body).json(), {"valid": True})
+            self.assertEqual(self.client.post(url, headers=MODE, json={"prediction": p}).json(), {"valid": True})
+        self.assertEqual(self.client.post(url, headers={"X-Analysis-Mode": "standard"}, json=body).status_code, 403)
+        self.assertEqual(self.client.post(url, headers={**MODE, "X-Memory-Key": "invalid"}, json=body).status_code, 403)
+        self.assertEqual(self.client.post(url, headers=MODE, json={**body, "notify": True}).status_code, 400)
+        locked = {**p, "prediction_id": "registry-run:private"}
+        self.assertEqual(self.client.post(url, headers=MODE, json={"prediction": locked}).status_code, 403)
+        wrong = {**d, "unit": "private-unit"}
+        preview = self.client.post(url, headers=MODE, json={**body, "evaluation_definition": wrong})
+        self.assertEqual(preview.status_code, 400, preview.text)
+        payload = self.payload(self.flow, prediction=p, evaluation_definition=wrong)
+        actual = self.client.post(f"{BASE}/{self.flow['id']}/runs", headers=MODE, json=payload)
+        self.assertEqual(actual.status_code, 400, actual.text)
+        self.assertEqual(actual.json()["error"], preview.json()["error"])
+        self.assertEqual(actual.json()["error"]["field"], "evaluation_definition.unit")
+        self.assertNotIn("private-unit", preview.text)
+        with self.store.db() as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM tasks").fetchone(), before)
+        self.assertFalse(self.outbox())
+
+    def test_basis_time_boundaries_and_calendar_fields(self):
+        p, d = inputs()
+        generated = instant(p["generated_at"])
+        tomorrow = generated + timedelta(days=1)
+        url = "/api/workflows/predictions/validate"
+
+        def check(predicted, basis, path=None):
+            response = self.client.post(url, headers=MODE, json={"prediction": predicted, "evaluation_definition": basis})
+            if path:
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["error"]["field"], path, response.text)
+            else:
+                self.assertEqual(response.json(), {"valid": True})
+
+        for key, value in [("value", 0), ("value", 366), ("value", True), ("unit", "weeks")]:
+            check({**p, "horizon": {**p["horizon"], key: value}}, d, "prediction.horizon." + key)
+        for key, value in [("target_at", p["generated_at"]), ("target_at", tomorrow.isoformat()),
+                           ("target_at", "2031-02-30T00:00:00Z"), ("timezone", "invalid/zone"),
+                           ("metric", " "), ("flat_tolerance", -1)]:
+            check(p, {**d, key: value}, "evaluation_definition." + key)
+        for key, value in [("value", False), ("source", " "), ("available_at", d["target_at"]),
+                           ("observed_at", d["target_at"]), ("observed_at", "2026-04-01T02:00:00")]:
+            check(p, {**d, "reference": {**d["reference"], key: value}}, "evaluation_definition.reference." + key)
+        daily = {**p, "horizon": {"unit": "calendar_days", "value": 1}}
+        basis = {**d, "timezone": "UTC", "target_at": tomorrow.isoformat()}
+        check(daily, basis)
+        check(daily, {**basis, "target_at": (tomorrow + timedelta(days=1)).isoformat()}, "evaluation_definition.target_at")
+        trading = {**p, "horizon": {"unit": "trading_days", "value": 2}}
+        days = [tomorrow.date().isoformat(), (tomorrow + timedelta(days=1)).date().isoformat()]
+        calendar = {"source": "synthetic", "sessions": days}
+        target = {**basis, "target_at": (tomorrow + timedelta(days=1)).isoformat(), "calendar": calendar}
+        check(trading, target)
+        for dates in [days[:1], days[::-1], [days[0]] * 2, ["2027-02-30", days[1]], [generated.date().isoformat(), days[1]]]:
+            check(trading, {**target, "calendar": {**calendar, "sessions": dates}}, "evaluation_definition.calendar.sessions")
+        check(trading, {**target, "target_at": tomorrow.isoformat()}, "evaluation_definition.target_at")
+        check(trading, {**target, "calendar": {"sessions": days, "source": ""}}, "evaluation_definition.calendar.source")
+        check(daily, {**basis, "calendar": calendar}, "prediction.horizon.unit")
+
     def test_empty_history_no_fabricated_values_and_invalid_basis_rejected(self):
         p, definition = inputs()
         payload = self.payload(self.flow, prediction=p, evaluation_definition={**definition, "unit": "USD"})

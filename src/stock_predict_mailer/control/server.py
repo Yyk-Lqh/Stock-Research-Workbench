@@ -389,6 +389,15 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
 
+                    if parts[2:] == ["predictions", "validate"] and method == "POST":
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        from ..agent_service.contracts import keys as check_keys
+
+                        body = self.body()
+                        check_keys(body, ("prediction",), ("evaluation_definition",))
+                        prediction_catalog.prepare_basis(store, owner, body["prediction"], body.get("evaluation_definition"))
+                        self.output({"valid": True})
+                        return
                     if parts[2:] == ["predictions"] and method == "GET":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                         self.output({"items": prediction_catalog.reusable(store, owner)})

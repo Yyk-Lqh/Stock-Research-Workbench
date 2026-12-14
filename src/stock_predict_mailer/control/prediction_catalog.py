@@ -233,6 +233,16 @@ def verify(store, owner, generated):
     return saved["source"]
 
 
+def prepare_basis(store, owner, raw_prediction, raw_definition):
+    """Shared by read-only preview and admission. Never register a forecast here."""
+    from ..agent_service.forecast_contracts import definition
+
+    predicted = prediction(raw_prediction)
+    receipt = verify(store, owner, predicted)
+    basis = definition(raw_definition, predicted, utcnow()) if raw_definition is not None else None
+    return predicted, basis, receipt
+
+
 def reusable(store, owner):
     """Only return valid prediction inputs from the owner's recent professional runs."""
     from .modes import PROFESSIONAL, TASK_MODE_SQL

@@ -3,7 +3,7 @@ from datetime import date, timedelta
 from decimal import Decimal, localcontext
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .contracts import decode, fail, instant, keys, number, prediction, string, utcnow
+from .contracts import FieldError, ServiceError, decode, fail, instant, keys, number, prediction, string, utcnow
 from .input_evidence import canonical, fingerprint
 
 
@@ -39,55 +39,88 @@ def definition(raw, predicted, registered_at):
     keys(raw, ("schema_version", "target_at", "timezone", "metric", "unit", "reference", "flat_tolerance"), ("calendar",))
     if raw["schema_version"] != "1":
         fail("评价定义版本无效")
-    d = {**raw, "metric": string(raw["metric"]), "unit": string(raw["unit"]), "timezone": string(raw["timezone"])}
+
+    def invalid(path, message):
+        raise FieldError("evaluation_definition." + path, message)
+
+    def read(path, validate, value):
+        try:
+            return validate(value)
+        except ServiceError as exc:
+            if exc.code != "INVALID_INPUT":
+                raise
+            invalid(path, exc.message)
+
+    d = dict(raw)
+    for field in ("metric", "unit", "timezone"):
+        d[field] = read(field, string, raw[field])
     try:
         zone = ZoneInfo(d["timezone"])
-    except (ZoneInfoNotFoundError, ValueError):
-        fail("评价定义需要有效的 IANA 时区")
-    target, generated = instant(d["target_at"]), instant(predicted["generated_at"])
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        invalid("timezone", "评价定义需要有效的 IANA 时区，如 Asia/Shanghai")
+    target = read("target_at", instant, d["target_at"])
+    generated = instant(predicted["generated_at"])
     if target <= registered_at or target <= generated:
-        fail("目标时点须晚于注册与预测生成时点")
+        invalid("target_at", "目标时点须晚于注册与预测生成时点")
     d["target_at"] = target.isoformat()
-    d["flat_tolerance"] = number(d["flat_tolerance"])
+    d["flat_tolerance"] = read("flat_tolerance", number, d["flat_tolerance"])
     if d["flat_tolerance"] < 0:
-        fail("平盘阈值不能为负")
+        invalid("flat_tolerance", "平盘阈值不能为负")
     if "value" in predicted and predicted["value_unit"] != d["unit"]:
-        fail("数值预测与评价定义的单位不同")
+        invalid("unit", "数值预测与评价定义的单位不同")
     keys(d["reference"], ("value", "observed_at", "available_at", "source", "synthetic"))
     r = dict(d["reference"])
-    r["value"], r["source"] = number(r["value"]), string(r["source"])
-    observed, available = instant(r["observed_at"]), instant(r["available_at"])
-    if observed > available or available > generated:
-        fail("基准观测在预测生成时尚不可用")
+    r["value"] = read("reference.value", number, r["value"])
+    r["source"] = read("reference.source", string, r["source"])
+    observed = read("reference.observed_at", instant, r["observed_at"])
+    available = read("reference.available_at", instant, r["available_at"])
+    if available > generated:
+        invalid("reference.available_at", "基准可用时间不能晚于预测生成时间")
+    if observed > available:
+        invalid("reference.observed_at", "基准观测时间不能晚于基准可用时间")
     if type(r["synthetic"]) is not bool or r["synthetic"] != predicted["synthetic"]:
         fail("基准与预测的合成标记不一致")
     r.update(observed_at=observed.isoformat(), available_at=available.isoformat())
     d["reference"] = r
     h = predicted["horizon"]
+    if h["unit"] != "trading_days" and "calendar" in d:
+        raise FieldError("prediction.horizon.unit", "非交易日周期不接受交易日清单")
     if h["unit"] == "hours":
         if target != generated + timedelta(hours=h["value"]):
-            fail("小时目标必须精确匹配预测周期")
-    elif h["unit"] == "calendar_days":
-        if target.astimezone(zone).date() != generated.astimezone(zone).date() + timedelta(days=h["value"]):
-            fail("目标日期与所声明时区的自然日周期不匹配")
+            invalid("target_at", "小时目标必须精确匹配预测周期")
+        return d
+
+    try:
+        target_date = target.astimezone(zone).date()
+        start_date = generated.astimezone(zone).date()
+    except OverflowError:
+        invalid("target_at", "目标时点超出所选时区支持的日期范围")
+    if h["unit"] == "calendar_days":
+        if (target_date - start_date).days != h["value"]:
+            invalid("target_at", "目标日期与所声明时区的自然日周期不匹配")
     else:
         calendar = d.get("calendar")
+        if not isinstance(calendar, dict):
+            invalid("calendar.source", "交易日周期需要日历来源和后续交易日清单")
         keys(calendar, ("source", "sessions"))
-        source, sessions = string(calendar["source"]), calendar["sessions"]
+        source = read("calendar.source", string, calendar["source"])
+        sessions = calendar["sessions"]
         if not isinstance(sessions, list) or len(sessions) != h["value"]:
-            fail("必须声明与预测周期等长的后续交易日清单")
-        try:
-            days = [date.fromisoformat(s) for s in sessions]
-            if any(day.isoformat() != s for day, s in zip(days, sessions, strict=True)):
-                raise ValueError()
-        except (ValueError, TypeError):
-            fail("交易日必须为 YYYY-MM-DD")
-        if (days != sorted(set(days)) or days[0] <= generated.astimezone(zone).date()
-                or target.astimezone(zone).date() != days[-1]):
-            fail("声明日历须严格递增且目标日匹配末日")
+            invalid("calendar.sessions", "必须声明与预测周期等长的后续交易日清单")
+        previous = start_date
+        for i, text in enumerate(sessions, 1):
+            try:
+                day = date.fromisoformat(text)
+                if day.isoformat() != text:
+                    raise ValueError()
+            except (ValueError, TypeError):
+                invalid("calendar.sessions", f"第 {i} 个交易日须为有效日期，格式为 YYYY-MM-DD")
+            if day <= previous:
+                invalid("calendar.sessions", f"第 {i} 个交易日须晚于预测生成日及前一个交易日")
+            previous = day
+        if target_date != previous:
+            invalid("target_at", "所选时区的目标日须与最后一个交易日一致")
         d["calendar"] = {"source": source, "sessions": list(sessions)}
-    if h["unit"] != "trading_days" and "calendar" in d:
-        fail("非交易日周期不接受交易日清单")
     return d
 
 
