@@ -139,7 +139,7 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
             analysis_tools.record_dispatch(budget.progress, request, binding, "main")
 
     authorize()
-    with budget.progress.tool("main", label, tool=binding, transport="mcp"):
+    with budget.progress.tool("main", label, tool=binding, transport="mcp") as counts:
         contract_check = {"check_contract": check_contract} if selected is not None else {}
         arguments = analysis_tools.call_arguments(request, binding, subject)
         value = await engine.mcp.call(sid, name, arguments, role_tools=[binding],
@@ -150,6 +150,7 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
         facts = analysis_tools.context_facts(value, arguments)[:4]
         while facts and len(json.dumps(facts, ensure_ascii=False).encode()) > 1500:
             facts.pop()
+        counts.update(argument_count=len(arguments), fact_count=len(facts))
     return {"status": "returned" if facts else "empty",
             "source": "、".join(dict.fromkeys(fact["source"] for fact in facts))[:240] or label,
             "as_of": max((fact["observed_at"] for fact in facts), default=""),

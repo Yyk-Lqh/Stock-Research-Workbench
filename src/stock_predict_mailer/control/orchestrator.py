@@ -853,6 +853,7 @@ class Orchestrator:
                     notes.append(f"{safe_name} 未返回当前标的的可用事实或序列，报告使用已有资料。")
                 detail = f"，覆盖 {dates[0][:10]} 至 {dates[-1][:10]} UTC" if dates else ""
                 progress.emit("tool", step=step, status="completed",
+                              tool_counts={"argument_count": len(arguments), "fact_count": len(incoming), "point_count": len(dates)},
                               attempt=attempt, duration_ms=round((time.monotonic() - started) * 1000), **details,
                               label=f"{safe_name} 返回 {len(incoming)} 条事实、{len(dates)} 个图表点{detail}")
                 if index + 1 < len(tools):

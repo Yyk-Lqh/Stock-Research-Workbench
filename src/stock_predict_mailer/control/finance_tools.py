@@ -178,12 +178,13 @@ def observations(store, request, binding, series):
 async def read(engine, request, binding, series, budget, step):
     from .analysis_tools import record_dispatch, require_current
 
-    with budget.progress.tool(step, CATALOG[binding][0], tool=binding, transport="local"):
+    with budget.progress.tool(step, CATALOG[binding][0], tool=binding, transport="local") as counts:
         with engine.store.lock:
             require_current(engine.store, request, binding)
             record_dispatch(budget.progress, request, binding, step)
         result = await asyncio.to_thread(observations, engine.store, request, binding, series)
         budget.check()
+        counts["fact_count"] = len(result["data"]["facts"])
         return result
 
 

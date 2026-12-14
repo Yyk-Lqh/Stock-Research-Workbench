@@ -163,3 +163,6 @@ class FinanceToolTests(unittest.TestCase):
         receipt, = report["tool_receipts"]
         self.assertEqual((receipt["binding"], receipt["status"], len(receipt["evidence_ids"])), (finance_tools.ERRORS, "returned", 4))
         self.assertEqual(facts({"data": report})["mae"], 40)
+        completed, = [event for event in self.store.events("forecast-errors")
+                      if event["kind"] == "tool" and event["status"] == "completed"]
+        self.assertEqual(completed["tool_counts"], {"fact_count": 4})

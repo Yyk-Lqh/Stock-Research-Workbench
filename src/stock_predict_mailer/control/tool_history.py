@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 from ..agent_service.contracts import ServiceError
+from .execution import tool_counts
 from .modes import MODES, TASK_MODE_SQL
 from .store import HISTORY_INDEX
 
@@ -64,15 +65,18 @@ DETAILS = """
                   AND json_extract(a.body,'$.step')=p.step AND json_extract(a.body,'$.status')=p.status
              THEN json_array(json_extract(a.body,'$.iteration'),json_array_length(a.body,'$.input_keys'),
                              json_array_length(a.body,'$.output_keys'),json_extract(a.body,'$.strategy'),
-                             json_extract(a.body,'$.order')) END END
+                             json_extract(a.body,'$.order')) END END,
+           CASE WHEN json_type(event.body,'$.tool_counts')='object'
+                  THEN json_extract(event.body,'$.tool_counts') END
     FROM visible p JOIN tasks t ON p.task_id=t.id
+    JOIN task_events event ON event.seq=p.seq
     LEFT JOIN task_events a ON a.seq=(SELECT min(seq) FROM task_events WHERE task_id=p.task_id AND seq>p.seq)
     ORDER BY p.seq DESC
 """
 
 
 def _item(row):
-    _, task, stamp, step, kind, binding, state, duration, attempt, code, flow, revision, contract, targets, agent = row
+    _, task, stamp, step, kind, binding, state, duration, attempt, code, flow, revision, contract, targets, agent, counts = row
     item = {"task": task, "timestamp": stamp, "step": step, "source": kind, "binding": binding,
             "status": state, "duration_ms": duration if type(duration) is int else None,
             "attempt": attempt if type(attempt) is int else None,
@@ -80,6 +84,8 @@ def _item(row):
             "workflow": flow, "revision": revision,
             "contract": contract if isinstance(contract, str) and re.fullmatch("[a-f0-9]{64}", contract) else None,
             "downstream": [s for s in json.loads(targets) if isinstance(s, str) and len(s) <= 128]}
+    if counts and len(counts) <= 512 and state == "completed":
+        item.update(tool_counts(json.loads(counts)))
     if agent:
         turn, inputs, outputs, strategy, order = json.loads(agent)
         if type(turn) is int and turn > 0:

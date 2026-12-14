@@ -85,6 +85,20 @@ class ToolHistoryTests(unittest.TestCase):
         ])
         self.assertEqual(sum(row["count"] for row in usage["items"]), len(self.page()["items"]))
 
+    def test_summary_uses_only_measured_integer_counts_from_this_completed_event(self):
+        tid = self.task(self.owner())
+        self.log(tid)
+        self.log(tid, tool_counts={"argument_count": 1, "fact_count": 0, "point_count": 5, "raw": "hidden-value"})
+        self.log(tid, tool_counts={"argument_count": True, "fact_count": -1, "point_count": 2**31})
+        self.log(tid, tool_counts={"argument_count": "hidden-value", "fact_count": [], "point_count": 1.5})
+        self.log(tid, tool_counts={"raw": "hidden-value" * 100, "fact_count": 99})
+        self.log(tid, tool_counts='{"fact_count":99}')
+        self.log(tid, status="failed", tool_counts={"fact_count": 4})
+        keys = {"argument_count", "fact_count", "point_count"}
+        rows = self.page()["items"]
+        self.assertEqual([{k: item[k] for k in item.keys() & keys} for item in rows],
+                         [{}, {}, {}, {}, {}, {"argument_count": 1, "fact_count": 0, "point_count": 5}, {}])
+
     def test_damaged_legacy_event_cannot_block_upgrade_or_expose_its_payload(self):
         from stock_predict_mailer.control.store import Store
 

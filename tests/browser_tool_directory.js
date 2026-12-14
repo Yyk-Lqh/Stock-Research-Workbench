@@ -256,6 +256,17 @@
     await wait(() => entries().length === 1 && entries()[0].textContent.includes(receipts[3].id), 'task filter');
     entries()[0].querySelector('summary').click();
     assert(entries()[0].querySelector('details').open && entries()[0].textContent.includes(a), 'call detail binding');
+    const summaryText = entries()[0].querySelector('details').textContent;
+    assert(summaryText.includes('输入参数 · 1 项') && summaryText.includes('有效事实数 · 1') &&
+      !summaryText.includes('fixture-closes'), 'expert call counts without values: ' + summaryText);
+    form.elements.task.value = receipts[0].id;
+    form.requestSubmit();
+    await wait(() => entries().length === 1 && entries()[0].textContent.includes(receipts[0].id), 'ordinary call');
+    entries()[0].querySelector('summary').click();
+    const normal = entries()[0].querySelector('details').textContent;
+    assert(normal.includes('有效事实数 · 1') && normal.includes('序列数据点数 · ') &&
+      !normal.includes('fixture-closes'), 'ordinary call counts without values: ' + normal);
+    checks.push('expert and ordinary calls show measured counts only');
     window.scrollTo(0,0);
     await shot('history');
     $('history-toggle').click();

@@ -24,6 +24,9 @@ window.ToolActivity = (() => {
     line('契约版本',item.contract);
     line('尝试序号',item.attempt);
     line('错误码',item.code);
+    line('输入参数',item.argument_count == null ? null : item.argument_count + ' 项');
+    line('有效事实数',item.fact_count);
+    line('序列数据点数',item.point_count);
     const reasons={fixed:'按节点指定顺序调用',function_calling:'模型在本轮请求函数调用',react:'模型在本轮选择只读工具'};
     line('调用依据',reasons[item.strategy]);
     line('Agent 轮次',item.iteration);
