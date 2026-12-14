@@ -64,6 +64,27 @@ class ToolHistoryTests(unittest.TestCase):
         self.owner()
         self.assertFalse(self.page(before=page["next_before"])["items"])
 
+    def test_usage_matches_terminal_attempts_across_tasks_in_event_order(self):
+        peer = self.task(self.owner())
+        owner = self.owner()
+        first, second = self.task(owner), self.task(owner)
+        self.log(first, attempt=1, status="failed")
+        self.log(first, attempt=2)
+        self.log(first, tool="demo:other")
+        stamp = "2026-12-11T00:00:00Z"
+        self.log(second, timestamp=stamp)
+        for noise in ({"status": "running"}, {"kind": "step"}, {"kind": "agent_tool"}, {"transport": "invalid"}):
+            self.log(second, **noise)
+        for private in (peer, self.task(owner, "professional"), self.task(None)):
+            self.log(private)
+        usage = self.page(view="usage")
+        self.assertFalse(usage["truncated"])
+        self.assertEqual(usage["items"], [
+            {"binding": "demo:price", "count": 3, "recent": stamp},
+            {"binding": "demo:other", "count": 1, "recent": "2026-12-12T09:00:00+00:00"},
+        ])
+        self.assertEqual(sum(row["count"] for row in usage["items"]), len(self.page()["items"]))
+
     def test_damaged_legacy_event_cannot_block_upgrade_or_expose_its_payload(self):
         from stock_predict_mailer.control.store import Store
 

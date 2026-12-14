@@ -112,7 +112,24 @@ def page(store, owner, mode, query):
     source, status = args.get("source"), args.get("status")
     if (source is not None and source not in SOURCES) or (status is not None and status not in STATES):
         invalid()
-    # Never select labels, raw payloads, recipient addresses, HTTP destinations or task bodies.
+    # A long aggregation can cover many events per task. Evaluate ownership and
+    # mode once per task there, but keep the indexed cursor seek for small pages.
+    # Avoid visiting all of a task's model stream and chart events during aggregation.
+    index = "INDEXED BY task_execution_history" if usage else ""
+    if usage:
+        scope = f"""WHERE e.task_id IN (
+            SELECT t.id FROM memory_tasks m JOIN tasks t ON t.id=m.task
+            WHERE m.owner=? AND {TASK_MODE_SQL}=?
+        )"""
+    else:
+        scope = f"""JOIN memory_tasks m ON m.task=e.task_id JOIN tasks t ON t.id=e.task_id
+            WHERE m.owner=? AND {TASK_MODE_SQL}=?"""
+    # Reject unmatched bindings before extracting the rest of the event.
+    search = ""
+    values = [before, owner, mode]
+    if term:
+        search = "instr(lower(e.binding), lower(?))>0 AND"
+        values.append(term)
     sql = f"""
         WITH events AS (
             SELECT seq, task_id, json_extract(body,'$.timestamp') AS stamp,
@@ -126,19 +143,18 @@ def page(store, owner, mode, query):
                         WHEN json_extract(body,'$.transport') IS NULL AND json_extract(body,'$.provider') IS NOT NULL
                             THEN 'mcp'
                         ELSE json_extract(body,'$.transport') END AS source
-            FROM task_events WHERE seq < ? AND {TERMINAL}
+            FROM task_events {index} WHERE seq < ? AND {TERMINAL}
         ), scoped AS (
         SELECT e.seq,e.task_id,e.stamp,e.step,e.source,e.binding,e.status,e.duration,e.attempt,e.code
-        FROM events e JOIN memory_tasks m ON m.task=e.task_id JOIN tasks t ON t.id=e.task_id
-        WHERE m.owner=? AND {TASK_MODE_SQL}=? AND e.source IN ({','.join('?' for _ in SOURCES)})
+        FROM events e {scope}
+          AND {search} e.source IN ({','.join('?' for _ in SOURCES)})
           AND e.status IN ({','.join('?' for _ in STATES)})
           AND typeof(e.binding)='text' AND length(e.binding) BETWEEN 1 AND 193
           AND (? IS NULL OR e.source=?) AND (? IS NULL OR e.status=?)
-          AND instr(lower(e.binding), lower(?))>0
           {filters}
         )
     """
-    values = (before, owner, mode, *SOURCES, *STATES, source, source, status, status, term, *params)
+    values.extend((*SOURCES, *STATES, source, source, status, status, *params))
     with store.db() as con:
         if usage:
             # SQLite takes stamp from the row with the maximum event sequence per binding.
