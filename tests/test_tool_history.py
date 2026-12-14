@@ -91,7 +91,7 @@ class ToolHistoryTests(unittest.TestCase):
         self.server.store.task(tid, {"id": tid, "metadata": {"workflow": workflow}})
         self.log(tid, timestamp="2026-12-11T23:59:59+08:00")
         self.log(tid, timestamp="2026-12-11T16:00:00Z", code="TOOL_FAILED", status="failed")
-        self.log(tid, kind="agent_tool", iteration=2, input_keys=["hidden-value"], status="failed")
+        self.log(tid, kind="agent_tool", iteration=2, strategy="react", order=3, input_keys=["hidden-value"], status="failed")
         self.log(tid, timestamp="2026-12-12T16:00:00+00:00")
         self.log(tid, kind="agent_tool", iteration=3, step="other")
         filters = dict(start="2026-12-12", end="2026-12-12", task=tid, workflow="demo-flow", step="read", code="tool_failed")
@@ -99,6 +99,7 @@ class ToolHistoryTests(unittest.TestCase):
         self.assertEqual((result["workflow"], result["revision"], result["contract"]), ("demo-flow", "8" * 64, "c" * 64))
         self.assertEqual((result["iteration"], result["input_count"], result["output_count"]), (2, 1, None))
         self.assertEqual(result["downstream"], ["report"])
+        self.assertEqual((result["strategy"], result["order"]), ("react", 3))
         self.assertEqual(len(self.page(MODE, start=filters["start"], end=filters["end"])["items"]), 1)
         self.assertNotIn("iteration", self.page(MODE, limit=1)["items"][0])
         for field in ("task", "workflow", "step", "code"):

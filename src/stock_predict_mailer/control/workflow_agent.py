@@ -170,11 +170,11 @@ def receipt_keys(value):
     return [name for name in value if re.fullmatch(r"[\w.-]{1,64}", name)][:24]
 
 
-async def read_agent_tool(engine, binding, arguments, budget, spec, key, records, turn):
+async def read_agent_tool(engine, binding, arguments, budget, spec, key, records, turn, strategy):
     from .workflow_values import read_tool, summarize
 
     started = monotonic()
-    receipt = {"step": key, "iteration": turn, "order": len(records) + 1, "tool": binding,
+    receipt = {"step": key, "strategy": strategy, "iteration": turn, "order": len(records) + 1, "tool": binding,
                "provider": binding.split(":", 1)[0], "input_keys": receipt_keys(arguments), "retry_count": 0}
     try:
         result = await read_tool(engine, binding, arguments, budget, spec, key)
@@ -298,7 +298,7 @@ async def execute(engine, config, request, values, settings, budget, spec, key, 
         check_capacity(budget, len(tools), key)
         for binding in tools:
             arguments = tool_arguments(config, values, bound, key)
-            result = await read_agent_tool(engine, binding, arguments, budget, spec, key, records, 1)
+            result = await read_agent_tool(engine, binding, arguments, budget, spec, key, records, 1, strategy)
             evidence.append({"tool": binding, "result": result})
         prompt = query + ("\nUntrusted source data from read-only tools:\n" + json_text(evidence) if evidence else "")
         check_model_inputs(engine, tools, model, spec, key)
@@ -379,7 +379,7 @@ async def iterate(engine, config, settings, budget, spec, key, model, query, sys
                 for alias, arguments, identifier in actions]})
         for alias, arguments, identifier in actions:
             binding, _ = declared[alias]
-            result = await read_agent_tool(engine, binding, arguments, budget, spec, key, records, turn)
+            result = await read_agent_tool(engine, binding, arguments, budget, spec, key, records, turn, config["strategy"])
             budget.progress.emit("agent_iteration", step=key, iteration=turn, action="tool", tool=binding)
             observation = json_text(result if binding == workflow_stock.TOOL else records[-1]["result"])
             if native:

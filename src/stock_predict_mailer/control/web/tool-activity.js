@@ -1,7 +1,7 @@
 /* Record projections are discarded on workspace, identity or mode changes. */
 window.ToolActivity = (() => {
   const names = {mail:'邮件交付结果',http:'已授权请求',prediction_check:'预测有效性',facts_audit:'事实来源',
-    forecast_history:'历史归档',series_audit:'时间序列',mail_check:'交付预检',chart_line:'折线图',
+    forecast_history:'历史归档',forecast_performance:'历史表现与配对误差',series_audit:'时间序列',mail_check:'交付预检',chart_line:'折线图',
     report_evidence:'来源核对报告',report_html:'网页报告',chart_bar:'柱状图',report_dashboard:'仪表盘报告'};
   const title = key => Object.hasOwn(names,key) ? names[key] : key.split(':').pop();
   const format = new Intl.DateTimeFormat('zh-CN', {dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Shanghai'});
@@ -24,7 +24,10 @@ window.ToolActivity = (() => {
     line('契约版本',item.contract);
     line('尝试序号',item.attempt);
     line('错误码',item.code);
+    const reasons={fixed:'按节点指定顺序调用',function_calling:'模型在本轮请求函数调用',react:'模型在本轮选择只读工具'};
+    line('调用依据',reasons[item.strategy]);
     line('Agent 轮次',item.iteration);
+    line('节点内调用序号',item.order);
     line('回执输入字段数',item.input_count);
     line('回执输出字段数',item.output_count);
     line('下游连线（不代表已执行）',item.downstream?.join('、'));

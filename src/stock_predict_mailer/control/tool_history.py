@@ -63,7 +63,8 @@ DETAILS = """
              WHEN json_extract(a.body,'$.kind')='agent_tool' AND json_extract(a.body,'$.tool')=p.binding
                   AND json_extract(a.body,'$.step')=p.step AND json_extract(a.body,'$.status')=p.status
              THEN json_array(json_extract(a.body,'$.iteration'),json_array_length(a.body,'$.input_keys'),
-                             json_array_length(a.body,'$.output_keys')) END END
+                             json_array_length(a.body,'$.output_keys'),json_extract(a.body,'$.strategy'),
+                             json_extract(a.body,'$.order')) END END
     FROM visible p JOIN tasks t ON p.task_id=t.id
     LEFT JOIN task_events a ON a.seq=(SELECT min(seq) FROM task_events WHERE task_id=p.task_id AND seq>p.seq)
     ORDER BY p.seq DESC
@@ -80,9 +81,13 @@ def _item(row):
             "contract": contract if isinstance(contract, str) and re.fullmatch("[a-f0-9]{64}", contract) else None,
             "downstream": [s for s in json.loads(targets) if isinstance(s, str) and len(s) <= 128]}
     if agent:
-        turn, inputs, outputs = json.loads(agent)
+        turn, inputs, outputs, strategy, order = json.loads(agent)
         if type(turn) is int and turn > 0:
             item.update(iteration=turn, input_count=inputs, output_count=outputs)
+            if strategy in ("function_calling", "fixed", "react"):
+                item["strategy"] = strategy
+            if type(order) is int and order > 0:
+                item["order"] = order
     return item
 
 

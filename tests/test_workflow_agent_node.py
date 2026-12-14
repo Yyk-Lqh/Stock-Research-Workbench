@@ -108,6 +108,7 @@ class AgentWorkflowTests(unittest.TestCase):
             self.assertNotIn("excluded-", json.dumps(events))
             action = next(event for event in events if event["kind"] == "agent_tool")
             self.assertEqual((action["order"], action["status"], action["output_keys"]), (1, "completed", ["summary"]))
+            self.assertEqual(action["strategy"], "fixed")
             self.assertGreaterEqual(action["duration_ms"], 0)
             self.assertEqual(next(e["tools_used"] for e in events if e["kind"] == "agent_iteration"), [binding])
             settings["limits"]["max_calls"] = 1
@@ -139,6 +140,7 @@ class AgentWorkflowTests(unittest.TestCase):
             self.assertEqual([json.loads(msg["content"])["price"] for msg in messages[-2:]], [0, 1])
             events = self.events(task)
             self.assertEqual([e["order"] for e in events if e["kind"] == "agent_tool"], [1, 2])
+            self.assertEqual([e["strategy"] for e in events if e["kind"] == "agent_tool"], ["function_calling"] * 2)
             self.assertEqual(next(e["tools_used"] for e in events if e.get("action") == "final"), [binding, binding])
             self.provider.actions = [{"content": None, "tool_calls": calls}]
             constrained = self.submit(flow, {"revision": flow["revision"], "key": "tool-budget", "message": "单次工具额度",
