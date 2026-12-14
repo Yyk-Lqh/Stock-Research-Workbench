@@ -55,6 +55,8 @@ class ToolHistoryTests(unittest.TestCase):
             self.log(private, tool="secret:hidden-value")
         page = self.page(limit=1)
         self.assertEqual([row["attempt"] for row in page["items"]], [2])
+        self.assertNotIn("event_id", page["items"][0])
+        self.assertNotIn("event_id", self.page(MODE)["items"][0])
         self.log(tid, attempt=3)
         older = self.page(limit=1, before=page["next_before"])
         self.assertIsNone(older["next_before"])

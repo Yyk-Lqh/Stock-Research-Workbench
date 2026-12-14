@@ -233,6 +233,71 @@ class WorkflowToolContractTests(unittest.TestCase):
                 self.assertNotIn("TEST", receipt.text)
             self.assertEqual(call.await_count, 3)
 
+    def test_lookup_call_uses_exact_attempt_step_owner_and_revision(self):
+        graph = self.graph(retry=1)
+        graph["nodes"].insert(2, node("second", "tool", binding=self.binding, arguments={
+            "subject": {"source": "read.quote_id"}}, outputs=[
+                {"name": "quote_id", "path": ["facts", 0, "id"], "type": "text"}]))
+        graph["nodes"][2]["data"]["label"] = "read"
+        graph["nodes"][-1]["data"]["config"]["source"] = "second.quote_id"
+        graph["edges"] = [edge("start", "read"), edge("read", "second"), edge("second", "out")]
+        flow = self.save("两次读取", graph)
+        with patch.object(self.server.engine.mcp, "call", side_effect=[
+            ServiceError("MCP_UNAVAILABLE", "PRIVATE_FAILURE", True),
+            {"facts": [{"id": "PRIVATE_FIRST"}]}, {"facts": [{"id": "PRIVATE_SECOND"}]}
+        ]) as call:
+            task = self.run_flow(flow, "PRIVATE_INPUT")
+            self.assertEqual(self.result(task), "PRIVATE_SECOND")
+            tid = task["id"]
+            history = self.client.get("/api/memory/tools/history", headers=MODE, params={"task": tid}).json()["items"]
+            self.assertEqual(len(history), 3)
+            second, success, failed = history
+            self.assertEqual(len({row["event_id"] for row in history}), 3)
+            root = f"{BASE}/{flow['id']}"
+            path = f"{root}/revisions/{flow['revision']}/runs/{tid}"
+            # Newer definitions must not replace the saved node or its neighbors.
+            latest = self.client.put(root, headers=MODE, json={
+                "base_revision": flow["revision"], "name": "新版", "graph": self.graph()
+            }).raise_for_status().json()
+
+            def locate(event, url=path, status=200):
+                result = self.client.get(url, headers=MODE, params={"call": event})
+                self.assertEqual(result.status_code, status, result.text[:300])
+                self.assertNotIn("PRIVATE", result.text)
+                self.assertNotIn("quote_id", result.text)
+                return result.json()
+
+            before = self.events(task)
+            for row, key, attempt, state in [(failed, "read", 1, "failed"), (success, "read", 2, "completed"),
+                                             (second, "second", 1, "completed")]:
+                item = locate(row["event_id"])
+                self.assertEqual(item["call"]["event_id"], row["event_id"])
+                self.assertEqual((item["call"]["attempt"], item["call"]["status"]), (attempt, state))
+                self.assertEqual(item["location"]["node"], {"id": key, "label": "read", "state": "completed"})
+                self.assertEqual(item["location"]["name"], "两次读取")
+            first = locate(failed["event_id"])["location"]
+            self.assertEqual(first["downstream"][0]["id"], "second")
+            self.assertEqual(first["downstream"][0]["inputs"], ["resolved"])
+            self.assertEqual(locate(second["event_id"])["location"]["upstream"][0]["id"], "read")
+            self.assertEqual(self.events(task), before)
+            self.assertEqual(call.await_count, 3)
+            locate(failed["event_id"], path.replace(flow["revision"], latest["revision"]), 404)
+            locate(failed["event_id"], path.replace(tid, "f"*32), 404)
+            locate("9223372036854775807", status=404)
+            for bad in ("0", "1.5", "9223372036854775808", "x"):
+                locate(bad, status=400)
+            self.assertEqual(self.client.get(path+"?call=1&call=2", headers=MODE).status_code, 400)
+            self.assertNotEqual(self.client.get(path+"?call=1", headers={"X-Analysis-Mode": "standard"}).status_code, 200)
+            self.grant(False)
+            self.assertEqual(locate(second["event_id"])["location"]["node"]["id"], "second")
+            self.assertEqual(call.await_count, 3)
+            key = self.client.headers["X-Memory-Key"]
+            self.access()
+            locate(failed["event_id"], status=404)
+            self.client.headers["X-Memory-Key"] = key
+            self.client.request("DELETE", root, headers=MODE, json={"base_revision": latest["revision"]}).raise_for_status()
+            locate(second["event_id"], status=404)
+
     def test_argument_receipts_omit_values_expressions_and_nested_keys(self):
         from stock_predict_mailer.control.workflow_values import tool_arguments
 

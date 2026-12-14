@@ -49,6 +49,22 @@ def _filters(args):
     return "".join(terms), params
 
 
+EVENT_COLUMNS = """
+    SELECT seq, task_id, json_extract(body,'$.timestamp') AS stamp,
+           json_extract(body,'$.step') AS step, json_extract(body,'$.status') AS status,
+           json_extract(body,'$.duration_ms') AS duration, json_extract(body,'$.attempt') AS attempt,
+           json_extract(body,'$.code') AS code,
+           CASE WHEN json_extract(body,'$.kind')='mail' THEN 'mail'
+                WHEN json_extract(body,'$.transport')='http' THEN 'http'
+                ELSE json_extract(body,'$.tool') END AS binding,
+           CASE WHEN json_extract(body,'$.kind')='mail' THEN 'mail'
+                WHEN json_extract(body,'$.transport') IS NULL AND json_extract(body,'$.provider') IS NOT NULL
+                    THEN 'mcp'
+                ELSE json_extract(body,'$.transport') END AS source
+"""
+
+VISIBLE_COLUMNS = "e.seq,e.task_id,e.stamp,e.step,e.source,e.binding,e.status,e.duration,e.attempt,e.code"
+
 # Join only the visible page to saved graph metadata and the immediately following
 # event in the same task. Never infer an Agent turn from just a shared binding.
 DETAILS = """
@@ -75,8 +91,8 @@ DETAILS = """
 """
 
 
-def _item(row):
-    _, task, stamp, step, kind, binding, state, duration, attempt, code, flow, revision, contract, targets, agent, counts = row
+def _item(row, mode):
+    seq, task, stamp, step, kind, binding, state, duration, attempt, code, flow, revision, contract, targets, agent, counts = row
     item = {"task": task, "timestamp": stamp, "step": step, "source": kind, "binding": binding,
             "status": state, "duration_ms": duration if type(duration) is int else None,
             "attempt": attempt if type(attempt) is int else None,
@@ -84,6 +100,11 @@ def _item(row):
             "workflow": flow, "revision": revision,
             "contract": contract if isinstance(contract, str) and re.fullmatch("[a-f0-9]{64}", contract) else None,
             "downstream": [s for s in json.loads(targets) if isinstance(s, str) and len(s) <= 128]}
+    if (mode == "professional" and isinstance(flow, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", flow)
+            and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{64}", revision)
+            and isinstance(step, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", step)
+            and re.fullmatch(r"[a-f0-9]{32}", task)):
+        item["event_id"] = str(seq)
     if counts and len(counts) <= 512 and state == "completed":
         item.update(tool_counts(json.loads(counts)))
     if agent:
@@ -95,6 +116,22 @@ def _item(row):
             if type(order) is int and order > 0:
                 item["order"] = order
     return item
+
+
+def call_in_run(con, task, seq):
+    """Reuse the history projection inside the authorized revision and task snapshot."""
+    row = con.execute(f"""
+        WITH events AS ({EVENT_COLUMNS} FROM task_events WHERE task_id=? AND seq=? AND {TERMINAL}),
+             visible AS (SELECT {VISIBLE_COLUMNS} FROM events e)
+        {DETAILS}
+        """, (task, seq)).fetchone()
+    if row:
+        item = _item(row, "professional")
+        binding = item["binding"]
+        if ("event_id" in item and item["source"] in SOURCES and item["status"] in STATES
+                and isinstance(binding, str) and 1 <= len(binding) <= 193):
+            return item
+    raise ServiceError("NOT_FOUND", "此任务没有对应调用")
 
 
 def page(store, owner, mode, query):
@@ -138,20 +175,10 @@ def page(store, owner, mode, query):
         values.append(term)
     sql = f"""
         WITH events AS (
-            SELECT seq, task_id, json_extract(body,'$.timestamp') AS stamp,
-                   json_extract(body,'$.step') AS step, json_extract(body,'$.status') AS status,
-                   json_extract(body,'$.duration_ms') AS duration, json_extract(body,'$.attempt') AS attempt,
-                   json_extract(body,'$.code') AS code,
-                   CASE WHEN json_extract(body,'$.kind')='mail' THEN 'mail'
-                        WHEN json_extract(body,'$.transport')='http' THEN 'http'
-                        ELSE json_extract(body,'$.tool') END AS binding,
-                   CASE WHEN json_extract(body,'$.kind')='mail' THEN 'mail'
-                        WHEN json_extract(body,'$.transport') IS NULL AND json_extract(body,'$.provider') IS NOT NULL
-                            THEN 'mcp'
-                        ELSE json_extract(body,'$.transport') END AS source
+            {EVENT_COLUMNS}
             FROM task_events {index} WHERE seq < ? AND {TERMINAL}
         ), scoped AS (
-        SELECT e.seq,e.task_id,e.stamp,e.step,e.source,e.binding,e.status,e.duration,e.attempt,e.code
+        SELECT {VISIBLE_COLUMNS}
         FROM events e {scope}
           AND {search} e.source IN ({','.join('?' for _ in SOURCES)})
           AND e.status IN ({','.join('?' for _ in STATES)})
@@ -173,5 +200,5 @@ def page(store, owner, mode, query):
                     "truncated": len(rows) > 2000}
         visible = ", visible AS (SELECT * FROM scoped ORDER BY seq DESC LIMIT ?) "
         rows = con.execute(sql + visible + DETAILS, (*values, limit + 1)).fetchall()
-    items = [_item(row) for row in rows[:limit]]
+    items = [_item(row, mode) for row in rows[:limit]]
     return {"items": items, "next_before": str(rows[limit - 1][0]) if len(rows) > limit else None}
