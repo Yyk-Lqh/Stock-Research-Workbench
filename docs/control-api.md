@@ -244,6 +244,7 @@ HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新�
 
 | 方法与路径 | 用途 | 范围 |
 |---|---|---|
+| POST `/api/workflows/predictions/validate` | [预测与评价定义只读校验](workbench-27.md) | 专业模式、有效记忆身份，仅传 prediction 和可选 evaluation_definition，失败时可返回 error.field |
 | GET `/api/workflows/predictions` | [选择有效预测](prediction-1214.md) | 当前身份的专业模式 |
 | GET `/api/workflows/impact/mcp/{sid}?tool={name}` | [单工具的工作流引用与版本](workbench-26.md) | 使用专业模式和当前身份，只查询本地保存的明确绑定 |
 | GET `/api/memory/tools/history` | [时间、任务、流程、节点、错误码与使用统计](tools-1214.md) | 当前身份与模式，游标分页 |
