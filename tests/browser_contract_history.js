@@ -185,6 +185,8 @@
         '标的输入 (start)','工具参数已读取','资料汇总 (out)','无参数读取证据'].every(label=>info.includes(label)),info);
       assert(![latest.revision.slice(0,12),'PRIVATE_VALUE','FIXTURE.SZ','未提交的本机修改'].some(value=>info.includes(value)),
         'Wrong revision or private data exposed');
+      const timeline=viewer().querySelector('.call-timeline');
+      assert(!timeline.open && timeline.querySelectorAll('button').length===1,'single call should start collapsed');
       window.contractHistoryQA={stage:'call-location'};
       await wait(()=>window.contractHistoryContinue==='call-location','location captures');
       viewer().querySelector('header button').click();

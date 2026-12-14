@@ -555,6 +555,23 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
+                elif stage in ("call-timeline", "call-recovered") and scenario.name == "tool-recovery":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-call-location[open]');
+                            const list=dialog.querySelector('.call-timeline');
+                            list.scrollIntoView({block:'center'});
+                            return list.open && dialog.scrollWidth<=dialog.clientWidth+1 &&
+                                list.scrollWidth<=list.clientWidth+1 && [...list.querySelectorAll('button')].every(btn=>{
+                                    const r=btn.getBoundingClientRect();
+                                    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===btn;
+                                });
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"调用时间线溢出或尝试按钮不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "recovery-debug" and scenario.name == "tool-recovery":
                     browser("screenshot", str(folder / "recovery-debug.png"))
                     browser("viewport", "390x844")

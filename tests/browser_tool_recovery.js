@@ -4,7 +4,7 @@
   const assert=(value,message)=>{if(!value)throw Error(message);};
   const wait=async(fn,label)=>{
     for(let i=0;i<310;i++){
-      const value=fn();
+      const value=await fn();
       if(value)return value;
       await new Promise(resolve=>setTimeout(resolve,65));
     }
@@ -101,6 +101,61 @@
     await stage('recovery-empty');
     select('backup');
     assert(!trace(),'backup was called for empty result');
-    window.recoveryQA={stage:'passed',primaryAttempts:2,backupAttempts:1,emptyAttempts:1,emptyBackup:false};
+    const scope={...AnalysisMode.capture(),mode:'professional'};
+    const call=(path,method='GET',body)=>api(path,method,body,undefined,scope);
+    graph.nodes[1].data.config.recovery=rule();
+    const saved=await call('workflows/definitions','POST',{name:'重试时间线验收',graph});
+    ConsoleNavigation.navigate('tools');
+    await wait(()=>$('history-toggle').getClientRects().length,'history toggle');
+    $('history-toggle').click();
+    const panel=$('tool-history'), form=panel.querySelector('form');
+    async function inspect(message,recovered) {
+      const task=await call('workflows/definitions/'+saved.id+'/runs','POST',{
+        key:crypto.randomUUID(),revision:saved.revision,message,parameters:{}});
+      await wait(async()=> (await call('tasks/'+task.id)).status.state==='completed','saved retry task');
+      form.elements.task.value=task.id;
+      form.elements.step.value='fetch';
+      form.requestSubmit();
+      const calls=await wait(()=>{
+        const buttons=panel.querySelectorAll('[data-call]');
+        if (buttons.length===2) return buttons;
+      },'two attempts in history');
+      const locate=calls[1];
+      locate.closest('details').open=true;
+      const original=window.fetch;
+      let reads=0;
+      window.fetch=(url,options)=>{
+        if (String(url).includes('/runs/'+task.id+'?call=')) reads++;
+        return original(url,options);
+      };
+      try {
+        locate.click();
+        const dialog=await wait(()=>document.querySelector('dialog.workflow-call-location[open]:has(.call-timeline)'),'timeline dialog');
+        const list=dialog.querySelector('.call-timeline'), info=dialog.querySelector('.revision-node');
+        const buttons=list.querySelectorAll('button');
+        const selected=i=>buttons[i].getAttribute('aria-pressed')==='true' &&
+          info.textContent.includes('调用 #'+calls[1-i].dataset.call+' · ');
+        assert(list.open && buttons.length===2 && selected(0),'initial selection');
+        assert(buttons[0].parentNode.textContent.includes('重试间隔 200 ms') &&
+          buttons[1].parentNode.textContent.includes(recovered?'重试调用成功 · 正常出口':'异常出口'),'wrong decisions');
+        buttons[1].click();
+        assert(selected(1) && info.textContent.includes('重试自 #'+locate.dataset.call),'missing retry link');
+        buttons[0].click();
+        assert(selected(0) && !info.textContent.includes('重试自') && reads===1,'selection caused a request');
+        assert(!dialog.textContent.includes(message) && !dialog.textContent.includes('PRIVATE_FIXTURE') && info.textContent.includes('MCP_UNAVAILABLE'),'redaction');
+        if (recovered) {
+          buttons[1].click();
+          assert(info.textContent.includes('节点已完成') && !info.textContent.includes('MCP_UNAVAILABLE'),'stale failure');
+        }
+        await stage(recovered?'call-recovered':'call-timeline');
+        dialog.close();
+      } finally {
+        window.fetch=original;
+      }
+      return {task:task.id,calls:[...calls].reverse().map(el=>el.dataset.call),reads};
+    }
+    const fallback=await inspect('FIXTURE.SZ',false);
+    const recovered=await inspect('TRANSIENT',true);
+    window.recoveryQA={stage:'passed',primaryAttempts:2,backupAttempts:1,emptyAttempts:1,emptyBackup:false,fallback,recovered};
   })().catch(error=>{window.recoveryQA={stage:'failed',error:error.stack};});
 })()

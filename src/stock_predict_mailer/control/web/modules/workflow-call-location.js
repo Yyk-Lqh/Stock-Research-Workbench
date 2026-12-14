@@ -25,7 +25,56 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       body.append(group);
     }
   }
-  function render({location,call,run,revision}) {
+  function attempts(card,call,timeline) {
+    const info = mk('div');
+    info.setAttribute('aria-live','polite');
+    card.append(info);
+    const choices = new Map();
+    const routes = {value:'正常出口',retry:'安排重试',empty:'空结果出口',error:'异常出口',stop:'停止执行'};
+    function ordinal(row) {
+      const parts = [];
+      if (row.iteration) parts.push('第 '+row.iteration+' 轮');
+      if (row.order) parts.push('节点内第 '+row.order+' 次调用');
+      if (row.attempt) parts.push('第 '+row.attempt+' 次尝试');
+      return parts.join(' · ');
+    }
+    function select(row) {
+      info.replaceChildren();
+      const parts = ['调用 #'+row.event_id,ToolActivity.title(row.binding),ordinal(row),states[row.status] || '状态未知'];
+      text(info,'p',parts.filter(Boolean).join(' · '));
+      text(info,'div',[ToolActivity.time(row.timestamp),row.duration_ms==null ? '' : row.duration_ms+' ms',
+        row.code,row.retry_of && '重试自 #'+row.retry_of].filter(Boolean).join(' · '),'hint');
+      for (const [id,btn] of choices) {
+        btn.classList.toggle('primary',id===row.event_id);
+        btn.setAttribute('aria-pressed',String(id===row.event_id));
+      }
+    }
+    if (!timeline) return select(call);
+    const list = mk('details','revision-path call-timeline');
+    const rows = timeline.items;
+    list.open = rows.length>1;
+    text(list,'summary','节点调用时间线 · '+rows.length+' 条');
+    if (timeline.more_before) text(list,'p','还有更早的调用未显示','hint');
+    for (const [index,row] of rows.entries()) {
+      const line = mk('div','revision-heading');
+      const btn = button(ordinal(row) || '调用 #'+row.event_id,()=>select(row));
+      btn.setAttribute('aria-label',btn.textContent+' · 调用编号 '+row.event_id);
+      choices.set(row.event_id,btn);
+      line.append(btn);
+      const recovered = row.retry_of && rows[index-1]?.status==='failed' && row.status==='completed' &&
+        (!row.decision || row.decision==='value');
+      const decision = row.interval_ms==null ? routes[row.decision] : '重试间隔 '+row.interval_ms+' ms';
+      const labels = [recovered ? '重试调用成功' : states[row.status],decision];
+      if (row.gap) labels.push('缺少相邻的上次尝试记录');
+      text(line,'span',labels.filter(Boolean).join(' · '));
+      if (row.event_id===call.event_id) text(line,'strong','原记录');
+      list.append(line);
+    }
+    if (timeline.more_after) text(list,'p','还有更晚的调用未显示','hint');
+    body.append(list);
+    select(call);
+  }
+  function render({location,call,run,revision,timeline}) {
     const node = location.node;
     if (revision!==item.revision || run.id!==item.task || call.task!==run.id || call.workflow!==item.workflow ||
         call.revision!==revision || call.event_id!==item.event_id || call.step!==item.step || node.id!==item.step ||
@@ -39,15 +88,8 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     text(head,'strong',node.label+' ('+node.id+')');
     text(head,'span','节点'+(states[node.state] || '无状态证据'));
     card.append(head);
-    const parts = ['调用 #'+call.event_id,ToolActivity.title(call.binding)];
-    if (call.iteration) parts.push('第 '+call.iteration+' 轮');
-    if (call.order) parts.push('节点内第 '+call.order+' 次调用');
-    if (call.attempt) parts.push('第 '+call.attempt+' 次尝试');
-    parts.push(states[call.status] || '状态未知');
-    text(card,'p',parts.join(' · '));
-    text(card,'div',[ToolActivity.time(call.timestamp),call.duration_ms==null ? '' : call.duration_ms+' ms',
-      call.code].filter(Boolean).join(' · '),'hint');
     body.append(card);
+    attempts(card,call,timeline);
     neighbors('上游节点',location.upstream);
     neighbors('下游节点',location.downstream);
     text(body,'p','节点状态和参数读取记录覆盖本次任务。多次尝试时，无法据此确认某一次尝试读取了哪些参数。','hint');

@@ -515,9 +515,15 @@ def main():
         if args.tool_recovery:
             primary = next(item["id"] for item in server.store.list("mcp") if item["name"] == "演示资料")
             real_call = server.engine.mcp.call
+            transient_attempts = 0
 
             async def simulate_source(sid, name, arguments, **kwargs):
+                nonlocal transient_attempts
                 if sid == primary and name == "get_context":
+                    if arguments["subject"] == "TRANSIENT":
+                        transient_attempts += 1
+                        if transient_attempts == 2:
+                            return {"facts": ["PRIVATE_FIXTURE"]}
                     if arguments["subject"] == "NO-DATA":
                         return {"facts": []}
                     raise ServiceError("MCP_UNAVAILABLE", "模拟本地连接故障")
