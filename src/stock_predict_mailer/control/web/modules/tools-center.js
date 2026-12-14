@@ -38,7 +38,7 @@ globalThis.ToolsCenter = (() => {
   const expanded = new Set();
   const scopeCatalog = () => personal && AnalysisMode.sameOwner(personal.scope) ? personal.tools : null;
   const publishCatalog = () => {
-    render();
+    if (!loading) render();
     document.dispatchEvent(new Event('analysis-tools-updated'));
   };
   async function loadInstalled(force = false) {
@@ -686,7 +686,7 @@ globalThis.ToolsCenter = (() => {
     if (!root) return;
     const resources = records(); const matches = ToolDirectory.filtered(root, resources, activeTab);
     ToolActivity.sort(matches);
-    const grid = root.querySelector('#tools-resource-grid'); grid.replaceChildren(...matches.map(renderCard));
+    const grid = root.querySelector('#tools-resource-grid'); grid.replaceChildren(...ToolDirectory.page(root,matches,activeTab,render).map(renderCard));
     window.ToolHistory?.suggest();
     const empty = root.querySelector('#tools-empty');
     empty.hidden = !state.loaded || Boolean(loading) || Boolean(matches.length) || Boolean(Object.keys(state.errors).length);
@@ -755,7 +755,8 @@ globalThis.ToolsCenter = (() => {
     });
     loading = request;
     ToolActivity.reload();
-    render();
+    root.querySelector('#tools-resource-grid').setAttribute('aria-busy','true');
+    root.querySelector('#tools-resource-count').textContent='正在读取资源';
     return loading;
   }
 
@@ -826,5 +827,5 @@ globalThis.ToolsCenter = (() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
   return {install, view, service, refresh: body => load(true,body?.plugins?body:null), openAction: kind => open(kind),
     activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog, loadInstalled, installedCatalog: scopeCatalog,
-    identityChanged() { window.PluginDetails?.close(); window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); if (document.body.dataset.view === 'tools') load(true); }};
+    identityChanged() { window.PluginDetails?.close(); window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); render(); if (document.body.dataset.view === 'tools') load(true); }};
 })();

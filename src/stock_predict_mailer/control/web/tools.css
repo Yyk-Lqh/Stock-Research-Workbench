@@ -51,3 +51,6 @@
   [data-prediction-basis] .hint { grid-column:1/-1; }
   [data-prediction-basis] [data-calendar]:not([hidden]) { display:contents; }
 }
+#tools-pages { position:sticky; top:var(--navigation-height); z-index:2; background:var(--void); padding:8px 0; }
+#tools-resource-title { scroll-margin-top:calc(var(--navigation-height) + 12px); }
+#tools-pages .actions { align-items:center; flex-wrap:wrap; }

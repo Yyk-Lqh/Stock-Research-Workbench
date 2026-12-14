@@ -1415,7 +1415,16 @@
       </section>
 
       <section class="tools-resource-section" aria-labelledby="tools-resource-title">
-        <div class="tools-section-head"><h2 id="tools-resource-title">工具目录</h2><span id="tools-filter-status" class="tools-filter-status" role="status"></span></div>
+        <div class="tools-section-head"><h2 id="tools-resource-title" tabindex="-1">工具目录</h2><span id="tools-filter-status" class="tools-filter-status" role="status"></span></div>
+        <nav id="tools-pages" aria-label="工具目录分页" hidden>
+          <div class="actions">
+            <button type="button" class="tools-card-button">首页</button>
+            <button type="button" class="tools-card-button">上一页</button>
+            <span role="status" class="hint"></span>
+            <button type="button" class="tools-card-button">下一页</button>
+            <button type="button" class="tools-card-button">末页</button>
+          </div>
+        </nav>
         <div id="tools-resource-grid" class="tools-resource-grid" role="tabpanel" aria-labelledby="tools-resource-title"></div>
         <div id="tools-empty" class="tools-empty" hidden><strong></strong></div>
       </section>

@@ -121,6 +121,7 @@ GROUPS = {
         Scenario("standard-tools", "browser_standard_tools.js", 8947, "standardToolsQA", query="#analysis"),
         Scenario("expert-preparation", "browser_expert_preparation.js", 18783, "expertPreparationQA", query="#analysis",
                  options=("--expert-fixture",)),
+        Scenario("large-directory", "browser_large_directory.js", 19627, "largeDirectoryQA", query="#analysis"),
         Scenario("viewports", "browser_workbench_viewports.js", 19625, "viewportsQA", query="#analysis"),
         Scenario("metrics", "browser_workbench_metrics.js", 19624, "metricsQA", query="#analysis"),
         Scenario("local-plugin", "browser_local_plugin.js", 19542, "localPluginQA", query="#tools"),
@@ -513,6 +514,23 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     browser("viewport", "1600x1000")
                     if scenario.name == "prediction-analysis":
                         browser("screenshot", str(folder / f"{stage}.png"))
+                elif scenario.name == "large-directory" and stage == "page":
+                    for size in ("1366x768", "1920x1080", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const nav = document.getElementById('tools-pages');
+                            document.getElementById('tools-resource-title').scrollIntoView({block:'start'});
+                            const clear = [...nav.querySelectorAll('button')].every(button => {
+                                const box = button.getBoundingClientRect();
+                                return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2) === button;
+                            });
+                            return clear && nav.offsetWidth && nav.scrollWidth <= nav.clientWidth+1 &&
+                              document.documentElement.scrollWidth <= innerWidth+1;
+                        })()""".replace("\n"," "))
+                        if fits != "true":
+                            raise RuntimeError(f"目录分页在 {size} 溢出")
+                        browser("screenshot", "--viewport", str(folder / f"page-{size}.png"))
+                    browser("viewport", "1600x1000")
                 elif scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
                 elif stage == "model-services-mobile":
