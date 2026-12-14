@@ -76,6 +76,8 @@
 
 请求附带布尔值 `include_dependencies=true` 时，`dependencies` 返回当前校验范围内的依赖。已有合法锁定指纹且可核对的工具可返回 `current_contract`（64 位小写十六进制）。仅使用本地定义。MCP 须已获只读授权，并在指定本轮工具时入选。工作区契约与画布不一致时依赖标记为 `blocked`。未返回指纹不能推断契约相同。详见[契约预览与定位](workbench-28.md)。
 
+`POST /api/workflows/tools/replacement` 只读预检接收 `graph`、`node`、原工具 `before` 和候选工具 `after`。默认要求两个不同的 MCP 工具。若明确传入 `rebind: true`，则要求前后为同一工具、旧指纹有效且已失配、服务可用并已复核当前只读契约。此时额外返回 `current_contract`。应用前重新请求预检，并核对 `revision`、`current_contract` 和 `errors`。此接口不会更新草稿或保存版本。详见[原工具重新绑定](workbench-29.md)。
+
 流程定义可带 `image: {mime, data}`。服务端只接受不超过 512 KiB 且文件头匹配的 PNG、JPEG 或 WebP，图像随流程版本持久化。省略图像会保留原图像，传入 `null` 会恢复默认图标。
 
 `POST /api/workflows/definitions/{id}/runs` 接收 `revision`、`key`、`message` 与 `parameters`，可附带 `model_id`、`tools` 和 `reasoning_effort`。响应是既有任务对象，其中 `metadata.workflow` 保存执行图快照、流程归属与本轮选择。同一个提交标识在同一流程内重放会返回原任务。用户主动重试使用新的标识。执行状态、事件、取消和报告沿用 `/api/tasks/{id}` 及其子接口。
