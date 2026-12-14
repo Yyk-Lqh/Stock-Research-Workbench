@@ -32,7 +32,15 @@ window.PredictionBasis = (field, replace, current, scope, initialError) => {
       <label>基准观测时间<input name="observed"></label>
       <label>基准可用时间<input name="available"></label>
       <div data-calendar><label>交易日历来源<input name="calendar"></label>
-      <label>后续交易日（YYYY-MM-DD，每行一个）<textarea name="sessions" rows="3"></textarea></label></div>
+      <label>后续交易日（YYYY-MM-DD，每行一个）<textarea name="sessions" rows="3"></textarea></label>
+        <div data-calendar-file>
+          <label class="btn tiny">导入日历<input type="file" accept=".json,.csv,.txt" aria-label="导入本地交易日历"></label>
+          <small>UTF-8，最多 64 KiB。JSON 含 source、sessions。单列 CSV 或 TXT 请先填来源。</small>
+          <div role="status"></div>
+          <button type="button" class="btn tiny" data-use-calendar hidden>填入日历</button>
+          <button type="button" class="btn tiny" data-dismiss-calendar hidden>放弃导入</button>
+        </div>
+      </div>
     </div></section>
     <p role="alert" id="basis-problem"></p>
     <div class="actions"><button class="btn primary" type="submit">应用到输入</button>
@@ -83,6 +91,8 @@ window.PredictionBasis = (field, replace, current, scope, initialError) => {
     (marked?.closest('label') || alert).scrollIntoView({block:'center'});
   }
   function reveal(){
+    if(dialog.open && document.activeElement?.closest('[data-calendar-file]'))
+      form.querySelector('[data-calendar-file]').scrollIntoView({block:'center'});
     if(marked && document.activeElement===marked && dialog.open)
       marked.closest('label').scrollIntoView({block:'center'});
   }
@@ -97,14 +107,14 @@ window.PredictionBasis = (field, replace, current, scope, initialError) => {
     section.querySelector('[data-calendar]').hidden=!trading();
     for(const el of section.querySelectorAll('input,textarea')){
       el.disabled=section.hidden || !!el.closest('[hidden]');
-      el.required=!el.disabled;
+      el.required=!el.disabled && el.type!=='file';
     }
   }
   f.archive.onchange=f.periodUnit.onchange=sync;
   sync();
   const close=()=>dialog.close();
   const parent=field.closest('dialog');
-  form.querySelector('[type=button]').onclick=close;
+  form.querySelector('.actions [type=button]').onclick=close;
   window.addEventListener('resize',reveal);
   dialog.onclose=()=>{
     pending?.abort();
@@ -114,11 +124,13 @@ window.PredictionBasis = (field, replace, current, scope, initialError) => {
   };
   parent.addEventListener('close',close,{once:true});
   const active=()=>current() && parent.open && dialog.open && field.value===original;
+  const hasCandidate=PredictionCalendar.attach(form,p,active);
   form.onsubmit=async event=>{
     event.preventDefault();
     if(pending)return;
     if(!active()){close();return;}
     clear();
+    if(hasCandidate())return invalid(null,'请先填入日历或放弃导入。');
     const val=key=>f[key].value.trim();
     const period=Number(val('period'));
     if(!Number.isInteger(period) || period<1 || period>365 || !val('periodUnit'))return invalid('period','请核对预测周期。');

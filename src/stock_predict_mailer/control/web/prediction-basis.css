@@ -1,0 +1,25 @@
+[data-prediction-basis] .actions {
+  position:sticky; bottom:-14px; background:var(--surface); padding:10px 0;
+}
+[data-prediction-basis] :is(input,textarea,select,label) { min-width:0; }
+[data-prediction-basis] [role=alert] { color:var(--danger); }
+@media(min-width:780px){
+  [data-prediction-basis] [data-workflow-run-fields] { grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:center; }
+  [data-prediction-basis] .hint { grid-column:1/-1; }
+  [data-prediction-basis] [data-calendar]:not([hidden]) { display:contents; }
+}
+[data-calendar-file] { grid-column:1/-1; min-width:0; overflow-wrap:anywhere; }
+[data-calendar-file] label.btn { position:relative; display:inline-flex; margin-right:8px; overflow:hidden; }
+[data-calendar-file] input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+[data-calendar-file] label:focus-within { outline:2px solid var(--accent); }
+[data-calendar-file] [role=status]:not(:empty) { white-space:pre-line; max-height:9em; overflow:auto; margin:8px 0; }
+[data-calendar-file] button[hidden] { display:none; }
+.basis-summary:not([hidden]) {
+  display:grid; gap:5px; padding:12px 14px; border:1px solid var(--rule); border-radius:10px;
+  font-size:13px; font-variant-numeric:tabular-nums; line-height:1.55; overflow-wrap:anywhere;
+}
+.basis-summary strong { color:var(--accent); }
+@media(min-width:780px) {
+  .basis-summary { grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 14px; }
+  .basis-summary strong { grid-column:1/-1; }
+}

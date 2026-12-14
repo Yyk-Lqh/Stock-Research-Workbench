@@ -14,6 +14,11 @@
     await new Promise(resolve=>setTimeout(resolve,220));
     const dialog=document.querySelector('[data-prediction-basis][open]') || document.querySelector('dialog[open]');
     const rect=dialog.getBoundingClientRect();
+    if(state.stage==='calendar'){
+      const use=dialog.querySelector('[data-use-calendar]'), box=use.getBoundingClientRect();
+      if(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==use)
+        throw Error('日历确认按钮不可达 '+innerWidth);
+    }
     if(state.stage==='basis-error'){
       const field=dialog.querySelector('[aria-invalid=true]'), alert=dialog.querySelector('[role=alert]');
       const top=field.getBoundingClientRect().top, bottom=alert.getBoundingClientRect().bottom;
@@ -68,8 +73,47 @@
       dt.setUTCDate(dt.getUTCDate()+1);
       if(dt.getUTCDay()%6)days.push(dt.toISOString().slice(0,10));
     }
-    f.sessions.value=days.join('\n');
-    f.sessions.dispatchEvent(new Event('input',{bubbles:true}));
+    const calendar=basis.querySelector('[data-calendar-file]');
+    const upload=async(name,content,delayed=false)=>{
+      const input=calendar.querySelector('input[type=file]');
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([content],name));
+      input.files=transfer.files;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+      if(delayed)return;
+      return wait(()=>{
+        const text=calendar.querySelector('[role=status]').textContent;
+        return !text.startsWith('正在读取') && text;
+      },'读取日历');
+    };
+    const priorDate=f.sessions.value;
+    const badDays=days.slice();badDays[1]=badDays[0];
+    if(!(await upload('dates.csv',badDays.join('\n'))).includes('第 2 项') || f.sessions.value!==priorDate)
+      throw Error('无效日历未隔离');
+    const oldBytes=File.prototype.arrayBuffer;
+    let releaseFile;
+    File.prototype.arrayBuffer=function(){
+      return new Promise(resolve=>{releaseFile=()=>resolve(oldBytes.call(this));});
+    };
+    try{
+      await upload('late.txt',days.join('\n'),true);
+      await wait(()=>releaseFile,'未开始读取日历');
+      f.calendar.value='修改后的日历来源';
+      f.calendar.dispatchEvent(new Event('input',{bubbles:true}));
+      releaseFile();
+      await new Promise(resolve=>setTimeout(resolve,100));
+      if(!calendar.querySelector('[data-use-calendar]').hidden || f.sessions.value!==priorDate)throw Error('文件覆盖了后续编辑');
+    }finally{File.prototype.arrayBuffer=oldBytes;}
+    await upload('dates.csv','date\r\n'+days.join('\r\n'));
+    click(calendar,'放弃导入');
+    if(f.sessions.value!==priorDate)throw Error('放弃导入仍有改动');
+    await upload('dates.json',JSON.stringify({source:'合成交易日历 · 本地',sessions:days}));
+    if(f.sessions.value!==priorDate)throw Error('未确认日历被直接填入');
+    calendar.scrollIntoView({block:'center'});
+    await shot('calendar');
+    click(calendar,'填入日历');
+    if(f.sessions.value!==days.join('\n') || f.calendar.value!=='合成交易日历 · 本地')throw Error('来源与交易日未同步');
     basis.closest('dialog').scrollTop=0;
     await shot('basis');
     const untouched=form.elements.request.value;
@@ -113,6 +157,10 @@
     basis.requestSubmit();
     await wait(()=>!basis.closest('dialog')?.open,'预检未通过');
     const edited=JSON.parse(form.elements.request.value);
+    const summary=form.querySelector('.basis-summary');
+    if(summary.hidden || !['UTC','合成交易日历 · 本地','基准可用',days.at(-1),'修改后的合成来源'].every(v=>summary.textContent.includes(v)))
+      throw Error('复盘摘要遗漏时点或来源');
+    state.calendar={days:days.length,invalidRejected:true,cancelPreserved:true,source:edited.evaluation_definition.calendar.source};
     if(edited.evaluation_definition?.calendar.sessions.length!==5 || edited.evaluation_definition?.flat_tolerance!==0 ||
        edited.evaluation_definition.reference.source!=='修改后的合成来源' ||
        !edited.evaluation_definition.reference.synthetic || !edited.chart_data)throw Error('评价口径写回异常');
@@ -145,6 +193,7 @@
     state.basis={fields:['timezone','target','available','unit'],staleResponseIgnored:true,canceled:true,correctedAdmission:true};
     form.elements.reviewNotify.click();
     form.elements.reviewTo.value='qa@example.invalid';
+    summary.scrollIntoView({block:'center'});
     await shot('inputs');
     const original=window.fetch;
     let calls=0;
@@ -184,6 +233,7 @@
     select.dispatchEvent(new Event('change'));
     const value=JSON.parse(next.elements.request.value);
     if(!value.prediction?.synthetic || Object.keys(value).length!==1 || next.elements.reviewNotify.checked || next.elements.reviewTo.value)throw Error('预测复用夹带授权');
+    if(next.querySelector('.basis-summary').textContent.includes('合成交易日历'))throw Error('复用预测残留日历');
     await shot('history');
     state.stage='passed';
   }catch(error){Object.assign(state,{stage:'failed',error:error.stack,notice:$('desktop-workflow-message')?.textContent,

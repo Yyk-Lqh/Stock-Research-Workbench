@@ -2743,12 +2743,17 @@ window.DesktopWorkbench = (() => {
       <button type="button" class="btn tiny" data-basis>设置复盘口径</button>
       <label class="btn tiny">导入 JSON<input type="file" accept=".json,application/json" aria-label="导入预测 JSON"></label></div>
       <label hidden>最近完成且仍有效的专业预测<select></select></label>
+      <div class="basis-summary" hidden></div>
       <details><summary>观察区间与复盘口径</summary>
         <p class="hint">预测周期由 prediction.horizon 指定。chart_data.series 中的 observed 是观测值，backtest 是历史预测，forecast 是本轮预测。仅比较同一时点的可比值。</p>
         <p class="hint">提供 evaluation_definition 时会归档预测。请核对目标时间 target_at、时区 timezone、指标 metric、单位 unit、平盘阈值 flat_tolerance 和含来源的基准 reference。缺少实测数据时不计算准确率。</p>
       </details>`;
     request.closest('label').before(panel);
     const select=panel.querySelector('select'),load=panel.querySelector('button'),file=panel.querySelector('input');
+    const summary=panel.querySelector('.basis-summary');
+    const updateSummary=()=>PredictionCalendar.summarize(summary,request.value);
+    request.addEventListener('input',updateSummary);
+    updateSummary();
     let rows=[],generation=0;
     const valid=ticket=>ticket===generation && form.closest('dialog')?.open && current();
     function replace(data) {
@@ -2758,6 +2763,7 @@ window.DesktopWorkbench = (() => {
       for(const key of ['notify','recipient','recipients','conversation_id','workflow','tools','model_id','knowledge_to_model'])delete next[key];
       if(reviewNotify){reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();}
       request.value=JSON.stringify(next,null,2);
+      updateSummary();
       status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+'已载入预测。请核对资料并重新确认本轮授权。';
       request.focus();
     }
