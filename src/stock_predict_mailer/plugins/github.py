@@ -1,4 +1,4 @@
-"""Workspace-local declarative exporters imported from public GitHub repositories."""
+"""Workspace-local declarative exporters from local JSON or public GitHub repositories."""
 from __future__ import annotations
 
 import base64
@@ -70,7 +70,7 @@ def _parse(raw: bytes) -> DeclarativeExporter:
     if not isinstance(plugin_id, str) or len(plugin_id) > 64 or not PLUGIN_ID.fullmatch(plugin_id):
         raise PluginIncompatible("插件 id 须为不超过 64 字符的小写下划线标识符")
     if body["kind"] != "exporter" or not isinstance(settings, dict):
-        raise PluginIncompatible("GitHub 声明式插件当前支持 exporter 类型")
+        raise PluginIncompatible("声明式插件当前支持 exporter 类型")
     fmt = settings.get("format")
     if fmt == "csv":
         if (set(settings) - {"format", "delimiter", "bom"} or settings.get("delimiter", ",") not in (",", "\t", ";")
@@ -116,8 +116,94 @@ def install(root: Path, url: str) -> dict:
         db.execute("INSERT OR IGNORE INTO plugins VALUES (?, ?, ?)", (plugin.manifest.id, repository, raw))
         saved = db.execute("SELECT repository, manifest FROM plugins WHERE id = ?", (plugin.manifest.id,)).fetchone()
         if saved != (repository, raw):
-            raise PluginError(f"插件 id 已存在：{plugin.manifest.id}。更新前请先移除原插件")
-    return _row(plugin, repository, raw)
+            raise PluginError(f"插件 id 已存在：{plugin.manifest.id}。请在插件管理中检查更新")
+        return _row(plugin, repository, raw, *_state(db, plugin.manifest.id))
+
+
+def _has_state(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plugin_state'").fetchone()
+
+
+def _state(db, pid):
+    if _has_state(db):
+        state = db.execute("SELECT enabled,previous FROM plugin_state WHERE id=?", (pid,)).fetchone()
+        if state:
+            return state
+    return True, None
+
+
+def _snapshot(db, pid):
+    record = db.execute("SELECT repository,manifest FROM plugins WHERE id=?", (pid,)).fetchone()
+    return (*record, *_state(db, pid)) if record else ("", None, True, None)
+
+
+def change(root: Path, body: dict, *, apply: bool) -> dict:
+    """Validate before locking, then compare both the preview and the database snapshot."""
+    action = body.get("action")
+    local = action == "local"
+    fields = {"action", "manifest" if local else "id"}
+    if apply:
+        fields.add("expected")
+    if set(body) != fields or action not in ("local", "update", "rollback", "enable", "disable"):
+        raise ServiceError("INVALID_INPUT", "插件操作或参数无效")
+    if local:
+        if not isinstance(body["manifest"], str) or len(body["manifest"]) > MAX_MANIFEST_BYTES:
+            raise PluginIncompatible("请提供 8 KiB 以内的 JSON 插件声明文本")
+        try:
+            raw = body["manifest"].encode("utf-8")
+        except UnicodeEncodeError:
+            raise PluginIncompatible("插件声明须为 UTF-8 文本") from None
+        plugin = _parse(raw)
+        pid = plugin.manifest.id
+    else:
+        pid = body["id"]
+        if not isinstance(pid, str) or len(pid) > 64 or not PLUGIN_ID.fullmatch(pid):
+            raise ServiceError("INVALID_INPUT", "插件标识无效")
+
+    path = _database(root)
+    snapshot = ("", None, True, None)
+    if path.is_file():
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            snapshot = _snapshot(db, pid)
+    repository, current, enabled, previous = snapshot
+    if local and repository:
+        raise PluginIncompatible("本地清单不能覆盖 GitHub 来源的插件")
+    if not local:
+        if not current:
+            raise PluginNotFound("插件已移除，请刷新后重试")
+        raw = current
+        if action == "update":
+            if not repository or not _REPOSITORY.fullmatch("https://github.com/" + repository):
+                raise PluginIncompatible("本地插件请通过重新选择声明文件检查更新")
+            raw = _download(repository)
+        elif action == "rollback":
+            if not previous:
+                raise PluginError("没有可回退的版本")
+            raw = previous
+        plugin = _parse(raw)
+        if plugin.manifest.id != pid:
+            raise PluginIncompatible("候选插件标识与当前插件不一致")
+    target = action == "enable" if action in ("enable", "disable") else bool(enabled)
+    expected = {"repository": repository, "current": digest(current) if current else None, "candidate": digest(raw),
+                "enabled": bool(enabled), "action": action, "previous": digest(previous) if previous else None}
+    changed = raw != current or target != bool(enabled)
+    result = {"expected": expected, "changed": changed, "id": pid, "label": plugin.manifest.label, "enabled": target,
+              "before": _parse(current).settings if current else None, "after": plugin.settings}
+    if not apply:
+        return result
+    if body["expected"] != expected:
+        raise PluginError("插件或候选版本已变化，请重新预检")
+    with _open(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if _snapshot(db, pid) != snapshot:
+            raise PluginError("插件状态已变化，请重新预检")
+        if changed:
+            db.execute("CREATE TABLE IF NOT EXISTS plugin_state (id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, previous BLOB)")
+            db.execute("INSERT INTO plugins VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET manifest=excluded.manifest",
+                       (pid, repository, raw))
+            backup = None if action == "rollback" else current if current != raw else previous
+            db.execute("INSERT OR REPLACE INTO plugin_state VALUES (?,?,?)", (pid, target, backup))
+    return result
 
 
 def remove(root: Path, plugin_id: str) -> None:
@@ -125,16 +211,23 @@ def remove(root: Path, plugin_id: str) -> None:
     if path.is_file():
         with _open(path) as db:
             if db.execute("DELETE FROM plugins WHERE id = ?", (plugin_id,)).rowcount:
+                if _has_state(db):
+                    db.execute("DELETE FROM plugin_state WHERE id=?", (plugin_id,))
                 return
-    raise PluginNotFound(f"未添加的 GitHub 插件：{plugin_id}")
+    raise PluginNotFound(f"未添加的声明式插件：{plugin_id}")
 
 
-def _row(plugin: DeclarativeExporter, repository: str, raw: bytes) -> dict:
+def _source(repository):
+    return {"source": "github", "github_url": f"https://github.com/{repository}"} if repository else {"source": "local"}
+
+
+def _row(plugin: DeclarativeExporter, repository: str, raw: bytes, enabled=True, previous=None) -> dict:
     manifest = plugin.manifest
     return {"id": manifest.id, "kind": manifest.kind, "label": manifest.label,
-            "capabilities": list(manifest.capabilities), "requires": [], "extra": "", "available": True,
-            "api_version": manifest.api_version, "source": "github", "workflow_nodes": [],
-            "permission": "通过 dataset-export 写入指定快照文件", "problems": [], "github_url": f"https://github.com/{repository}", "manifest_sha256": digest(raw)}
+            "capabilities": list(manifest.capabilities), "requires": [], "extra": "", "available": bool(enabled),
+            "api_version": manifest.api_version, **_source(repository), "workflow_nodes": [],
+            "permission": "通过 dataset-export 写入指定快照文件", "problems": [] if enabled else ["插件已停用"],
+            "manifest_sha256": digest(raw), "previous_sha256": digest(previous) if previous else None}
 
 
 def describe(root: Path) -> list[dict]:
@@ -142,20 +235,26 @@ def describe(root: Path) -> list[dict]:
     if not path.is_file():
         return []
     with _open(path) as db:
-        records = db.execute("SELECT repository, manifest FROM plugins ORDER BY id").fetchall()
-    return [_row(_parse(raw), repository, raw) for repository, raw in records]
+        if _has_state(db):
+            records = db.execute("""SELECT repository,manifest,coalesce(enabled,1),previous
+                                    FROM plugins LEFT JOIN plugin_state USING(id) ORDER BY id""").fetchall()
+        else:
+            records = db.execute("SELECT repository,manifest,1,NULL FROM plugins ORDER BY id").fetchall()
+    return [_row(_parse(raw), repository, raw, enabled, previous) for repository, raw, enabled, previous in records]
 
 
 def export(root: Path, plugin_id: str, rows: list[dict], output: Path) -> dict:
     path = _database(root)
     if path.is_file():
         with _open(path) as db:
-            record = db.execute("SELECT repository, manifest FROM plugins WHERE id = ?", (plugin_id,)).fetchone()
-        if record:
+            db.execute("BEGIN")
+            repository, raw, enabled, _ = _snapshot(db, plugin_id)
+        if raw:
+            if not enabled:
+                raise PluginError("插件已停用，请在插件管理中启用后再导出")
             if output.resolve() == path.resolve():
-                raise PluginError("导出路径不能覆盖 GitHub 插件库")
-            repository, raw = record
+                raise PluginError("导出路径不能覆盖插件库")
             result = _parse(raw).export(rows, output)
-            return {**result, "plugin_id": plugin_id, "github_url": f"https://github.com/{repository}",
+            return {**result, "plugin_id": plugin_id, **_source(repository),
                     "manifest_sha256": digest(raw)}
-    raise PluginNotFound(f"未添加的 GitHub 插件：{plugin_id}")
+    raise PluginNotFound(f"未添加的声明式插件：{plugin_id}")
