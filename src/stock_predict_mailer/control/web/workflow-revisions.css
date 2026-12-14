@@ -21,6 +21,10 @@
 .revision-tool .wl-check,.revision-tool .wl-check details { margin:0; border:0; }
 .revision-tool .wl-check details { padding:0; }
 .revision-tool .hint { margin-bottom:0; }
+.revision-impact .hint { margin:4px 0 8px; }
+.revision-target { margin:6px 0; background:var(--surface-2); border-radius:8px; padding:8px 10px; font-size:13px; line-height:1.6; }
+.revision-target strong { color:var(--accent); }
+.revision-target div { color:var(--ink-2); }
 @media (max-width:600px) {
   .revision-selectors { grid-template-columns:minmax(0,1fr) auto; }
   .revision-selectors .btn { grid-area:1 / 2 / 3; align-self:center; }

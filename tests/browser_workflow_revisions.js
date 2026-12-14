@@ -135,6 +135,10 @@
     for (const expected of ['原版摘要 → 第二版摘要','移除节点 · 原版归档','新增节点 · 新版核查',
       '新增连线 · 新版核查.value → 输出.value','移除连线 · 原版归档.value → 输出.value','更新画布注释'])
       assert(view.textContent.includes(expected), 'Saved pair omitted ' + expected);
+    const impact = panel.querySelector('.revision-impact')?.textContent || '';
+    for (const item of ['2 个节点待复核','直接引用 · 第二版摘要','输出 · 入线变化','间接可达 · 第二版摘要','直接引用 · 新版核查'])
+      assert(impact.includes(item), 'Unexpected downstream impact ' + impact);
+    assert(!impact.includes('原版归档'), 'Removed path still reachable');
     assert(!view.textContent.includes('并发更新摘要') && !panel.querySelector('.revision-tool'), 'Unexpected current graph or tool');
     press(layer, '查看版本');
     layer = await seeRevision(source.revision, '原版摘要');

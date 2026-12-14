@@ -71,7 +71,30 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
     missing:'至少一个版本没有可用的字段记录。',
     single:'仅一个版本启用了该绑定。'
   };
-  function render(left,right,tools) {
+  const relations = {reference:'直接引用',route:'仅连线',state:'状态传递',indirect:'间接可达'};
+  function renderImpact(impact, names) {
+    if (!impact) return;
+    const box = mk('section','revision-impact');
+    const count = impact.targets.length;
+    text(box,'h3','下游影响 · '+(count ? count+' 个节点待复核' : '未发现下游变化'));
+    if (count) text(box,'p','按目标版本静态推断。实际执行取决于分支和运行输入，动态参数需另行核对。','hint');
+    if (impact.incomplete) text(box,'p','部分连线或引用无法解析，结果可能不完整。请先检查目标版本。','hint');
+    for (const target of impact.targets) {
+      const row = mk('div','revision-target');
+      text(row,'strong',[names.get(target.node) || target.node,target.rewired && '入线变化',
+        target.conditional && '含条件路径'].filter(Boolean).join(' · '));
+      for (const cause of target.causes) {
+        const parts = [relations[cause.relation],names.get(cause.source) || cause.source];
+        for (const field of cause.fields || [])
+          parts.push('输出字段 '+field.name+(field.change==='removed'?' 已移除':' 已变更'));
+        if (cause.whole) parts.push('引用整对象，请核对输出字段变化');
+        text(row,'div',parts.join(' · '));
+      }
+      box.append(row);
+    }
+    result.append(box);
+  }
+  function render(left,right,{tools,impact}) {
     const changes = WorkflowDiagnostics.revisionChanges(left,right);
     const labelsById = new Map([...left.graph.nodes,...right.graph.nodes].map(node=>[node.id,node.data.label || node.id]));
     const count = tools.reduce((n,row)=>n+row.nodes.length,0);
@@ -84,6 +107,7 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
       graph.append(rows);
     } else text(graph,'p','流程内容一致。','hint');
     result.append(graph);
+    renderImpact(impact,labelsById);
     if (!tools.length) return;
     text(result,'h3','工具与字段');
     for (const row of tools) {
@@ -118,7 +142,7 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
       if (!active()) return;
       if (left.revision!==a || right.revision!==b || report.from!==a || report.to!==b)
         throw Error('返回的版本与选择不一致，请重试。');
-      render(left,right,report.tools);
+      render(left,right,report);
       run.textContent = '重新对比';
     } catch (error) {
       if (!active()) return;

@@ -598,6 +598,17 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         if fits != "true":
                             raise RuntimeError(f"版本对照溢出或操作不可达 {size}")
                         browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        fits = browser("js", """(() => {
+                            const box=document.querySelector('.revision-impact');
+                            box.scrollIntoView({block:'center'});
+                            const rect=box.getBoundingClientRect();
+                            const dialog=box.closest('dialog').getBoundingClientRect();
+                            return rect.top>=dialog.top && rect.bottom<=dialog.bottom &&
+                                rect.left>=0 && rect.right<=innerWidth && box.scrollWidth<=box.clientWidth+1;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"下游影响未完整显示 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"saved-impact-{size}.png"))
                         if size == "375x812":
                             browser("js", "document.querySelector('.revision-tool').scrollIntoView({block:'center'})")
                             browser("screenshot", "--viewport", str(folder / "saved-fields-375x812.png"))

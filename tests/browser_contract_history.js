@@ -28,8 +28,10 @@
     const node=(id,type,label,config)=>({id,data:{type,label,config}});
     const graph={version:2,nodes:[
       node('start','input','标的输入',{fields:[{name:'args',type:'object',required:true}]}),
-      node('read','tool','读取研究资料',{binding,source:'start.args'}),
-      node('out','output','资料汇总',{source:'read.value',format:'json'})],
+      node('read','tool','读取研究资料',{binding,source:'start.args',
+        outputs:[{name:'evidence',path:['facts'],type:'any'}]}),
+      node('out','output','资料汇总',{format:'json',fields:[{name:'record',type:'object',required:true,source:'read.value'},
+        {name:'sources',type:'any',required:true,source:'read.evidence'}]})],
       edges:[{source:'start',target:'read'},{source:'read',target:'out'}]};
     const base='workflows/definitions';
     const saved=await call(base,'POST',{name:'行情资料字段复核',graph});
@@ -125,6 +127,8 @@
     assert(!panel.querySelector('.revision-tool'),'stale details left on screen');
     click('开始对比');
     await wait(()=>panel.querySelector('.revision-tool')?.textContent.includes('移除 market'),'forward fields');
+    const impact=panel.querySelector('.revision-impact')?.textContent || '';
+    assert(['1 个节点待复核','资料汇总','直接引用 · 读取研究资料','输出字段 facts 已变更','引用整对象'].every(t=>impact.includes(t)),impact);
     assert(panel.textContent.includes('工具契约') && panel.textContent.includes('顶层字段变化 4 项') &&
       !panel.textContent.includes('PRIVATE_VALUE') && !panel.textContent.includes('未提交的本机修改'),'unexpected saved comparison');
     window.contractHistoryQA={stage:'saved-comparison'};
@@ -133,7 +137,7 @@
     assert(!panel.querySelector('.revision-tool'),'old summary retained');
     layer.close();
     assert(edits()===pending && (await call(url)).revision===latest.revision,'comparison changed draft or saved flow');
-    window.contractHistoryQA={stage:'passed',task:task.id,changes:4,historyPreserved:true,localBeforeSave:true,
+    window.contractHistoryQA={stage:'passed',task:task.id,impact,changes:4,historyPreserved:true,localBeforeSave:true,
       versions:21,paging:true,reverse:true,retry:true,staleIgnored:true,draftPreserved:true};
   })().catch(error=>{window.contractHistoryQA={stage:'failed',error:error.stack,notice:dialog()?.innerText.slice(-450)};});
 })();
