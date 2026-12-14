@@ -39,7 +39,7 @@
     await wait(() => memoryKey && consoleConfigState === 'ready', 'identity');
     applyTheme('light', false);
     await open();
-    assert(picker().querySelectorAll('[data-template]').length >= 8, 'Missing built-ins');
+    assert(picker().querySelectorAll('[data-template]').length >= 9 && option('stock-prediction-analysis'), 'Missing built-ins');
     click(picker(), '协同研究');
     const research = option('stock-research');
     assert(research && !option('stock-forecast-review') && research.textContent.includes('知识库'), 'Research filtering');
