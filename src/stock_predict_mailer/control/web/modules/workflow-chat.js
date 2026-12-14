@@ -1520,6 +1520,7 @@ window.WorkflowChat = (() => {
     syncView();
   }
   return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, showOutputs, hasResearchReport,
+    showToolCall:(item,scope)=>WorkflowCallLocation({item,scope,dialog,mk,button}),
     chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
     downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
 })();

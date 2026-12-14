@@ -104,14 +104,17 @@ window.PluginDetails = (() => {
       const rows = response.items.filter(row=>source==='mcp' ? row.binding.startsWith(data.id+':') : row.binding===data.id);
       status.textContent = rows.length ? '最近匹配的已结束调用，最多 5 条。' : '暂无匹配的已结束调用。';
       for (const row of rows) {
-        const label = row.binding.split(':').pop() + ' · ' + (states[row.status] || row.status) + ' · ' +
-          new Date(row.timestamp).toLocaleString();
-        control(host,label,()=>{
+        const label = [row.binding.split(':').pop(),states[row.status] || row.status,
+          row.event_id && row.step,row.attempt && '第 '+row.attempt+' 次尝试',
+          new Date(row.timestamp).toLocaleString()].filter(Boolean).join(' · ');
+        const group = add(host,'div','','revision-heading');
+        control(group,label,()=>{
           if (!visible()) return;
           dialog.close();
           document.querySelector('dialog.plugin-workspace[open]')?.close();
           ConsoleNavigation.recordChanged(row.task);
         }, 'btn tiny pd-record');
+        ToolActivity.locate(group,row,scope);
       }
     } catch {
       if (visible()) status.textContent = '调用记录读取失败，请重新检查。';

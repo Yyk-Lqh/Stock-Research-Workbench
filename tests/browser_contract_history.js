@@ -150,7 +150,54 @@
     assert(!panel.querySelector('.revision-tool'),'old summary retained');
     layer.close();
     assert(edits()===pending && (await call(url)).revision===latest.revision,'comparison changed draft or saved flow');
-    window.contractHistoryQA={stage:'passed',task:task.id,readEvidence:true,impact,changes:4,historyPreserved:true,localBeforeSave:true,
+    ConsoleNavigation.navigate('tools');
+    await wait(()=>$('history-toggle').getClientRects().length,'history toggle');
+    $('history-toggle').click();
+    const historyPanel=$('tool-history');
+    const form=historyPanel.querySelector('form');
+    form.elements.task.value=task.id;
+    form.requestSubmit();
+    const locate=await wait(()=>historyPanel.querySelector('[data-call]'),'professional task location');
+    const details=locate.closest('details');
+    details.open=true;
+    const viewer=()=>document.querySelector('dialog.workflow-call-location[open]');
+    let failOnce=true;
+    let reads=0;
+    let resolveLate;
+    window.fetch=(url,options)=>{
+      if (String(url).includes('/runs/'+task.id+'?call=')) {
+        reads++;
+        if (failOnce) {
+          failOnce=false;
+          return Response.json({error:{message:'模拟失败'}},{status:503});
+        }
+      }
+      if (reads===3 && String(url).includes('/runs/'+task.id+'?call='))
+        return new Promise(resolve=>{resolveLate=()=>resolve(Response.json({error:{message:'迟到响应'}},{status:503}));});
+      return realFetch(url,options);
+    };
+    try {
+      locate.click();
+      const retry=await wait(()=>[...viewer()?.querySelectorAll('button') || []].find(el=>el.textContent==='重新定位'),'retry location');
+      retry.click();
+      const info=await wait(()=>viewer()?.querySelector('.revision-node') && viewer().textContent,'loaded original node');
+      assert([updated.revision.slice(0,12),task.id.slice(0,8),'读取研究资料 (read)','节点已完成','调用 #'+locate.dataset.call,
+        '标的输入 (start)','工具参数已读取','资料汇总 (out)','无参数读取证据'].every(label=>info.includes(label)),info);
+      assert(![latest.revision.slice(0,12),'PRIVATE_VALUE','FIXTURE.SZ','未提交的本机修改'].some(value=>info.includes(value)),
+        'Wrong revision or private data exposed');
+      window.contractHistoryQA={stage:'call-location'};
+      await wait(()=>window.contractHistoryContinue==='call-location','location captures');
+      viewer().querySelector('header button').click();
+      assert(!viewer() && details.open && form.elements.task.value===task.id,'Lost task filters');
+      assert(edits()===pending && (await call(url)).revision===latest.revision && reads===2,'Location changed editor or saved version');
+      locate.click();
+      await wait(()=>resolveLate,'delayed lookup');
+      viewer().querySelector('header button').click();
+      resolveLate();
+      await new Promise(resolve=>setTimeout(resolve,70));
+      assert(!viewer() && details.open && edits()===pending,'Late lookup changed the closed view');
+    } finally { window.fetch=realFetch; }
+    window.contractHistoryQA={stage:'passed',task:task.id,callEvent:locate.dataset.call,callRevision:updated.revision,readEvidence:true,impact,changes:4,historyPreserved:true,localBeforeSave:true,
       versions:21,paging:true,reverse:true,retry:true,staleIgnored:true,draftPreserved:true};
   })().catch(error=>{window.contractHistoryQA={stage:'failed',error:error.stack,notice:dialog()?.innerText.slice(-450)};});
 })();

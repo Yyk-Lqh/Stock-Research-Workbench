@@ -234,6 +234,7 @@
     failHistory = false;
     form.requestSubmit();
     await wait(() => entries().length === 2, 'history retry');
+    assert(!historyPanel.querySelector('[data-call]'),'Historical node link leaked into ordinary mode');
     historyPanel.querySelector('[data-older]').click();
     await wait(() => historyPanel.textContent.includes('第 2 页') && entries().length === 2, 'older history');
     historyPanel.querySelector('[data-newer]').click();

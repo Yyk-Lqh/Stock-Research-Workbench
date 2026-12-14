@@ -97,6 +97,14 @@
     assert(state().definition.id===flow.id,'wrong flow opened');
     press(issues(),'服务详情');
     await wait(target,'return from canvas to service');
+    const link=await wait(()=>modal()?.querySelector('[data-call]'),'disabled service historical call');
+    link.click();
+    const location=await wait(()=>document.querySelector('dialog.workflow-call-location[open] .revision-node')
+      ?.closest('dialog'),'historical call in disabled service');
+    assert(location.textContent.includes('获取行情背景 (lookup)') && location.textContent.includes(task.id.slice(0,8)) &&
+      !location.textContent.includes('FIXTURE.SZ'),'Wrong call or exposed parameters');
+    press(location,'关闭');
+    assert(modal() && target() && state().definition.id===flow.id,'Lost service details or editor');
     press(modal(),'关闭');
     press(issues(),'替换工具');
     const choice=()=>issues()?.querySelector('.wl-choice select');
@@ -342,6 +350,6 @@
     assert(!reviewed() && lookup(state()).binding===before,'invalid draft applied');
     await stage('contract-blocked');
     press(issues(),'关闭');
-    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),contracts:true,reboundTask,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
+    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),callLocation:true,contracts:true,reboundTask,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
   })().catch(error=>{window.pluginDetailQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=raw;});
 })()

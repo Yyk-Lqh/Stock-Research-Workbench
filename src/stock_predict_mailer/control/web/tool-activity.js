@@ -6,7 +6,18 @@ window.ToolActivity = (() => {
   const title = key => Object.hasOwn(names,key) ? names[key] : key.split(':').pop();
   const format = new Intl.DateTimeFormat('zh-CN', {dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Shanghai'});
   const time = stamp => Number.isFinite(Date.parse(stamp)) ? format.format(new Date(stamp)) : '时间未知';
-  function details(item) {
+  function locate(host,item,scope) {
+    if (scope?.mode!=='professional' || !item.event_id) return;
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'btn tiny';
+    node.dataset.call = item.event_id;
+    node.textContent = '定位历史节点';
+    node.setAttribute('aria-label','定位历史节点 '+item.step+' · 调用 '+item.event_id);
+    node.onclick = ()=>WorkflowChat.showToolCall(item,scope);
+    host.append(node);
+  }
+  function details(item,scope) {
     const box = document.createElement('details'), summary = document.createElement('summary');
     summary.textContent = '调用详情';
     box.append(summary);
@@ -16,6 +27,9 @@ window.ToolActivity = (() => {
       text.textContent = label + ' · ' + value;
       box.append(text);
     };
+    locate(box,item,scope);
+    if (scope?.mode==='professional' && !item.event_id)
+      line('历史节点','缺少可定位的版本或节点记录，可查看原任务。');
     line('工具',item.binding);
     line('任务',item.task);
     line('流程',item.workflow);
@@ -92,5 +106,5 @@ window.ToolActivity = (() => {
     repaint = render;
     select.onchange = () => { reload(); render(); };
   }
-  return {title,time,details,bind,reload,sort,reset,checkScope};
+  return {title,time,details,locate,bind,reload,sort,reset,checkScope};
 })();

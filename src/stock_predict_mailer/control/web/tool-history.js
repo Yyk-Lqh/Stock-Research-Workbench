@@ -51,7 +51,7 @@ window.ToolHistory = (() => {
     jump.textContent = '查看任务';
     jump.setAttribute('aria-label', '查看任务 ' + item.task.slice(0,8) + ' · ' + title);
     jump.onclick = () => { if (AnalysisMode.current(scope)) ConsoleNavigation.recordChanged(item.task); };
-    row.append(jump, ToolActivity.details(item));
+    row.append(jump, ToolActivity.details(item,scope));
     return row;
   }
 

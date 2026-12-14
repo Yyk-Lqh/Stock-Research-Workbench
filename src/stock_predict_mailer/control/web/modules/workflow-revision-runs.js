@@ -1,9 +1,14 @@
+window.WorkflowEvidence = {
+  states:{submitted:'已提交',working:'执行中',running:'执行中',completed:'已完成',failed:'失败',
+    skipped:'已跳过',degraded:'已降级',canceled:'已取消',needs_input:'等待输入',waiting:'等待中',
+    simulated:'模拟投递',partial:'部分完成',uncertain:'结果待确认',retry:'等待重试',not_due:'等待到期'},
+  inputs:{resolved:'已读取',omitted:'缺失后省略',fallback_null:'缺失后填空值',
+    wrong_type:'类型不符',missing:'字段缺失',unavailable:'未能解析'}
+};
+
 /* Optional snapshot overlay for one saved revision. Selecting a task only reads evidence. */
 window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,button}) => {
-  const states = {submitted:'已提交',working:'执行中',running:'执行中',completed:'已完成',failed:'失败',
-    skipped:'已跳过',degraded:'已降级',canceled:'已取消',needs_input:'等待输入',waiting:'等待中'};
-  const inputs = {resolved:'已读取',omitted:'缺失后省略',fallback_null:'缺失后填空值',
-    wrong_type:'类型不符',missing:'字段缺失',unavailable:'未能解析'};
+  const {states,inputs} = WorkflowEvidence;
   const base = url+'/'+encodeURIComponent(revision)+'/runs';
   const host = mk('section','revision-runs');
   const actions = mk('div','revision-heading');

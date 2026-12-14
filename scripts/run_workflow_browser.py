@@ -615,6 +615,21 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                                 raise RuntimeError(f"目标版本任务选择不可达 {size}")
                             browser("screenshot", "--viewport", str(folder / f"run-picker-{size}.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "call-location" and scenario.name == "contract-history":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-call-location[open]');
+                            const r=dialog.getBoundingClientRect();
+                            const close=dialog.querySelector('header button'), box=close.getBoundingClientRect();
+                            return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+                                dialog.scrollWidth<=dialog.clientWidth+1 && dialog.querySelectorAll('.revision-target').length===2 &&
+                                document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===close;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"历史节点详情溢出或关闭按钮不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "saved-comparison" and scenario.name == "contract-history":
                     for size in ("1366x768", "390x844", "375x812"):
                         browser("viewport", size)
