@@ -102,6 +102,23 @@ class RevisionRunTests(unittest.TestCase):
         for bad in ("?before=0", "?before=2&before=3", "?include=all", "/" + self.tid + "?before=3"):
             self.read(bad, 400)
 
+    def test_call_requires_matching_task_and_terminal_event(self):
+        self.prepare()
+        other = self.run_flow(self.flow, "财报 PRIVATE_INPUT")
+        with self.store.db() as con:
+            def log(task, step, state):
+                event = {"kind": "tool", "tool": "demo:quote", "step": step, "transport": "mcp",
+                         "status": state, "arguments": {"private": "PRIVATE_BODY"}}
+                return con.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)",
+                                   (task, json.dumps(event))).lastrowid
+
+            foreign = log(other["id"], "quote", "completed")
+            running = log(self.tid, "quote", "running")
+            unknown = log(self.tid, "absent", "failed")
+        for event in (foreign, running, unknown):
+            self.read(f"/{self.tid}?call={event}", 404)
+        self.read(f"?call={foreign}", 400)
+
     def test_trace_only_proves_resolved_inputs_and_never_returns_values(self):
         from stock_predict_mailer.control.workflow_revision_runs import summarize
 
