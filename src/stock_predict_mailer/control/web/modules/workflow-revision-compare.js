@@ -72,10 +72,13 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
     single:'仅一个版本启用了该绑定。'
   };
   const relations = {reference:'直接引用',route:'仅连线',state:'状态传递',indirect:'间接可达'};
-  function renderImpact(impact, names) {
+  function renderImpact(impact, names, right) {
     if (!impact) return;
     const box = mk('section','revision-impact');
     const count = impact.targets.length;
+    const routes = count && impact.links?.length===right.graph.edges.length
+      ? WorkflowRevisionRoutes(right.graph,impact.links) : null;
+    if (routes) names = routes.names;
     text(box,'h3','下游影响 · '+(count ? count+' 个节点待复核' : '未发现下游变化'));
     if (count) text(box,'p','按目标版本静态推断。实际执行取决于分支和运行输入，动态参数需另行核对。','hint');
     if (impact.incomplete) text(box,'p','部分连线或引用无法解析，结果可能不完整。请先检查目标版本。','hint');
@@ -90,6 +93,7 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
         if (cause.whole) parts.push('引用整对象，请核对输出字段变化');
         text(row,'div',parts.join(' · '));
       }
+      if (routes) row.append(WorkflowRevisionPaths({routes,target,revision:right.revision,mk,button}));
       box.append(row);
     }
     result.append(box);
@@ -107,7 +111,7 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
       graph.append(rows);
     } else text(graph,'p','流程内容一致。','hint');
     result.append(graph);
-    renderImpact(impact,labelsById);
+    renderImpact(impact,labelsById,right);
     if (!tools.length) return;
     text(result,'h3','工具与字段');
     for (const row of tools) {

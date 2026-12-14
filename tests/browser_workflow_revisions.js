@@ -37,6 +37,82 @@
       ...(!edited ? {canvas:{notes:[{id:'note', x:20, y:20, width:260, height:150, font:16, color:'green', body:'原版说明'}]}} : {}),
     });
   }
+  function forkGraph(count) {
+    const node = (id,type,label,config)=>({id,data:{type,label,config}});
+    const edge = (source,target,output='value')=>({source,target,output});
+    return {version:2,nodes:[
+      node('start','input','研究范围',{fields:[{name:'count',type:'number',required:true,default:count}]}),
+      node('route','classifier','资料分类',{source:'start.message',fallback:false,cases:[
+        {id:'a',label:'行情',description:'读取价格',match:'行情'},
+        {id:'b',label:'财报',description:'阅读报表',match:'财报'}]}),
+      node('quote','template','资料整理',{template:'行情 {{start.count}}'}),
+      node('filing','template','资料整理',{template:'财报 {{start.message}}'}),
+      node('report','aggregate','合并资料',{sources:['quote.value','filing.value'],empty:'omit'}),
+      node('reply','output','研究报告',{source:'report.value',format:'json'})],
+      edges:[edge('start','route'),edge('route','quote','a'),edge('route','filing','b'),
+        edge('quote','report'),edge('filing','report'),edge('report','reply')]};
+  }
+  async function checkPaths(first,second) {
+    press(await wait(()=>card(first.name),'Missing path flow'),'版本记录');
+    const layer = dialog();
+    press(layer,'对比两个版本');
+    const panel = layer.querySelector('.revision-pair');
+    await wait(()=>panel.querySelector('[data-revision=to]').options.length===2,'Missing path versions');
+    const expand = async revision=>{
+      press(panel,'开始对比');
+      const result = await wait(()=>[...panel.querySelectorAll('.revision-target')].find(row=>
+        row.querySelector('strong')?.textContent.startsWith('研究报告')), 'Missing output impact '+panel.textContent);
+      assert(result.textContent.includes('含条件路径'),'Conditional route lost');
+      result.querySelector('summary').click();
+      const path = result.querySelector('.revision-path');
+      await wait(()=>path.querySelector('.revision-node')?.textContent.includes(revision.slice(0,8)),'Wrong node version');
+      return path;
+    };
+    const path = await expand(second.revision);
+    const ids = ()=>[...path.querySelectorAll('[data-node]')].map(el=>el.dataset.node).join(',');
+    assert(ids()==='start,route,quote,report,reply','Unexpected default route '+ids());
+    const fork = path.querySelector('select');
+    assert(fork.options.length===2 && fork.options[0].text.includes('行情') && fork.options[1].text.includes('财报'),
+      'Missing conditional exit labels');
+    fork.selectedIndex=1;
+    fork.dispatchEvent(new Event('change'));
+    assert(ids()==='start,route,filing,report,reply','Second branch did not merge');
+    assert(path.querySelector('select')===document.activeElement,'Fork lost keyboard focus');
+    path.querySelector('[data-node=report]').click();
+    const focus = path.querySelector('.revision-node');
+    assert(['节点 report','入线 2','资料整理 (quote)','资料整理 (filing)','出线 1'].every(t=>focus.textContent.includes(t)),
+      'Ambiguous adjacent nodes '+focus.textContent);
+    press(focus,'资料整理 (quote)');
+    assert(focus.textContent.includes('节点 quote') && focus.textContent.includes('分类 · 行情'),'Wrong off-path neighbor');
+    assert(ids()==='start,route,filing,report,reply','Inspection changed selected exit');
+    path.querySelector('[data-node=report]').click();
+    window.workflowRevisionsQA = {phase:'paths'};
+    await wait(()=>window.workflowRevisionsContinue==='paths','Path screenshots did not finish');
+    press(panel,'交换');
+    assert(!panel.querySelector('.revision-path'),'Stale path after swap');
+    const reverse = await expand(first.revision);
+    assert(reverse.querySelector('[data-node=quote]'),'Stale exit after swap');
+    layer.close();
+    const saved = await req('/'+first.id);
+    assert(saved.revision===second.revision,'Path inspection modified the saved version');
+    const rewired=forkGraph(3);
+    rewired.edges[1].output='b';
+    rewired.edges[2].output='a';
+    await req('/'+first.id,'PUT',{name:first.name,graph:rewired,base_revision:second.revision});
+    press(card(first.name),'版本记录');
+    const last=dialog();
+    press(last,'对比两个版本');
+    await wait(()=>last.querySelector('[data-revision=to]').options.length===3,'Rewired version missing');
+    press(last,'开始对比');
+    const entry=await wait(()=>[...last.querySelectorAll('.revision-target')].find(row=>
+      row.textContent.includes('资料整理 (quote) · 入线变化')), 'Unmatched incoming change');
+    assert(entry.querySelector('summary')?.textContent==='查看目标节点','Unexpected upstream cause');
+    entry.querySelector('summary').click();
+    const info=await wait(()=>entry.querySelector('.revision-node'),'No rewired node locator');
+    assert(info.textContent.includes('资料分类 · 分类 · 财报') && entry.querySelectorAll('[data-node]').length===1,
+      'Rewire-only target did not show its new entry');
+    last.close();
+  }
   const seeRevision = async (revision, label) => {
     const layer = dialog();
     const prefix = '版本 · ' + revision.slice(0,8);
@@ -68,11 +144,13 @@
       assert(layer.textContent.includes('恢复自 ' + previous.source.slice(0,8)), 'Current revision attribution missing');
       await compare(layer, '流程内容一致');
       sessionStorage.removeItem(stateKey);
-      window.workflowRevisionsQA = {phase:'passed-refresh', viewport:innerWidth};
+      window.workflowRevisionsQA = {phase:'passed-refresh', viewport:innerWidth, paths:previous.paths};
       return;
     }
 
     DesktopWorkbench.setMode('focus');
+    const first = await req('', 'POST', {name:'研究报告分支复核',graph:forkGraph(2)});
+    const second = await req('/'+first.id, 'PUT', {name:first.name,graph:forkGraph(3),base_revision:first.revision});
     const source = await req('', 'POST', {name, graph:graph('原版摘要'), description:'保留原始报告口径'});
     const submitted = await req('/' + source.id + '/runs', 'POST', {
       revision:source.revision, key:crypto.randomUUID(), message:'核对测试样本', parameters:{},
@@ -82,6 +160,7 @@
     });
     const current = await update(source, '第二版摘要');
     $('workflow-canvas-nav').click();
+    await checkPaths(first,second);
     let entry = await wait(() => card(laterName), 'Updated flow missing from directory');
     press(entry, '版本记录');
     let layer = dialog();
@@ -139,6 +218,16 @@
     for (const item of ['2 个节点待复核','直接引用 · 第二版摘要','输出 · 入线变化','间接可达 · 第二版摘要','直接引用 · 新版核查'])
       assert(impact.includes(item), 'Unexpected downstream impact ' + impact);
     assert(!impact.includes('原版归档'), 'Removed path still reachable');
+    const merged = panel.querySelectorAll('.revision-path')[1];
+    merged.querySelector('summary').click();
+    const change = await wait(()=>merged.querySelector('select'),'Multiple sources not available');
+    assert(change.options.length===2,'Wrong number of change sources');
+    change.value = 'template';
+    change.dispatchEvent(new Event('change'));
+    assert(merged.querySelectorAll('[data-node]').length===3,'Intermediate audit missing');
+    change.value = 'audit';
+    change.dispatchEvent(new Event('change'));
+    assert(merged.querySelectorAll('[data-node]').length===2,'Wrong direct path');
     assert(!view.textContent.includes('并发更新摘要') && !panel.querySelector('.revision-tool'), 'Unexpected current graph or tool');
     press(layer, '查看版本');
     layer = await seeRevision(source.revision, '原版摘要');
@@ -165,7 +254,7 @@
         'Original output missing after restore');
       assert($('workflow-chat-messages').textContent.includes(source.revision.slice(0,8)), 'Original run version missing');
       $('workflow-canvas-nav').click();
-      sessionStorage.setItem(stateKey, JSON.stringify({name, source:source.revision}));
+      sessionStorage.setItem(stateKey, JSON.stringify({name, source:source.revision, paths:{fork:true,merged:true,swap:true,duplicateLabels:true,multipleSources:true,rewired:true}}));
       return {phase:'passed', originalRun:submitted.id};
     };
     window.workflowRevisionsQA = {phase:'preview', source:source.revision};

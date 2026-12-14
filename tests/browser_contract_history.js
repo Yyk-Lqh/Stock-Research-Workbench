@@ -133,6 +133,12 @@
       !panel.textContent.includes('PRIVATE_VALUE') && !panel.textContent.includes('未提交的本机修改'),'unexpected saved comparison');
     window.contractHistoryQA={stage:'saved-comparison'};
     await wait(()=>window.contractHistoryContinue==='saved-comparison','comparison captures');
+    const route=panel.querySelector('.revision-path');
+    route.querySelector('summary').click();
+    await wait(()=>route.querySelector('[data-node=read]'),'tool path missing');
+    route.querySelector('[data-node=read]').click();
+    assert(route.querySelector('.revision-node').textContent.includes('节点 read') &&
+      !route.textContent.includes('PRIVATE_VALUE') && !route.textContent.includes(binding),'Unexpected node details');
     click('查看版本');
     assert(!panel.querySelector('.revision-tool'),'old summary retained');
     layer.close();
