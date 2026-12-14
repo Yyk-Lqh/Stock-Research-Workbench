@@ -433,6 +433,12 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 except ValueError:
                                     raise ServiceError("INVALID_INPUT", "版本历史游标无效") from None
                                 self.output(workflow_chat.revisions(owner, route[0], before=before))
+                            elif len(route) in (4, 5) and route[3] == "runs" and method == "GET":
+                                from . import workflow_revision_runs
+
+                                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                                self.output(workflow_revision_runs.read(workflow_chat, owner, route[0], route[2], query,
+                                                                        route[4] if len(route) == 5 else None))
                             elif len(route) == 3 and route[2] == "compare-tools" and method == "GET":
                                 from . import workflow_contract_history
 

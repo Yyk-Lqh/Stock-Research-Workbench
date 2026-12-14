@@ -224,6 +224,13 @@ class WorkflowToolContractTests(unittest.TestCase):
             self.assertEqual([e["attempt"] for e in events if e["kind"] == "tool" and e["status"] == "running"], [1, 2])
             missing = self.run_flow(flow, "TEST")
             self.assertEqual(self.result(missing)["code"], "WORKFLOW_TOOL_OUTPUT")
+            path = f"{BASE}/{flow['id']}/revisions/{flow['revision']}/runs/"
+            for run, status in ((task, "completed"), (missing, "degraded")):
+                receipt = self.client.get(path + run["id"], headers=MODE).raise_for_status()
+                self.assertEqual(receipt.json()["nodes"]["read"], {
+                    "state": status, "inputs": [{"source": "start", "state": "resolved"}]})
+                self.assertNotIn("subject", receipt.text)
+                self.assertNotIn("TEST", receipt.text)
             self.assertEqual(call.await_count, 3)
 
     def test_argument_receipts_omit_values_expressions_and_nested_keys(self):
