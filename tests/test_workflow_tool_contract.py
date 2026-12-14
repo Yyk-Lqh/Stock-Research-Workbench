@@ -274,6 +274,13 @@ class WorkflowToolContractTests(unittest.TestCase):
                 self.assertEqual(item["call"]["event_id"], row["event_id"])
                 self.assertEqual((item["call"]["attempt"], item["call"]["status"]), (attempt, state))
                 self.assertEqual(item["location"]["node"], {"id": key, "label": "read", "state": "completed"})
+                events = item["timeline"]["items"]
+                if key == "read":
+                    self.assertEqual([e["event_id"] for e in events], [failed["event_id"], success["event_id"]])
+                    self.assertEqual(events[0]["decision"], "retry")
+                    self.assertEqual(events[1]["retry_of"], failed["event_id"])
+                else:
+                    self.assertEqual([e["event_id"] for e in events], [second["event_id"]])
                 self.assertEqual(item["location"]["name"], "两次读取")
             first = locate(failed["event_id"])["location"]
             self.assertEqual(first["downstream"][0]["id"], "second")

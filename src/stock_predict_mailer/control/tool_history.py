@@ -67,7 +67,19 @@ VISIBLE_COLUMNS = "e.seq,e.task_id,e.stamp,e.step,e.source,e.binding,e.status,e.
 
 # Join only the visible page to saved graph metadata and the immediately following
 # event in the same task. Never infer an Agent turn from just a shared binding.
-DETAILS = """
+AGENT_RECEIPT = """
+           CASE WHEN json_valid(a.body) THEN CASE
+             WHEN json_extract(a.body,'$.kind')='agent_tool' AND json_extract(a.body,'$.tool')=p.binding
+                  AND json_extract(a.body,'$.step')=p.step AND json_extract(a.body,'$.status')=p.status
+             THEN json_array(json_extract(a.body,'$.iteration'),json_array_length(a.body,'$.input_keys'),
+                             json_array_length(a.body,'$.output_keys'),json_extract(a.body,'$.strategy'),
+                             json_extract(a.body,'$.order')) END END
+"""
+NEXT_EVENT = """
+    LEFT JOIN task_events a ON a.seq=(SELECT min(seq) FROM task_events WHERE task_id=p.task_id AND seq>p.seq)
+"""
+
+DETAILS = f"""
     SELECT p.*,json_extract(t.body,'$.metadata.workflow.flow.id'),
            json_extract(t.body,'$.metadata.workflow.flow.revision'),
            (SELECT c.value FROM json_each(t.body,'$.metadata.workflow.graph.nodes') n,
@@ -76,37 +88,21 @@ DETAILS = """
            (SELECT json_group_array(DISTINCT json_extract(g.value,'$.target'))
             FROM json_each(t.body,'$.metadata.workflow.graph.edges') g
             WHERE g.type='object' AND json_extract(g.value,'$.source')=p.step),
-           CASE WHEN json_valid(a.body) THEN CASE
-             WHEN json_extract(a.body,'$.kind')='agent_tool' AND json_extract(a.body,'$.tool')=p.binding
-                  AND json_extract(a.body,'$.step')=p.step AND json_extract(a.body,'$.status')=p.status
-             THEN json_array(json_extract(a.body,'$.iteration'),json_array_length(a.body,'$.input_keys'),
-                             json_array_length(a.body,'$.output_keys'),json_extract(a.body,'$.strategy'),
-                             json_extract(a.body,'$.order')) END END,
+           {AGENT_RECEIPT},
            CASE WHEN json_type(event.body,'$.tool_counts')='object'
                   THEN json_extract(event.body,'$.tool_counts') END
     FROM visible p JOIN tasks t ON p.task_id=t.id
     JOIN task_events event ON event.seq=p.seq
-    LEFT JOIN task_events a ON a.seq=(SELECT min(seq) FROM task_events WHERE task_id=p.task_id AND seq>p.seq)
+    {NEXT_EVENT}
     ORDER BY p.seq DESC
 """
 
 
-def _item(row, mode):
-    seq, task, stamp, step, kind, binding, state, duration, attempt, code, flow, revision, contract, targets, agent, counts = row
-    item = {"task": task, "timestamp": stamp, "step": step, "source": kind, "binding": binding,
-            "status": state, "duration_ms": duration if type(duration) is int else None,
+def attempt_fields(stamp, source, binding, state, duration, attempt, code, agent):
+    item = {"timestamp": stamp, "source": source, "binding": binding, "status": state,
+            "duration_ms": duration if type(duration) is int else None,
             "attempt": attempt if type(attempt) is int else None,
-            "code": code if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code) else None,
-            "workflow": flow, "revision": revision,
-            "contract": contract if isinstance(contract, str) and re.fullmatch("[a-f0-9]{64}", contract) else None,
-            "downstream": [s for s in json.loads(targets) if isinstance(s, str) and len(s) <= 128]}
-    if (mode == "professional" and isinstance(flow, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", flow)
-            and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{64}", revision)
-            and isinstance(step, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", step)
-            and re.fullmatch(r"[a-f0-9]{32}", task)):
-        item["event_id"] = str(seq)
-    if counts and len(counts) <= 512 and state == "completed":
-        item.update(tool_counts(json.loads(counts)))
+            "code": code if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code) else None}
     if agent:
         turn, inputs, outputs, strategy, order = json.loads(agent)
         if type(turn) is int and turn > 0:
@@ -115,6 +111,22 @@ def _item(row, mode):
                 item["strategy"] = strategy
             if type(order) is int and order > 0:
                 item["order"] = order
+    return item
+
+
+def _item(row, mode):
+    seq, task, stamp, step, kind, binding, state, duration, attempt, code, flow, revision, contract, targets, agent, counts = row
+    item = attempt_fields(stamp, kind, binding, state, duration, attempt, code, agent)
+    item.update(task=task, step=step, workflow=flow, revision=revision,
+                contract=contract if isinstance(contract, str) and re.fullmatch("[a-f0-9]{64}", contract) else None,
+                downstream=[s for s in json.loads(targets) if isinstance(s, str) and len(s) <= 128])
+    if (mode == "professional" and isinstance(flow, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", flow)
+            and isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{64}", revision)
+            and isinstance(step, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", step)
+            and re.fullmatch(r"[a-f0-9]{32}", task)):
+        item["event_id"] = str(seq)
+    if counts and len(counts) <= 512 and state == "completed":
+        item.update(tool_counts(json.loads(counts)))
     return item
 
 

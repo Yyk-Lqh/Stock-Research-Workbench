@@ -3,7 +3,7 @@ import json
 import re
 
 from ..agent_service.contracts import ServiceError
-from . import tool_history
+from . import tool_history, workflow_call_timeline
 from .modes import TASK_MODE_SQL
 from .workflow_values import REFERENCES
 
@@ -124,6 +124,8 @@ def read(chat, owner, flow, revision, query, task=None):
         definition = json.loads(saved[0])
         nodes = summarize(definition["graph"], (json.loads(row[0]) for row in events), items[0]["state"])
         if call:
-            return {"revision": revision, "run": items[0], "call": call,
-                    "location": _location(definition, nodes, call["step"])}
+            location = _location(definition, nodes, call["step"])
+            node = next(n for n in definition["graph"]["nodes"] if n["id"] == call["step"])
+            timeline = workflow_call_timeline.read(con, call, node["data"].get("type"))
+            return {"revision": revision, "run": items[0], "call": call, "location": location, "timeline": timeline}
         return {"revision": revision, "run": items[0], "nodes": nodes}
