@@ -91,5 +91,21 @@ window.WorkflowBindingPreview = (() => {
       }
     }
   }
-  return {compare, show};
+  function replacement(data, before, after) {
+    const cfg = data.config;
+    if (!cfg || data.enabled===false) return null;
+    if (before===after) {
+      if (!pin(cfg.contracts?.[before]) || !bindings(data).has(before)) return null;
+      return {...cfg};
+    }
+    if (data.type==='analysis') {
+      if (!Array.isArray(cfg.tools) || cfg.tools.filter(id=>id===before).length!==1 ||
+          cfg.tools.includes(after) || cfg.disabled_tools?.includes(before) || cfg.disabled_tools?.includes(after)) return null;
+      return {...cfg,tools:cfg.tools.map(id=>id===before?after:id)};
+    }
+    if (['tool','retrieval'].includes(data.type) && cfg.binding===before) return {...cfg,binding:after};
+    return null;
+  }
+
+  return {compare, show, replacement};
 })();

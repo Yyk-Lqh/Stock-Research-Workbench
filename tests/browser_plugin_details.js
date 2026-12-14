@@ -191,7 +191,49 @@
     await stage('contract-drift');
     press(mismatch,'定位节点');
     await wait(()=>!issues(),'locate mismatched binding');
-    assert(lookup(state()).contracts[alternative]==='a'.repeat(64),'locating changed the pin');
+    const oldPin='a'.repeat(64);
+    const currentPin=()=>lookup(state()).contracts[alternative];
+    assert(currentPin()===oldPin,'locating changed the pin');
+    await DesktopWorkbench.checkWorkflow({show:true});
+    const rebind=async()=>{
+      press(issues(),'重新绑定');
+      await wait(reviewed,'review current contract');
+      assert(issues().querySelector('.wl-check').textContent.includes('旧版指纹'),'missing schema history warning');
+    };
+    await rebind();
+    press(issues().querySelector('.wl-choice'),'取消');
+    assert(currentPin()===oldPin,'cancel changed the pin');
+    await rebind();
+    window.fetch=async(url,options)=>{
+      const response=await raw(url,options);
+      return previewURL(url)?Response.json({...await response.json(),revision:'changed'}):response;
+    };
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.querySelector('.wl-error')?.textContent.includes('已变化'),'rebind race');
+    window.fetch=raw;
+    assert(currentPin()===oldPin,'stale contract applied during rebind');
+    await rebind();
+    await stage('contract-rebind');
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'rebind validation');
+    const newPin=currentPin();
+    assert(newPin!==oldPin && /^[0-9a-f]{64}$/.test(newPin) && lookup(state()).binding===alternative &&
+      lookup(state()).source==='start.args' && state().graph.edges.length===2 &&
+      issues().querySelector('[data-change="契约变更"]'),'rebind lost parameters or pin');
+    press(issues(),'关闭');
+    const draftRead=()=>api('workflows/definitions/'+draft.id,'GET',undefined,undefined,AnalysisMode.capture());
+    assert((await draftRead()).revision===draft.revision,'rebind saved without permission');
+    $('desktop-workflow-undo').click();
+    assert(currentPin()===oldPin,'rebind undo');
+    $('desktop-workflow-redo').click();
+    assert(currentPin()===newPin,'rebind redo');
+    $('desktop-workflow-save').click();
+    const repaired=await wait(async()=>{const item=await draftRead();return item.revision!==draft.revision && item;},'save rebind');
+    assert(!repaired.draft && lookup(repaired).contracts[alternative]===newPin,'old contract persisted');
+    const retry=await submit('/'+draft.id+'/runs',{revision:repaired.revision,key:crypto.randomUUID(),
+      parameters:{args:{subject:'FIXTURE.SZ'}},message:'重新绑定后验证'});
+    await wait(async()=> (await api('tasks/'+retry.id,'GET',undefined,undefined,AnalysisMode.capture())).status.state==='completed','rebound execution');
+    const reboundTask=retry.id;
     ConsoleNavigation.navigate('tools');
     await wait(()=>service() && !modal(),'return to tools');
     tab('mcp');
@@ -300,6 +342,6 @@
     assert(!reviewed() && lookup(state()).binding===before,'invalid draft applied');
     await stage('contract-blocked');
     press(issues(),'关闭');
-    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),contracts:true,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
+    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),contracts:true,reboundTask,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
   })().catch(error=>{window.pluginDetailQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=raw;});
 })()

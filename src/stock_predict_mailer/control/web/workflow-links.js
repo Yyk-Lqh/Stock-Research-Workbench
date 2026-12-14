@@ -82,24 +82,16 @@ window.WorkflowLinks = (() => {
       if (!row.binding) continue;
       const actions = add(dialog,'div','','wl-actions');
       button(actions,'服务详情',()=>ToolsCenter.service({id:row.binding.split(':')[0]}));
+      if (row.status==='blocked' && row.current_contract && replacement(node.data,row.binding,row.binding))
+        button(actions,'重新绑定',()=>choose(dialog,actions,node,row,editor,true));
       button(actions,'替换工具',()=>choose(dialog,actions,node,row,editor));
     }
     button(dialog,'重新检查授权',()=>{dialog.close();editor.check({show:true});},'btn');
   }
 
-  function replacement(data, before, after) {
-    const cfg = data.config;
-    if (!cfg || data.enabled===false) return null;
-    if (data.type==='analysis') {
-      if (!Array.isArray(cfg.tools) || cfg.tools.filter(id=>id===before).length!==1 ||
-          cfg.tools.includes(after) || cfg.disabled_tools?.includes(before) || cfg.disabled_tools?.includes(after)) return null;
-      return {...cfg,tools:cfg.tools.map(id=>id===before?after:id)};
-    }
-    if (['tool','retrieval'].includes(data.type) && cfg.binding===before) return {...cfg,binding:after};
-    return null;
-  }
+  const replacement = (...args)=>WorkflowBindingPreview.replacement(...args);
 
-  async function choose(dialog, actions, node, row, editor) {
+  async function choose(dialog, actions, node, row, editor, rebind=false) {
     dialog.querySelector('.wl-choice')?.remove();
     const box = add(actions,'section','','wl-choice');
     const scope = AnalysisMode.capture();
@@ -115,12 +107,12 @@ window.WorkflowLinks = (() => {
     try {
       const {bindings:choices} = await read();
       if (!active()) return;
-      const entries = Object.entries(choices).filter(([id])=>id!==row.binding && replacement(node.data,row.binding,id));
+      const entries = Object.entries(choices).filter(([id])=>(id===row.binding)===rebind && replacement(node.data,row.binding,id));
       if (!entries.length) {
         status.textContent = '没有可替换的只读工具。已排除节点中已有或停用的工具，请核对服务和主 Agent 授权。';
         return;
       }
-      status.textContent = '保留原参数和连线，请核对新工具的输入输出。仅修改本机草稿，可撤销，保存后才会生成新版本。';
+      status.textContent = rebind ? '保留工具、参数与连线。确认后仅更新本机草稿的契约指纹，可撤销。' : '保留原参数和连线，请核对新工具的输入输出。仅修改本机草稿，可撤销，保存后才会生成新版本。';
       if (node.data.config.allowed_tools) add(box,'p','请同步核对上游传入的工具 ID 列表。','pd-warning');
       const select = add(box,'select','');
       select.setAttribute('aria-label','替换为只读工具');
@@ -130,7 +122,7 @@ window.WorkflowLinks = (() => {
       panel.setAttribute('aria-live','polite');
       let request = 0, reviewed;
       const inspect = after=>api('workflows/tools/replacement','POST',{
-        graph:editor.snapshot(),node:row.node,before:row.binding,after
+        graph:editor.snapshot(),node:row.node,before:row.binding,after,...(rebind?{rebind}:{})
       },AbortSignal.timeout(8000),scope);
       const describe = (label,fields)=>{
         if (!fields.length) return;
@@ -153,13 +145,14 @@ window.WorkflowLinks = (() => {
           if (!config || !Object.hasOwn(latest,id) || latest[id]!==choices[id])
             throw Error('工具或授权已变化，请重新选择。');
           const contract = definitions?.[id]?.contract;
-          if (!contract) throw Error('请重新读取工具契约。');
+          if (!contract || rebind && (contract!==row.current_contract || contract!==fresh.current_contract))
+            throw Error('工具契约已变化，请重新检查授权。');
           config.contracts = {...config.contracts, [id]:contract};
-          delete config.contracts[row.binding];
+          if (!rebind) delete config.contracts[row.binding];
           const nodes = editor.graph.nodes.map(item=>item.id===row.node ? {...item,data:{...item.data,config}} : item);
           dialog.close();
           editor.focus(row.node);
-          editor.replace(nodes);
+          editor.replace(nodes,rebind);
           await editor.check({show:true});
         } catch (error) {
           if (active()) {
@@ -185,7 +178,8 @@ window.WorkflowLinks = (() => {
           if (!editable()) throw Error(stale);
           const blocked = info.errors.length>0;
           panel.replaceChildren();
-          add(panel,'strong','候选工具 · '+(blocked?'存在冲突，暂不能替换':info.warnings.length?'需要核对':'未发现静态冲突'));
+          if (rebind && info.current_contract!==row.current_contract) throw Error('契约已变化，请重新检查授权。');
+          add(panel,'strong',(rebind?'当前契约 · '+row.current_contract.slice(0,12)+' · ':'候选工具 · ')+(blocked?'存在冲突，暂不能替换':info.warnings.length?'需要核对':'未发现静态冲突'));
           add(panel,'p','参数来源 · '+info.source);
           describe('输入',info.inputs);
           describe('输出',info.outputs);
@@ -196,7 +190,11 @@ window.WorkflowLinks = (() => {
             reviewed = {id,revision:info.revision};
             apply.disabled = false;
           }
-          panel.scrollIntoView({block:'nearest'});
+          if (rebind) {
+            box.tabIndex = -1;
+            box.focus({preventScroll:true});
+            box.scrollIntoView({block:'start'});
+          } else panel.scrollIntoView({block:'nearest'});
         } catch (error) {
           if (!valid()) return;
           panel.replaceChildren();
@@ -206,7 +204,11 @@ window.WorkflowLinks = (() => {
       };
       button(box,'取消',()=>box.remove());
       box.scrollIntoView({block:'nearest'});
-      select.focus({preventScroll:true});
+      if (rebind) {
+        select.hidden = true;
+        select.value = row.binding;
+        select.onchange();
+      } else select.focus({preventScroll:true});
     } catch (error) { if (active()) status.textContent = error.message; }
   }
   function toolType(data) {

@@ -579,7 +579,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("Mapping preview exceeds narrow viewport")
                     browser("screenshot", str(folder / f"{stage}-narrow.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("draft-bindings", "contract-drift") and scenario.name == "plugin-details":
+                elif stage in ("draft-bindings", "contract-drift", "contract-rebind") and scenario.name == "plugin-details":
                     for size in ("1366x768", "390x844"):
                         browser("viewport", size)
                         fits = browser("js", """(() => {
@@ -590,6 +590,17 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         })()""".replace("\n", " "))
                         if fits != "true":
                             raise RuntimeError(f"工具引用预览溢出 {size}")
+                        if stage == "contract-rebind":
+                            reachable = browser("js", """(() => {
+                                const box=document.querySelector('dialog.workflow-issues[open] .wl-choice');
+                                const button=box.querySelector('.primary:not(:disabled)');
+                                button.scrollIntoView({block:'nearest'});
+                                const rect=button.getBoundingClientRect();
+                                return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===button &&
+                                    box.textContent.includes('旧版指纹');
+                            })()""".replace("\n", " "))
+                            if reachable != "true":
+                                raise RuntimeError(f"重新绑定确认按钮不可达 {size}")
                         browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "impact" and scenario.name == "plugin-details":
