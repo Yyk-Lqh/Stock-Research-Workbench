@@ -11879,7 +11879,14 @@ window.WorkflowBindingPreview = (() => {
     return new Set(values.filter(value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}:[\w.-]{1,128}$/.test(value)));
   }
 
-  function compare(saved, canvas, edits) {
+  function pin(value) {
+    return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : '';
+  }
+
+  function compare(saved, canvas, edits, dependencies=[]) {
+    const local = new Map(dependencies.map(row=>[
+      [row.node,row.kind==='market'?'stock:daily_bars':row.binding].join('/'), row
+    ]));
     const index = graph => new Map(graph.nodes.map(node => [node.id, node.data]));
     const base = index(saved), current = index(canvas), rows = [];
     for (const id of new Set([...current.keys(), ...base.keys()])) {
@@ -11887,15 +11894,30 @@ window.WorkflowBindingPreview = (() => {
       const old = bindings(base.get(id)), live = bindings(data), proposed = bindings(data, edits.get(id));
       for (const binding of new Set([...old, ...live, ...proposed])) {
         const states = [old.has(binding), live.has(binding), proposed.has(binding)];
-        const change = states[0] ? (states[2] ? '保留' : '解除') : (states[2] ? '新增' : '仅画布');
-        rows.push({id, binding, states, change, pending:edits.has(id), label:(data || base.get(id)).label});
+        const edit = edits.get(id);
+        const pins = [base.get(id)?.config?.contracts, data?.config?.contracts,
+          edit?.contracts ?? (edit?.config ?? data?.config)?.contracts]
+          .map((table,i)=>states[i] ? pin(table?.[binding]) : '');
+        const dependency = local.get([id,binding].join('/'));
+        const workspace = pin(dependency?.current_contract);
+        const blocked = dependency?.status === 'blocked';
+        const drift = workspace && pins[1] && workspace !== pins[1];
+        const changed = states[0] && states[2] && (pins[0] !== pins[2] || (states[1] && pins[1] !== pins[2]));
+        let change = states[0] ? (states[2] ? '保留' : '解除') : (states[2] ? '新增' : '仅画布');
+        if (change === '保留') {
+          if (drift) change = '契约失配';
+          else if (changed) change = '契约变更';
+          else if (blocked) change = '依赖受阻';
+        }
+        rows.push({id, binding, states, pins, workspace, change, blocked,
+          pending:edits.has(id), present:!!data, label:(data || base.get(id)).label});
       }
     }
     return rows;
   }
 
-  function show(dialog, saved, canvas, edits) {
-    const rows = compare(saved, canvas, edits);
+  function show(dialog, saved, canvas, edits, dependencies, locate) {
+    const rows = compare(saved, canvas, edits, dependencies);
     if (!rows.some(row => row.pending || row.change !== '保留' || !row.states[1])) return;
     const add = (parent, tag, value) => {
       const element = document.createElement(tag);
@@ -11906,7 +11928,7 @@ window.WorkflowBindingPreview = (() => {
     const panel = add(dialog, 'details', '');
     panel.className = 'binding-preview';
     panel.open = true;
-    const totals = ['新增','解除','保留','仅画布'].map(kind => {
+    const totals = ['契约失配','契约变更','依赖受阻','新增','解除','保留','仅画布'].map(kind => {
       const n = rows.filter(row => row.change === kind).length;
       return n ? kind + ' ' + n : '';
     }).filter(Boolean);
@@ -11918,7 +11940,19 @@ window.WorkflowBindingPreview = (() => {
       add(section,'strong', row.change + ' · ' + (row.label || row.id) + ' · ' + WorkflowLinks.toolName(row.binding));
       add(section,'code',row.binding);
       const steps = ['保存版','当前画布','含未提交参数'];
-      add(section,'small',steps.map((step,i)=>step + (row.states[i] ? ' ✓' : ' —')).join('　'));
+      const versions = new Set([...row.pins,row.workspace].filter(Boolean));
+      const short = pin => [...versions].some(other=>other!==pin && other.slice(0,12)===pin.slice(0,12))
+        ? pin.slice(0,8)+'… #'+([...versions].indexOf(pin)+1) : pin.slice(0,12);
+      const lines = steps.map((step,i)=>step+' '+(!row.states[i] ? '—' : row.pins[i] ? short(row.pins[i]) : '未锁定'));
+      if (row.workspace) lines.push('工作区 '+short(row.workspace));
+      if (row.blocked && !row.workspace) lines.push('当前画布依赖受阻');
+      add(section,'small',lines.join('　'));
+      if (row.present && locate) {
+        const button = add(section,'button','定位节点');
+        button.type='button';
+        button.className='btn tiny';
+        button.onclick=()=>locate(row.id);
+      }
     }
   }
   return {compare, show};
@@ -12588,7 +12622,12 @@ window.DesktopWorkbench = (() => {
     text(dialog,'h3','流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
     else text(dialog,'p',dependencies.some(item=>item.binding)?'当前流程校验通过。工具参数将在调用时核对。':'校验通过，可以运行。');
-    WorkflowBindingPreview.show(dialog,savedGraph,graph,nodeDrafts);
+    const source=graph;
+    WorkflowBindingPreview.show(dialog,savedGraph,graph,nodeDrafts,dependencies,id=>{
+      if(source!==graph || !canvasVisible() || showingRun() || !nodeById(id))return;
+      dialog.close();
+      focusReference(id);
+    });
     if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
       graph, snapshot:()=>canvasSnapshot().graph, nodeById, focus:focusReference, check:checkWorkflow,
       pending:id=>nodeDrafts.has(id),

@@ -85,6 +85,28 @@ class DependencyTests(unittest.TestCase):
             self.server.store.put("mcp", {**self.service, "enabled": False}, self.service["id"])
             self.assertEqual(self.validate()["dependencies"][0]["status"], "blocked")
 
+    def test_report_only_exposes_current_pin_for_an_authorized_selected_tool(self):
+        self.setup_tool()
+        config = self.graph["nodes"][2]["data"]["config"]
+        config["contracts"] = {self.binding: "a" * 64}
+        with (
+            patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError),
+            patch.object(self.server.engine.mcp, "call", side_effect=AssertionError),
+        ):
+            stale = self.validate()
+            self.assertFalse(stale["runnable"], stale)
+            row = stale["dependencies"][0]
+            self.assertEqual(row["status"], "blocked")
+            self.assertIn("契约已变化", row["message"])
+            self.assertRegex(row["current_contract"], r"^[0-9a-f]{64}$")
+            config["contracts"][self.binding] = row["current_contract"]
+            fresh = self.validate()
+            self.assertTrue(fresh["runnable"], fresh)
+            self.assertEqual(fresh["dependencies"][0]["status"], "ready")
+            self.assertNotIn("current_contract", self.validate(tools=[])["dependencies"][0])
+            self.grant(False)
+            self.assertNotIn("current_contract", self.validate()["dependencies"][0])
+
     def test_restored_permission_continues_same_checkpoint_after_restart(self):
         self.setup_tool()
         self.pause()

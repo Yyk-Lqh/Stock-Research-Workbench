@@ -179,6 +179,19 @@
     const history=await api('memory/tools/history?source=mcp','GET',undefined,undefined,AnalysisMode.capture());
     assert(history.items.some(row=>row.task===rerun.id && row.binding===alternative && row.status==='completed') &&
       history.items.some(row=>row.task===task.id && row.binding===profile.id+':get_context'),'execution history mismatch');
+    const stale=structuredClone(saved.graph);
+    lookup({graph:stale}).contracts={[alternative]:'a'.repeat(64)};
+    const draft=await submit('',{name:'旧版契约校验',graph:stale,draft:true});
+    assert(draft.draft && DesktopWorkbench.useDefinition(draft),'open outdated draft');
+    WorkflowChat.showCanvas();
+    await DesktopWorkbench.checkWorkflow({show:true});
+    const mismatch=issues()?.querySelector('[data-change="契约失配"]');
+    assert(mismatch?.textContent.includes('工作区') && mismatch.textContent.includes('aaaaaaaaaaaa') &&
+      !mismatch.textContent.includes('a'.repeat(64)),'missing contract change or exposed raw fingerprint');
+    await stage('contract-drift');
+    press(mismatch,'定位节点');
+    await wait(()=>!issues(),'locate mismatched binding');
+    assert(lookup(state()).contracts[alternative]==='a'.repeat(64),'locating changed the pin');
     ConsoleNavigation.navigate('tools');
     await wait(()=>service() && !modal(),'return to tools');
     tab('mcp');
@@ -192,8 +205,8 @@
     label.value='待提交的节点标题';
     label.dispatchEvent(new Event('input',{bubbles:true}));
     await DesktopWorkbench.checkWorkflow({show:true});
-    assert(issues().querySelector('[data-change="保留"] code')?.textContent===profile.id+':get_context',
-      'title edit changed tool binding');
+    assert(issues().querySelector('[data-change="依赖受阻"] code')?.textContent===profile.id+':get_context',
+      'revoked authorization shown as unchanged');
     press(issues(),'替换工具');
     assert(!choice() && issues().textContent.includes('请先提交节点参数'),'pending node not protected');
     press(issues(),'关闭');
@@ -209,8 +222,10 @@
       preview.querySelector('[data-change="解除"] code')?.textContent===profile.id+':get_context','unsaved binding delta');
     assert(!preview.textContent.includes('start.args') && !preview.textContent.includes('待提交的节点标题'),'raw fields leaked');
     await stage('draft-bindings');
-    press(issues(),'关闭');
-    assert(snapshot===JSON.stringify(state().edits) && pending.value===alternative &&
+    press(preview.querySelector('[data-change="新增"]'),'定位节点');
+    await wait(()=>!issues(),'return to pending node');
+    assert(snapshot===JSON.stringify(state().edits) &&
+      $('desktop-node-config').querySelector('[data-config-key="binding"]').value===alternative &&
       lookup(state()).binding===profile.id+':get_context','preview wrote pending fields');
     ConsoleNavigation.navigate('tools');
     await wait(service,'back to service directory');

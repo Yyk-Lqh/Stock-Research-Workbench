@@ -38,4 +38,19 @@ assert.deepEqual(Array.from(rows, row=>[row.id,row.binding,row.change,Array.from
   ['temporary','x:new','仅画布','010'],['gone','stock:daily_bars','解除','100']
 ]);
 assert.equal(compare(saved,saved,new Map([['reader',{enabled:false}]]))[0].change,'解除');
+const first='a'.repeat(64), second='a'.repeat(63)+'b';
+const version=hash=>({binding:'a:old',contracts:{'a:old':hash}});
+const pinned=hash=>({nodes:[node('reader','tool',version(hash))]});
+const delta=(live,edit,workspace)=>compare(pinned(first),pinned(live),new Map(edit?[['reader',edit]]:[]),
+  [{node:'reader',kind:'mcp',binding:'a:old',current_contract:workspace}])[0];
+const blocked=[{node:'reader',binding:'a:old',status:'blocked'}];
+assert.equal(compare(pinned(first),pinned(first),new Map(),blocked)[0].change,'依赖受阻');
+assert.equal(compare(pinned(first),pinned(first),new Map([['reader',{enabled:false}]]),blocked)[0].change,'解除');
+assert.equal(delta(first,null,second).change,'契约失配');
+assert.equal(delta(first,null,first).change,'保留');
+assert.equal(delta(second,null,second).change,'契约变更');
+assert.equal(delta(second,{config:version(first)}).change,'契约变更');
+assert.equal(delta(first,{config:{binding:'a:old'}}).pins[2],'');
+assert.equal(delta(first,{contracts:version(second).contracts}).change,'契约变更');
+assert(!JSON.stringify(delta('SECRET',version('SECRET'),'SECRET')).includes('SECRET'));
 console.log('Binding preview passed: saved, canvas, pending, deleted, disabled, deduplicated and private fields.');

@@ -150,6 +150,12 @@ def _definition(profile, name, discovery, reviews):
     }
 
 
+def local_definition(store, profile, name):
+    """Read the cached definition after the caller has checked the binding grant."""
+    with store.db() as con:
+        return _definition(profile, name, *_discovery(con, profile["id"]))
+
+
 def stock_definition(store):
     schema = workflow_stock.DEFINITION["parameters"]
     output = {"type": "object", "properties": {

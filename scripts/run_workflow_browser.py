@@ -579,7 +579,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("Mapping preview exceeds narrow viewport")
                     browser("screenshot", str(folder / f"{stage}-narrow.png"))
                     browser("viewport", "1600x1000")
-                elif stage == "draft-bindings" and scenario.name == "plugin-details":
+                elif stage in ("draft-bindings", "contract-drift") and scenario.name == "plugin-details":
                     for size in ("1366x768", "390x844"):
                         browser("viewport", size)
                         fits = browser("js", """(() => {
@@ -590,7 +590,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         })()""".replace("\n", " "))
                         if fits != "true":
                             raise RuntimeError(f"工具引用预览溢出 {size}")
-                        browser("screenshot", "--viewport", str(folder / f"draft-bindings-{size}.png"))
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "impact" and scenario.name == "plugin-details":
                     browser("screenshot", str(folder / "impact.png"))
