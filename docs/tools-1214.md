@@ -16,4 +16,4 @@
 
 ## 验证
 
-独立环境测试模块 test_tool_history 4 项与 test_workflow_tool_contract 的 stdio 发现、授权、执行、撤权、恢复、端点变化和旧契约查询 1 项通过。新增 tests/browser_tool_directory.js 断言，桌面与移动端截图以主验收记录为准。Ruff、JS 语法通过。按 LF 计算，tool-history.js 从 5958 降至 5612 字节，新增 tool-activity.js 3952 字节，modules/tools-center.js 48469 字节，tools.css 2364 字节，均在各自预算内。新 Agent 事件补充 strategy 与 order，界面显示固定顺序或模型选取及调用次序。逐字段参数追踪只记录类型和来源，不复制固定值、模板内容和嵌套键名。普通模式尚未统一提供所有工具的输入输出摘要。
+独立环境测试模块 test_tool_history 4 项与 test_workflow_tool_contract 的 stdio 发现、授权、执行、撤权、恢复、端点变化和旧契约查询 1 项通过。新增 tests/browser_tool_directory.js 断言，桌面与移动端截图以主验收记录为准。Ruff、JS 语法通过。按 LF 计算，tool-history.js 从 5958 降至 5612 字节，新增 tool-activity.js 3952 字节，modules/tools-center.js 48469 字节，tools.css 2364 字节，均在各自预算内。新 Agent 事件补充 strategy 与 order，界面显示固定顺序或模型选取及调用次序。逐字段参数追踪只记录类型和来源，不复制固定值、模板内容和嵌套键名。后续[增量验收](workbench-26.md)补充了普通模式按调用采集的数量摘要、精确标识筛选、分页和单工具引用检查。

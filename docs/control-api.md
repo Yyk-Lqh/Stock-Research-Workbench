@@ -42,11 +42,14 @@
 |---|---|
 |`limit`|每页 1 至 50 条，默认 20|
 |`before`|上一页返回的 `next_before` 字符串，首次不传。游标对应不包含在下一页内的事件序号，不提供访问授权|
+|`binding`|区分大小写的完整工具标识，最多 193 字符，在分页前匹配，如 `demo:price`|
 |`q`|按工具或插件标识查找字面子串，最多 128 字符，ASCII 忽略大小写|
 |`source`|`mcp`、`local`、`market`、`http`、`check`、`chart`、`report` 或 `mail`|
 |`status`|`completed`、`failed`、`canceled`、`simulated`、`submitted`、`partial`、`uncertain`、`retry` 或 `not_due`|
 
 例如 `GET /api/memory/tools/history?limit=10&source=mcp&q=price`。筛选可以组合，修改条件后从第一页开始。重复、未知参数及越界游标返回 400。响应含 `items` 及 `next_before`，后者为 `null` 时到达末页。每条记录含 `task`、`timestamp`、`step`、`source`、`binding`、`status`、`duration_ms`、`attempt` 和 `code`。无耗时、尝试序号或错误码时相应字段为 `null`。HTTP 及邮件仅显示通用标识。记录表示执行层的结果，业务结果和分收件人状态仍需打开原任务核对。
+
+完成的工具事件可能额外返回 `argument_count`、`fact_count`、`point_count`，分别表示参数项、有效事实和序列点的数量。只返回该次调用实际采集的计数。未记录时省略字段，零值表示已采集且数量为零。Agent 回执的 `input_count` 和 `output_count` 仍按回执字段计算。
 
 [统一记录的范围和兼容性](tool-history-20261213.md)列出了事件来源与验收步骤。
 
@@ -242,6 +245,7 @@ HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新�
 | 方法与路径 | 用途 | 范围 |
 |---|---|---|
 | GET `/api/workflows/predictions` | [选择有效预测](prediction-1214.md) | 当前身份的专业模式 |
+| GET `/api/workflows/impact/mcp/{sid}?tool={name}` | [单工具的工作流引用与版本](workbench-26.md) | 使用专业模式和当前身份，只查询本地保存的明确绑定 |
 | GET `/api/memory/tools/history` | [时间、任务、流程、节点、错误码与使用统计](tools-1214.md) | 当前身份与模式，游标分页 |
 | POST `/api/plugins/declarations/preview`、`/api/plugins/declarations/apply` | [清单预检和确认](plugin-development.md) | 工作区声明式导出插件 |
 | POST `/api/mcp/presets/openapi-mock` | [规范预检、按指纹保存模拟服务](openapi-1214.md) | 本机只读示例，首次保存默认无工具授权 |
