@@ -2,7 +2,7 @@
 window.ToolTrace=(()=>{
   const labels={resolved:'已解析',wrong_type:'容器类型不符',missing:'字段缺失或数组越界',unavailable:'来源不可用',
     omitted:'缺失，已省略',fallback_null:'缺失，传入 null',completed:'已完成',failed:'失败',canceled:'已取消',
-    running:'执行中',skipped:'已跳过',degraded:'降级',string:'文本',number:'数值',array:'数组',object:'对象',boolean:'布尔',null:'null'};
+    running:'执行中',skipped:'已跳过',degraded:'降级',string:'文本',number:'数值',integer:'整数',array:'数组',object:'对象',boolean:'布尔',null:'null'};
   const name=value=>labels[value] || value || '未记录';
   const wf=record=>record.value.metadata.workflow;
   const started=record=>wf(record).started_at || record.value.status.timestamp;
@@ -29,6 +29,9 @@ window.ToolTrace=(()=>{
     return {result,state,count:calls.length,duration,elapsed:Number.isFinite(step?.duration_ms)?step.duration_ms+' ms':'—'};
   }
   function origin(row){
+    if(row.mapping==='value')return '固定值';
+    if(row.mapping==='template')return '模板表达式';
+    if(row.mapping==='source')return row.source+(row.depth?' · 取值路径 '+row.depth+' 层':'');
     return (row.source || '空对象')+(row.path?(row.path.startsWith('[')?'':'.')+row.path:'');
   }
   function outcome(row){
@@ -36,7 +39,7 @@ window.ToolTrace=(()=>{
   }
   // Never rebuild a tool request from the current draft. Show only complete, already visible scalar summaries.
   function visibleValue(record,row){
-    if(!row.source || row.state!=='resolved' || !['number','boolean','string'].includes(row.type))return;
+    if(row.mapping || !row.source || row.state!=='resolved' || !['number','boolean','string'].includes(row.type))return;
     const [id,field]=row.source.split('.');
     if([field,row.name].some(key=>/^(apikey|authorization|cookie|setcookie|password|secret|clientsecret|token|accesstoken|refreshtoken|privatekey)$/.test(
       String(key).toLowerCase().replace(/[^a-z]/g,''))))return;

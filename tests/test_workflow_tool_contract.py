@@ -212,9 +212,27 @@ class WorkflowToolContractTests(unittest.TestCase):
             task = self.run_flow(flow, "TEST")
             self.assertEqual(self.result(task), "retried")
             self.assertTrue(any(event.get("retries") == 1 for event in self.events(task)))
+            events = self.events(task)
+            trace = next(e["tool_trace"] for e in events if e["kind"] == "node_result" and e["step"] == "read")
+            self.assertEqual(trace, [{"name": "subject", "mapping": "source", "state": "resolved", "type": "string",
+                                      "source": "start.message", "depth": 0}])
+            self.assertEqual([e["attempt"] for e in events if e["kind"] == "tool" and e["status"] == "running"], [1, 2])
             missing = self.run_flow(flow, "TEST")
             self.assertEqual(self.result(missing)["code"], "WORKFLOW_TOOL_OUTPUT")
             self.assertEqual(call.await_count, 3)
+
+    def test_argument_receipts_omit_values_expressions_and_nested_keys(self):
+        from stock_predict_mailer.control.workflow_values import tool_arguments
+
+        trace = []
+        cfg = {"arguments": {"a": {"value": "PRIVATE"}, "b": {"template": "PRIVATE"},
+                             "c": {"source": "start.input", "path": ["PRIVATE", 0]}}}
+        values = {"start.input": {"PRIVATE": [42]}}
+        self.assertEqual(tool_arguments(cfg, values, {}, "read", trace=trace), {"a": "PRIVATE", "b": "PRIVATE", "c": 42})
+        self.assertEqual([row["mapping"] for row in trace], ["value", "template", "source"])
+        self.assertEqual(trace[-1]["depth"], 2)
+        self.assertNotIn("PRIVATE", repr(trace))
+        self.assertNotIn("42", repr(trace))
 
     def test_legacy_service_has_a_live_pin_and_is_not_silently_replaced(self):
         graph = self.graph()

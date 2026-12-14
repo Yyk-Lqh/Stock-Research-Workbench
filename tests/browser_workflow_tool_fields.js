@@ -127,6 +127,11 @@
     state.output=runtime().innerText.slice(-600);
     state.checks.push('save, full run, synthetic close consumed');
     await shot('result');
+    card(tool).click();
+    const trace=await wait(()=>runtime()?.querySelector('.tt-panel'),'参数追踪不可见');
+    assert(trace.textContent.includes('固定值') && trace.textContent.includes(start.id+'.message') &&
+      !trace.querySelector('.tt-sample'),'逐字段追踪泄露参数或遗漏类型');
+    await shot('trace');
     edit();
     const legacy='fixture:count_tokens';
     const old={version:2,mode:'custom',nodes:[

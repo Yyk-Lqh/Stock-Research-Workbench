@@ -174,17 +174,24 @@ def _pick(value, path, key, field, *, output=False):
     return value
 
 
-def arguments(config, values, key):
+def arguments(config, values, key, *, trace=None):
     from .workflow_values import render_references, resolve
 
     result = {}
     for name, item in config["arguments"].items():
+        kind = "source" if "source" in item else "value" if "value" in item else "template"
+        entry = {"name": name, "mapping": kind, "state": "unavailable"}
+        if kind == "source":
+            entry.update(source=item["source"], depth=len(item.get("path", ())))
+        if trace is not None:
+            trace.append(entry)
         if "value" in item:
             result[name] = item["value"]
         elif "source" in item:
             result[name] = _pick(resolve(values, item["source"], key), item.get("path", ()), key, "arguments." + name)
         else:
             result[name] = render_references(item["template"], values, key)
+        entry.update(state="resolved", type=_JSON_TYPES.get(type(result[name]), "JSON"))
     return result
 
 
@@ -201,12 +208,12 @@ def _output(config, raw, key):
     return result
 
 
-async def execute(engine, config, values, bound, budget, spec, key):
+async def execute(engine, config, values, bound, budget, spec, key, *, trace=None):
     from .workflow_agent import receipt_keys
     from .workflow_values import read_tool, tool_arguments
 
     progress = budget.progress
-    params = tool_arguments(config, values, bound, key)
+    params = tool_arguments(config, values, bound, key, trace=trace)
     binding = config["binding"]
     progress.emit("workflow_tool_input", step=key, tool=binding,
                   fields={name: _JSON_TYPES.get(type(params[name]), "JSON") for name in receipt_keys(params)})
@@ -216,7 +223,7 @@ async def execute(engine, config, values, bound, budget, spec, key):
         try:
             try:
                 async with asyncio.timeout(min(remaining, config.get("timeout", remaining))):
-                    raw = await read_tool(engine, binding, params, budget, spec, key)
+                    raw = await read_tool(engine, binding, params, budget, spec, key, attempt=attempt + 1)
             except TimeoutError:
                 budget.check()
                 raise ServiceError("CALL_TIMEOUT", "工具调用超时", True) from None
