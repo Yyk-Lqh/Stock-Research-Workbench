@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "67211cc9d494338a20984317acfe0b15405c9306b28d520de979798f6bfdbb1e",
+      "source_id": "ddfc5b9813cfb60dfbfbb29eb141170b1cc82620c00c4314e21ac3f546573dce",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
