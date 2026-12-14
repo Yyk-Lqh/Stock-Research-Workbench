@@ -45,7 +45,7 @@ window.WorkflowRevisionRoutes = (graph,links) => {
   return {nodes,names,incoming,outgoing,path};
 };
 
-window.WorkflowRevisionPaths = ({routes,target,revision,mk,button}) => {
+window.WorkflowRevisionPaths = ({routes,target,evidence,revision,mk,button}) => {
   const {nodes,names,incoming,outgoing,path} = routes;
   const details = mk('details','revision-path');
   const end = target.node;
@@ -97,6 +97,7 @@ window.WorkflowRevisionPaths = ({routes,target,revision,mk,button}) => {
       text(insight,'strong',names.get(key));
       text(insight,'div','目标版本 '+revision.slice(0,8)+' · 节点 '+key+
         (nodes.get(key).enabled===false ? ' · 已停用，传递上游状态' : ''),'hint');
+      evidence.mark(insight,key,{inspector:true});
       for (const [title,edges,field] of [['入线',incoming.get(key),'source'],['出线',outgoing.get(key),'target']]) {
         const line = mk('div','revision-heading');
         text(line,'span',title+' '+edges.length);
@@ -124,6 +125,7 @@ window.WorkflowRevisionPaths = ({routes,target,revision,mk,button}) => {
         const control = button(label,()=>locate(key,true));
         control.dataset.node = key;
         line.append(control);
+        evidence.mark(line,key,{edge});
         chain.append(line);
         if (!edge) return;
         const fork = mk('div');

@@ -26,7 +26,7 @@
 .revision-target div{color:var(--ink-2)}
 .revision-path summary{cursor:pointer; padding:5px 0}
 .revision-path :is(button,select){max-width:100%; min-height:32px; white-space:normal; overflow-wrap:anywhere}
-.revision-path select{width:100%; margin:4px 0}
+.revision-path select,.revision-runs select{width:100%; margin:4px 0}
 .revision-path :is(button:not(.primary),select){background:var(--surface)}
 .revision-path .revision-heading{margin:4px 0}
 .revision-path .revision-heading span{min-width:3em}

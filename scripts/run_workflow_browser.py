@@ -581,7 +581,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("Mapping preview exceeds narrow viewport")
                     browser("screenshot", str(folder / f"{stage}-narrow.png"))
                     browser("viewport", "1600x1000")
-                elif stage == "paths" and scenario.name == "revisions":
+                elif stage in ("paths", "run-paths") and scenario.name == "revisions":
                     for size in ("1366x768", "390x844", "375x812"):
                         browser("viewport", size)
                         fits = browser("js", """(() => {
@@ -601,7 +601,19 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         })()""".replace("\n", " "))
                         if fits != "true":
                             raise RuntimeError(f"路径出口或节点定位不可达 {size}")
-                        browser("screenshot", "--viewport", str(folder / f"paths-{size}.png"))
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if stage == "run-paths":
+                            reachable = browser("js", """(() => {
+                                const host=document.querySelector('.revision-runs');
+                                host.scrollIntoView({block:'center'});
+                                const select=host.querySelector('select');
+                                const r=select.getBoundingClientRect();
+                                return select.value && host.scrollWidth<=host.clientWidth+1 &&
+                                    document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===select;
+                            })()""".replace("\n", " "))
+                            if reachable != "true":
+                                raise RuntimeError(f"目标版本任务选择不可达 {size}")
+                            browser("screenshot", "--viewport", str(folder / f"run-picker-{size}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "saved-comparison" and scenario.name == "contract-history":
                     for size in ("1366x768", "390x844", "375x812"):

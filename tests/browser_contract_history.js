@@ -139,11 +139,18 @@
     route.querySelector('[data-node=read]').click();
     assert(route.querySelector('.revision-node').textContent.includes('节点 read') &&
       !route.textContent.includes('PRIVATE_VALUE') && !route.textContent.includes(binding),'Unexpected node details');
+    click('对照历史运行');
+    const records=panel.querySelector('.revision-runs select');
+    await wait(()=>records.options.length===2,'Wrong task scope');
+    records.value=task.id;
+    records.dispatchEvent(new Event('change'));
+    await wait(()=>route.querySelector('.revision-node').textContent.includes('工具参数已读取 · 标的输入'),'Resolved input missing');
+    assert(!route.textContent.includes('FIXTURE.SZ') && !route.textContent.includes('PRIVATE_VALUE'),'Task data leaked');
     click('查看版本');
     assert(!panel.querySelector('.revision-tool'),'old summary retained');
     layer.close();
     assert(edits()===pending && (await call(url)).revision===latest.revision,'comparison changed draft or saved flow');
-    window.contractHistoryQA={stage:'passed',task:task.id,impact,changes:4,historyPreserved:true,localBeforeSave:true,
+    window.contractHistoryQA={stage:'passed',task:task.id,readEvidence:true,impact,changes:4,historyPreserved:true,localBeforeSave:true,
       versions:21,paging:true,reverse:true,retry:true,staleIgnored:true,draftPreserved:true};
   })().catch(error=>{window.contractHistoryQA={stage:'failed',error:error.stack,notice:dialog()?.innerText.slice(-450)};});
 })();

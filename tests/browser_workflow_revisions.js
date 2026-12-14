@@ -3,8 +3,8 @@
   if (location.origin !== 'http://127.0.0.1:18851') throw Error('Use the workflow revisions fixture');
   const stateKey = 'workflow-revisions-refresh';
   const assert = (value, message) => { if (!value) throw Error(message); };
-  const wait = async (check, message) => {
-    for (let index = 0; index < 180; index++) {
+  const wait = async (check, message, attempts=180) => {
+    for (let index = 0; index < attempts; index++) {
       const result = check();
       if (result) return result;
       await new Promise(resolve => setTimeout(resolve, 60));
@@ -52,7 +52,7 @@
       edges:[edge('start','route'),edge('route','quote','a'),edge('route','filing','b'),
         edge('quote','report'),edge('filing','report'),edge('report','reply')]};
   }
-  async function checkPaths(first,second) {
+  async function checkPaths(first,second,tasks) {
     press(await wait(()=>card(first.name),'Missing path flow'),'版本记录');
     const layer = dialog();
     press(layer,'对比两个版本');
@@ -88,10 +88,61 @@
     path.querySelector('[data-node=report]').click();
     window.workflowRevisionsQA = {phase:'paths'};
     await wait(()=>window.workflowRevisionsContinue==='paths','Path screenshots did not finish');
+    const runs = panel.querySelector('.revision-runs');
+    press(runs,'对照历史运行');
+    const picker = runs.querySelector('select');
+    await wait(()=>picker.options.length===3,'Missing version-specific tasks '+runs.textContent);
+    const choose = value=>{
+      picker.value=value;
+      picker.dispatchEvent(new Event('change'));
+    };
+    const staleFetch=window.fetch;
+    let release, fail=true;
+    window.fetch=async (url,...args)=>{
+      if (!String(url).includes('/runs/'+tasks.quote)) return staleFetch(url,...args);
+      if (fail) {fail=false;return Response.json({error:{message:'模拟失败'}},{status:503});}
+      const response=await staleFetch(url,...args);
+      const body=await response.json();
+      await new Promise(resolve=>{release=resolve;});
+      return Response.json(body);
+    };
+    try {
+      choose(tasks.quote);
+      await wait(()=>runs.textContent.includes('无法核对'),'Missing error recovery');
+      press(runs,'刷新记录');
+      await wait(()=>release,'Missing delayed run');
+      choose(tasks.filing);
+      await wait(()=>path.textContent.includes('本次选中此出口'),'Filing exit missing');
+      release();
+      await new Promise(resolve=>setTimeout(resolve,100));
+      assert(path.textContent.includes('本次选中此出口') && runs.textContent.includes(tasks.filing.slice(0,8)),
+        'Late quote receipt overwrote filing');
+    } finally { release?.(); window.fetch=staleFetch; }
+    choose(tasks.quote);
+    assert(!path.textContent.includes('本次选中此出口'),'Old evidence displayed while loading');
+    await wait(()=>path.textContent.includes('本次选择其他出口 · 行情'),'Expected quote branch');
+    assert(path.querySelector('[data-run-node=filing]').textContent.includes('已跳过'),'Skipped branch inferred as run');
+    assert(!runs.textContent.includes('PRIVATE'),'Task input leaked');
+    window.workflowRevisionsQA={phase:'run-paths'};
+    await wait(()=>window.workflowRevisionsContinue==='run-paths','Run screenshot timeout',600);
+    const exit=path.querySelector('select');
+    exit.selectedIndex=0;
+    exit.dispatchEvent(new Event('change'));
+    assert(path.textContent.includes('本次选中此出口') && path.querySelector('[data-run-node=quote]').textContent==='已完成',
+      'Rebuilt path did not retain task evidence');
+    press(runs,'仅看静态路径');
+    assert(!path.textContent.includes('已完成') && !path.textContent.includes('本次选中此出口'),'Reset left evidence');
+    press(runs,'对照历史运行');
+    await wait(()=>picker.options.length===3,'Run list did not reopen');
+    choose(tasks.quote);
+    await wait(()=>path.textContent.includes('本次选中此出口'),'Task not reselected');
     press(panel,'交换');
     assert(!panel.querySelector('.revision-path'),'Stale path after swap');
     const reverse = await expand(first.revision);
     assert(reverse.querySelector('[data-node=quote]'),'Stale exit after swap');
+    assert(!reverse.textContent.includes('已完成'),'Task survived a revision swap');
+    press(panel.querySelector('.revision-runs'),'对照历史运行');
+    await wait(()=>panel.textContent.includes('此版本暂无可核对的运行记录'),'Cross-revision receipt');
     layer.close();
     const saved = await req('/'+first.id);
     assert(saved.revision===second.revision,'Path inspection modified the saved version');
@@ -151,6 +202,14 @@
     DesktopWorkbench.setMode('focus');
     const first = await req('', 'POST', {name:'研究报告分支复核',graph:forkGraph(2)});
     const second = await req('/'+first.id, 'PUT', {name:first.name,graph:forkGraph(3),base_revision:first.revision});
+    const tasks={};
+    for (const [kind,message] of [['quote','行情'],['filing','财报']]) {
+      const task=await req('/'+first.id+'/runs','POST',{revision:second.revision,key:crypto.randomUUID(),
+        message:message+' PRIVATE',parameters:{},conversation:false});
+      await wait(async()=> (await api('tasks/'+task.id,'GET',undefined,undefined,
+        {...AnalysisMode.capture(),mode:'professional'})).status.state==='completed','Branch task incomplete');
+      tasks[kind]=task.id;
+    }
     const source = await req('', 'POST', {name, graph:graph('原版摘要'), description:'保留原始报告口径'});
     const submitted = await req('/' + source.id + '/runs', 'POST', {
       revision:source.revision, key:crypto.randomUUID(), message:'核对测试样本', parameters:{},
@@ -160,7 +219,7 @@
     });
     const current = await update(source, '第二版摘要');
     $('workflow-canvas-nav').click();
-    await checkPaths(first,second);
+    await checkPaths(first,second,tasks);
     let entry = await wait(() => card(laterName), 'Updated flow missing from directory');
     press(entry, '版本记录');
     let layer = dialog();
@@ -254,7 +313,7 @@
         'Original output missing after restore');
       assert($('workflow-chat-messages').textContent.includes(source.revision.slice(0,8)), 'Original run version missing');
       $('workflow-canvas-nav').click();
-      sessionStorage.setItem(stateKey, JSON.stringify({name, source:source.revision, paths:{fork:true,merged:true,swap:true,duplicateLabels:true,multipleSources:true,rewired:true}}));
+      sessionStorage.setItem(stateKey, JSON.stringify({name, source:source.revision, paths:{tasks,staleIgnored:true,reverseEmpty:true,fork:true,merged:true,swap:true,duplicateLabels:true,multipleSources:true,rewired:true}}));
       return {phase:'passed', originalRun:submitted.id};
     };
     window.workflowRevisionsQA = {phase:'preview', source:source.revision};

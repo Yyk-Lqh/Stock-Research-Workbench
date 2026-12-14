@@ -39,10 +39,12 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
   const result = mk('div','revision-results');
   panel.append(result);
   const versions = new Set();
-  let request;
+  let request, evidence;
   function invalidate() {
     request?.abort();
     request = null;
+    evidence?.cancel();
+    evidence = null;
     result.replaceChildren();
     const valid = !!from.value && !!to.value && from.value !== to.value;
     swap.disabled = run.disabled = !valid;
@@ -82,10 +84,12 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
     text(box,'h3','下游影响 · '+(count ? count+' 个节点待复核' : '未发现下游变化'));
     if (count) text(box,'p','按目标版本静态推断。实际执行取决于分支和运行输入，动态参数需另行核对。','hint');
     if (impact.incomplete) text(box,'p','部分连线或引用无法解析，结果可能不完整。请先检查目标版本。','hint');
+    if (routes) evidence = WorkflowRevisionRuns({box,routes,revision:right.revision,url,context,visible,mk,button});
     for (const target of impact.targets) {
       const row = mk('div','revision-target');
       text(row,'strong',[names.get(target.node) || target.node,target.rewired && '入线变化',
         target.conditional && '含条件路径'].filter(Boolean).join(' · '));
+      evidence?.mark(row,target.node);
       for (const cause of target.causes) {
         const parts = [relations[cause.relation],names.get(cause.source) || cause.source];
         for (const field of cause.fields || [])
@@ -93,7 +97,7 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
         if (cause.whole) parts.push('引用整对象，请核对输出字段变化');
         text(row,'div',parts.join(' · '));
       }
-      if (routes) row.append(WorkflowRevisionPaths({routes,target,revision:right.revision,mk,button}));
+      if (routes) row.append(WorkflowRevisionPaths({routes,target,evidence,revision:right.revision,mk,button}));
       box.append(row);
     }
     result.append(box);
