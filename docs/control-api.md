@@ -105,6 +105,21 @@
 
 比较不触发远端发现、执行、保存或恢复。字段来自两个指定版本，不用当前声明补齐缺失字段。详见[版本对比验收](workbench-31.md)。
 
+**对照目标版本的运行记录**
+
+- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs` 返回 `revision`、`items` 和 `next_before`。每次按任务插入顺序从新到旧读取至多 20 条，下一页传 `?before={next_before}`。每条只含任务 `id`、`state` 和状态时间 `timestamp`。
+- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 返回 `revision`、`run` 和以节点 ID 为键的 `nodes`，不接受查询参数。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
+- 需要专业模式、当前记忆身份、未删除的自定义流程及可见的保存版本。任务必须由该身份持有，记录中包含相同流程 ID 与版本号，且为非调试的独立任务。无显式归属或仅图指纹相同的旧任务不纳入。目标不存在或无权访问则返回 `NOT_FOUND`。
+- 详情在同一个只读快照中读取任务和事件。无节点事件时返回空对象。每个节点的字段都可能缺失，不能将缺失解释为跳过。
+
+| 字段 | 证据来源 | 含义 |
+|---|---|---|
+| `state` | `step`、`node_result` | 最近可辨认的节点状态。已终止任务只有启动或等待记录时不推断最终结果 |
+| `selected` | 条件分支或分类的 `branch` | 被选出口对应的目标图连线下标数组，索引从 0 开始。该出口下游是否执行需单独看节点事件 |
+| `inputs` | 工具节点 `node_result.tool_trace` | 按上游节点 ID `source` 与解析结果 `state` 去重。只提供可识别的显式来源，不含字段路径、参数值或错误正文 |
+
+`inputs` 的 `resolved` 表示读取并解析了上游参数。`omitted`、`fallback_null`、`missing`、`wrong_type`、`unavailable` 分别表示省略、填空值、缺失、类型不符或未能解析。参数解析成功无法证明外部工具收到了数据或业务执行成功。详见[历史运行与路径对照](workbench-34.md)。
+
 `DELETE /api/workflows/definitions/{id}` 接收当前的 `base_revision`。流程所有者确认删除后，目录移除该自定义流程，自动触发停止，运行记录保留。内置流程受保护。
 
 「与当前版本对比」读取打开版本记录时确认的当前版本和所选版本。对比方向是当前版本到所选版本，节点以 ID 匹配，连线按端口、字段和条件匹配。对比读取已保存的定义，恢复时仍以服务端校验为准。
