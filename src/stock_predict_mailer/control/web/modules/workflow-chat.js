@@ -345,6 +345,14 @@ window.WorkflowChat = (() => {
     body.append(list, more, preview);
     const readVersion = revision => api(url + '/' + revision, 'GET', undefined, undefined, context);
     let cursor, latest, baseline, selection = 0;
+    const appendVersions = WorkflowRevisionCompare({
+      layer, body, list, more, preview, url, context, visible, mk, button,
+      reset:()=>{
+        selection++;
+        preview.replaceChildren();
+        for (const entry of list.children) entry.setAttribute('aria-pressed','false');
+      }
+    });
     const compareAgainst = () => baseline ||= readVersion(latest).catch(error => { baseline = null; throw error; });
     async function load() {
       more.hidden = true;
@@ -353,6 +361,7 @@ window.WorkflowChat = (() => {
         const page = await api(url + (cursor ? '?before=' + cursor : ''), 'GET', undefined, undefined, context);
         if (!visible()) return;
         latest ||= page.items[0]?.revision;
+        appendVersions(page.items);
         cursor = page.next_before;
         status.textContent = item.name;
         for (const row of page.items) {

@@ -2,7 +2,8 @@
 window.WorkflowDiagnostics = (() => {
   const categories = [
     ['模型与参数', ['model','shared_model','parameters','vision','reasoning_effort']],
-    ['工具与授权绑定', ['tool','tools','binding','target','library']],
+    ['工具与授权绑定', ['tool','tools','binding','target','library','disabled_tools']],
+    ['工具契约', ['contracts']],
     ['提示词与模板', ['instruction','system','assistant','template','prompt']],
     ['输入输出', ['source','sources','bindings','fields','format','value_type','context','prompt_variables']],
     ['重试与超时', ['retry','timeout','wait_seconds','recovery']],

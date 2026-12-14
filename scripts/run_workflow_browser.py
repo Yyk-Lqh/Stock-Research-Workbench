@@ -581,6 +581,27 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("Mapping preview exceeds narrow viewport")
                     browser("screenshot", str(folder / f"{stage}-narrow.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "saved-comparison" and scenario.name == "contract-history":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-chat-dialog[open]');
+                            const panel=dialog.querySelector('.revision-pair');
+                            const fields=panel.querySelector('.wl-check details');
+                            dialog.scrollTop=0;
+                            const button=panel.querySelector('.primary');
+                            const box=button.getBoundingClientRect();
+                            return fields.open && dialog.scrollWidth<=dialog.clientWidth+1 &&
+                                panel.scrollWidth<=panel.clientWidth+1 && dialog.getBoundingClientRect().right<=innerWidth &&
+                                document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"版本对照溢出或操作不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if size == "375x812":
+                            browser("js", "document.querySelector('.revision-tool').scrollIntoView({block:'center'})")
+                            browser("screenshot", "--viewport", str(folder / "saved-fields-375x812.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "field-diff" and scenario.name == "contract-history":
                     for size in ("1366x768", "390x844", "375x812"):
                         browser("viewport", size)

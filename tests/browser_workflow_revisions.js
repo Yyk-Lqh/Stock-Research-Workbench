@@ -122,6 +122,21 @@
     await wait(() => layer.textContent.includes('流程已有更新'), 'Concurrent edit did not block restore');
     layer.close();
     press(entry, '版本记录');
+    layer = dialog();
+    press(layer, '对比两个版本');
+    const panel = layer.querySelector('.revision-pair');
+    const [from, to] = panel.querySelectorAll('select');
+    await wait(() => from.options.length === 3, 'Three saved versions missing');
+    from.value = source.revision;
+    to.value = current.revision;
+    to.dispatchEvent(new Event('change'));
+    press(panel, '开始对比');
+    const view = await wait(() => panel.querySelector('.revision-graph'), 'Saved graph comparison missing');
+    for (const expected of ['原版摘要 → 第二版摘要','移除节点 · 原版归档','新增节点 · 新版核查',
+      '新增连线 · 新版核查.value → 输出.value','移除连线 · 原版归档.value → 输出.value','更新画布注释'])
+      assert(view.textContent.includes(expected), 'Saved pair omitted ' + expected);
+    assert(!view.textContent.includes('并发更新摘要') && !panel.querySelector('.revision-tool'), 'Unexpected current graph or tool');
+    press(layer, '查看版本');
     layer = await seeRevision(source.revision, '原版摘要');
     const currentLabel = '当前 · ';
     const restoredComparison = await compare(layer, '并发更新摘要 → 原版摘要');

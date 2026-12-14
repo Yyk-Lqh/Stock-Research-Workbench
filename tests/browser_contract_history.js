@@ -61,6 +61,79 @@
     const task=await call(url+'/runs','POST',{key:crypto.randomUUID(),revision:updated.revision,message:'查询演示资料',
       parameters:{args:{subject:'FIXTURE.SZ'}}});
     await wait(async()=> (await call('tasks/'+task.id)).status.state==='completed','updated tool');
-    window.contractHistoryQA={stage:'passed',task:task.id,changes:4,historyPreserved:true,localBeforeSave:true};
+    // Keep an unfinished editor change while comparing two non-current versions across pages.
+    DesktopWorkbench.focusReference('read');
+    const label=$('desktop-node-config').querySelector('[name="label"]');
+    label.value='未提交的本机修改';
+    label.dispatchEvent(new Event('input',{bubbles:true}));
+    const edits=()=>JSON.stringify(DesktopWorkbench.canvasSnapshot().edits);
+    const pending=edits();
+    assert(pending.includes(label.value),'missing local edit');
+    let latest=updated;
+    for (let i=0;i<19;i++) latest=await call(url,'PUT',{
+      name:saved.name,description:'后续保存 '+i,graph:updated.graph,base_revision:latest.revision
+    });
+    WorkflowChat.showDirectory();
+    const card=await wait(()=>[...document.querySelectorAll('.wfcat-card')].find(el=>el.querySelector('h3')?.textContent===saved.name),'version card');
+    card.querySelector('.wfcat-versions').click();
+    const layer=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open]'),'version history');
+    const click=name=>{
+      const control=[...layer.querySelectorAll('button')].find(el=>el.textContent===name && !el.disabled);
+      assert(control,'missing '+name);
+      control.click();
+    };
+    click('对比两个版本');
+    const panel=layer.querySelector('.revision-pair');
+    const [from,to]=panel.querySelectorAll('select');
+    const choose=(select,value)=>{
+      select.value=value;
+      assert(select.value===value,'revision not in list');
+      select.dispatchEvent(new Event('change'));
+    };
+    await wait(()=>to.options.length===20,'first page');
+    assert(to.value===latest.revision,'wrong default target');
+    choose(to,updated.revision);
+    click('加载更早的版本');
+    await wait(()=>from.options.length===21,'second page');
+    assert(to.value===updated.revision,'pagination reset chosen target');
+    choose(from,updated.revision);
+    assert(panel.querySelector('.primary').disabled,'same revision accepted');
+    choose(from,saved.revision);
+    const realFetch=window.fetch;
+    let release, fail=true;
+    window.fetch=async (endpoint,...options)=>{
+      if (!String(endpoint).includes('/revisions/compare-tools?')) return realFetch(endpoint,...options);
+      if (fail) {fail=false;return Response.json({error:{message:'请重试'}},{status:503});}
+      const reply=await realFetch(endpoint,...options);
+      const data=await reply.json();
+      await new Promise(resolve=>{release=resolve;});
+      return Response.json(data);
+    };
+    try {
+      click('开始对比');
+      await wait(()=>panel.textContent.includes('重试对比'),'retry');
+      click('重试对比');
+      await wait(()=>release,'late pair');
+      click('交换');
+      release();
+      await new Promise(resolve=>setTimeout(resolve,80));
+      assert(!panel.querySelector('.revision-tool'),'late response replaced selection');
+    } finally { window.fetch=realFetch; }
+    click('开始对比');
+    await wait(()=>panel.querySelector('.revision-tool')?.textContent.includes('新增 market'),'reverse fields');
+    click('交换');
+    assert(!panel.querySelector('.revision-tool'),'stale details left on screen');
+    click('开始对比');
+    await wait(()=>panel.querySelector('.revision-tool')?.textContent.includes('移除 market'),'forward fields');
+    assert(panel.textContent.includes('工具契约') && panel.textContent.includes('顶层字段变化 4 项') &&
+      !panel.textContent.includes('PRIVATE_VALUE') && !panel.textContent.includes('未提交的本机修改'),'unexpected saved comparison');
+    window.contractHistoryQA={stage:'saved-comparison'};
+    await wait(()=>window.contractHistoryContinue==='saved-comparison','comparison captures');
+    click('查看版本');
+    assert(!panel.querySelector('.revision-tool'),'old summary retained');
+    layer.close();
+    assert(edits()===pending && (await call(url)).revision===latest.revision,'comparison changed draft or saved flow');
+    window.contractHistoryQA={stage:'passed',task:task.id,changes:4,historyPreserved:true,localBeforeSave:true,
+      versions:21,paging:true,reverse:true,retry:true,staleIgnored:true,draftPreserved:true};
   })().catch(error=>{window.contractHistoryQA={stage:'failed',error:error.stack,notice:dialog()?.innerText.slice(-450)};});
 })();

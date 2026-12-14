@@ -118,7 +118,7 @@ window.WorkflowBindingPreview = (() => {
     return data;
   }
 
-  function fields(panel, info) {
+  function fields(panel, info, caption='与保存版对照') {
     const add = (tag,value,host=panel) => {
       const item = document.createElement(tag);
       item.textContent = value;
@@ -131,7 +131,7 @@ window.WorkflowBindingPreview = (() => {
     if (diff) {
       const box = add('details','');
       box.open = true;
-      add('summary','与保存版对照 · 顶层字段变化 '+diff.changes.length+' 项',box);
+      add('summary',caption+' · 顶层字段变化 '+diff.changes.length+' 项',box);
       for (const row of diff.changes) {
         const action = !row.before ? '新增' : !row.after ? '移除' : '变更';
         const detail = [row.before,row.after].filter(Boolean).map(format).join(' → ');
