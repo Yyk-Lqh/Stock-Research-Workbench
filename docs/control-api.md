@@ -236,3 +236,14 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 - `PUT /api/memory/{id}` 保留原始来源。更正命中另一条目的去重键时返回 409/`MEMORY_CONFLICT`，保留两条数据及原待写队列。历史兼容模式沿用现有只读规则。
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
+
+## 2026-12-14 增量接口
+
+| 方法与路径 | 用途 | 范围 |
+|---|---|---|
+| GET `/api/workflows/predictions` | [选择有效预测](prediction-1214.md) | 当前身份的专业模式 |
+| GET `/api/memory/tools/history` | [时间、任务、流程、节点、错误码与使用统计](tools-1214.md) | 当前身份与模式，游标分页 |
+| POST `/api/plugins/declarations/preview`、`/api/plugins/declarations/apply` | [清单预检和确认](plugin-development.md) | 工作区声明式导出插件 |
+| POST `/api/mcp/presets/openapi-mock` | [规范预检、按指纹保存模拟服务](openapi-1214.md) | 本机只读示例，首次保存默认无工具授权 |
+
+预测复核在原恢复入口增加 `revise` 和 `reject`，保留 `send` 与 `skip`。所有写入沿用既有会话和防跨站请求检查。历史权限不授予新执行。
