@@ -68,9 +68,9 @@
 
 自定义流程卡片的「版本记录」使用 `GET /api/workflows/definitions/{id}/revisions`，按保存顺序倒序返回，使用 `next_before` 继续分页。追加 `/{revision}` 可读取该版本的定义。向 `/{revision}/restore` 提交当前的 `base_revision`，可将旧定义按现行校验规则保存为同一流程的新版本。新版本的 `restored_from` 指向来源版本，保留原版本和独立的运行记录。
 
-在「对比两个版本」中，客户端并行读取两份已有的版本定义和 `GET /api/workflows/definitions/{id}/revisions/compare-tools?from={基准版本}&to={目标版本}`。流程结构沿用版本预览的比较逻辑。新增接口只返回工具引用变化和获准查看的字段差异。只接受两个不同的 64 位小写十六进制版本号，各出现一次。需要专业模式、有效记忆身份及同一未删除流程的两个可见版本。缺失、跨身份或跨流程的版本返回 `NOT_FOUND`。
+在「对比两个版本」中，客户端并行读取两份已有的版本定义和 `GET /api/workflows/definitions/{id}/revisions/compare-tools?from={基准版本}&to={目标版本}`。流程结构沿用版本预览的比较逻辑。接口返回工具引用变化、获准查看的字段差异和目标版本下游影响。只接受两个不同的 64 位小写十六进制版本号，各出现一次。需要专业模式、有效记忆身份及同一未删除流程的两个可见版本。缺失、跨身份或跨流程的版本返回 `NOT_FOUND`。
 
-响应含 `from`、`to` 和 `tools`。每条记录含节点 ID 列表 `nodes`、工具 `binding`、引用变化 `change` 和字段状态 `status`。同一绑定与同一组指纹的同类变化合并展示。只比较明确启用的绑定。
+响应含 `from`、`to`、`tools` 和 `impact`。`tools` 每条记录含节点 ID 列表 `nodes`、工具 `binding`、引用变化 `change` 和字段状态 `status`。同一绑定与同一组指纹的同类变化合并展示。只比较明确启用的绑定。
 
 | 字段 | 取值 | 含义 |
 |---|---|---|
@@ -78,6 +78,17 @@
 | `status` | `compared`、`partial` | 可对比或部分可对比，附带 `field_diff` |
 | `status` | `denied`、`unreviewed` | 当前授权或服务不可用、当前发现结果未复核，隐藏字段 |
 | `status` | `missing`、`single`、`builtin` | 记录不足、仅一侧有绑定、内置行情，不提供字段差异 |
+
+`impact.targets` 按目标版本的节点顺序列出待复核的启用节点，即使 `tools` 为空也会分析。每项含 `node`、入线变化标记 `rewired`、存在条件路径标记 `conditional` 和 `causes`。仅入线发生变化时，原因列表可能为空。每条原因含变化节点 ID `source` 和关系 `relation`。
+
+| 关系 | 含义 |
+|---|---|
+| `reference` | 变量或有效输入端口直接引用，允许跨越中间节点 |
+| `route` | 变量流程有直接连线，未识别出直接引用 |
+| `state` | 预测流程直接传递上游状态 |
+| `indirect` | 经过中间节点可达，未识别出直接引用 |
+
+当历史摘要可见且工具既有输出发生变化，直接引用可附带 `fields` 列表，含顶层字段名 `name` 和 `change`（`removed` 或 `changed`）。`whole: true` 表示引用整个结果，不能据此认定读取了某个字段。未返回字段提示也不能证明兼容。检测到环、断线或引用解析失败等情况会标记 `impact.incomplete`。此标记不替代流程校验。详见[下游影响](workbench-32.md)。
 
 比较不触发远端发现、执行、保存或恢复。字段来自两个指定版本，不用当前声明补齐缺失字段。详见[版本对比验收](workbench-31.md)。
 
