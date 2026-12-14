@@ -1,8 +1,12 @@
 """在临时工作区衡量调用记录查询，拒绝传入真实数据库。"""
+import argparse
 import json
+import math
 import statistics
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from time import perf_counter
 
 from cryptography.fernet import Fernet
@@ -46,7 +50,88 @@ def measure(store, query):
     return {"median_ms": statistics.median(times), "samples_ms": times, "rows": len(first["items"])}
 
 
+def summary(samples):
+    ordered = sorted(samples)
+    return {"count": len(samples), "median_ms": round(statistics.median(samples), 2),
+            "p95_ms": round(ordered[math.ceil(len(samples) * .95) - 1], 2), "max_ms": round(ordered[-1], 2)}
+
+
+class SerializedStore(Store):
+    """Reproduce the old history read lock on the disposable database."""
+
+    def history_reader(self):
+        return self.db()
+
+
+def concurrent(root, count=3000, rounds=32, factory=Store):
+    """Rotate four queries across two owners and modes sharing the same Store."""
+    secret = Fernet.generate_key()
+    store = factory(root, secret)
+    seed(store, count)
+    queries = {"first": {"limit": ["10"]}, "usage": {"view": ["usage"]},
+               "missing": {"q": ["unknown"]}, "binding": {"binding": ["demo:tool7"]}}
+    scopes = [(owner, mode) for owner in ("fixture", "peer") for mode in ("standard", "professional")]
+    tasks = {scope: [] for scope in scopes}
+    for i in range(count):
+        scope = ("peer" if i % 5 == 0 else "fixture", "standard" if i % 3 else "professional")
+        tasks[scope].append(str(i))
+    expected = {}
+    reopened = []
+    for i in range(20):
+        start = perf_counter()
+        store = factory(root, secret)
+        result = page(store, *scopes[i % 4], queries["first"])
+        reopened.append((perf_counter() - start) * 1000)
+        assert len(result["items"]) == 10
+    for scope, ids in tasks.items():
+        expected[scope] = {name: page(store, *scope, args) for name, args in queries.items()}
+        rows = expected[scope]
+        assert not rows["missing"]["items"]
+        assert [item["task"] for item in rows["first"]["items"]] == [ids[-1]] * 10
+        assert [item["task"] for item in rows["binding"]["items"]] == ids[-20:][::-1]
+        assert all(item["binding"] == "demo:tool7" for item in rows["binding"]["items"])
+        assert {item["binding"]: item["count"] for item in rows["usage"]["items"]} == {
+            f"demo:tool{j}": len(ids) for j in range(10)}
+
+    gate = Barrier(len(scopes), timeout=30)
+
+    def read(scope, name):
+        gate.wait()
+        start = perf_counter()
+        result = page(store, *scope, queries[name])
+        elapsed = (perf_counter() - start) * 1000
+        assert result == expected[scope][name], (scope, name)
+        return name, elapsed
+
+    samples = {name: [] for name in queries}
+    with ThreadPoolExecutor(max_workers=len(scopes)) as pool:
+        for i in range(rounds):
+            jobs = [pool.submit(read, scope, list(queries)[(i + j) % len(queries)]) for j, scope in enumerate(scopes)]
+            for job in jobs:
+                name, elapsed = job.result()
+                samples[name].append(elapsed)
+    return {"tasks": count, "events": count * 20, "workers": len(scopes), "rounds": rounds,
+            "verified": rounds * len(scopes), "reopen_and_first": summary(reopened),
+            "queries": {name: summary(times) for name, times in samples.items()}}
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--concurrent", action="store_true", help="两个身份、两种模式并发查询并核对每一页")
+    options.add_argument("--compare-lock", action="store_true", help="在等量合成数据上交替比较原串行读取与独立只读连接")
+    args = parser.parse_args()
+    if args.compare_lock:
+        batches = []
+        for factory in (SerializedStore, Store, Store, SerializedStore):
+            with tempfile.TemporaryDirectory() as root:
+                batches.append({"reader": factory.__name__, **concurrent(Path(root), factory=factory)})
+        print(json.dumps(batches, indent=2))
+        return
+    if args.concurrent:
+        with tempfile.TemporaryDirectory() as root:
+            print(json.dumps(concurrent(Path(root)), indent=2))
+        return
     report = {}
     for count in (100, 3000):
         with tempfile.TemporaryDirectory() as root:

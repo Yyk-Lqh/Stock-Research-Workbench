@@ -1,6 +1,8 @@
 """Console history must page only the active owner's terminal events."""
 import json
+import sqlite3
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import test_control
@@ -84,6 +86,25 @@ class ToolHistoryTests(unittest.TestCase):
             {"binding": "demo:other", "count": 1, "recent": "2026-12-12T09:00:00+00:00"},
         ])
         self.assertEqual(sum(row["count"] for row in usage["items"]), len(self.page()["items"]))
+
+    def test_history_reader_cannot_write_and_sees_only_committed_events(self):
+        from stock_predict_mailer.control.tool_history import page
+
+        owner = self.owner()
+        tid = self.task(owner)
+        self.log(tid)
+        store = self.server.store
+        with store.history_reader() as reader:
+            with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+                reader.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)", (tid, "{}"))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with store.db() as writer:
+                writer.execute("INSERT INTO task_events(task_id,body) SELECT task_id,body FROM task_events WHERE task_id=?", (tid,))
+                jobs = [pool.submit(page, store, owner, "standard", query) for query in ({}, {"view": ["usage"]})]
+                self.assertEqual(len(jobs[0].result(timeout=5)["items"]), 1)
+                self.assertEqual(jobs[1].result(timeout=5)["items"][0]["count"], 1)
+        self.assertEqual(len(self.page()["items"]), 2)
+        self.assertEqual(self.page(view="usage")["items"][0]["count"], 2)
 
     def test_binding_matches_exactly_before_limit(self):
         tid = self.task(self.owner())

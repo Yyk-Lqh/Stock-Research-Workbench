@@ -6,7 +6,7 @@ import re
 import sqlite3
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import ValidationError
@@ -68,6 +68,11 @@ class Store:
             except InvalidToken:
                 raise ServiceError("SECRET_CONFIG", "主密钥无法解密已有工作区，请恢复原主密钥") from None
             con.execute(HISTORY_INDEX)
+
+    def history_reader(self):
+        """One read-only SELECT with its own SQLite snapshot, independent of other readers."""
+        uri = self.db_path.absolute().as_uri() + "?mode=ro"
+        return closing(sqlite3.connect(uri, uri=True, timeout=10))
 
     @contextmanager
     def db(self):

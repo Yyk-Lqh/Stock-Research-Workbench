@@ -161,7 +161,9 @@ def page(store, owner, mode, query):
         )
     """
     values.extend((*SOURCES, *STATES, source, source, status, status, *params))
-    with store.db() as con:
+    # Both branches check ownership and mode in the same SELECT as their results.
+    # Do not hold the workspace write lock during a potentially long aggregation.
+    with store.history_reader() as con:
         if usage:
             # SQLite takes stamp from the row with the maximum event sequence per binding.
             rows = con.execute(sql + """
