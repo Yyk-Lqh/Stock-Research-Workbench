@@ -384,13 +384,21 @@ class ExtendedWorkflowTests(unittest.TestCase):
         self.assertEqual(self.result(self.run_flow(self.save("空迭代", graph), "空列表", items=[])), [])
 
     def waiting(self, task, node_id=None):
-        for _ in range(100):
-            events = self.client.get(f"/api/tasks/{task}/events", headers=MODE).json()["events"]
+        # A real stdio backup can still be starting after 100 short polls.
+        deadline = time.monotonic() + 15
+        after = 0
+        while time.monotonic() < deadline:
+            response = self.client.get(f"/api/tasks/{task}/events", headers=MODE, params={"after": after})
+            self.assertEqual(response.status_code, 200)
+            events = response.json()["events"]
             if waiting := next((item for item in reversed(events) if item.get("status") == "needs_input"
                                 and (node_id is None or item.get("step") == node_id)), None):
                 return waiting
-            time.sleep(.02)
-        self.fail("node did not request input")
+            if events:
+                after = events[-1]["seq"]
+            time.sleep(.05)
+        state = self.client.get(f"/api/tasks/{task}", headers=MODE).json()["status"]["state"]
+        self.fail(f"node {node_id} did not request input within 15s (task state={state}, seq={after})")
 
     def test_pause_validate_resume_cancel_and_timeout(self):
         key = self.access()
