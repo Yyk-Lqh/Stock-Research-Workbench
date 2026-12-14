@@ -68,6 +68,19 @@
 
 自定义流程卡片的「版本记录」使用 `GET /api/workflows/definitions/{id}/revisions`，按保存顺序倒序返回，使用 `next_before` 继续分页。追加 `/{revision}` 可读取该版本的定义。向 `/{revision}/restore` 提交当前的 `base_revision`，可将旧定义按现行校验规则保存为同一流程的新版本。新版本的 `restored_from` 指向来源版本，保留原版本和独立的运行记录。
 
+在「对比两个版本」中，客户端并行读取两份已有的版本定义和 `GET /api/workflows/definitions/{id}/revisions/compare-tools?from={基准版本}&to={目标版本}`。流程结构沿用版本预览的比较逻辑。新增接口只返回工具引用变化和获准查看的字段差异。只接受两个不同的 64 位小写十六进制版本号，各出现一次。需要专业模式、有效记忆身份及同一未删除流程的两个可见版本。缺失、跨身份或跨流程的版本返回 `NOT_FOUND`。
+
+响应含 `from`、`to` 和 `tools`。每条记录含节点 ID 列表 `nodes`、工具 `binding`、引用变化 `change` 和字段状态 `status`。同一绑定与同一组指纹的同类变化合并展示。只比较明确启用的绑定。
+
+| 字段 | 取值 | 含义 |
+|---|---|---|
+| `change` | `added`、`removed`、`changed`、`retained` | 新增、解除、指纹变化或保留 |
+| `status` | `compared`、`partial` | 可对比或部分可对比，附带 `field_diff` |
+| `status` | `denied`、`unreviewed` | 当前授权或服务不可用、当前发现结果未复核，隐藏字段 |
+| `status` | `missing`、`single`、`builtin` | 记录不足、仅一侧有绑定、内置行情，不提供字段差异 |
+
+比较不触发远端发现、执行、保存或恢复。字段来自两个指定版本，不用当前声明补齐缺失字段。详见[版本对比验收](workbench-31.md)。
+
 `DELETE /api/workflows/definitions/{id}` 接收当前的 `base_revision`。流程所有者确认删除后，目录移除该自定义流程，自动触发停止，运行记录保留。内置流程受保护。
 
 「与当前版本对比」读取打开版本记录时确认的当前版本和所选版本。对比方向是当前版本到所选版本，节点以 ID 匹配，连线按端口、字段和条件匹配。对比读取已保存的定义，恢复时仍以服务端校验为准。
