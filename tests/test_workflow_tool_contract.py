@@ -110,7 +110,12 @@ class WorkflowToolContractTests(unittest.TestCase):
         self.assertFalse(stale["runnable"])
         self.assertTrue(any(issue["code"] == "TOOL_CONTRACT_CHANGED" for issue in stale["issues"]))
         replacement = deepcopy(flow["graph"])
-        new_contract = self.directory()["definitions"][self.binding]["contract"]
+        preview = self.client.post("/api/workflows/tools/replacement", headers=MODE, json={
+            "graph": replacement, "node": "read", "before": self.binding, "after": self.binding, "rebind": True})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertFalse(preview.json()["errors"])
+        new_contract = preview.json()["current_contract"]
+        self.assertEqual(new_contract, self.directory()["definitions"][self.binding]["contract"])
         self.assertNotEqual(new_contract, definition["contract"])
         replacement["nodes"][1]["data"]["config"]["contracts"][self.binding] = new_contract
         self.assertTrue(self.validate(replacement)["runnable"])

@@ -41,7 +41,7 @@ class ContractTests(unittest.TestCase):
         tool = {"name": "get_context", "inputSchema": {
             "type": "object", "properties": {field: {"type": kind, **extra}}, "required": [field], "additionalProperties": False},
             "outputSchema": {"type": "object", "properties": {output: {"type": "array", "description": "private-output-example"}}}}
-        analysis_tools.record_discovery(self.store, service, {"tools": [tool]})
+        return analysis_tools.record_discovery(self.store, service, {"tools": [tool]})
 
     def inspect(self):
         with patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError), patch.object(
@@ -50,6 +50,45 @@ class ContractTests(unittest.TestCase):
             result = self.client.post(URL, json=self.payload, headers=MODE)
         self.assertEqual(result.status_code, 200, result.text)
         return result.json()
+
+    def test_rebind_requires_stale_pin_review_and_current_access(self):
+        self.prepare()
+        self.payload.update(after=self.before, rebind=True)
+        cfg = self.lookup["data"]["config"]
+
+        def status():
+            return self.client.post(URL, json=self.payload, headers=MODE).status_code
+
+        self.assertEqual(status(), 400)
+        cfg["contracts"] = {self.before: "a" * 64}
+        self.assertEqual(status(), 403)
+        token = self.discover(self.old)
+        self.assertEqual(status(), 403)
+        analysis_tools.review(self.store, self.old["id"], {"tools": ["get_context"], "discovery_token": token})
+        info = self.inspect()
+        self.assertFalse(info["errors"])
+        self.assertIn("旧版指纹", str(info["warnings"]))
+        self.assertNotIn("private-output-example", str(info))
+        self.assertRegex(info["current_contract"], r"^[a-f0-9]{64}$")
+        cfg["outputs"] = [{"name": "summary", "type": "text", "path": ["facts"]}]
+        self.assertIn("所选输出类型", str(self.inspect()["errors"]))
+        cfg["outputs"][0]["type"] = "list"
+        self.assertFalse(self.inspect()["errors"])
+        del cfg["outputs"]
+        cfg["contracts"][self.before] = info["current_contract"]
+        self.assertEqual(status(), 400)
+        cfg["contracts"][self.before] = "b" * 64
+        self.assertNotEqual(self.inspect()["revision"], info["revision"])
+        cfg["source"] = "start.amount"
+        self.assertIn("必须是对象", str(self.inspect()["errors"]))
+        self.lookup["data"].update(type="analysis", config={"tools": [self.before], "strategy": "react",
+                                                            "contracts": cfg["contracts"]})
+        self.assertFalse(self.inspect()["errors"])
+        self.lookup["data"]["config"]["disabled_tools"] = [self.before]
+        self.assertEqual(status(), 400)
+        self.lookup["data"]["config"]["disabled_tools"] = []
+        self.discover(self.old, field="ticker")
+        self.assertEqual(status(), 403)
 
     def test_dynamic_object_and_output_changes_do_not_leak_examples(self):
         self.prepare()

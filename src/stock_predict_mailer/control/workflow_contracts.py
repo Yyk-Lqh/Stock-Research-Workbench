@@ -1,4 +1,5 @@
 """Read-only replacement checks. The MCP client still checks live schemas on execution."""
+import re
 from collections import defaultdict
 
 from ..agent_service.contracts import ServiceError
@@ -28,8 +29,14 @@ def _snapshot(store, before, after, neighbors):
         if not profile or after not in granted or not workflow_tools.can_read_mcp(profile, name):
             raise ServiceError("PERMISSION_DENIED", "候选工具未启用或缺少主 Agent 只读授权")
         candidate, reason = _cached(con, profile, name)
+        definition = None
+        if before == after:
+            definition = workflow_tools.local_definition(store, profile, name)
+            if reason or not definition["reviewed"]:
+                raise ServiceError("PERMISSION_DENIED", "请先在工具中心测试与发现，并复核当前工具契约")
         sid, name = before.split(":") if before else ("", "")
-        old = profiles.get(sid)
+        # A rebind has only the original pin. The cached schema belongs to the new version.
+        old = profiles.get(sid) if before != after else None
         previous = {}
         if old and before in granted and name in old["allowed_tools"] and old["effects"].get(name) == "read":
             previous, _ = _cached(con, old, name)
@@ -42,7 +49,7 @@ def _snapshot(store, before, after, neighbors):
                 tool, _ = _cached(con, source, name)
                 cached[binding] = tool
                 stamp.append([binding, source.get("analysis_revision"), tool.get("contract")])
-        return previous, candidate, reason, stamp, cached
+        return previous, candidate, reason, stamp, cached, definition
 
 
 def _type(nodes, ref):
@@ -333,18 +340,28 @@ def _fields(shape):
 
 
 def preview(store, raw):
-    if (not isinstance(raw, dict) or set(raw) != {"graph", "node", "before", "after"}
+    rebind = isinstance(raw, dict) and raw.get("rebind") is True
+    fields = {"graph", "node", "before", "after"}
+    if rebind:
+        fields.add("rebind")
+    if (not isinstance(raw, dict) or set(raw) != fields
             or not all(isinstance(raw[k], str) and _TOOL.fullmatch(raw[k]) for k in ("before", "after"))
-            or not isinstance(raw["node"], str) or raw["before"] == raw["after"]):
-        raise ServiceError("INVALID_INPUT", "请指定节点和两个不同的 MCP 工具")
+            or not isinstance(raw["node"], str) or (raw["before"] == raw["after"]) != rebind):
+        raise ServiceError("INVALID_INPUT", "请指定不同的工具，或明确重新绑定原工具")
     graph = workflow_wiring.draft_graph(raw["graph"])
     typed = values.dataflow(graph)
     nodes = {node["id"]: {"config": {}, **node["data"]} for node in graph["nodes"]}
     key, before, after = raw["node"], raw["before"], raw["after"]
     node = nodes.get(key)
-    if (len(nodes) != len(graph["nodes"]) or not node or ("mcp", before) not in workflow_dependencies.references(node, typed)
-            or node["type"] == "analysis" and after in node["config"].get("tools", [])):
+    if len(nodes) != len(graph["nodes"]) or not node or ("mcp", before) not in workflow_dependencies.references(node, typed):
+        raise ServiceError("INVALID_WORKFLOW", "绑定不存在或已停用")
+    if node["type"] == "analysis" and node["config"]["tools"].count(after) != (1 if rebind else 0):
         raise ServiceError("INVALID_WORKFLOW", "绑定不存在、已停用或候选工具已在节点内")
+    if rebind:
+        pins = node["config"].get("contracts")
+        old_pin = pins.get(before) if isinstance(pins, dict) else None
+        if not isinstance(old_pin, str) or not re.fullmatch("[0-9a-f]{64}", old_pin):
+            raise ServiceError("INVALID_INPUT", "原节点缺少有效的契约指纹")
     errors, warnings = [], []
     try:
         source, mapped = _arguments(store, nodes, graph["edges"], key, typed, errors, warnings)
@@ -352,7 +369,20 @@ def preview(store, raw):
         neighbors = _adjacent(nodes, graph["edges"], key) if typed else {}
     except (ServiceError, KeyError, ValueError, TypeError, AttributeError, IndexError):
         raise ServiceError("INVALID_WORKFLOW", "无法解析草稿中的参数或连线，请先校验流程") from None
-    previous, candidate, reason, stamp, cached = _snapshot(store, before, after, neighbors)
+    previous, candidate, reason, stamp, cached, definition = _snapshot(store, before, after, neighbors)
+    if rebind:
+        current = definition["contract"]
+        if current == old_pin:
+            raise ServiceError("INVALID_INPUT", "原节点已绑定当前契约，无需重新绑定")
+        if node["type"] == "tool":
+            from . import workflow_tool_fields
+
+            try:
+                workflow_tool_fields.validate(node["config"], definition, key)
+            except ServiceError as exc:
+                errors.append(exc.message)
+        stamp.extend([old_pin, current, analysis_tools.signature(graph)])
+        warnings.append("仅保留旧版指纹，无法还原旧版字段。请核对当前输入、输出和下游引用。")
     inputs = analysis_tools.schema_outline(candidate.get("input"))
     outputs = candidate.get("output_shape")
     if reason:
@@ -381,6 +411,8 @@ def preview(store, raw):
         warnings.append("工具结果供 Agent 使用，节点输出由模型生成。")
     report = {"source": source, "downstream": users, "inputs": _fields(inputs), "outputs": _fields(outputs),
               "errors": errors, "warnings": list(dict.fromkeys(warnings))}
+    if rebind:
+        report["current_contract"] = current
     return {**report, "revision": analysis_tools.signature([stamp, report])}
 
 
@@ -393,7 +425,7 @@ def arguments(store, raw):
     if binding == workflow_stock.TOOL:
         schema, reason, candidate = workflow_stock.DEFINITION["parameters"], "", {}
     else:
-        _, candidate, reason, _, _ = _snapshot(store, None, binding, {})
+        _, candidate, reason, _, _, _ = _snapshot(store, None, binding, {})
         if not candidate and not reason:
             raise ServiceError("TOOL_NOT_FOUND", "最近发现中无此工具，请重新测试与发现")
         schema = candidate.get("input")
