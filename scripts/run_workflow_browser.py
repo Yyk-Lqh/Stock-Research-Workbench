@@ -102,6 +102,8 @@ GROUPS = {
         Scenario("prediction-agent", "prediction_agent", 9328, "workflowAgentQA", options=("--agent-provider-port", "9428", "--agent-prediction")),
     ),
     "tools": (
+        Scenario("prediction-analysis", "browser_prediction_analysis.js", 19626, "predictionAnalysisQA",
+                 options=STOCK, query="#workflow-catalog"),
         Scenario("prediction-review", "prediction_review", 20198, "predictionReviewQA", options=STOCK),
         Scenario("tool-fields", "tool_fields", 20197, "workflowToolFieldsQA", options=STOCK, query="#tools"),
         Scenario("tool-recovery", "browser_tool_recovery.js", 19614, "recoveryQA",
@@ -119,6 +121,11 @@ GROUPS = {
         Scenario("standard-tools", "browser_standard_tools.js", 8947, "standardToolsQA", query="#analysis"),
         Scenario("expert-preparation", "browser_expert_preparation.js", 18783, "expertPreparationQA", query="#analysis",
                  options=("--expert-fixture",)),
+        Scenario("viewports", "browser_workbench_viewports.js", 19625, "viewportsQA", query="#analysis"),
+        Scenario("metrics", "browser_workbench_metrics.js", 19624, "metricsQA", query="#analysis"),
+        Scenario("local-plugin", "browser_local_plugin.js", 19542, "localPluginQA", query="#tools"),
+        Scenario("theme-gallery", "browser_console_theme_gallery.js", 8948, "themeGalleryQA"),
+        Scenario("openapi-mock", "browser_openapi_mock.js", 19621, "openApiMockQA", query="#tools"),
         Scenario("openapi-summary", "browser_openapi_summary.js", 19540, "openApiQA", query="#tools"),
         Scenario("finance-tools", "browser_finance_tools.js", 19560, "financeToolsQA", query="#analysis",
                  options=("--expert-fixture",)),
@@ -427,7 +434,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY):
         web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
         paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
-                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "app.js"]
+                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "tool-activity.js", "openapi-mock.js", "app.js"]
         expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
         browser("js", """window.qaAssets = async names => {
           const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
@@ -458,7 +465,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + 145
+    deadline = time.monotonic() + (300 if scenario.name == "viewports" else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -493,7 +500,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name == TOOL_DIRECTORY:
+                if scenario.name == "viewports":
+                    viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
+                                 "1280x800", "1024x768", "768x1024", "390x844", "375x812")
+                    for size in viewports:
+                        browser("viewport", size)
+                        layout = read_object(browser("js", "window.measureViewport()"))
+                        save_json(folder / f"{stage}-{size}.json", layout)
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if layout["overflow"] > 1 or not layout["visible"]:
+                            raise RuntimeError(f"{stage} {size} 布局异常 {layout}")
+                    browser("viewport", "1600x1000")
+                elif scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
                 elif stage == "model-services-mobile":
                     browser("viewport", "390x844")
