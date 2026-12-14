@@ -76,6 +76,33 @@ class ToolRecoveryTests(unittest.TestCase):
         self.assertEqual(end["summary"], {"error": {"code": "CALL_TIMEOUT", "attempts": 2}})
         self.assertFalse(any(e["kind"] == "node_result" and e["step"] in ("out", "review") for e in events))
 
+    def test_retry_then_backup_and_manual_supplement_once(self):
+        self.routes()
+        # A successful backup still requires a person to review the source.
+        self.graph["nodes"] = [n for n in self.graph["nodes"] if n["id"] != "other"]
+        self.graph["edges"] = [e for e in self.graph["edges"] if e["target"] not in ("other", "review")]
+        self.cfg["recovery"].pop("path")
+        self.cfg["recovery"]["empty"] = False
+        self.graph["edges"].append(edge("backup", "review"))
+        flow = self.save("备用资料人工补充", self.graph)
+        original = self.server.engine.mcp.call
+
+        async def invoke(sid, *args, **kwargs):
+            if sid == self.service["id"]:
+                raise ServiceError("CALL_TIMEOUT", "隔离测试超时")
+            return await original(sid, *args, **kwargs)
+
+        with patch.object(self.server.engine.mcp, "call", side_effect=invoke) as call:
+            tid = self.submit(flow, {"key": uuid.uuid4().hex, "revision": flow["revision"], "message": "补充来源",
+                                     "parameters": {"ticker": "TEST.SZ"}})
+            event = self.waiting(tid, "review")
+            reply = {"node": "review", "request_id": event["request_id"], "values": {"note": "仅为合成测试资料"}}
+            response = self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json=reply)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(self.result(self.terminal(tid)), reply["values"]["note"])
+            self.assertEqual([item.args[0] for item in call.call_args_list],
+                             [self.service["id"], self.service["id"], self.backup.split(":")[0]])
+
     def test_empty_pauses_and_resumes_without_calling_again(self):
         self.routes()
         flow = self.save("补充资料", self.graph)

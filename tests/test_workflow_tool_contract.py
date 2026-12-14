@@ -102,6 +102,28 @@ class WorkflowToolContractTests(unittest.TestCase):
         self.assertEqual(event["revision"], flow["revision"])
         self.assertEqual(event["downstream"], ["out"])
         self.assertNotIn("FIXTURE.SZ", response.text)
+        # Re-authorize the replacement instance. A frozen historical run stays unchanged.
+        discovered = self.client.post(f"/api/mcp/{self.sid}/test", json={})
+        self.assertEqual(discovered.status_code, 200, discovered.text)
+        self.review(discovered.json()["discovery_token"])
+        stale = self.validate(flow["graph"])
+        self.assertFalse(stale["runnable"])
+        self.assertTrue(any(issue["code"] == "TOOL_CONTRACT_CHANGED" for issue in stale["issues"]))
+        replacement = deepcopy(flow["graph"])
+        new_contract = self.directory()["definitions"][self.binding]["contract"]
+        self.assertNotEqual(new_contract, definition["contract"])
+        replacement["nodes"][1]["data"]["config"]["contracts"][self.binding] = new_contract
+        self.assertTrue(self.validate(replacement)["runnable"])
+        updated = self.client.put(f"{BASE}/{flow['id']}", headers=MODE, json={
+            "name": flow["name"], "base_revision": flow["revision"], "graph": replacement})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertNotEqual(updated.json()["revision"], flow["revision"])
+        version = self.client.get(f"{BASE}/{flow['id']}/revisions/{flow['revision']}", headers=MODE).json()
+        self.assertEqual(version["graph"], flow["graph"])
+        fresh = self.run_flow(updated.json(), "NEW.SZ")
+        self.assertEqual(self.result(fresh), "mcp-close")
+        self.assertNotEqual(fresh["id"], task["id"])
+        self.assertEqual(self.client.get(f"/api/tasks/{task['id']}", headers=MODE).json(), history)
 
     def test_mapping_schema_validation_falsy_values_template_paths_and_redaction(self):
         schema = {"type": "object", "required": ["subject", "n", "flag"], "additionalProperties": False, "properties": {
