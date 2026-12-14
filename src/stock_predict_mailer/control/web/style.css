@@ -3515,6 +3515,12 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-port[data-invalid]::before { border: 2px solid var(--danger); background: var(--surface); }
 #desktop-focus .desktop-flow-node[data-drop-invalid] { outline-color: var(--danger); }
 .workflow-issues { display: grid; gap: 8px; }
+.binding-preview { min-width:0; overflow-wrap:anywhere; }
+.binding-preview summary { cursor:pointer; font-weight:600; }
+.binding-preview section { display:grid; gap:4px; padding:9px 0; border-top:1px solid var(--rule); }
+.binding-preview :is(code,small) { color:var(--ink-2); font-size:12px; }
+.binding-preview [data-change="新增"] strong { color:var(--accent); }
+.binding-preview [data-change="解除"] strong { color:var(--danger); }
 .workflow-issues .desktop-flow-issue, #workflow-node-issues .desktop-flow-issue { text-align: left; padding: 7px; overflow-wrap: anywhere; }
 .desktop-flow-issue[data-severity="error"] { color: var(--danger); }
 .desktop-flow-issue[data-severity="warning"] { color: var(--ink-2); }

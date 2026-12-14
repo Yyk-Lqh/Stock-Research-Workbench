@@ -125,6 +125,8 @@
     const checked=await wait(dependencies,'Agent dependency missing');
     assert(checked.textContent.includes('Agent 2') && checked.textContent.includes('已授权只读'),'Wrong dependency state');
     assert(checked.textContent.includes('演示资料 · get_context'),'Service label missing');
+    assert(checked.closest('dialog').querySelector('[data-change="新增"] code')?.textContent.endsWith(':get_context'),
+      'Missing new Agent candidate');
     await stage('dependencies');
     const chosen=AnalysisMode.read('tools');
     AnalysisMode.write('tools',[]);

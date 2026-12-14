@@ -151,6 +151,9 @@
     await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'revalidated dependency');
     assert(issues().textContent.includes('备用资料') && issues().textContent.includes('校验通过'),'unexpected validation');
     assert((await latest()).revision===flow.revision,'implicit save');
+    const diff = issues().querySelector('.binding-preview');
+    assert(diff?.querySelector('[data-change="解除"] code')?.textContent===profile.id+':get_context' &&
+      diff.querySelector('[data-change="新增"] code')?.textContent===alternative,'incorrect saved binding delta');
     await stage('revalidated');
     press(issues(),'关闭');
     assert(lookup(state()).binding===alternative && lookup(state()).source==='start.args','lost parameters');
@@ -189,10 +192,26 @@
     label.value='待提交的节点标题';
     label.dispatchEvent(new Event('input',{bubbles:true}));
     await DesktopWorkbench.checkWorkflow({show:true});
+    assert(issues().querySelector('[data-change="保留"] code')?.textContent===profile.id+':get_context',
+      'title edit changed tool binding');
     press(issues(),'替换工具');
     assert(!choice() && issues().textContent.includes('请先提交节点参数'),'pending node not protected');
     press(issues(),'关闭');
     assert(label.value==='待提交的节点标题','pending field lost');
+    const pending = $('desktop-node-config').querySelector('[data-config-key="binding"]');
+    await wait(()=>[...pending.options].some(opt=>opt.value===alternative),'alternative binding available');
+    pending.value=alternative;
+    pending.dispatchEvent(new Event('input',{bubbles:true}));
+    const snapshot=JSON.stringify(state().edits);
+    await DesktopWorkbench.checkWorkflow({show:true});
+    const preview=issues().querySelector('.binding-preview');
+    assert(preview?.querySelector('[data-change="新增"] code')?.textContent===alternative &&
+      preview.querySelector('[data-change="解除"] code')?.textContent===profile.id+':get_context','unsaved binding delta');
+    assert(!preview.textContent.includes('start.args') && !preview.textContent.includes('待提交的节点标题'),'raw fields leaked');
+    await stage('draft-bindings');
+    press(issues(),'关闭');
+    assert(snapshot===JSON.stringify(state().edits) && pending.value===alternative &&
+      lookup(state()).binding===profile.id+':get_context','preview wrote pending fields');
     ConsoleNavigation.navigate('tools');
     await wait(service,'back to service directory');
     tab('mcp');

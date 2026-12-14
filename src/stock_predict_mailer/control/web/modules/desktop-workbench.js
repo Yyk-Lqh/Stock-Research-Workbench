@@ -348,6 +348,7 @@ window.DesktopWorkbench = (() => {
     text(dialog,'h3','流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
     else text(dialog,'p',dependencies.some(item=>item.binding)?'当前流程校验通过。工具参数将在调用时核对。':'校验通过，可以运行。');
+    WorkflowBindingPreview.show(dialog,savedGraph,graph,nodeDrafts);
     if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
       graph, snapshot:()=>canvasSnapshot().graph, nodeById, focus:focusReference, check:checkWorkflow,
       pending:id=>nodeDrafts.has(id),
