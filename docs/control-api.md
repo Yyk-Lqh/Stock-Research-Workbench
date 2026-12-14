@@ -78,6 +78,11 @@
 
 `POST /api/workflows/tools/replacement` 只读预检接收 `graph`、`node`、原工具 `before` 和候选工具 `after`。默认要求两个不同的 MCP 工具。若明确传入 `rebind: true`，则要求前后为同一工具、旧指纹有效且已失配、服务可用并已复核当前只读契约。此时额外返回 `current_contract`。应用前重新请求预检，并核对 `revision`、`current_contract` 和 `errors`。此接口不会更新草稿或保存版本。详见[原工具重新绑定](workbench-29.md)。
 
+同名重绑可选传入 `baseline`，仅含保存版流程的 `id` 和 `revision`。仅当该版本属于当前身份、未删除且节点、工具、旧指纹均匹配时读取历史摘要。未找到本人版本返回 `NOT_FOUND`。基准缺失、节点或指纹不匹配、没有可用摘要时省略 `field_diff` 并保留旧版指纹提示。
+
+- `field_diff.changes[]` 含 `side`（input 或 output）、`name`、`before`、`after`。两侧记录含 `types` 数组与 `required` 布尔值。新增项的 `before` 为 null，移除项的 `after` 为 null。
+- `field_diff.partial` 列出记录不完整的方向。空变化列表只代表没有可确认的顶层字段变化，不能据此跳过复核。摘要及权限边界见[字段版本对照](workbench-30.md)。
+
 流程定义可带 `image: {mime, data}`。服务端只接受不超过 512 KiB 且文件头匹配的 PNG、JPEG 或 WebP，图像随流程版本持久化。省略图像会保留原图像，传入 `null` 会恢复默认图标。
 
 `POST /api/workflows/definitions/{id}/runs` 接收 `revision`、`key`、`message` 与 `parameters`，可附带 `model_id`、`tools` 和 `reasoning_effort`。响应是既有任务对象，其中 `metadata.workflow` 保存执行图快照、流程归属与本轮选择。同一个提交标识在同一流程内重放会返回原任务。用户主动重试使用新的标识。执行状态、事件、取消和报告沿用 `/api/tasks/{id}` 及其子接口。
