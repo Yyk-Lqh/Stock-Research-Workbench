@@ -12,7 +12,7 @@ SOURCES = ("mcp", "local", "market", "http", "check", "chart", "report", "mail")
 STATES = ("completed", "failed", "canceled", "submitted", "simulated", "partial", "uncertain", "retry", "not_due")
 # The same predicate lets SQLite seek terminal events without decoding charts or model streams.
 TERMINAL = HISTORY_INDEX.split(" WHERE ", 1)[1]
-FILTERS = {"task": "e.task_id", "workflow": "json_extract(t.body,'$.metadata.workflow.flow.id')",
+FILTERS = {"binding": "e.binding", "task": "e.task_id", "workflow": "json_extract(t.body,'$.metadata.workflow.flow.id')",
            "step": "e.step", "code": "e.code"}
 
 
@@ -26,7 +26,7 @@ def _filters(args):
         if name not in args:
             continue
         value = args[name].strip()
-        if not value or len(value) > 128 or "\0" in value:
+        if not value or len(value) > (193 if name == "binding" else 128) or "\0" in value:
             invalid()
         if name == "code":
             if not re.fullmatch("[a-zA-Z][a-zA-Z0-9_]{0,63}", value):

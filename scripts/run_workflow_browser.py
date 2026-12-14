@@ -228,6 +228,20 @@ def capture_tool_stage(browser, stage, folder):
         browser("screenshot", str(folder / "dark.png"))
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="light"]')
+    elif stage == "binding-impact":
+        browser("viewport", "390x844")
+        fits = browser("js", """(() => {
+          const el = document.querySelector('dialog.pd-dialog[open]');
+          const box = el.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+            el.scrollWidth <= el.clientWidth && el.querySelector('.pd-refs').scrollWidth <= el.clientWidth;
+        })()""".replace("\n", " "))
+        if fits != "true":
+            raise RuntimeError("Tool references overflow on mobile")
+        browser("screenshot", "--viewport", str(folder / "binding-impact-mobile.png"))
+        browser("viewport", "1600x1000")
+        browser("screenshot", "--viewport", str(folder / "binding-impact.png"))
+        return
     elif stage == "history":
         for width, height in ((1920, 1080), (1366, 768), (1024, 820), (390, 900)):
             browser("viewport", f"{width}x{height}")

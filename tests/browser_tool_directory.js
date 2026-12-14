@@ -278,6 +278,27 @@
     await wait(() => grid.firstElementChild === card(a) && card(a).textContent.includes('3 次 · 最近') &&
       card(b).textContent.includes('1 次 · 最近'), 'usage sort');
     checks.push('history filters by exact task, displays full binding, sorts by completed attempts');
+    const impact = () => document.querySelector('dialog.pd-dialog[open]');
+    const node = (id,type,config) => ({id,data:{type,label:id,config}});
+    for (const binding of [a,b]) {
+      const graph = {version:2,nodes:[
+        node('start','input',{fields:[{name:'args',type:'object',required:true}]}),
+        node('read','tool',{binding,source:'start.args'}),
+        node('out','output',{source:'read.value',format:'json'})],
+        edges:[{source:'start',target:'read'},{source:'read',target:'out'}]};
+      await api('workflows/definitions','POST',{name:binding===a?'收盘资料检查':'基本面资料检查',graph,draft:true,
+        draft_edits:[['read',{label:'待复核'}]]},
+        undefined,{...AnalysisMode.capture(),mode:'professional'});
+    }
+    find(card(a),'检查工具引用').click();
+    await wait(() => impact()?.querySelectorAll('.pd-record').length===3,'scoped history');
+    const info = impact().textContent;
+    assert(info.includes('草稿'), 'saved draft not marked');
+    assert(info.includes('收盘资料检查') && info.includes('直接绑定') &&
+      !info.includes('基本面资料检查') && !info.includes('fundamentals'), 'cross-tool reference');
+    await shot('binding-impact');
+    find(impact(),'关闭').click();
+    checks.push('tool reference excludes sibling draft and sibling execution on one service');
     $('history-toggle').click();
     await wait(() => entries().length === 2, 'reopened desktop history');
     checks.push('history error, retry, two pages, source, binding, status and empty state');

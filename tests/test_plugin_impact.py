@@ -87,9 +87,37 @@ class PluginImpactTests(unittest.TestCase):
         self.assertEqual(set(pinned[0]["origins"]), {"webhook", "schedule"})
         self.assertEqual(pinned[0]["revision"], original["revision"])
         self.assertNotIn("fixture-", str(pinned))
+        scoped, = self.client.get(self.path + "?tool=get_context", headers=MODE).json()["flows"]
+        self.assertEqual(set(scoped["origins"]), {"webhook", "schedule"})
+        self.assertEqual(scoped["revision"], original["revision"])
         with self.server.store.db() as con:
             con.execute("INSERT INTO workflow_deleted VALUES (?,?)", (owner, original["id"]))
         self.assertEqual(self.read()["flows"], [])
+
+    def test_single_tool_counts_direct_and_enabled_agent_references_in_saved_drafts(self):
+        from test_workflow_agent_node import AgentWorkflowTests
+
+        self.prepare()
+        self.save("直接读取", self.graph)
+        other = self.sid + ":get_context_more"
+        for name, disabled in [("候选工具", []), ("已排除", [self.binding])]:
+            graph = AgentWorkflowTests.flow({"tools": [self.binding, other], "disabled_tools": disabled})
+            self.save(name, graph, draft=True, draft_edits=[["agent", {"label": "待复核"}]])
+        url = self.path + "?tool=get_context"
+        with patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError):
+            response = self.client.get(url, headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        flows = response.json()["flows"]
+        self.assertEqual([(f["name"], f["draft"], f["nodes"][0]["reference"]) for f in flows],
+                         [("候选工具", True, "agent"), ("直接读取", False, "direct")])
+        self.assertNotIn("get_context_more", response.text)
+        self.assertNotIn("mail", response.json()["resource"])
+        self.assertEqual(response.json()["resource"]["roles"], ["main"])
+        self.assertEqual(self.client.get(url, headers={"X-Analysis-Mode": "standard"}).status_code, 403)
+        for query in ("tool=get_context&tool=x", "tool=", "tool=bad%3Aid", "unknown=x"):
+            self.assertEqual(self.client.get(self.path + "?" + query, headers=MODE).status_code, 400)
+        self.access()
+        self.assertEqual(self.client.get(url, headers=MODE).json()["flows"], [])
 
     def test_only_change_enabled_and_reject_stale_configuration(self):
         self.prepare()

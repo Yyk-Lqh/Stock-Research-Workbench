@@ -472,7 +472,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
 
                         require_mode(self.request_mode(), PROFESSIONAL)
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
-                        self.output(plugin_impact.inspect(store, owner, parts[3], parts[4]))
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        self.output(plugin_impact.inspect(store, owner, parts[3], parts[4], query))
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
                     elif method == "POST" and parts[2:] == ["tools", "arguments"]:

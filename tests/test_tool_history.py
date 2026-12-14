@@ -85,6 +85,15 @@ class ToolHistoryTests(unittest.TestCase):
         ])
         self.assertEqual(sum(row["count"] for row in usage["items"]), len(self.page()["items"]))
 
+    def test_binding_matches_exactly_before_limit(self):
+        tid = self.task(self.owner())
+        self.log(tid)
+        for other in ("demo:price_more", "demo:Price", "peer:price", "demo:price.2"):
+            self.log(tid, tool=other)
+        self.assertEqual([row["binding"] for row in self.page(binding="demo:price", limit=1)["items"]], ["demo:price"])
+        self.assertFalse(self.page(binding="price")["items"])
+        self.assertEqual(self.client.get(PATH, params={"binding": "a" * 194}).status_code, 400)
+
     def test_summary_uses_only_measured_integer_counts_from_this_completed_event(self):
         tid = self.task(self.owner())
         self.log(tid)

@@ -20,7 +20,8 @@ window.WorkflowLinks = (() => {
     if (!latest) add(host,'p','触发器固定的历史版本，仅供查看。','hint');
     for (const node of flow.nodes) {
       const line = add(host,'div','','wl-ref');
-      const info = add(line,'div',node.label);
+      const ref = {agent:'Agent 候选',direct:'直接绑定'}[node.reference];
+      const info = add(line,'div',ref ? node.label + ' · ' + ref : node.label);
       for (const name of node.uses) {
         const tool = data.tools?.find(item=>item.name===name);
         const explicit = data.kind==='mcp' && !['邮件配置','按主 Agent 授权动态选择'].includes(name);

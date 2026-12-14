@@ -132,6 +132,10 @@ window.ToolDirectory = (() => {
       if (item.node.length) add(area,'p','预测流程 · ' + item.node.join('、'));
       if (data.available && data.workflow_nodes?.length) choose(data.workflow_nodes[0],id);
     }
+    if (type === 'mcp-tool' && data.server_id) {
+      const tool = id.slice(data.server_id.length + 1);
+      details.append(action('检查工具引用', () => PluginDetails.open('mcp',data.server_id,null,{tool})));
+    }
     if (type === 'mcp-tool' && data.tested_at) {
       add(details,'p','最近发现 · ' + new Date(data.tested_at).toLocaleString() + ' · ' +
         (data.diagnostic || (data.reviewed ? '已复核' : '未复核')));
