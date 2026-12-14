@@ -82,6 +82,112 @@ class ContractTests(unittest.TestCase):
         self.assertIn("旧版指纹", str(result["warnings"]))
         self.assertNotIn("field_diff", str(saved))
 
+    def revisions_pair(self):
+        self.prepare()
+        self.reviewed({"ticker": {"type": "string"}, "legacy": {"type": "integer", "default": 710938}},
+                      [], {"facts": {"type": "object"}})
+        first = self.save_baseline()
+        self.reviewed({"ticker": {"type": "string"}, "subject": {"type": "number"}}, ["ticker"], {"facts": {"type": "array"}})
+        self.path = BASE + "/" + first["id"]
+        updated = self.client.put(self.path, headers=MODE, json={
+            "graph": self.graph, "base_revision": first["revision"], "name": "资料新版"}).raise_for_status().json()
+        self.query = {"from": first["revision"], "to": updated["revision"]}
+        self.compare_url = self.path + "/revisions/compare-tools"
+        return first, updated
+
+    def pair(self, **changes):
+        with patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError), patch.object(
+            self.server.engine.mcp, "call", side_effect=AssertionError
+        ):
+            response = self.client.get(self.compare_url, params={**self.query, **changes}, headers=MODE)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("710938", response.text)
+        self.assertNotIn("PRIVATE_TEXT", response.text)
+        return response.json()["tools"]
+
+    def test_two_historical_versions_ignore_current_schema_and_leave_no_writes(self):
+        _, updated = self.revisions_pair()
+        self.reviewed({"today": {"type": "string"}}, [], {})
+        third = self.client.put(self.path, headers=MODE, json={
+            "graph": self.graph, "base_revision": updated["revision"], "name": "第三版"}).raise_for_status().json()
+
+        def snapshot():
+            with self.store.db() as con:
+                return [con.execute("SELECT * FROM " + table).fetchall()
+                        for table in ("workflow_definitions", "state", "tasks", "task_events")]
+
+        before = snapshot()
+        row, = self.pair()
+        self.assertEqual(row["nodes"], ["lookup"])
+        self.assertEqual((row["change"], row["status"]), ("changed", "compared"))
+        fields = {field["name"]: field for field in row["field_diff"]["changes"]}
+        self.assertEqual(set(fields), {"ticker", "legacy", "subject", "facts"})
+        self.assertTrue(fields["ticker"]["after"]["required"])
+        reverse, = self.pair(**{"from": self.query["to"], "to": self.query["from"]})
+        for item in reverse["field_diff"]["changes"]:
+            self.assertEqual(item["after"], fields[item["name"]]["before"])
+            self.assertEqual(item["before"], fields[item["name"]]["after"])
+        self.assertEqual(before, snapshot())
+        self.assertEqual(self.client.get(self.path, headers=MODE).json()["revision"], third["revision"])
+
+    def test_comparison_checks_current_review_role_and_service(self):
+        self.revisions_pair()
+        token = self.discover(self.old)
+        row, = self.pair()
+        self.assertEqual(row["status"], "unreviewed")
+        self.assertNotIn("field_diff", row)
+        analysis_tools.review(self.store, self.old["id"], {"tools": ["get_context"], "discovery_token": token})
+        settings = self.store.settings()
+        settings["agents"]["main"]["tools"] = []
+        self.store.save_settings(settings)
+        row, = self.pair()
+        self.assertEqual(row["status"], "denied")
+        self.assertNotIn("legacy", str(row))
+        settings["agents"]["main"]["tools"] = [self.before]
+        self.store.save_settings(settings)
+        self.assertIn("field_diff", self.pair()[0])
+        self.store.put("mcp", {**self.old, "enabled": False}, self.old["id"])
+        row, = self.pair()
+        self.assertEqual(row["status"], "denied")
+        self.assertNotIn("field_diff", row)
+
+    def test_comparison_rejects_invalid_cross_owner_flow_and_deleted_versions(self):
+        _, current = self.revisions_pair()
+        def request(code, headers=MODE, **params):
+            response = self.client.get(self.compare_url, headers=headers, params={**self.query, **params})
+            self.assertEqual(response.status_code, code, response.text)
+            self.assertNotIn("legacy", response.text)
+        request(400, to=self.query["from"])
+        request(400, to=["x" * 64, self.query["to"]])
+        request(400, extra="unexpected")
+        request(400, to="")
+        request(403, headers={"X-Analysis-Mode": "standard"})
+        other = self.server.engine.memory.create_owner()["key"]
+        request(404, headers={**MODE, "X-Memory-Key": other})
+        another = self.client.post(BASE, headers=MODE, json={"graph": self.graph, "name": "另一流程"}).raise_for_status().json()
+        request(404, to=another["revision"])
+        self.client.request("DELETE", self.path, headers=MODE, json={"base_revision": current["revision"]}).raise_for_status()
+        request(404)
+
+    def test_comparison_marks_missing_partial_and_replaced_tools(self):
+        _, second = self.revisions_pair()
+        self.reviewed({f"p{i}": {"type": "string"} for i in range(24)}, [], {})
+        def update(previous):
+            return self.client.put(self.path, headers=MODE, json={
+                "graph": self.graph, "draft": True, "base_revision": previous["revision"], "name": "新版本"}).raise_for_status().json()
+        third = update(second)
+        row, = self.pair(to=third["revision"])
+        self.assertEqual(row["status"], "partial")
+        self.assertIn("input", row["field_diff"]["partial"])
+        self.lookup["data"]["config"]["contracts"] = {self.before: "a" * 64}
+        fourth = update(third)
+        row, = self.pair(to=fourth["revision"])
+        self.assertEqual(row["status"], "missing")
+        self.lookup["data"]["config"] = {"binding": self.after, "source": "start.args"}
+        fifth = update(fourth)
+        self.assertEqual({(r["binding"], r["change"]) for r in self.pair(to=fifth["revision"])},
+                         {(self.before, "removed"), (self.after, "added")})
+
     def test_saved_field_changes_and_owner_scope(self):
         self.prepare()
         text = {"type": "string"}

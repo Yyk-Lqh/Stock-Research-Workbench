@@ -3,7 +3,7 @@ import json
 import re
 
 from ..agent_service.contracts import ServiceError
-from . import analysis_tools, workflow_dependencies, workflow_paths, workflow_tools, workflow_values
+from . import analysis_tools, workflow_dependencies, workflow_paths, workflow_stock, workflow_tools, workflow_values
 
 MAX_BYTES = 32 * 1024
 MAX_FIELDS = 20
@@ -44,17 +44,26 @@ def _summary(definition):
     return {side: _outline(definition.get(side + "_schema")) for side in ("input", "output")}
 
 
-def _pins(graph):
+def _bindings(graph):
     typed = workflow_values.dataflow(graph)
     for node in graph["nodes"]:
         data = node["data"]
         pins = data.get("config", {}).get("contracts")
-        if not isinstance(pins, dict):
-            continue
         for kind, binding in workflow_dependencies.references(data, typed):
-            pin = pins.get(binding)
-            if kind == "mcp" and isinstance(pin, str) and re.fullmatch("[a-f0-9]{64}", pin):
-                yield node["id"], binding, pin
+            if kind not in ("mcp", "market"):
+                continue
+            if kind == "market":
+                binding = workflow_stock.TOOL
+            pin = pins.get(binding) if isinstance(pins, dict) else None
+            if not isinstance(pin, str) or not re.fullmatch("[a-f0-9]{64}", pin):
+                pin = None
+            yield node["id"], binding, pin, kind
+
+
+def _pins(graph):
+    for node, binding, pin, kind in _bindings(graph):
+        if kind == "mcp" and pin:
+            yield node, binding, pin
 
 
 def save(con, store, owner, flow, source_revision):
@@ -125,3 +134,70 @@ def compare(store, owner, baseline, node, binding, pin, definition):
             return None
         old = analysis_tools._state(con, _slot(owner, flow, revision), {}).get(_key(binding, pin))
     return _diff(old, _summary(definition)) if old else None
+
+
+def _index(graph):
+    if len({node["id"] for node in graph["nodes"]}) != len(graph["nodes"]):
+        raise ServiceError("INVALID_WORKFLOW", "草稿含有重复节点 ID，无法对应工具引用")
+    return {(node, binding, kind): pin for node, binding, pin, kind in _bindings(graph)}
+
+
+def _access(con, store, bindings):
+    """Evaluate today's grants and review, without replacing either historical schema."""
+    allowed = set(store.settings()["agents"]["main"]["tools"])
+    profiles = {profile["id"]: profile for profile in store.list("mcp")}
+    cache, status = {}, {}
+    for binding in bindings:
+        sid, name = binding.split(":", 1)
+        profile = profiles.get(sid)
+        if binding not in allowed or not profile or not workflow_tools.can_read_mcp(profile, name):
+            status[binding] = "denied"
+            continue
+        if sid not in cache:
+            cache[sid] = workflow_tools._discovery(con, sid)
+        if not workflow_tools._definition(profile, name, *cache[sid])["reviewed"]:
+            status[binding] = "unreviewed"
+    return status
+
+
+def compare_versions(chat, owner, flow, query):
+    if (set(query) != {"from", "to"} or any(len(values) != 1 or not re.fullmatch("[a-f0-9]{64}", values[0])
+                                           for values in query.values())):
+        raise ServiceError("INVALID_INPUT", "请指定基准版本和目标版本")
+    source, target = query["from"][0], query["to"][0]
+    if source == target:
+        raise ServiceError("INVALID_INPUT", "请选择两个不同的保存版本")
+    store = chat.store
+    with store.db() as con:
+        versions = [chat.get(owner, flow, rev) for rev in (source, target)]
+        left, right = (_index(version["graph"]) for version in versions)
+        groups = {}
+        for key in sorted(left.keys() | right.keys()):
+            node, binding, kind = key
+            change = ("added" if key not in left else "removed" if key not in right
+                      else "changed" if left[key] != right[key] else "retained")
+            group = (binding, kind, change, left.get(key), right.get(key))
+            groups.setdefault(group, []).append(node)
+        result = {"from": source, "to": target, "tools": []}
+        if not groups:
+            return result
+        access = _access(con, store, {binding for _, binding, kind in left.keys() | right.keys() if kind == "mcp"})
+        old, new = (analysis_tools._state(con, _slot(owner, flow, rev), {}) for rev in (source, target))
+        for (binding, kind, change, before, after), nodes in groups.items():
+            row = {"nodes": nodes, "binding": binding, "change": change}
+            result["tools"].append(row)
+            if kind == "market":
+                row["status"] = "builtin"
+            elif binding in access:
+                row["status"] = access[binding]
+            elif change in ("added", "removed"):
+                row["status"] = "single"
+            else:
+                a = old.get(_key(binding, before)) if before else None
+                b = new.get(_key(binding, after)) if after else None
+                if a and b:
+                    row["field_diff"] = _diff(a, b)
+                    row["status"] = "partial" if row["field_diff"]["partial"] else "compared"
+                else:
+                    row["status"] = "missing"
+        return result
