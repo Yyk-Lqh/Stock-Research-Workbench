@@ -426,6 +426,39 @@ class BackupTests(unittest.TestCase):
         self.code("BACKUP_TARGET", backup.restore, self.archive, self.app / "nested", key_env="TEST_BACKUP_KEY")
         self.assertFalse((self.app / "nested").exists())
 
+    def test_transient_restore_denial_retries_same_directory(self):
+        denied = PermissionError()
+        denied.winerror = 5
+        source = self.base / "staging"
+        with patch("os.rename", side_effect=[denied, None]) as rename, patch("time.sleep") as wait:
+            backup._publish_windows_directory(source, self.target)
+        self.assertEqual(rename.call_count, 2)
+        self.assertEqual(rename.call_args_list[0], rename.call_args_list[1])
+        wait.assert_called_once()
+
+    def test_restore_retry_stops_on_collision_or_persistent_denial(self):
+        denied = PermissionError()
+        denied.winerror = 32
+        source = self.base / "staging"
+        with patch("os.rename", side_effect=denied) as rename, patch("time.sleep") as wait:
+            with self.assertRaises(PermissionError):
+                backup._publish_windows_directory(source, self.target)
+            self.assertLessEqual(rename.call_count, 6)
+            self.assertLess(sum(call.args[0] for call in wait.call_args_list), 1)
+            rename.reset_mock()
+            wait.side_effect = lambda _: self.target.mkdir()
+            with self.assertRaises(FileExistsError):
+                backup._publish_windows_directory(source, self.target)
+            rename.assert_called_once()
+            self.assertTrue(self.target.is_dir())
+
+    def test_restore_unrelated_denial_is_not_retried(self):
+        with patch("os.rename", side_effect=PermissionError()) as rename, patch("time.sleep") as wait:
+            with self.assertRaises(PermissionError):
+                backup._publish_windows_directory(self.base / "staging", self.target)
+            rename.assert_called_once()
+            wait.assert_not_called()
+
     def test_restore_publish_race_preserves_existing_target(self):
         self.create()
         original = backup._publish_directory
@@ -612,7 +645,8 @@ class BackupTests(unittest.TestCase):
         code, made = invoke("create", "--crawler-workspace", str(self.crawler), "--port", str(self.port), "--output", str(self.archive), "--expected-plan", planned["plan_id"], "--key-env", "TEST_BACKUP_KEY")
         self.assertEqual(code, 0, made)
         self.assertEqual(invoke("verify", "--archive", str(self.archive), "--key-env", "TEST_BACKUP_KEY")[0], 0)
-        self.assertEqual(invoke("restore", "--archive", str(self.archive), "--target", str(self.target), "--key-env", "TEST_BACKUP_KEY")[0], 0)
+        code, restored = invoke("restore", "--archive", str(self.archive), "--target", str(self.target), "--key-env", "TEST_BACKUP_KEY")
+        self.assertEqual(code, 0, restored.get("error"))
         with patch.dict(os.environ, {"TEST_BACKUP_KEY": "invalid-secret"}):
             code, error = invoke("verify", "--archive", str(self.archive), "--key-env", "TEST_BACKUP_KEY")
         self.assertEqual(code, 2)
