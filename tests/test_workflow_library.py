@@ -108,7 +108,7 @@ class TemplateLibraryTests(unittest.TestCase):
             with self.subTest(expected=expected):
                 data = {"sh600519": left, "sz000001": mid, "sh600000": last}
                 with patch("stock_predict_mailer.control.workflow_stock.daily_bars",
-                           side_effect=lambda root, symbol, timeout: data[symbol]) as bars:
+                           side_effect=lambda root, symbol, timeout, data=data: data[symbol]) as bars:
                     task = self.terminal(self.start(flow, first=symbols[0], second=symbols[1], third=symbols[2]))
                 reply = research.ResearchWorkflowTests.reply(task)
                 self.assertIn(expected, reply)
@@ -117,6 +117,17 @@ class TemplateLibraryTests(unittest.TestCase):
                 self.assertEqual(bars.call_count, 3)
                 self.assertEqual(self.result(task)["second"]["symbol"], symbols[1])
                 self.assertFalse(any(e["kind"] in ("mail", "model") for e in self.events(task)))
+
+    def test_watchlist_split_counts_up_down_and_unchanged(self):
+        self.access()
+        flow = self.catalog()["stock-watchlist"]
+        symbols = ["600519.SH", "000001.SZ", "600000.SH"]
+        examples = [{**research.BARS, "symbol": name, "basis": "前复权",
+                     "closes": [("2025-11-25", 10), ("2025-11-26", value)]}
+                    for name, value in zip(symbols, [9, 10, 11], strict=True)]
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=examples):
+            task = self.terminal(self.start(flow, first=symbols[0], second=symbols[1], third=symbols[2]))
+        self.assertIn("上涨 1 只 · 下跌 1 只 · 持平 1 只", self.result(task)["summary"])
 
     def test_recovery_with_quote(self):
         self.access()
