@@ -151,17 +151,14 @@ def check_resume(engine, spec, pending, checkpoint, answer):
     if checkpoint.get("dialog") == prediction_review.DIALOG:
         # Prediction delivery has its own route and authorization checkpoint.
         return
-    settings = engine.store.settings()
     frozen = spec.get("bindings", {})
     for key, data in resume_nodes(spec, pending, checkpoint["runner"], answer):
         for kind, name in references(data, True):
-            if kind not in ("http", "mcp"):
-                continue  # Local availability is evaluated at execution time.
             if kind == "mcp":
-                profile = check_tool(engine, name, settings, key)
-                expected = frozen.get("mcp", {}).get(name.split(":", 1)[0])
-            else:
+                # Discovery may have changed independently of the service profile while the user was waiting.
+                workflow_tools.check_contract(engine.store, name, spec, key)
+            elif kind == "http":
                 profile = workflow_http.binding(data["config"], key)
                 expected = frozen.get("http", {}).get(key)
-            if not expected or identity(profile) != expected:
-                raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{key} · 工具配置已变化，请核对并重新运行流程")
+                if not expected or identity(profile) != expected:
+                    raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{key} · 工具配置已变化，请核对并重新运行流程")

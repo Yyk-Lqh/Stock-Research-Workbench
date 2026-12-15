@@ -26,7 +26,7 @@ GROUP BY w.rowid ORDER BY w.rowid DESC
 """
 
 
-def service_details(store, sid, tool=None):
+def _service_snapshot(store, sid, tool=None):
     profile = store.get("mcp", sid)
     settings = store.settings()
     roles = settings["agents"]
@@ -34,6 +34,7 @@ def service_details(store, sid, tool=None):
     tools = [{"name": name, "effect": profile["effects"].get(name, "unknown"), "main": f"{sid}:{name}" in granted}
              for name in profile["allowed_tools"] if tool is None or name == tool]
 
+    contracts = {}
     with store.db() as con:
         discovery, reviews = workflow_tools._discovery(con, sid)
         for item in tools:
@@ -45,6 +46,7 @@ def service_details(store, sid, tool=None):
                 reason = "未分配给主 Agent"
             if not reason and not workflow_tools.TOOL_ID.fullmatch(binding):
                 reason = "工具名称不符合工作流标识规则"
+            contracts[name] = (definition["contract"], definition["reviewed"], reason)
             item.update(reviewed=definition["reviewed"], blocked=reason,
                         roles=[role for role, config in roles.items() if binding in config["tools"]])
 
@@ -64,7 +66,24 @@ def service_details(store, sid, tool=None):
         "roles": [role for role, config in roles.items() if uses_service(config)],
         **({} if tool else {"mail": settings["mail"]["mcp_server_id"] == sid}),
         "revision": identity(profile),
-    }
+    }, contracts
+
+
+def _compatibility(contracts, name, pins, sid):
+    """Explain explicit bindings only. Do not expose the saved or current digests."""
+    if name not in contracts:
+        return {"status": "blocked", "message": "工具已移除或未授权"}
+    current, reviewed, reason = contracts[name]
+    if reason:
+        return {"status": "blocked", "message": reason}
+    expected = pins.get(f"{sid}:{name}") if isinstance(pins, dict) else None
+    if not expected:
+        return {"status": "unverified", "message": "未固定契约，需在画布校验"}
+    if expected != current:
+        return {"status": "changed", "message": "契约已变化，需重新绑定"}
+    if not reviewed:
+        return {"status": "unverified", "message": "无发现记录，调用时校验"}
+    return {"status": "matched", "message": "已复核，契约一致"}
 
 
 def plugin_details(store, pid):
@@ -114,7 +133,7 @@ def inspect(store, owner, category, pid, query=None):
             raise ServiceError("INVALID_INPUT", "请指定单个有效的 MCP 工具名称")
         tool = query["tool"][0]
     if category == "mcp":
-        resource = service_details(store, pid, tool)
+        resource, contracts = _service_snapshot(store, pid, tool)
     elif category == "plugin":
         resource = plugin_details(store, pid)
     else:
@@ -135,6 +154,11 @@ def inspect(store, owner, category, pid, query=None):
                         links = matches(resource, data, typed)
                     if links:
                         hit = {"id": node["id"], "label": data.get("label") or node["id"], "uses": links}
+                        if category == "mcp" and data.get("type") in ("analysis", "tool", "retrieval"):
+                            config = data.get("config", {})
+                            if data.get("type") != "retrieval" or config.get("binding"):
+                                hit["compatibility"] = {name: _compatibility(contracts, name, config.get("contracts"), pid)
+                                                        for name in links}
                         if tool:
                             hit["reference"] = "agent" if data.get("type") == "analysis" else "direct"
                         hits.append(hit)

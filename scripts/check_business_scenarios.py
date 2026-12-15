@@ -27,6 +27,7 @@ CASES = {
     "16-role-limit": "test_role_tools.RoleToolTests.test_one_role_exhausted_other_roles_and_merge_still_run",
     "17-role-timeout": "test_role_tools.RoleToolTests.test_role_timeout_covers_mcp_and_does_not_discard_sibling",
     "18-cancel-workers": "test_role_tools.RoleToolTests.test_concurrent_cancellation_drains_all_workers_and_reopens_slots",
+    "19-contract-approval": "test_workflow_dependencies.DependencyTests.test_changed_contract_preserves_pending_approval_until_restored",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 

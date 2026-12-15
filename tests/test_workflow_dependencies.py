@@ -128,6 +128,40 @@ class DependencyTests(unittest.TestCase):
             self.assertEqual(sum(e["kind"] == kind and e.get("step") == step and e.get("status") == "completed" for e in events), 1)
         self.assertNotEqual(self.client.post(self.path, headers=MODE, json=self.payload).status_code, 202)
 
+    def test_changed_contract_preserves_pending_approval_until_restored(self):
+        from mock_tool_review import review_context
+        from stock_predict_mailer.control import analysis_tools
+
+        self.setup_tool()
+        store = self.server.store
+        review_context(store, self.service)
+        self.pause()
+        sid = self.service["id"]
+        change = {"name": "get_context", "inputSchema": {"type": "object",
+                  "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]}}
+        token = analysis_tools.record_discovery(store, self.service, {"tools": [change]})
+        self.restart_console(self.owner)
+        store = self.server.store
+        with patch.object(self.server.engine.mcp, "call", side_effect=AssertionError) as call, \
+                patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError):
+            for code in ("PERMISSION_DENIED", "TOOL_CONTRACT_CHANGED"):
+                if code == "TOOL_CONTRACT_CHANGED":
+                    analysis_tools.review(store, sid, {"tools": ["get_context"], "discovery_token": token})
+                rejected = self.client.post(self.path, headers=MODE, json=self.payload)
+                self.assertEqual(rejected.json().get("error", {}).get("code"), code, rejected.text)
+                self.assertIn("本次确认尚未提交", rejected.text)
+                pending = self.server.engine.pauses.get(self.task)
+                self.assertEqual(pending.request_id, self.payload["request_id"])
+                self.assertIsNone(pending.response)
+            call.assert_not_called()
+        review_context(store, self.service)
+        accepted = self.client.post(self.path, headers=MODE, json=self.payload)
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        task = self.terminal(self.task)
+        self.assertEqual(self.result(task)["subject"], "FIXTURE.SZ")
+        self.assertEqual(sum(e["kind"] == "tool" and e["status"] == "completed" for e in self.events(task)), 1)
+        self.assertNotEqual(self.client.post(self.path, headers=MODE, json=self.payload).status_code, 202)
+
     def test_changed_service_cannot_replace_the_frozen_profile(self):
         self.setup_tool()
         self.pause()

@@ -270,7 +270,7 @@ def check_contract(store, binding, spec, key, tool=...):
             raise ServiceError("WORKFLOW_PROFILE", f"{key} · 服务已移除，请重新配置") from None
         if binding not in store.settings()["agents"]["main"]["tools"] or not can_read_mcp(profile, name):
             raise ServiceError("PERMISSION_DENIED", f"{key} · 主 Agent 或服务只读授权已撤销")
-        if identity(profile) != spec["bindings"]["mcp"].get(sid):
+        if identity(profile) != spec.get("bindings", {}).get("mcp", {}).get(sid):
             raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{key} · 服务配置已变化，请重新预检")
         discovery, reviews = _discovery(con, sid)
         definition = _checked(binding, _definition(profile, name, discovery, reviews), expected, key)

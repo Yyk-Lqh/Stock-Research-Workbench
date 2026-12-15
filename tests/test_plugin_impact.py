@@ -129,6 +129,8 @@ class PluginImpactTests(unittest.TestCase):
         flows = response.json()["flows"]
         self.assertEqual([(f["name"], f["draft"], f["nodes"][0]["reference"]) for f in flows],
                          [("候选工具", True, "agent"), ("直接读取", False, "direct")])
+        self.assertEqual([f["nodes"][0]["compatibility"]["get_context"]["status"] for f in flows],
+                         ["unverified", "unverified"])
         self.assertNotIn("get_context_more", response.text)
         self.assertNotIn("mail", response.json()["resource"])
         self.assertEqual(response.json()["resource"]["roles"], ["main"])
@@ -137,6 +139,53 @@ class PluginImpactTests(unittest.TestCase):
             self.assertEqual(self.client.get(self.path + "?" + query, headers=MODE).status_code, 400)
         self.access()
         self.assertEqual(self.client.get(url, headers=MODE).json()["flows"], [])
+
+    def test_contract_impact_distinguishes_current_trigger_and_unreviewed_without_io(self):
+        from mock_tool_review import review_context
+        from stock_predict_mailer.control import analysis_tools
+
+        self.prepare()
+        store = self.server.store
+        review_context(store, self.service)
+        original = self.save("资料接口", self.graph)
+        owner = self.server.engine.memory.owner(self.key)
+        with store.db() as con:
+            con.execute("INSERT INTO workflow_schedules (owner,flow,revision,next_at) VALUES (?,?,?,?)",
+                        (owner, original["id"], original["revision"], 4102444800))
+
+        def impact(single=False):
+            with patch.object(self.server.engine.mcp, "discover", side_effect=AssertionError), \
+                    patch.object(self.server.engine.mcp, "call", side_effect=AssertionError):
+                response = self.client.get(self.path + ("?tool=get_context" if single else ""), headers=MODE)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn(original["graph"]["nodes"][1]["data"]["config"]["contracts"][self.binding], response.text)
+            self.assertNotIn("PRIVATE_SCHEMA", response.text)
+            return {flow["revision"]: flow["nodes"][0]["compatibility"]["get_context"]["status"]
+                    for flow in response.json()["flows"]}
+
+        old = original["revision"]
+        self.assertEqual(impact(), {old: "matched"})
+        candidate = {"name": "get_context", "description": "PRIVATE_SCHEMA",
+                     "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}}}
+        token = analysis_tools.record_discovery(store, self.service, {"tools": [candidate]})
+        self.assertEqual(impact(), {old: "blocked"})
+        analysis_tools.review(store, self.sid, {"tools": ["get_context"], "discovery_token": token})
+        self.assertEqual(impact(True), {old: "changed"})
+        updated = self.client.put(BASE + "/" + original["id"], headers=MODE, json={
+            "base_revision": old, "graph": self.graph, "name": "资料接口"})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        new = updated.json()["revision"]
+        self.assertNotEqual(old, new)
+        self.assertEqual(impact(), {old: "changed", new: "matched"})
+        self.assertEqual(impact(True), impact())
+        review_context(store, self.service)
+        self.assertEqual(impact(), {old: "matched", new: "changed"})
+        settings = store.settings()
+        settings["agents"]["main"]["tools"] = []
+        store.save_settings(settings)
+        self.assertEqual(impact(), {old: "blocked", new: "blocked"})
+        self.access()
+        self.assertEqual(impact(), {})
 
     def test_only_change_enabled_and_reject_stale_configuration(self):
         self.prepare()
