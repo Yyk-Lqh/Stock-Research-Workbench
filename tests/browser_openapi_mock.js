@@ -14,22 +14,24 @@
   };
   const button = label => [...document.querySelectorAll('dialog[open] button')].find(item => item.textContent.trim() === label);
   const profiles = async () => (await api('mcp')).filter(item => item.args?.includes('mcp_server.openapi_mock'));
-  async function preview() {
+  async function preview(local = false) {
     document.getElementById('openapi-mock').click();
     const form = await wait(() => document.querySelector('.tools-dialog-mock[open] form'), '预览表单');
+    if (local) {
+      const source = form.querySelector('select');
+      source.value = 'get-demo';
+      source.dispatchEvent(new Event('change'));
+    }
     form.requestSubmit();
     await wait(() => button('保存并查看服务') && !button('保存并查看服务').disabled, '预览规范');
     expect(form.textContent.includes('demo_quote') && form.textContent.includes('GET /quotes/{symbol}'), '未展示接口名与路径');
     expect(form.textContent.includes('symbol（路径，必填）'), '缺少必填说明');
     return form;
   }
-  (async () => {
-    await wait(() => memoryKey && consoleConfigState === 'ready', '控制台加载');
-    const form = await preview();
-    expect(!(await profiles()).length, '预览前不应保存配置');
+  async function grantAndCall(form, local) {
     form.requestSubmit();
     const inspect = await wait(() => button('测试与发现'), '服务详情');
-    const [profile] = await profiles();
+    const profile = (await profiles()).find(item => item.args.includes('--port') === local);
     expect(profile && !profile.allowed_tools.length, '应默认拒绝授权');
     inspect.click();
     const row = await wait(() => document.querySelector('.tools-dialog-mcp-discovery[open] .tools-discovery-row'), '发现工具');
@@ -39,10 +41,23 @@
     grant.querySelector('[data-mcp-tool="demo_quote"]').value = 'read';
     grant.requestSubmit();
     await wait(() => !grant.isConnected, '复核工具');
-    result.call = await api('mcp/' + profile.id + '/call', 'POST', {tool:'demo_quote',arguments:{symbol:'DEMO.SZ',days:3}});
+    return api('mcp/' + profile.id + '/call', 'POST', {tool:'demo_quote',arguments:{symbol:'DEMO.SZ',days:3}});
+  }
+  (async () => {
+    await wait(() => memoryKey && consoleConfigState === 'ready', '控制台加载');
+    const form = await preview();
+    expect(!(await profiles()).length, '预览前不应保存配置');
+    result.call = await grantAndCall(form, false);
     expect(result.call.synthetic && result.call.data.close === 12.5, '缺少模拟标记或结果错误');
     expect(result.call.request.path === '/quotes/DEMO.SZ?days=3', '请求参数错误');
-    await preview();
+    const local = await preview(true);
+    expect(local.textContent.includes('127.0.0.1 端口'), '预览未显示本机许可目标');
+    expect((await profiles()).length === 1, '本机预览提前创建配置');
+    result.stage = 'local-get';
+    await wait(() => window.openApiMockContinue === 'local-get', '本机预览截图');
+    result.http = await grantAndCall(local, true);
+    expect(result.http.synthetic && result.http.data.close === 19.75 && !result.http.request, '本机 GET 结果错误或回显请求');
+    await preview(true);
     result.stage = 'passed';
   })().catch(error => { result.stage = 'failed'; result.error = error.stack; });
 })();

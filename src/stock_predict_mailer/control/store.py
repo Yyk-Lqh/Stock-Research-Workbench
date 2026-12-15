@@ -145,11 +145,13 @@ class Store:
             if kind == "models":
                 body["config_revision"] = uuid.uuid4().hex
             if kind == "mcp":
-                if body["transport"] == "stdio" and "mcp_server.openapi_mock" in body["args"]:
-                    if secrets or "email" in body["effects"].values() or body["allowed_resources"]:
-                        raise ServiceError("PERMISSION_DENIED", "OpenAPI 本地模拟服务仅可授权只读工具，不接受凭据、资源或邮件权限")
                 endpoint_fields = ("transport", "url", "command", "args")
                 endpoint_changed = previous_secrets != secrets or any(previous.get(key) != body[key] for key in endpoint_fields)
+                if any(item.get("transport") == "stdio" and "mcp_server.openapi_mock" in item["args"] for item in (previous, body)):
+                    if secrets or "email" in body["effects"].values() or body["allowed_resources"]:
+                        raise ServiceError("PERMISSION_DENIED", "OpenAPI 本地服务仅可授权只读工具，不接受凭据、资源或邮件权限")
+                    if (previous and endpoint_changed) or (not previous and body["allowed_tools"]):
+                        raise ServiceError("PERMISSION_DENIED", "更改 OpenAPI 连接须重新导入并单独授权")
                 body["analysis_revision"] = uuid.uuid4().hex if endpoint_changed else previous.get("analysis_revision", "")
             with self.db() as con:
                 con.execute("INSERT OR REPLACE INTO profiles VALUES (?,?,?,?)",

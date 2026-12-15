@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -379,6 +380,12 @@ def main():
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
                              require_embeddings=args.knowledge_embeddings)
         market_patches = market_context_fixture(server) if args.market_context_fixture else ()
+        quotes = None
+        if args.port == 19621:
+            from test_openapi_get import PORT_KEY, start_quotes
+
+            quotes = start_quotes()
+            os.environ[PORT_KEY] = str(quotes.server_port)
         market_mocks = [market_patch.start() for market_patch in market_patches]
         if synthetic_stock:
             from unittest.mock import patch
@@ -571,6 +578,9 @@ def main():
             if stock_provider:
                 stock_provider.shutdown()
                 stock_provider.server_close()
+            if quotes:
+                quotes.shutdown()
+                quotes.server_close()
             if schema_provider:
                 schema_provider.shutdown()
                 schema_provider.server_close()

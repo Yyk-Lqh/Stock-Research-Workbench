@@ -149,6 +149,14 @@ class MCPLayer:
                 if profile["transport"] == "stdio":
                     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "COMSPEC", "PATHEXT", "USERPROFILE") if k in os.environ}
                     env.update(secrets.get("env", {}))
+                    if "mcp_server.openapi_mock" in profile["args"] and "--port" in profile["args"]:
+                        from mcp_server.openapi_mock import permitted_port
+
+                        port = permitted_port()
+                        index = profile["args"].index("--port")
+                        if not port or profile["args"][index + 1:index + 2] != [str(port)] or secrets:
+                            raise ServiceError("PERMISSION_DENIED", "本机 GET 测试端口未获许可，请检查控制台设置")
+                        env["STOCK_PREDICT_MAILER_OPENAPI_TEST_PORT"] = str(port)
                     errlog = stack.enter_context(open(os.devnull, "w"))
                     streams = await stack.enter_async_context(stdio_client(
                         StdioServerParameters(command=profile["command"], args=profile["args"], env=env), errlog=errlog))

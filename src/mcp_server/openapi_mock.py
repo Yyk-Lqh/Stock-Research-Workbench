@@ -1,4 +1,4 @@
-"""只在本机校验 OpenAPI 请求并返回固定示例，不访问规范中的服务。"""
+"""默认返回固定示例。显式授权后可查询单一本机测试端口，不访问规范中的服务地址。"""
 import argparse
 import asyncio
 import hashlib
@@ -8,14 +8,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+import httpx
 import yaml
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
+from stock_predict_mailer.naming import env
+
 DEMO = Path(__file__).with_name("openapi_example.yaml")
 LIMIT = 128 * 1024
+GET_TIMEOUT = 3
 NAME = re.compile(r"[A-Za-z_][\w.-]{0,63}", re.ASCII)
 SENSITIVE = re.compile(r"(?i)password|secret|api[_-]?key|token|authorization|cookie|private[_-]?key|bearer\s+")
 SCALARS = ("string", "boolean", "integer", "number")
@@ -23,6 +27,18 @@ SCALARS = ("string", "boolean", "integer", "number")
 
 class SpecError(ValueError):
     """只包含可安全返回给界面的中文说明。"""
+
+
+def permitted_port():
+    raw = env("OPENAPI_TEST_PORT")
+    if re.fullmatch(r"[1-9][0-9]{3,4}", raw) and 1024 <= int(raw) <= 65535 and int(raw) not in (8766, 8767):
+        return int(raw)
+    return None
+
+
+def _check_path(path):
+    if any(segment in (".", "..") for segment in path.split("/")) or "//" in path:
+        raise SpecError("请移除相对目录与连续斜线")
 
 
 def _unique(pairs):
@@ -104,8 +120,9 @@ class Operation:
     route: str
     locations: dict
     example: object
+    port: int | None = None
 
-    def run(self, arguments):
+    def _request(self, arguments):
         Draft202012Validator(self.tool.inputSchema).validate(arguments)
         _check(arguments)
         path, query, headers = self.route, {}, {}
@@ -115,21 +132,58 @@ class Operation:
             if len(text) > 1024 or any(c in text for c in "\r\n\0"):
                 raise SpecError("参数过长或包含控制字符")
             if part == "path":
+                if self.port and not re.fullmatch(r"[a-zA-Z0-9_.-]+", text):
+                    raise SpecError("本机 GET 路径参数仅接受字母、数字、点、短横线和下划线")
                 path = path.replace("{" + name + "}", quote(text, safe=""))
             elif part == "query":
                 query[name] = text
             else:
                 headers[name] = text
+        if self.port:
+            _check_path(path)
+        return path + ("?" + urlencode(query) if query else ""), headers
+
+    def run(self, arguments):
+        if self.port:
+            raise SpecError("本机 GET 不能回退到固定示例")
+        path, headers = self._request(arguments)
         return {"synthetic": True, "source": "本地 OpenAPI 固定示例，不代表真实查询结果",
-                "request": {"method": "GET", "path": path + ("?" + urlencode(query) if query else ""), "headers": headers},
+                "request": {"method": "GET", "path": path, "headers": headers},
                 "data": self.example}
 
+    async def get(self, arguments):
+        if not self.port or self.port != permitted_port():
+            raise SpecError("本机测试端口未获许可")
+        try:
+            path, headers = self._request(arguments)
+            if len(path) > 8192:
+                raise SpecError("请求路径过长")
+            raw = bytearray()
+            async with asyncio.timeout(GET_TIMEOUT), httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=GET_TIMEOUT) as client:
+                async with client.stream("GET", f"http://127.0.0.1:{self.port}{path}", headers={**headers, "Accept-Encoding": "identity"}) as reply:
+                    media = reply.headers.get("content-type", "").partition(";")[0].strip().lower()
+                    if reply.status_code != 200 or media != "application/json" or reply.headers.get("content-encoding", "identity") != "identity":
+                        raise SpecError("仅接受未压缩的 200 JSON 响应")
+                    async for block in reply.aiter_raw():
+                        if len(raw) + len(block) > LIMIT:
+                            raise SpecError("响应不能超过 128 KiB")
+                        raw.extend(block)
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+            _check(data)
+            json.dumps(data, allow_nan=False, ensure_ascii=False).encode()
+            Draft202012Validator(self.tool.outputSchema["properties"]["data"]).validate(data)
+        except SpecError:
+            raise
+        except (httpx.HTTPError, OSError, TypeError, ValueError, RecursionError, ValidationError, OverflowError):
+            raise SpecError("本机 GET 失败，请检查连接、超时及 JSON 响应契约") from None
+        return {"synthetic": True, "source": "本机 HTTP 测试数据，不代表真实行情", "data": data}
 
-def _compile(route, entry):
+
+def _compile(route, entry, port):
     if not re.fullmatch(r"/[A-Za-z0-9_./{}-]{0,199}", route) or route.startswith("//"):
         raise SpecError("请提供本地相对接口路径")
     if set(entry) - {"get", "parameters", "description", "summary"} or "get" not in entry:
-        raise SpecError("本地模拟仅接受 GET 操作")
+        raise SpecError("仅接受 GET 操作")
     operation = entry["get"]
     name = operation["operationId"]
     if not NAME.fullmatch(name) or name in ("__proto__", "constructor", "prototype") or operation.get("security") or "requestBody" in operation:
@@ -141,6 +195,8 @@ def _compile(route, entry):
             raise SpecError("最多 40 个参数，使用不重复的英文标识")
         if part not in ("path", "query", "header") or param["schema"]["type"] not in SCALARS:
             raise SpecError("只接受路径、查询和请求头标量参数")
+        if port and part == "header" and key.lower() != "x-region":
+            raise SpecError("本机 GET 只允许 X-Region 测试请求头")
         if type(param.get("required", False)) is not bool or part == "path" and not param.get("required"):
             raise SpecError("路径参数须为必填")
         if param.get("required"):
@@ -156,15 +212,23 @@ def _compile(route, entry):
     outputs = {"type": "object", "required": ["source", "synthetic", "request", "data"],
                "properties": {"source": {"type": "string"}, "synthetic": {"type": "boolean", "const": True},
                               "request": {"type": "object"}, "data": schema}}
+    if port:
+        _check_path(route)
+        outputs["required"].remove("request")
+        del outputs["properties"]["request"]
     for value in (inputs, outputs):
         Draft202012Validator.check_schema(value)
-    Draft202012Validator(schema).validate(content["example"])
-    tool = types.Tool(name=name, description=f"本地模拟 GET {route}，仅返回固定测试数据", inputSchema=inputs, outputSchema=outputs,
+    if not port or "example" in content:
+        Draft202012Validator(schema).validate(content["example"])
+    description = f"本机 GET {route}，仅限测试数据" if port else f"本地模拟 GET {route}，仅返回固定测试数据"
+    tool = types.Tool(name=name, description=description, inputSchema=inputs, outputSchema=outputs,
                       annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
-    return Operation(tool, route, locations, content["example"])
+    return Operation(tool, route, locations, content.get("example"), port)
 
 
-def load(path):
+def load(path, *, port=None):
+    if port is not None and (not port or port != permitted_port()):
+        raise SpecError("未许可此本机测试端口")
     with path.open("rb") as stream:
         raw = stream.read(LIMIT + 1)
     if len(raw) > LIMIT:
@@ -180,7 +244,7 @@ def load(path):
             raise SpecError("请提供 1 至 20 个 GET 接口")
         operations = {}
         for route, entry in doc["paths"].items():
-            op = _compile(route, entry)
+            op = _compile(route, entry, port)
             if op.tool.name in operations:
                 raise SpecError("operationId 重复")
             operations[op.tool.name] = op
@@ -189,11 +253,12 @@ def load(path):
     except (LookupError, TypeError, AttributeError, RecursionError, ValueError, yaml.YAMLError,
             SchemaError, ValidationError, OverflowError):
         raise SpecError("请检查 UTF-8 格式、接口参数、200 JSON 响应的 schema 及匹配的 example") from None
-    return hashlib.sha256(raw).hexdigest(), operations
+    # 旧模拟配置仍使用原始文件摘要。测试服务的预览和启动同时绑定目标与文件。
+    return hashlib.sha256((f"GET:{port}\0".encode() if port else b"") + raw).hexdigest(), operations
 
 
 async def serve(operations):
-    server = Server("openapi-local-mock")
+    server = Server("openapi-local-get" if any(op.port for op in operations.values()) else "openapi-local-mock")
 
     @server.list_tools()
     async def tools():
@@ -201,18 +266,20 @@ async def serve(operations):
 
     @server.call_tool()
     async def call(name, arguments):
-        return operations[name].run(arguments)
+        op = operations[name]
+        return await op.get(arguments) if op.port else op.run(arguments)
 
     async with stdio_server() as (reader, writer):
         await server.run(reader, writer, server.create_initialization_options())
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="本地 OpenAPI 只读模拟服务")
+    parser = argparse.ArgumentParser(description="本地 OpenAPI 只读测试服务", allow_abbrev=False)
+    parser.add_argument("--port", type=int)
     parser.add_argument("--file", type=Path, default=DEMO)
     parser.add_argument("--sha256", required=True)
     args = parser.parse_args()
-    digest, operations = load(args.file)
+    digest, operations = load(args.file, port=args.port)
     if digest != args.sha256:
         parser.error("规范已变化，请重新导入并复核")
     asyncio.run(serve(operations))
