@@ -38,6 +38,37 @@ class Budget:
         return {"calls": self.calls, "reserved_usd": round(self.reserved_usd, 8), "budget_usd": self.limits["budget_usd"]}
 
 
+class RoleBudget:
+    """One leaf's reservations also consume the shared task envelope on the same event loop."""
+
+    memory_context = None
+
+    def __init__(self, parent, config):
+        self.parent = parent
+        self.progress = parent.progress
+        self.calls = 0
+        shared = parent.limits
+        self.max_calls = min(shared["max_calls"], config.get("max_calls") or shared["max_calls"])
+        self.timeout_seconds = min(shared["timeout_seconds"], shared["child_timeout_seconds"],
+                                   config.get("timeout_seconds") or shared["child_timeout_seconds"])
+        self.deadline = min(parent.deadline, time.monotonic() + self.timeout_seconds)
+
+    def check(self):
+        self.parent.check()
+        if time.monotonic() >= self.deadline:
+            raise ServiceError("CHILD_TIMEOUT", "子角色执行超时")
+
+    def reserve(self, cost=0):
+        self.check()
+        if self.calls >= self.max_calls:
+            raise ServiceError("ROLE_CALL_LIMIT", "子角色调用次数已用完")
+        self.parent.reserve(cost)
+        self.calls += 1
+
+    def usage(self):
+        return {"calls": self.calls, "max_calls": self.max_calls, "timeout_seconds": self.timeout_seconds}
+
+
 def effective_temperature(profile, settings, role):
     override = settings["agents"][role]["temperature"]
     configured = profile["parameters"].get("temperature")

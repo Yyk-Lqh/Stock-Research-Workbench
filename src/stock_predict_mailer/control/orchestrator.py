@@ -28,7 +28,7 @@ from .analysis_experts import resolve as resolve_expert
 from .execution import DEFAULT_EFFORT, LABELS, Effort, Progress, envelope
 from .mcp_layer import MCPLayer
 from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, explicit_memory
-from .models import Budget, ModelAdapter
+from .models import Budget, ModelAdapter, RoleBudget
 from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
 from .schemas import Closed
 from .workflow import check_system_analysis, check_tool, freeze
@@ -729,13 +729,13 @@ class Orchestrator:
                 raise ServiceError("INVALID_PARAMS", "子任务费用上限无效")
             limits["budget_usd"] = min(limits["budget_usd"], ceiling)
             limits["max_calls"] = min(limits["max_calls"], 1)
-            budget = Budget(limits, peer_event)
+            budget = RoleBudget(Budget(limits, peer_event), settings["agents"][role])
             with self.lock:
                 if len(self.active) >= 4:
                     raise ServiceError("BUSY", "本机 Agent 并发上限已达到", True)
                 self.active[tid] = {"event": peer_event, "loop": asyncio.get_running_loop(), "task": asyncio.current_task()}
         try:
-            async with asyncio.timeout(settings["limits"]["child_timeout_seconds"]):
+            async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
                 result = await self.role(role, {"prediction": p, "facts": c["facts"]}, settings, budget, local_only=True)
             raw = {"conclusion_codes": result["conclusions"], "evidence_ids": result["evidence_ids"],
                    "uncertainty_codes": result["uncertainty"], "delegate_roles": []}
@@ -1079,6 +1079,7 @@ class Orchestrator:
         async def delegate(role):
             budget.check()
             started = time.monotonic()
+            leaf = RoleBudget(budget, settings["agents"][role])
             child_id = uuid.uuid4().hex
             child = {"id": child_id, "role": role, "status": "working", "depth": request["depth"] + 1,
                      "tools": [assignments[role]] if role in assignments else [], "data_fields": ["prediction", "facts"]}
@@ -1088,60 +1089,66 @@ class Orchestrator:
             else:
                 self.store.task(child_id, child_task)
             progress.steps += 1
-            progress.emit("step", step=role, status="running", label=f"{role} 子 Agent 通过 A2A 分析", child_id=child_id)
+
+            def step(status, **details):
+                if status != "running":
+                    details["duration_ms"] = round((time.monotonic() - started) * 1000)
+                child["usage"] = leaf.usage()
+                progress.emit("step", step=role, role_usage=child["usage"], status=status, **details)
+
+            step("running", label=f"{role} 子 Agent 通过 A2A 分析", child_id=child_id)
             try:
-                async with asyncio.timeout(min(limit["child_timeout_seconds"], max(0.01, budget.deadline - time.monotonic()))):
+                async with asyncio.timeout(max(0, leaf.deadline - time.monotonic())):
                     # Lifecycle belongs here; local child uses the same structured A2A contract.
                     from .a2a import A2AService, message
                     child_data, child_settings = data, settings
                     if role in assignments:
-                        extra, receipt = await role_tools.fetch(self, request, role, facts, progress)
+                        extra, receipt = await role_tools.fetch(self, request, role, facts, leaf)
                         child_data = {**data, "facts": [*facts, *extra]}
                         child_settings = {**settings, "_model_admission": request["_role_models"][role]}
-                        role_tools.check(self, request, role, budget)
+                        role_tools.check(self, request, role, leaf)
                     if settings["agents"][role]["endpoint_id"]:
-                        result = await self.role(role, data, settings, budget)
+                        result = await self.role(role, data, settings, leaf)
                     else:
                         reply = await A2AService(self).dispatch({"jsonrpc": "2.0", "id": child_id, "method": "message/send",
                                                                 "params": {"message": message({**child_data, "depth": 1, "tools": []}, tid)}}, role,
-                                                               inline=(child_settings, budget, child_id))
+                                                               inline=(child_settings, leaf, child_id))
                         if "error" in reply:
                             raise ServiceError(reply["error"]["data"]["code"], "子 Agent 失败")
                         raw = reply["result"]["artifacts"][0]["parts"][0]["data"]
                         result = validate_result(raw, role, p, child_data["facts"])
                         if role in assignments:
-                            role_tools.check(self, request, role, budget)
+                            role_tools.check(self, request, role, leaf)
                             contributions[role] = extra, receipt
+                leaf.check()
                 child.update(status="completed", result=result)
                 self.store.task(child_id, a2a_task(child_id, "completed", context_id=tid, result=result, mode=request.get("_mode", STANDARD)))
-                progress.emit("step", step=role, status="completed", label=f"{role} 子 Agent 已完成", summary=result["conclusions"],
-                              duration_ms=round((time.monotonic() - started) * 1000))
+                step("completed", label=f"{role} 子 Agent 已完成", summary=result["conclusions"])
             except (ServiceError, TimeoutError) as exc:
                 code = exc.code if isinstance(exc, ServiceError) else "CHILD_TIMEOUT"
                 if code in ("CANCELLED", "TASK_TIMEOUT"):
                     self.store.task(child_id, a2a_task(child_id, "canceled", context_id=tid, mode=request.get("_mode", STANDARD)))
-                    progress.emit("step", step=role, status="canceled", label=f"{role} 子 Agent 已取消", code=code)
+                    step("canceled", label=f"{role} 子 Agent 已取消", code=code)
                     raise
+                contributions.pop(role, None)
                 if role in assignments:
                     role_tools.record(progress, request, receipts, role, {"status": "failed", "code": code})
                 child.update(status="degraded", error=code)
                 warning = f"{role}/{code}：子 Agent 失败，未采纳其结论。"
                 self.store.task(child_id, a2a_task(child_id, "failed", context_id=tid, error={"code": code}, mode=request.get("_mode", STANDARD)))
-                progress.emit("step", step=role, status="degraded", label=warning, code=code,
-                              duration_ms=round((time.monotonic() - started) * 1000))
+                step("degraded", label=warning, code=code)
             except asyncio.CancelledError:
                 self.store.task(child_id, a2a_task(child_id, "canceled", context_id=tid, mode=request.get("_mode", STANDARD)))
-                progress.emit("step", step=role, status="canceled", label=f"{role} 子 Agent 已取消",
-                              duration_ms=round((time.monotonic() - started) * 1000))
+                step("canceled", label=f"{role} 子 Agent 已取消")
                 raise
             except Exception:
                 self.store.task(child_id, a2a_task(child_id, "failed", context_id=tid, error={"code": "CHILD_FAILED"},
                                                    mode=request.get("_mode", STANDARD)))
-                progress.emit("step", step=role, status="failed", label=f"{role} 子 Agent 异常结束", code="CHILD_FAILED")
+                step("failed", label=f"{role} 子 Agent 异常结束", code="CHILD_FAILED")
                 raise
             return child
 
-        # All reservations run synchronously on this event loop against the same Budget.
+        # All leaf reservations charge the same parent synchronously on this event loop.
         # Wait for cleanup on every exit, even when a sibling raises before its first call.
         jobs = [asyncio.create_task(delegate(role)) for role in planned_roles]
         if jobs:

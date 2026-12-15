@@ -24,6 +24,9 @@ CASES = {
     "13-roles": "test_control.OrchestrationTests.test_parallel_children_share_budget_keep_context_and_merge_in_plan_order",
     "14-cancel-roles": "test_control.OrchestrationTests.test_cancel_drains_parallel_children_and_skips_merge",
     "15-role-tools": "test_role_tools.RoleToolTests.test_parallel_scoped_facts_and_merge",
+    "16-role-limit": "test_role_tools.RoleToolTests.test_one_role_exhausted_other_roles_and_merge_still_run",
+    "17-role-timeout": "test_role_tools.RoleToolTests.test_role_timeout_covers_mcp_and_does_not_discard_sibling",
+    "18-cancel-workers": "test_role_tools.RoleToolTests.test_concurrent_cancellation_drains_all_workers_and_reopens_slots",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 

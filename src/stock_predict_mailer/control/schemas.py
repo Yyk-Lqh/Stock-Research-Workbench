@@ -144,6 +144,8 @@ class AgentEndpoint(Closed):
 
 
 class RoleConfig(Closed):
+    max_calls: int | None = Field(default=None, ge=1, le=50)
+    timeout_seconds: int | None = Field(default=None, ge=1, le=120)
     model_id: str | None = None
     endpoint_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
@@ -201,4 +203,7 @@ class Settings(Closed):
             raise ValueError("当前 MCP 邮件工具契约支持 HTML 内嵌图表")
         if set(self.agents) != set(ROLES):
             raise ValueError("必须配置 main/prediction/risk/advice 四个角色")
+        main = self.agents["main"]
+        if main.max_calls is not None or main.timeout_seconds is not None:
+            raise ValueError("主 Agent 使用任务总限额")
         return self

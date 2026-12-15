@@ -42,10 +42,10 @@ class Progress:
         self.tools = 0
         self.retries = {}
 
-    def tool_attempt(self):
+    def tool_attempt(self, charge_to=None):
         if self.tools >= self.budget.limits["max_tool_calls"]:
             raise ServiceError("TOOL_LIMIT", "工具调用额度已用完")
-        self.budget.reserve()
+        (charge_to or self.budget).reserve()
         self.tools += 1
 
     def tool(self, step, label, **details):
@@ -55,9 +55,9 @@ class Progress:
         return self._operation("plugin", step, binding, tool=binding, transport=category)
 
     @contextmanager
-    def _operation(self, kind, step, label, **details):
+    def _operation(self, kind, step, label, *, charge_to=None, **details):
         if kind == "tool":
-            self.tool_attempt()
+            self.tool_attempt(charge_to)
         started = time.monotonic()
         self.emit(kind, step=step, label=label, status="running", **details)
         counts = {}
