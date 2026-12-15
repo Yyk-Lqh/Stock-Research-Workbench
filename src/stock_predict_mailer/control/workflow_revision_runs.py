@@ -3,7 +3,7 @@ import json
 import re
 
 from ..agent_service.contracts import ServiceError
-from . import tool_history, workflow_call_timeline
+from . import tool_history, workflow_call_timeline, workflow_run_trace
 from .modes import TASK_MODE_SQL
 from .workflow_values import REFERENCES
 
@@ -119,13 +119,17 @@ def read(chat, owner, flow, revision, query, task=None):
         call = tool_history.call_in_run(con, task, int(values[0])) if "call" in query else None
         events = con.execute("""
             SELECT body FROM task_events WHERE task_id=?
-            AND json_extract(body,'$.kind') IN ('step','node_result','branch') ORDER BY seq
+            AND CASE WHEN json_valid(body) THEN json_extract(body,'$.kind') IN
+                ('step','node_result','branch','model','model_attempt') END ORDER BY seq
             """, (task,))
         definition = json.loads(saved[0])
-        nodes = summarize(definition["graph"], (json.loads(row[0]) for row in events), items[0]["state"])
+        graph = definition["graph"]
+        trace = workflow_run_trace.Trace(graph)
+        nodes = summarize(graph, trace.observe(json.loads(row[0]) for row in events), items[0]["state"])
+        result = {"revision": revision, "run": items[0], "trace": trace.finish(con, task, nodes)}
         if call:
             location = _location(definition, nodes, call["step"])
             node = next(n for n in definition["graph"]["nodes"] if n["id"] == call["step"])
             timeline = workflow_call_timeline.read(con, call, node["data"].get("type"))
-            return {"revision": revision, "run": items[0], "call": call, "location": location, "timeline": timeline}
-        return {"revision": revision, "run": items[0], "nodes": nodes}
+            return {**result, "call": call, "location": location, "timeline": timeline}
+        return {**result, "nodes": nodes}

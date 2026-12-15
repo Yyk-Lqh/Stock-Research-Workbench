@@ -59,6 +59,37 @@ class ToolRecoveryTests(unittest.TestCase):
                          [item["event_id"] for item in reversed(history["items"])])
         return timeline["items"]
 
+    def chain(self, flow, run, key="fetch"):
+        tid = run["id"]
+        path = f"{BASE}/{flow['id']}/revisions/{flow['revision']}/runs/{tid}"
+        with patch.object(self.server.engine.mcp, "call", side_effect=AssertionError):
+            data = self.client.get(path, headers=MODE).raise_for_status().json()
+            steps = {row["id"]: row for row in data["trace"]}
+            event = steps[key]["call"]
+            response = self.client.get(path, headers=MODE, params={"call": event}).raise_for_status()
+        self.assertEqual(response.json()["call"]["step"], key)
+        self.assertEqual(response.json()["trace"], data["trace"])
+        for private in ("private-example", "TEST.SZ", "隔离测试超时", "facts"):
+            self.assertNotIn(private, response.text)
+        return steps
+
+    def test_first_success_or_exhausted_backup_evidence(self):
+        self.routes()
+        flow = self.save("路径证据", self.graph)
+        with patch.object(self.server.engine.mcp, "call", return_value={"facts": [1]}):
+            run = self.run_flow(flow, "首次成功", ticker="TEST.SZ")
+        steps = self.chain(flow, run)
+        self.assertEqual(steps["fetch"]["calls"], 1)
+        self.assertEqual(steps["backup"]["state"], "skipped")
+        self.assertIsNone(steps["backup"]["call"])
+        with patch.object(self.server.engine.mcp, "call", side_effect=ServiceError("CALL_TIMEOUT", "private-example")):
+            run = self.run_flow(flow, "备用失败", ticker="TEST.SZ")
+        steps = self.chain(flow, run, "backup")
+        self.assertEqual(steps["backup"]["state"], "failed")
+        self.assertEqual(steps["backup"]["parents"], ["fetch"])
+        self.assertEqual(steps["fetch"]["calls"], 2)
+        self.assertIsNone(steps["other"]["state"])
+
     def test_retry_success_does_not_invoke_backup(self):
         self.routes()
         flow = self.save("重试恢复", self.graph)
@@ -94,6 +125,11 @@ class ToolRecoveryTests(unittest.TestCase):
         first, last = self.timeline(flow, run["id"])
         self.assertEqual([first["decision"], last["decision"]], ["retry", "error"])
         self.assertEqual(last["status"], "failed")
+        steps = self.chain(flow, run, "backup")
+        self.assertEqual(steps["backup"]["parents"], ["fetch"])
+        self.assertEqual(steps["other"]["parents"], ["backup"])
+        self.assertEqual(steps["backup"]["calls"], 1)
+        self.assertEqual(steps["fetch"]["state"], "degraded")
         self.assertEqual(call.await_count, 3)
         events = self.events(run)
         end = next(e for e in events if e["kind"] == "node_result" and e["step"] == "fetch")
@@ -139,6 +175,9 @@ class ToolRecoveryTests(unittest.TestCase):
                 "node": "review", "request_id": event["request_id"], "values": {"note": "已复核"}})
             self.assertEqual(response.status_code, 202, response.text)
             self.assertEqual(self.result(self.terminal(tid)), "已复核")
+            steps = self.chain(flow, {"id": tid})
+            self.assertEqual(steps["review"]["parents"], ["fetch"])
+            self.assertIsNone(steps["backup"]["call"])
             only, = self.timeline(flow, tid)
             self.assertEqual((only["status"], only["decision"]), ("completed", "empty"))
             self.assertEqual(call.await_count, 1)

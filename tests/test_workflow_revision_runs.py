@@ -57,7 +57,17 @@ class RevisionRunTests(unittest.TestCase):
         self.assertEqual(nodes["filing"], {"state": "skipped"})
         self.assertEqual(nodes["route"]["selected"], [1])
         self.assertEqual(nodes["reply"], {"state": "completed"})
+        steps = {row["id"]: row for row in result["trace"]}
+        self.assertEqual(steps["quote"]["parents"], ["route"])
+        self.assertEqual(steps["report"]["parents"], ["quote"])
+        self.assertIsNone(steps["filing"]["order"])
+        self.assertIsNone(steps["quote"]["tokens"])
+        self.assertIsInstance(steps["quote"]["duration_ms"], int)
         self.assertEqual(before, snapshot())
+        # Historical rows lack active_parents. Never guess which edge fired at a join.
+        with self.store.db() as con:
+            con.execute("UPDATE task_events SET body=json_remove(body,'$.active_parents') WHERE task_id=?", (self.tid,))
+        self.assertTrue(all(row["parents"] is None for row in self.read("/" + self.tid)["trace"]))
 
     def test_owner_mode_version_and_deleted_flow(self):
         self.prepare()

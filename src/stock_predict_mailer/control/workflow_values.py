@@ -1806,6 +1806,8 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         restored = resume is not None and index == start
         details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract", "tool", "analysis") else
                    summarize(session.mask(values) if session else values)}
+        # Record the actual input set, including simultaneous arrivals at a join.
+        details["active_parents"] = list(dict.fromkeys(edge["source"] for edge in active))
         trace = {"tool_trace": []} if node["type"] == "tool" else {}
         model_exit = code_exit = http_exit = tool_exit = None
         count_step = not workflow_delivery.is_control(node)
