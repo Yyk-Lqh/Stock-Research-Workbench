@@ -75,7 +75,8 @@
   window.workflowKnowledgeQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
-    document.querySelector('.site-rail [data-desktop-mode="focus"]').click();
+    // During link restoration a new navigation would discard the document address.
+    if (!sessionStorage.getItem(marker)) document.querySelector('.site-rail [data-desktop-mode="focus"]').click();
     await wait(()=>document.querySelector('.site-rail [data-desktop-mode="focus"][aria-pressed="true"]'),'Professional mode did not open');
     if(sessionStorage.getItem(marker)){
       const opened=JSON.parse(sessionStorage.getItem(marker));
@@ -91,6 +92,9 @@
         assert(AnalysisMode.active()==='professional','Document address changed the analysis mode');
         history.back();
         await wait(matches,'Back did not restore the accessible source');
+        assert($('notice').hidden || !$('notice').textContent.includes('当前身份无法查看此文档'),'Stale access error after restoring document');
+        assert(details.textContent.includes('发布于 2026-01-01T18:30:00+08:00') &&
+          details.textContent.includes('可用于分析 2026-01-05T09:30:00+08:00'),'Citation lost publication or availability offset');
         await stage('citation-document');
         history.back();
         await wait(()=>location.hash==='#workflow-canvas' && runtime().textContent.includes('research-notes.txt'),

@@ -689,6 +689,21 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             raise RuntimeError(f"历史节点详情溢出或关闭按钮不可达 {size}")
                         browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "citation-document":
+                    for size in ("1600x1000", "1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const info=document.querySelector('#knowledge-detail [data-publication=precise]');
+                            if (!info) return false;
+                            info.scrollIntoView({block:'center',behavior:'instant'});
+                            const r=info.getBoundingClientRect();
+                            return r.width>0 && r.left>=0 && r.right<=innerWidth+1 && info.scrollWidth<=info.clientWidth+1 &&
+                                info.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                        })()""".replace("\n", " "))
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if fits != "true":
+                            raise RuntimeError(f"引用文档时间不可见 {size}")
+                    browser("viewport", "1600x1000")
                 elif stage in ("upgrade-impact", "export-impact", "rollback-impact"):
                     for size in ("1600x1000", "1366x768", "390x844", "375x812"):
                         browser("viewport", size)

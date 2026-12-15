@@ -452,7 +452,8 @@ def main():
                 namespace = knowledge.library_owner(owner, item["id"])
                 knowledge.profile(namespace, {**knowledge.profile(namespace), "retrieval": "lexical"})
                 knowledge.upload(namespace, filename, f"Retriever sample market inventory receipt for {code}.".encode(),
-                                 {"document_date": "2026-01-01", "available_date": "2026-01-05", "stock_codes": [code]})
+                                 {"published_at": "2026-01-01T18:30:00+08:00", "available_at": "2026-01-05T09:30:00+08:00",
+                                  "stock_codes": [code]})
                 assert knowledge.process_one()["status"] == "ready"
         if args.expert_fixture:
             knowledge = server.engine.knowledge

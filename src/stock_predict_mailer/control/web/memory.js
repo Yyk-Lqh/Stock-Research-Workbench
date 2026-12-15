@@ -3033,6 +3033,7 @@ window.KnowledgeUI = (() => {
     await load();
     if(did&&key===identity()&&surface==='documents'&&viewing())await detail(did, viewing);
   }
+  const inaccessibleDocument = '当前身份无法查看此文档，版本可能已删除。';
   async function openLinkedDocument(target, viewing) {
     linkedDocument = true;
     closeDetail();
@@ -3042,11 +3043,12 @@ window.KnowledgeUI = (() => {
       await kbApi('knowledge/documents/' + target.id, 'GET', undefined, undefined,
         {...position, knowledgeScope:target.scope, knowledgeLibrary:target.library});
       if (!current()) return;
+      if ($('notice').textContent === inaccessibleDocument) $('notice').hidden = true;
       setScope(target.scope);
       await chooseLibrary(target.library, target.id, current);
     } catch (error) {
       if (current()) notice([403, 404].includes(error.status) ?
-        '当前身份无法查看此文档，版本可能已删除。' : '文档版本读取失败 · ' + error.message, true);
+        inaccessibleDocument : '文档版本读取失败 · ' + error.message, true);
     }
   }
   function closeLinkedDocument() {
@@ -3441,6 +3443,14 @@ window.KnowledgeUI = (() => {
     }
     if (item.review) text(host, 'p', `历史候选审阅 · ${item.review.decision === 'approve' ? '已批准' : '已拒绝'} · ${fmt(item.review.at)}`, 'hint');
     text(host, 'p', `来源：${item.metadata.source} · 文档日期 ${item.metadata.document_date || '未知'} · 可用日期 ${item.metadata.available_date} · 失效日期 ${item.metadata.valid_to || '未声明'}`, 'hint');
+    const publication = item.metadata.legacy || item.metadata;
+    if (publication.published_at && publication.available_at) {
+      const times = document.createElement('div');
+      host.append(times);
+      text(times, 'div', '发布于 ' + publication.published_at, 'hint');
+      text(times, 'div', '可用于分析 ' + publication.available_at, 'hint');
+      times.dataset.publication = 'precise';
+    }
     renderOrigin(host,item.metadata?.origin);
     const tags = Object.keys(TAG_LABEL).filter(key => item.metadata[key]?.length);
     if (tags.length) text(host, 'p', tags.map(key => `${TAG_LABEL[key]}：${item.metadata[key].join('、')}`).join(' · '), 'hint');
