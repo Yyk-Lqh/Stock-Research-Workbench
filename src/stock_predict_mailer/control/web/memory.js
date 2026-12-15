@@ -8115,7 +8115,7 @@ window.WorkflowNodeUI = (() => {
     ['问题理解', '#21bf67', [['classifier','问题分类器','⋮']]],
     ['逻辑节点', '#327e92', [['branch','条件分支','⤴'], ['human','人工介入','◇'], ['iteration','迭代','↻'], ['loop','循环','∞']]],
     ['转换节点', '#7262ba', [['code','代码执行','⌘'], ['template','模板转换','¶'], ['aggregate','变量聚合器','⋈'],
-      ['document','文档提取器','▤'], ['assign','变量赋值','='], ['extract','参数提取器','⊞']]],
+      ['document','文档提取器','▤'], ['industry','同业营收比较','≋'], ['assign','变量赋值','='], ['extract','参数提取器','⊞']]],
     ['工具节点', '#966738', [['http','HTTP 请求','↗'], ['list','列表操作','≡'], ['retrieval','MCP 上下文','⌁'],
       ['database','数据库','▦'], ['tool','内置工具','⚙']]],
   ];
@@ -8135,7 +8135,7 @@ window.WorkflowNodeUI = (() => {
   for (const [kind,label,glyph] of [['model','模型','◎'],['trained','模型版本','◷'],['review','风险复核','✓'],['custom','自定义','◇']]) {
     appearance.set(kind,{color:'#687990',label,glyph});
   }
-  const variableTypes = ['classifier','branch','template','aggregate','assign','extract','document','list','llm','answer','output',
+  const variableTypes = ['classifier','branch','template','aggregate','assign','extract','document','list','industry','llm','answer','output',
     'human','iteration','loop','code','http','trained_prediction',multiKnowledge];
   const sourceTypes = {classifier:'text',branch:'any',assign:'any',extract:'text',knowledge:'text',[multiKnowledge]:'text',document:'text',list:'list',
     output:'any',iteration:'list',loop:'any',code:'any',http:'object',tool:'object',analysis:'object'};
@@ -8267,6 +8267,7 @@ window.WorkflowNodeUI = (() => {
       const result=cfg.mode==='exclusive'?cfg.value_type || 'any':cfg.mode==='object'?'object':'list';
       return {value:result,output:result};
     }
+    if (kind === 'industry') return {value:'object'};
     if (kind === 'list') {
       if(cfg.operation==='item')return {value:'any'};
       const item=cfg.pipeline?.item_type || 'any', collection=item==='file'?'file_list':'list';
@@ -8330,6 +8331,7 @@ window.WorkflowNodeUI = (() => {
       tool:{binding:'',source:''},aggregate:{mode:'exclusive',value_type:'text',sources:[],empty:'omit'},
       assign:{assignments:[]},knowledge:{source:'',limit:4,libraries:[]},
       [multiKnowledge]:{source:'',limit:4,libraries:[]},
+      industry:{target:'',period:'',classification:'',samples:''},
       list:{source:'',pipeline:{item_type:'any'}},output:{format:'json',fields:[]},
       human:{prompt:'',fields:[],wait_seconds:259200,channel:'',actions:[]}, code:{program:codeExample,
         bindings:[{name:'arg1',source:''},{name:'arg2',source:''}],fields:[{name:'result',type:'text',required:true}]},
@@ -8359,6 +8361,8 @@ window.WorkflowNodeUI = (() => {
     if(kind==='llm'||kind==='analysis') return [model(cfg.model),
       cfg.template ? (cfg.format==='json'?'输出 JSON 对象':'输出文本') : '待配置 · 提示词'];
     if(kind==='tool') return [WorkflowLinks.toolName(cfg.binding,historical)];
+    if(kind==='industry') return [cfg.samples && cfg.target && cfg.classification && cfg.period ?
+      '按行业与报表口径筛选' : '待配置 · 比较范围与样本表','营收同比 · 同业中位数'];
     if(kind==='extract') return [cfg.strategy==='model'?model(cfg.model):'JSON 解析',`${cfg.fields?.length || 0} 个输出字段`];
     if(kind==='knowledge') return ['运行所选资料库',cfg.source?'最多 '+cfg.limit+' 段':'待配置 · 查询变量'];
     if(kind===multiKnowledge) return [`${cfg.libraries?.length || 0} 个知识库 · 最多 ${cfg.limit ?? 4} 段`];
@@ -11126,6 +11130,18 @@ window.WorkflowNodeUI = (() => {
     if(kind==='tool')return WorkflowToolFields.settings(host,cfg,refs,
       graph.edges.some(edge=>edge.target===node.id && edge.input==='source'),{refField,templateField});
     if(kind==='http')return httpSettings(host,node,graph,cfg,refs,options);
+    if(kind==='industry'){
+      const fields = {};
+      for(const [name,title] of Object.entries({target:'目标证券',period:'报告期末',classification:'行业分类依据与版本',samples:'样本表'})){
+        const field = refField(host,title,refs,cfg[name],'text');
+        field.dataset.configKey=name;
+        markRequired(field);
+        fields[name]=field;
+      }
+      text(host,'p','样本表首行依次为代码、行业、报告期、口径、营收同比(%)、来源。用英文逗号或制表符分隔，最多 16 行。','hint');
+      text(host,'p','按目标所属行业和累计报表口径筛选。至少两家同业才计算中位数，目标不计入样本。','hint');
+      return ()=>Object.fromEntries(Object.entries(fields).map(([name,field])=>[name,field.value]));
+    }
     if(kind==='list')return listSettings(host,node,graph,config,refs);
     const readers={};
     const modelNode=['llm','analysis'].includes(kind);
