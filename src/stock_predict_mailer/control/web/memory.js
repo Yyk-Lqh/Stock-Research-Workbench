@@ -18664,10 +18664,13 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       prev.dataset.chainBack = 'true';
       bar.append(prev);
     }
-    if (stack.length || current.id!==item.event_id) bar.append(button('恢复原调用',()=>{
+    const reset=button('恢复原调用',()=>{
       stack.length=0;
       load({...original});
-    }));
+    });
+    reset.dataset.chainReset='true';
+    reset.hidden=!stack.length && current.id===item.event_id;
+    bar.append(reset);
     body.append(bar);
   }
   function neighbors(title,rows,trace,upstream) {
@@ -18707,6 +18710,7 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     }
     function select(row) {
       current.selected=row.event_id;
+      body.querySelector('[data-chain-reset]').hidden=!stack.length && row.event_id===item.event_id;
       info.replaceChildren();
       const parts = ['调用 #'+row.event_id,ToolActivity.title(row.binding),ordinal(row),states[row.status] || '状态未知'];
       text(info,'p',parts.filter(Boolean).join(' · '));
