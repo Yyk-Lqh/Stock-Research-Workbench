@@ -39,6 +39,25 @@ class PluginImpactTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    def test_local_diagnostics_separate_roles_review_and_service_state(self):
+        self.prepare()
+        def details():
+            return {row["name"]: row for row in self.read()["resource"]["tools"]}
+        rows = details()
+        self.assertEqual(rows["get_context"]["roles"], ["main"])
+        self.assertEqual(rows["send_email"]["roles"], [])
+        self.assertFalse(rows["get_context"]["reviewed"])
+        root = "/api/mcp/" + self.sid
+        found = self.client.post(root + "/test", json={}).raise_for_status().json()
+        self.assertIn("复核", details()["get_context"]["blocked"])
+        self.client.post(root + "/tool-review", json={
+            "tools": ["get_context"], "discovery_token": found["discovery_token"]}).raise_for_status()
+        checked = details()["get_context"]
+        self.assertTrue(checked["reviewed"])
+        self.assertFalse(checked["blocked"])
+        self.client.put(root, json={**self.service, "enabled": False}).raise_for_status()
+        self.assertIn("启用", details()["get_context"]["blocked"])
+
     def test_owner_filter_current_and_pinned_trigger_without_graph_or_secrets(self):
         self.prepare()
         original = self.save("原始流程", self.graph)

@@ -63,6 +63,7 @@
     assert(!modal().textContent.includes('确认停用'),'blind switch');
     press(modal(),'重新检查');
     await wait(panel,'impact');
+    assert(modal().textContent.includes('get_context 的角色引用'),'缺少具体工具角色');
     assert(panel().querySelectorAll('.pd-flow').length===2 && panel().textContent.includes('获取行情背景'),'incomplete impact');
     assert(!modal().textContent.includes('mock_services'),'command leaked');
     await stage('impact');

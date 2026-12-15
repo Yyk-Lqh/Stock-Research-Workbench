@@ -7,7 +7,7 @@ from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
 from ..plugins import doctor
 from ..plugins.contract import API_VERSION
-from . import workflow_dependencies, workflow_values
+from . import workflow_dependencies, workflow_tools, workflow_values
 
 # Trigger registrations can pin a version older than the latest saved draft.
 VERSIONS = """
@@ -33,6 +33,20 @@ def service_details(store, sid, tool=None):
     granted = set(roles["main"]["tools"])
     tools = [{"name": name, "effect": profile["effects"].get(name, "unknown"), "main": f"{sid}:{name}" in granted}
              for name in profile["allowed_tools"] if tool is None or name == tool]
+
+    with store.db() as con:
+        discovery, reviews = workflow_tools._discovery(con, sid)
+        for item in tools:
+            name = item["name"]
+            binding = f"{sid}:{name}"
+            definition = workflow_tools._definition(profile, name, discovery, reviews)
+            reason = definition["reason"]
+            if not reason and not item["main"]:
+                reason = "未分配给主 Agent"
+            if not reason and not workflow_tools.TOOL_ID.fullmatch(binding):
+                reason = "工具名称不符合工作流标识规则"
+            item.update(reviewed=definition["reviewed"], blocked=reason,
+                        roles=[role for role, config in roles.items() if binding in config["tools"]])
 
     def uses_service(config):
         if tool:

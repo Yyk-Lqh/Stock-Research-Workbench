@@ -70,7 +70,11 @@ window.PluginDetails = (() => {
       const read = tool.effect === 'read';
       const label = read ? (tool.main ? '只读 · 主 Agent' : '只读 · 未分配主 Agent') :
         tool.effect === 'email' ? '邮件专用' : '未授权用于分析';
-      add(row,'span',label,read && profile.enabled && tool.main ? 'pd-ok' : 'hint');
+      const roles={main:'主 Agent',risk:'风险',prediction:'预测',advice:'建议'};
+      const detail = read ? tool.blocked || (tool.reviewed?'已复核契约':'无发现记录，执行时校验') : '';
+      add(row,'span',[label,detail].filter(Boolean).join(' · '),
+        read && profile.enabled && tool.main && !tool.blocked && tool.reviewed ? 'pd-ok' : 'hint');
+      if (tool.roles?.length) add(host,'p',tool.name+' 的角色引用 · '+tool.roles.map(role=>roles[role] || role).join('、'),'hint');
     }
     add(host,'p','这里只检查本地配置。测试与发现会连接服务，并读取工具输入说明。','hint');
   }
@@ -102,7 +106,9 @@ window.PluginDetails = (() => {
       const response = await api('memory/tools/history?' + query,'GET',undefined,AbortSignal.timeout(8000),scope);
       if (!visible()) return;
       const rows = response.items.filter(row=>source==='mcp' ? row.binding.startsWith(data.id+':') : row.binding===data.id);
-      status.textContent = rows.length ? '最近匹配的已结束调用，最多 5 条。' : '暂无匹配的已结束调用。';
+      const count = state=>rows.filter(row=>row.status===state).length;
+      status.textContent = rows.length ? '最近匹配的已结束调用，最多 5 条。已完成 '+count('completed')+
+        ' · 失败 '+count('failed')+' · 其他 '+(rows.length-count('completed')-count('failed')) : '暂无匹配的已结束调用。';
       for (const row of rows) {
         const label = [row.binding.split(':').pop(),states[row.status] || row.status,
           row.event_id && row.step,row.attempt && '第 '+row.attempt+' 次尝试',
