@@ -206,6 +206,13 @@ class BackupTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=3)
 
+        self.assertFalse(thread.is_alive())
+        # Closing the HTTP server does not guarantee immediate reuse of its
+        # port (TCP TIME_WAIT). Wait for the same bind probe used by backup.
+        deadline = time.monotonic() + 90
+        while inv.port_state(self.port) == "unavailable" and time.monotonic() < deadline:
+            time.sleep(.25)
+
         made = self.create()
         verified = backup.verify(self.archive, key_env="TEST_BACKUP_KEY")
         self.assertEqual(verified["archive_sha256"], made["archive_sha256"])
