@@ -359,7 +359,7 @@ window.ComposerControls = (() => {
         available.some(item => !reasonFor(item)) ? `已选 ${selectedTools.length} 项，最多 12 项。` : '当前没有可用于本轮的已安装工具。');
       clear.disabled = !selectedTools.length && !inheritedTools;
       const focused = document.activeElement;
-      const focusKey = list.contains(focused) && (focused.dataset.analysisTool || focused.dataset.removeAnalysisTool);
+      const focusKey = list.contains(focused) && (focused.dataset.analysisTool || focused.dataset.removeAnalysisTool || focused.dataset.editTicker);
       const offset = list.scrollTop;
       list.replaceChildren();
       if (error) { row('重试读取', read, false, list); return; }
@@ -381,6 +381,17 @@ window.ComposerControls = (() => {
         else if (item.id === marketId) text(caption, 'small', `允许本轮按需查询 ${marketTicker()} 的沪深日线`);
         else if (item.id === marketContextId) text(caption, 'small', `允许本轮在价格不足时查询 ${marketTicker()} 的历史收盘价`);
         else if (item.kind === 'builtin') text(caption, 'small', item.requirements);
+        const marketForMode = currentExpert().id === 'general' ? marketContextId :
+          currentExpert().market ? marketId : null;
+        if (item.id === marketForMode && item.installed && item.available && !marketTicker()) {
+          const edit = row('填写沪深代码（如 600519.SH）', () => {
+            if (!owns()) return;
+            close();
+            AnalysisInput.open('input');
+            $('p-subject').focus();
+          }, false, list);
+          edit.dataset.editTicker = item.id;
+        }
         if (reason && selected && !field.checked) {
           const remove = row('移除 ' + item.name, () => {
             writeTools(selectedTools.filter(id => id !== item.id)); paint(); search.focus();
@@ -399,8 +410,8 @@ window.ComposerControls = (() => {
       }
       if (query && !list.childElementCount && !loading) text(list, 'p', '没有匹配的工具。', 'hint');
       list.scrollTop = offset;
-      if (focusKey) ([...list.querySelectorAll('[data-analysis-tool]:not(:disabled),[data-remove-analysis-tool]')].find(node =>
-        (node.dataset.analysisTool || node.dataset.removeAnalysisTool) === focusKey) || search).focus({preventScroll:true});
+      if (focusKey) ([...list.querySelectorAll('[data-analysis-tool]:not(:disabled),[data-remove-analysis-tool],[data-edit-ticker]')].find(node =>
+        (node.dataset.analysisTool || node.dataset.removeAnalysisTool || node.dataset.editTicker) === focusKey) || search).focus({preventScroll:true});
     }
     cancelToolPreview = () => { clearTimeout(timer); controller?.abort(); };
     refreshToolPreview = (force = false) => {

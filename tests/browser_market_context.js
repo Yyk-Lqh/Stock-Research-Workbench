@@ -112,8 +112,22 @@
     }
     ConsoleNavigation.navigate('analysis',{analysisMode:'standard'});
     await Workbench.newAnalysis();
-    prepare(false);
+    prepare(false, 'DEMO.SZ');
     await choose();
+    const editTicker = await wait(() => $('composer-popover').querySelector('[data-edit-ticker]'), 'ticker shortcut');
+    assert(field(market).disabled && !field(market).checked, 'Invalid ticker must not have permission');
+    await wait(() => $('notice').hidden, 'sample notification dismissal');
+    await shot('ticker-entry');
+    editTicker.click();
+    await wait(() => document.activeElement === $('p-subject') && $('p-subject').checkVisibility(), 'ticker focus');
+    assert($('p-subject').value === 'DEMO.SZ', 'Shortcut replaced the current draft');
+    assert(innerWidth === 375, 'Verify ticker correction on a phone-sized screen');
+    symbol('600519.SH');
+    Workbench.inspector(false);
+    await shot('ticker-corrected');
+    await choose();
+    assert(!field(market).checked && !field(market).disabled, 'Editing a symbol must not grant permission');
+    state.checks.push('Ticker correction preserved the draft and still required explicit opt-in');
     field(returns).click();
     field(averages).click();
     field(market).click();

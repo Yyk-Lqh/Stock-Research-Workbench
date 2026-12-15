@@ -556,7 +556,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist"):
+                elif stage == "ticker-corrected" and scenario.name == "market-context":
+                    browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
+                    browser("viewport", "1600x1000")
+                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "ticker-entry"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
@@ -565,14 +568,15 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         fits = browser("js", """(() => {
                             const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
-                            if (!document.querySelector('[data-chain-back]')) return true;
-                            const b=document.querySelector('[data-chain-back]'), r=b.getBoundingClientRect();
+                            const b=document.querySelector('[data-chain-back],[data-edit-ticker]');
+                            if (!b) return true;
+                            const r=b.getBoundingClientRect();
                             return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;
                         })()""".replace("\n", " "))
                         if fits != "true":
                             raise RuntimeError(f"弹窗溢出或返回操作不可达 {stage} {size}")
                         browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
-                    browser("viewport", "375x812" if stage == "call-chain" else "1600x1000")
+                    browser("viewport", "375x812" if stage in ("call-chain", "ticker-entry") else "1600x1000")
                 elif stage in ("call-timeline", "call-recovered") and scenario.name == "tool-recovery":
                     for size in ("1366x768", "390x844", "375x812"):
                         browser("viewport", size)
