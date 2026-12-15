@@ -1,6 +1,7 @@
 """Focused, editable stock research templates for the professional workflow directory."""
 
 from ..agent_service.analysis import identity
+from . import workflow_industry
 from .workflow_stock import TOOL
 
 
@@ -326,6 +327,46 @@ def forecast_review():
                        nodes, [_edge("sample", "measure"), _edge("measure", "report"), _edge("report", "receipt")])
 
 
+def industry_review():
+    sample = workflow_industry.HEADER + """
+600001.SH,设备,2025-12-31,合并累计,10,合成公告 A
+000002.SZ,设备,2025-12-31,合并累计,0,合成公告 B
+000003.SZ,设备,2025-12-31,合并累计,8,合成公告 C
+600004.SH,材料,2025-12-31,合并累计,20,合成公告 D"""
+    nodes = [
+        _node("request", "input", "行业样本与比较范围", 0, fields=[
+            _field("target", "text", "目标证券", widget="short", default="600001.SH",
+                   description="预置数据均为合成示例。实际研究请替换所有字段，使用六位代码加 .SH、.SZ 或 .BJ。"),
+            _field("period", "text", "报告期末", widget="short", default="2025-12-31",
+                   description="填写季度末日期。仅对比当年年初至该日的营业收入同比增速。"),
+            _field("classification", "text", "行业分类依据与版本", widget="short", default="合成分类 2025 版",
+                   description="同一张表须使用同一分类标准和版本。行业名称按原文匹配。"),
+            _field("samples", "text", "样本表（保留表头）", widget="long", default=sample,
+                   description="粘贴 CSV 或表格，最多 16 行。口径填合并累计或母公司累计。8 表示 8%，缺值留空。来源请填公告名和页码。"),
+        ]),
+        _node("compare", workflow_industry.KIND, "筛选同业并计算中位数", 1,
+              **{name: f"request.{name}" for name in workflow_industry.INPUTS}),
+        _node("summary", "template", "列出比较依据和排除原因", 2, mode="jinja2",
+              bindings=_bindings(data="compare.value"), template="""行业研究 · 营业收入同比
+{{ data.target }} · {{ data.period }} · {{ data.classification }}
+{% if data.subject %}{{ data.subject.industry }} · {{ data.subject.basis }}
+目标 {{ data.subject.growth_pct }}% · {{ data.subject.source }}
+{% endif %}{% if data.status == 'ok' %}同业中位数 {{ data.median_pct }}% · 目标减中位数 {{ data.difference_pp }} 个百分点
+{% else %}{{ data.reason }}，不计算中位数或差值。
+{% endif %}可比同业 {{ data.peer_count }} 家（不含目标）
+{% for row in data.peers %}{{ row.symbol }} · {{ row.growth_pct }}% · {{ row.source }}
+{% endfor %}排除 {{ data.excluded_count }} 行
+{% for row in data.excluded %}第 {{ row.line }} 行 · {{ row.symbol }} · {{ row.reason }}{% if row.source %} · {{ row.source }}{% endif %}
+{% endfor %}仅反映输入样本，分类和来源由提交者提供。"""),
+        _node("answer", "answer", "查看同业研究摘要", 3, template="{{summary.output}}"),
+        _node("receipt", "output", "保存比较明细与来源", 4, format="json", fields=[
+            _field("comparison", "object", source="compare.value"), _field("summary", "text", source="summary.output")]),
+    ]
+    return _definition("stock-industry-review", "行业研究 · 同业营收比较",
+                       "粘贴样本表，按行业、报告期和报表口径筛选同业。至少两家有效同业才比较中位数。内含合成示例，无需模型或联网。",
+                       nodes, [_edge(left["id"], right["id"]) for left, right in zip(nodes[:-1], nodes[1:], strict=True)])
+
+
 def watchlist():
     keys = ("first", "second", "third")
     nodes = [_node("request", "input", "自选证券", 0, fields=[
@@ -489,6 +530,7 @@ DEFINITIONS = {
     "stock-forecast-review": forecast_review,
     "stock-close-alert": close_alert,
     "stock-watchlist": watchlist,
+    "stock-industry-review": industry_review,
     "stock-market-recovery": market_recovery,
     "stock-market-snapshot": market_snapshot,
     "stock-filing-review": filing_review,

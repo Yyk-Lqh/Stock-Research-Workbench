@@ -50,6 +50,54 @@ class TemplateLibraryTests(unittest.TestCase):
         self.access()
         self.assertTrue(set(copies).isdisjoint(self.catalog()))
 
+    def test_industry_template_copy_receipt_and_history(self):
+        self.access()
+        flow = self.catalog()["stock-industry-review"]
+        copy = self.client.post(BASE, headers=MODE, json={"name": "同业样本复核", "graph": flow["graph"]})
+        self.assertEqual(copy.status_code, 201, copy.text)
+        saved = copy.json()
+        task = self.terminal(self.start(saved))
+        result = self.result(task)
+        data = result["comparison"]
+        self.assertEqual(data["status"], "ok")
+        self.assertEqual((data["median_pct"], data["difference_pp"]), (4, 6))
+        self.assertEqual([r["growth_pct"] for r in data["peers"]], [0, 8])
+        self.assertEqual(data["excluded"][0]["reason"], "行业不同")
+        self.assertIn("合成公告 B", result["summary"])
+        self.assertIn("6 个百分点", research.ResearchWorkflowTests.reply(task))
+        self.assertFalse(any(e["kind"] in ("tool", "model", "mail") for e in self.events(task)))
+        missing = self.result(self.terminal(self.start(saved, target="000009.SZ")))
+        self.assertEqual(missing["comparison"]["status"], "unavailable")
+        self.assertNotIn("个百分点", missing["summary"])
+        self.assertIn("找不到", missing["summary"])
+        graph = saved["graph"]
+        next(field for field in graph["nodes"][0]["data"]["config"]["fields"] if field["name"] == "target")["default"] = "000002.SZ"
+        edited = self.client.put(f"{BASE}/{saved['id']}", headers=MODE,
+                                 json={"name": saved["name"], "base_revision": saved["revision"], "graph": graph})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        self.assertNotEqual(edited.json()["revision"], saved["revision"])
+        revised = self.result(self.terminal(self.start(edited.json())))
+        self.assertEqual(revised["comparison"]["difference_pp"], -9)
+        receipt = self.client.get(f"{BASE}/{saved['id']}/runs/{task['id']}", headers=MODE).json()
+        self.assertEqual(self.result(receipt["task"]), result)
+        self.assertEqual(self.catalog()[flow["id"]]["revision"], flow["revision"])
+        self.access()
+        self.assertNotEqual(self.client.get(f"{BASE}/{saved['id']}/runs/{task['id']}", headers=MODE).status_code, 200)
+
+    def test_industry_input_errors_point_to_the_field_or_row(self):
+        self.access()
+        flow = self.catalog()["stock-industry-review"]
+        broken = self.terminal(self.start(flow, samples="代码,行业\n600001.SH,设备"))
+        self.assertEqual(broken["status"]["state"], "failed")
+        self.assertIn("表头", str(broken["metadata"]))
+        self.assertFalse(any(e["kind"] in ("tool", "model", "mail") for e in self.events(broken)))
+        graph = flow["graph"]
+        compare = next(n for n in graph["nodes"] if n["id"] == "compare")
+        compare["data"]["config"]["samples"] = "request.removed"
+        response = self.client.post(BASE, headers=MODE, json={"name": "引用缺失", "graph": graph})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["issues"][0]["field"], "samples")
+
     def test_review_without_model_and_copy(self):
         self.access()
         flow = self.catalog()["stock-forecast-review"]

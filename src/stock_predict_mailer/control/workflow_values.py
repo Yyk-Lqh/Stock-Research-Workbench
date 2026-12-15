@@ -20,6 +20,7 @@ from . import (
     workflow_expression,
     workflow_github,
     workflow_http,
+    workflow_industry,
     workflow_knowledge,
     workflow_list,
     workflow_llm,
@@ -46,6 +47,7 @@ VARIABLE = re.compile(r"\{\{\s*(" + REFERENCES.pattern + r")\s*\}\}")
 JINJA_RESERVED = {"vars", "loop", "self", "true", "false", "none"}
 KNOWLEDGE_KINDS = ("knowledge", workflow_knowledge.KIND)
 KINDS = {
+    workflow_industry.KIND: ("同业营收比较", "按行业、报告期和报表口径筛选样本，比较营收同比"),
     "classifier": ("问题分类器", "按关键词匹配或使用工作区模型判断分类，可设默认出口"),
     "branch": ("条件分支", "按顺序判断上游变量，只选择第一个命中的出口"),
     "template": ("模板转换", "将上游变量渲染为文本"),
@@ -66,6 +68,7 @@ KINDS = {
     "http": ("HTTP 请求", "请求后端已授权的 HTTPS 目标"),
 }
 CONFIG = {
+    workflow_industry.KIND: set(workflow_industry.INPUTS),
     "input": {"fields", "schedule", "webhook", "integration", "session_variables"},
     "classifier": {"source", "source_mode", "cases", "fallback", "strategy", "model", "instruction", "prompt_variables",
                    "shared_model", "parameters", "vision"}, "branch": {"source", "cases", "fallback"},
@@ -578,6 +581,10 @@ def validate_config(kind, config, key):
             ids.add(port)
         if kind == "classifier":
             classifier_prompts(config, key)
+    if kind == workflow_industry.KIND:
+        for name in workflow_industry.INPUTS:
+            if not isinstance(config.get(name), str) or not REFERENCES.fullmatch(config[name]):
+                error(key, "请绑定行业比较所需的文本变量", field=name)
     if kind == "template":
         conversion_refs(config, key)
     if kind in ("llm", "analysis", "answer") and not (kind == "llm" and "messages" in config):
@@ -757,6 +764,8 @@ def validate_config(kind, config, key):
 
 def outputs(node):
     kind, config = node["type"], node["config"]
+    if kind == workflow_industry.KIND:
+        return {"value": "object"}
     if kind in ("input", "extract"):
         return {**({"message": "text"} if kind == "input" else {}),
                 **({"event": "object"} if kind == "input" and "integration" in config else {}),
@@ -926,6 +935,8 @@ def reference_requirements(node, bound, key):
         return [(ref, "any") for ref, _ in workflow_tool_fields.references(config)]
     if kind == "tool" and "bindings" in config:
         return [(row["source"], "any") for row in tool_bindings(config, key)]
+    if kind == workflow_industry.KIND:
+        return [(config.get(name), "text") for name in workflow_industry.INPUTS]
     if kind == "delivery":
         return [(config.get(field), "text") for field in ("source", "recipient")]
     if kind == "llm":
@@ -1030,6 +1041,8 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
             actual = outputs(nodes[source]["data"]).get(field) if source in upstream else None
             location = ("context" if context else "vision" if expected == "attachment" else
                         next((path for name, path in workflow_llm.message_refs(config) if name == ref), ref) if kind == "llm" else ref)
+            if kind == workflow_industry.KIND:
+                location = next(name for name in workflow_industry.INPUTS if config[name] == ref)
             if kind == "classifier" and location == ref:
                 location = next((path for name, path in classifier_prompts(config) if name == ref), "source")
             if kind == "template":
@@ -1343,6 +1356,9 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         if "integration" in cfg:
             output["event"] = spec["flow"]["trigger"]["event"]
         return output
+    if kind == workflow_industry.KIND:
+        inputs = {name: resolve(values, cfg[name], key) for name in workflow_industry.INPUTS}
+        return {"value": workflow_industry.compare(**inputs, key=key)}
     if kind == "trained_prediction":
         from .prediction_catalog import run
 
