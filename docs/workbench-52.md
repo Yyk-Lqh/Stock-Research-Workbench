@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · f6fbd7a、033deab、f57cc61 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+[角色限额的双版本专项回归与离线安装](workbench-43-role-limits.md)在本页首轮验证后执行，统计单列。
+
 ## 本轮范围
 
 存储源文件变动导致目录指纹过期。Windows 沙箱限制测试子进程退出并导致一次本机连接超时。

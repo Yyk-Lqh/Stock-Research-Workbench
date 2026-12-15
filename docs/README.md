@@ -2,6 +2,8 @@
 
 ## 2026-12-15 本机开发与验证
 
+[最新验收 · 角色独立时限、调用上限和并发取消](workbench-43-role-limits.md)
+
 [追加验收 · 43 角色补查、51 主备报告及 52 双版本复测](workbench-43-role-tools.md)
 
 [37 跨节点追踪](workbench-37.md) · [38 运行调试](workbench-38.md) · [39 专业画布多选与定位](workbench-39.md) · [40 本机 OpenAPI 只读工具](workbench-40.md)

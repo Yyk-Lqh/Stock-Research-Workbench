@@ -56,5 +56,5 @@ foreach ($python in @($p, ".tmp/venv313/Scripts/python.exe")) {
 - fee9785 记录增量计划。b62b0bd 修改 control 下的 orchestrator.py、role_tools.py、analysis_tools.py、store.py、目录指纹和 test_role_tools.py。
 - b37d5d6 修改 web 下的 app.js、index.html、tools.css、role-tools.js、composer-controls.js、desktop-records.js、desktop-report.js，重建 memory.js，更新构建和浏览器测试。
 - dee5d81 修改 check_business_scenarios.py、run_workflow_browser.py、browser_finance_context_mcp.js、browser_tool_recovery.js 和 test_workflow_tool_recovery.py。
-- 仍限三个本机叶子角色，每个角色每轮一项只读工具。未实施八类独立角色、分角色迭代预算和超时，未开放外部 A2A 工具授权。下一步先用慢响应和同时取消的用例验证独立时限，再完善插件兼容、资料发布时间和行业模板。
+- 仍限三个本机叶子角色，每个角色每轮一项只读工具。未实施八类独立角色、分角色迭代预算和超时，未开放外部 A2A 工具授权。后续[角色限额验收](workbench-43-role-limits.md)已覆盖单角色时限、调用次数、慢响应和同时取消，仍无可编程角色循环。
 - 所有事实为合成数据。没有使用付费模型、生产数据或真实邮件。真实设备、外部服务与符号链接权限环境仍待验证。远端写入、发布和部署须另行授权。

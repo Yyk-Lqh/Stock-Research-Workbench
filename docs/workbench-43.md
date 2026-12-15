@@ -16,4 +16,4 @@ test_control.OrchestrationTests 23 项通过。13-roles.json 和 14-cancel-roles
 
 ## 限制和下一步
 
-首轮只验证角色并发。后续已加入三种本机角色的独立授权、并发只读补查、撤权与引用复核，详见[追加验收](workbench-43-role-tools.md)。八种独立角色、各自预算与超时仍待实施。
+首轮只验证角色并发。后续已加入三种本机角色的独立授权、并发只读补查、撤权与引用复核，详见[追加验收](workbench-43-role-tools.md)。[角色执行限额续作](workbench-43-role-limits.md)已加入独立调用上限和超时。八种独立角色及自定义迭代策略仍待实施。

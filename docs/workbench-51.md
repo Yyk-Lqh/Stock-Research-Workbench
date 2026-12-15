@@ -33,4 +33,4 @@ scripts/check_business_scenarios.py 在测试生命周期内关联任务存储�
 
 ## 限制和下一步
 
-演练和浏览器回执来自不同任务。首轮缺少连续回执的场景四、五已在[追加验收](workbench-43-role-tools.md)中分别跑通。脚本现有 15 组演练，旧记录保留当时的 14 组。
+演练和浏览器回执来自不同任务。首轮缺少连续回执的场景四、五已在[追加验收](workbench-43-role-tools.md)中分别跑通。该批记录为 15 组，首轮为 14 组。[角色限额联验](workbench-43-role-limits.md)已将脚本扩展到 18 组。

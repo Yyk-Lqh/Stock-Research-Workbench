@@ -248,6 +248,12 @@ settings.default_model_id 可空（运行时将明确降级），agents 包含 m
 
 limits 默认 `{max_subagents:3,max_depth:1,max_calls:8,timeout_seconds:90,child_timeout_seconds:20,budget_usd:0.1}`。支持最多3个叶子子 Agent、总深度上限0..3（当前叶子禁止递归，因此有效深度最多1），全局最多4个同时运行的主任务。所有模型尝试、MCP 工具及外部 A2A 委派均计入调用预算；发现/读取为用户直接操作，以各自超时控制；其连接测试单独计预算。本机子任务并发执行，共享预算并按计划顺序合并。未指定分工时，auto 在事实多于 1 条或 metrics 非空时视为复杂，complex 允许主 Agent 自行决定，simple 不委派。
 
+#### 角色时限和调用上限
+
+现有 `GET /api/settings` 和 `PUT /api/settings` 的 `agents.prediction`、`agents.risk`、`agents.advice` 支持两个可空整数。`max_calls` 范围 1–50，`timeout_seconds` 范围 1–120 秒。缺省或 null 继承运行边界。主 Agent 使用 `limits`，不接受非空角色上限。无新路由或数据库迁移。保存设置仍需提供完整配置。
+
+在角色启动时将其限制与父任务有效限制取小。工具、模型尝试、对端请求与轮询共同消耗角色和父任务额度。主任务的 `usage.calls` 已含子任务消耗，统计时不要再相加。子任务从启动到结束的步骤事件带 `role_usage`，报告的 `children[].usage` 返回 `calls`、`max_calls`、`timeout_seconds`。这里的时限是上限，父任务剩余时间可能更短。`ROLE_CALL_LIMIT` 表示子角色用完次数，`CHILD_TIMEOUT` 表示子角色超时。运行期间的权限变更仍需复核，修改限额从下一次提交生效。
+
 #### 通用分析的单轮角色分工
 
 在 `POST /api/tasks` 的普通模式请求里，保留原有 prediction 等必填参数，按需添加以下字段。工具标识使用本工作区实际服务 ID 和工具名。
