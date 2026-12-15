@@ -325,7 +325,7 @@ window.DesktopReport = (() => {
         const citation = item.status === 'returned' && item.id && review && (cited.has(item.id) ? '已被专家研判引用' : '专家研判未引用');
         const input = item.input_evidence_id && data.expert_tools?.find(receipt => receipt.id === item.input_evidence_id);
         const receipt = text(receiptList, 'div', '', 'source-excerpt');
-        text(receipt, 'p', [item.name, status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
+        text(receipt, 'p', [item.name, RoleTools.assignment(taskValue, item.binding), status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
           item.synthetic === undefined ? '' : item.synthetic === null ? '来源未声明合成状态' :
             item.synthetic ? '合成数据' : '来源声明数据'].filter(Boolean).join(' · '));
         text(receipt, 'small', item.binding, 'hint');

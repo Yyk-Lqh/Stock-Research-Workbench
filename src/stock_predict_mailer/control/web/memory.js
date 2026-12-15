@@ -6771,6 +6771,116 @@ window.MailRecipients=(()=>{
   return{open,close:()=>{if(dialog.open)dialog.close();},values:()=>parse(field.value)};
 })();
 
+/* Local grants live in settings. Per-turn assignments never enter the saved draft. */
+window.RoleTools = (() => {
+  const children = ['prediction','risk','advice'];
+  const plan = new Map();
+  const assignment = (task, binding) => {
+    const requests = task?.metadata?.request?.role_tools;
+    const key = children.find(role => requests?.[role] === binding);
+    return key ? roles[key] + '补查' : '';
+  };
+  function setup() {
+    const parent = $('role-main-tools');
+    if (!parent || parent.dataset.grantsReady) return;
+    parent.dataset.grantsReady = 'true';
+    for (const role of children) {
+      const field = $('role-' + role + '-tools');
+      const remote = $('role-' + role + '-endpoint_id');
+      const group = document.createElement('div');
+      group.className = 'role-grants';
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label',roles[role] + '可分配的工具');
+      field.closest('label').hidden = true;
+      field.closest('.role-row').append(group);
+      function draw() {
+        group.replaceChildren();
+        const choices = new Set(csv(parent.value));
+        const selected = new Set(csv(field.value));
+        const readable = new Map();
+        for (const service of servers) {
+          for (const name of service.allowed_tools) {
+            const id = service.id + ':' + name;
+            if (choices.has(id) && service.effects[name] === 'read')
+              readable.set(id,service.name + ' · ' + name);
+          }
+        }
+        if (remote.value) text(group,'p','外部 A2A 对端不接收工具授权。请先取消已勾选的工具。','hint');
+        if (!readable.size && !selected.size) {
+          if (!remote.value) text(group,'p','先为主 Agent 配置只读工具，再选择此角色可补查的资料。','hint');
+          return;
+        }
+        text(group,'strong','可分配的只读工具');
+        for (const id of new Set([...selected, ...readable.keys()])) {
+          const label = text(group,'label','','check');
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.dataset.roleBinding = id;
+          box.checked = selected.has(id);
+          box.disabled = !box.checked && (!!remote.value || !readable.has(id));
+          box.onchange = () => {
+            if (box.checked) selected.add(id);
+            else selected.delete(id);
+            field.value = [...selected].join(',');
+            field.dispatchEvent(new Event('input',{bubbles:true}));
+            if (remote.value || !readable.has(id)) draw();
+          };
+          label.append(box);
+          text(label,'span',readable.get(id) || id + ' · 上级授权已移除或不可用');
+        }
+      }
+      parent.addEventListener('input',draw);
+      remote.addEventListener('change',draw);
+      draw();
+    }
+  }
+  function prune(selected, expert) {
+    for (const [id, item] of plan) {
+      if (!selected.includes(id) || expert !== 'general' || !AnalysisMode.current(item.scope) ||
+          item.cid !== $('conversation-id').value) plan.delete(id);
+    }
+  }
+  function choice(list, item, scope, cid, repaint) {
+    const eligible = children.filter(key => {
+      const config = settings?.agents[key];
+      return config && !config.endpoint_id && config.tools.includes(item.id);
+    });
+    if (!eligible.length && !plan.has(item.id)) return;
+    const wrap = text(list,'label','','role-assignment');
+    text(wrap,'span','本轮分工');
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', item.name + ' · 本轮分工');
+    select.dataset.assignTool = item.id;
+    select.add(new Option('主 Agent 先查询',''));
+    for (const role of eligible) {
+      const option = new Option(roles[role] + '补查事实', role);
+      option.disabled = [...plan].some(([id, row]) => id !== item.id && row.role === role);
+      select.add(option);
+    }
+    const current = plan.get(item.id);
+    if (current && !eligible.includes(current.role)) select.add(new Option('授权变化，请重新选择',current.role));
+    select.value = current?.role || '';
+    select.onchange = () => {
+      if (!list.isConnected || !AnalysisMode.current(scope) || cid !== $('conversation-id').value) return;
+      if (select.value) plan.set(item.id,{role:select.value,scope,cid});
+      else plan.delete(item.id);
+      repaint();
+      [...list.querySelectorAll('[data-assign-tool]')].find(el=>el.dataset.assignTool===item.id)?.focus({preventScroll:true});
+    };
+    wrap.append(select);
+    if (current) text(wrap,'small','仅向此角色补充事实，汇总时复核。','hint');
+  }
+  function apply(request, selected, expert, effort) {
+    prune(selected, expert);
+    if (!plan.size) return;
+    if (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple')
+      throw Error('角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。');
+    request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
+  }
+  return {setup, assignment, prune, choice, apply, clear:()=>plan.clear()};
+})();
+if ($('role-main-tools')) RoleTools.setup();
+
 /* Composer tools use existing model, execution and mail authorization contracts. */
 function matchesExpert(expert, query) {
   const normalize = value => value.normalize('NFKC').toLowerCase();
@@ -7154,6 +7264,8 @@ window.ComposerControls = (() => {
         else if (item.id === marketId) text(caption, 'small', `允许本轮按需查询 ${marketTicker()} 的沪深日线`);
         else if (item.id === marketContextId) text(caption, 'small', `允许本轮在价格不足时查询 ${marketTicker()} 的历史收盘价`);
         else if (item.kind === 'builtin') text(caption, 'small', item.requirements);
+        if (field.checked && item.kind === 'mcp-tool' && currentExpert().id === 'general')
+          RoleTools.choice(list, item, scope, cid, paint);
         const marketForMode = currentExpert().id === 'general' ? marketContextId :
           currentExpert().market ? marketId : null;
         if (item.id === marketForMode && item.installed && item.available && !marketTicker()) {
@@ -7475,6 +7587,7 @@ window.ComposerControls = (() => {
   message.addEventListener('input', () => refreshExpertPreparation?.());
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
+    RoleTools.prune(selectedTools, currentExpert().id);
     if (marketSelection && !marketSelected()) marketSelection = null;
     if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
@@ -7530,6 +7643,7 @@ window.ComposerControls = (() => {
     },
     toolSnapshot: () => [...selectedTools],
     restoreTools(values, legacy = false) {
+      RoleTools.clear();
       selectedTools = Array.isArray(values) ? [...new Set(values.filter(value => typeof value === 'string'))].slice(0, 12) : [];
       inheritedTools = legacy;
       marketSelection = null;
@@ -7548,10 +7662,11 @@ window.ComposerControls = (() => {
         if (!marketContextSelected()) throw Error('请在工具面板重新确认本轮沪深收盘行情授权。');
         request.market_subject = marketContextSelection.ticker;
       }
+      RoleTools.apply(request, selectedTools, currentExpert().id, effective());
       request.tools = [...selectedTools];
       request.tool_selection = 'installed';
     },
-    consumeExpertMarket(){marketSelection=marketContextSelection=null;refreshExpertPreparation?.();},
+    consumeExpertMarket(){RoleTools.clear();marketSelection=marketContextSelection=null;refreshExpertPreparation?.();},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();
@@ -16855,7 +16970,7 @@ window.DesktopReport = (() => {
         const citation = item.status === 'returned' && item.id && review && (cited.has(item.id) ? '已被专家研判引用' : '专家研判未引用');
         const input = item.input_evidence_id && data.expert_tools?.find(receipt => receipt.id === item.input_evidence_id);
         const receipt = text(receiptList, 'div', '', 'source-excerpt');
-        text(receipt, 'p', [item.name, status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
+        text(receipt, 'p', [item.name, RoleTools.assignment(taskValue, item.binding), status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
           item.synthetic === undefined ? '' : item.synthetic === null ? '来源未声明合成状态' :
             item.synthetic ? '合成数据' : '来源声明数据'].filter(Boolean).join(' · '));
         text(receipt, 'small', item.binding, 'hint');
@@ -17965,7 +18080,7 @@ window.DesktopRecords = (() => {
       text(row,'strong',tool.name);
       text(row,'span',tool.source,'hint');
       text(row,'span',toolActivityLabels[receipt?.status]||'等待读取回执','tag');
-      const details=[receipt?.attempts!=null?`已发起 ${receipt.attempts} 次`:'',receipt?.code,
+      const details=[RoleTools.assignment(task, tool.id),receipt?.attempts!=null?`已发起 ${receipt.attempts} 次`:'',receipt?.code,
         receipt?.result_source&&receipt.result_source!==tool.source?receipt.result_source:'',
         receipt?.as_of,receipt?.synthetic===true?'合成数据':receipt?.synthetic===null?'合成状态未声明':'',tool.id];
       text(row,'p',details.filter(Boolean).join(' · '),'hint');

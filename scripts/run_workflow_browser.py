@@ -559,7 +559,8 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "ticker-entry"):
+                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "ticker-entry",
+                               "role-grants", "role-assignment", "role-report"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
@@ -568,6 +569,20 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         fits = browser("js", """(() => {
                             const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
+                            const stage = window.financeContextQA?.stage;
+                            if (stage?.startsWith('role-')) {
+                                const el = stage === 'role-report' ? document.querySelector('#report details[open]:has(.source-excerpt)') :
+                                    stage === 'role-grants' ? document.querySelector('[data-role-binding]:checked') :
+                                    document.querySelector('[data-assign-tool]');
+                                if (!el) return false;
+                                if (stage !== 'role-assignment') el.scrollIntoView({block:'center',behavior:'instant'});
+                                const targets = stage === 'role-assignment' ? document.querySelectorAll('[data-assign-tool]') :
+                                    stage === 'role-report' ? el.querySelectorAll('.source-excerpt p') : [el];
+                                return targets.length > 0 && [...targets].every(node => {
+                                    const r=node.getBoundingClientRect();
+                                    return r.width > 0 && node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                                });
+                            }
                             const b=document.querySelector('[data-chain-back],[data-edit-ticker]');
                             if (!b) return true;
                             const r=b.getBoundingClientRect();
@@ -901,8 +916,19 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
         result["observations"] = "observations.json"
     if scenario.name == "finance-context-mcp":
         trace = read_object(trace_path.read_text(encoding="utf-8"))
-        if trace["mcp_calls"] != result["expected_calls"]:
-            raise RuntimeError(f"Local financial MCP calls differ from the selected rounds: {trace['mcp_calls']}")
+        offset = 0
+        for task in result["tasks"]:
+            end = offset + len(task["chosen"])
+            actual = trace["mcp_calls"][offset:end]
+            expected = result["expected_calls"][offset:end]
+            if task.get("role_tools"):  # Only parallel role calls may finish out of selection order.
+                actual.sort(key=lambda call: call["tool"])
+                expected.sort(key=lambda call: call["tool"])
+            if actual != expected:
+                raise RuntimeError(f"Local financial MCP calls differ for task {task['id']}: {actual}")
+            offset = end
+        if offset != len(trace["mcp_calls"]) or offset != len(result["expected_calls"]):
+            raise RuntimeError("Unexpected number of local financial MCP calls")
         model_tools = [tool["function"] for call in trace["model_requests"] for tool in call.get("tools", [])]
         if not model_tools or any(set(tool["parameters"]["properties"]) != {"subject"} for tool in model_tools):
             raise RuntimeError("The model's tool declarations must stay subject-only")

@@ -277,7 +277,7 @@ window.DesktopRecords = (() => {
       text(row,'strong',tool.name);
       text(row,'span',tool.source,'hint');
       text(row,'span',toolActivityLabels[receipt?.status]||'等待读取回执','tag');
-      const details=[receipt?.attempts!=null?`已发起 ${receipt.attempts} 次`:'',receipt?.code,
+      const details=[RoleTools.assignment(task, tool.id),receipt?.attempts!=null?`已发起 ${receipt.attempts} 次`:'',receipt?.code,
         receipt?.result_source&&receipt.result_source!==tool.source?receipt.result_source:'',
         receipt?.as_of,receipt?.synthetic===true?'合成数据':receipt?.synthetic===null?'合成状态未声明':'',tool.id];
       text(row,'p',details.filter(Boolean).join(' · '),'hint');

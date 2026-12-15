@@ -22,7 +22,7 @@
     await wait(() => window.financeContextContinue === stage, 'screenshot ' + stage);
   }
 
-  async function run(ids, {subject='DEMO.SZ', expert='general', question='只检查本轮标的可用的行情和财报资料'} = {}) {
+  async function run(ids, {split=false, subject='DEMO.SZ', expert='general', question='只检查本轮标的可用的行情和财报资料'} = {}) {
     await Workbench.newAnalysis();
     assert(ComposerControls.selectExpert(expert), 'Cannot select ' + expert);
     $('load-mock').click();
@@ -45,6 +45,18 @@
       const option = await wait(() => field(id) && !field(id).disabled && field(id), 'select ' + id);
       assert(!option.checked, 'Fresh conversation inherited a tool');
       option.click();
+    }
+    if (split) {
+      $('task-effort').value = 'extreme';
+      $('task-complexity').value = 'complex';
+      for (const [index, key] of ['prediction','risk'].entries()) {
+        const select = [...$('composer-popover').querySelectorAll('[data-assign-tool]')].find(node => node.dataset.assignTool === ids[index]);
+        assert(select && !select.value && select.options.length === 2 && select.options[1].value === key, 'Wrong eligible roles ' + key);
+        select.value = key;
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      await wait(() => $('notice').hidden, 'sample notice cleared');
+      await screenshot('role-assignment');
     }
     ComposerControls.close();
     $('conversation-message').value = question;
@@ -70,8 +82,22 @@
         return ['completed','failed','canceled'].includes(current.status.state) && current;
       }, 'series task result');
       assert(task.status.state === 'completed', JSON.stringify(task.metadata));
-      const result = task.artifacts[0].parts[0].data.analysis;
-      state.tasks.push({id:task.id, subject, cutoff, expert, chosen:submitted.tools, receipts:result.tool_receipts,
+      const {analysis:result, children} = task.artifacts[0].parts[0].data;
+      if (split) {
+        assert(task.metadata.tool_activity.length === 2 && task.metadata.tool_activity.every(item =>
+          item.status === 'returned' && item.attempts === 1), 'Role dispatch was repeated or missing');
+        assert(result.facts.length === 4 && new Set(result.facts.map(f => f.id)).size === 4, 'Merged evidence missing or repeated');
+        for (const [index, key] of ['prediction','risk'].entries()) {
+          const child = children.find(row => row.role === key);
+          const own = result.tool_receipts.find(item => item.binding === ids[index]);
+          const other = result.tool_receipts.find(item => item.binding !== ids[index]);
+          assert(submitted.role_tools[key] === ids[index] && task.metadata.request.role_tools[key] === ids[index] &&
+            child.tools.join() === ids[index] && own.status === 'returned' &&
+            own.evidence_ids.some(id => child.result.evidence_ids.includes(id)) &&
+            other.evidence_ids.every(id => !child.result.evidence_ids.includes(id)), 'Incorrect role evidence for ' + key);
+        }
+      } else assert(!submitted.role_tools, 'Assignments leaked into another task');
+      state.tasks.push({id:task.id, subject, cutoff, expert, chosen:submitted.tools, role_tools:submitted.role_tools, children:split ? children : undefined, receipts:result.tool_receipts,
         activity:task.metadata.tool_activity, facts:result.facts, model_references:result.expert_review?.findings.map(finding => finding.evidence_ids)});
       state.expected_calls.push(...ids.map(id => ({tool:id.split(':')[1], arguments:{subject, as_of:cutoff}})));
       await wait(() => !pendingSubmissions.has('standard'), 'finished submission');
@@ -116,8 +142,17 @@
     const role = await wait(() => $('role-main-tools').checkVisibility() && $('role-main-tools'), 'role settings');
     role.value = ids.join(',');
     role.dispatchEvent(new Event('input', {bubbles:true}));
+    for (const [index, key] of ['prediction','risk'].entries()) {
+      const group = $('role-' + key + '-tools').closest('.role-row');
+      const option = [...group.querySelectorAll('[data-role-binding]')].find(node => node.dataset.roleBinding === ids[index]);
+      assert(option && !option.checked && !option.disabled, 'Missing explicit role grant ' + key);
+      option.click();
+    }
+    $('role-prediction-tools').closest('.role-row').scrollIntoView({block:'center',behavior:'instant'});
+    await screenshot('role-grants');
     $('settings-form').requestSubmit();
-    await wait(() => settings.agents.main.tools.join() === ids.join(), 'saved Agent settings');
+    await wait(() => settings.agents.main.tools.join() === ids.join() &&
+      settings.agents.prediction.tools.join() === ids[0] && settings.agents.risk.tools.join() === ids[1], 'saved Agent settings');
     ConsoleNavigation.navigate('tools');
     await wait(() => ids.every(id => card(id)?.textContent.includes('可用于普通分析')), 'available catalog entries');
     await screenshot('finance-installed');
@@ -134,6 +169,17 @@
     receipts.scrollIntoView({block:'center', behavior:'instant'});
     await screenshot('finance-mcp-report');
     state.checks.push('Both independently installed tools received the prediction cutoff and returned only earlier facts');
+
+    await run(ids, {split:true});
+    $('report-open').click();
+    AnalysisInput.open('report');
+    const assigned = await wait(() => [...$('report').querySelectorAll('summary')].find(node =>
+      node.textContent.includes('本轮选择的工具') && node.parentElement.textContent.includes('预测分析补查') &&
+      node.parentElement.textContent.includes('风险分析补查')), 'role report');
+    assigned.parentElement.open = true;
+    assigned.scrollIntoView({block:'center', behavior:'instant'});
+    await screenshot('role-report');
+    state.checks.push('Local roles cited only their assigned supplemental facts and the report preserved both assignments');
 
     await api('memory/experts/research-notes','PUT');
     await ExpertSettings.refresh();

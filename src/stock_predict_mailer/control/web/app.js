@@ -937,6 +937,7 @@ function renderSettings() {
     );
   }
   restoreSettingsEdits();
+  window.RoleTools?.setup();
   renderAllowlist();
 }
 $('endpoint-save').onclick = async () => {
@@ -1013,7 +1014,7 @@ $('settings-form').onsubmit = async event => {
         model_id: modelId,
         endpoint_id: role === 'main' ? null : ($(`role-${role}-endpoint_id`).value || null),
         temperature: override,
-        tools: role === 'main' ? csv($(`role-${role}-tools`).value) : []
+        tools: csv($(`role-${role}-tools`).value)
       };
     }
     for (const key of Object.keys(value.limits)) value.limits[key] = num('limit-' + key);
@@ -2026,6 +2027,7 @@ $('task-form').onsubmit = async event => {
     const priority = window.ComposerControls.prioritySelection();
     delete request.priority_processing;
     if (priority) request.priority_processing = true;
+    delete request.role_tools;
     if (start.mode === 'standard') ComposerControls.applyTools(request);
     else if (AnalysisMode.read('tools')) request.tools = AnalysisMode.tools();
     const notify = $('task-notify').checked;

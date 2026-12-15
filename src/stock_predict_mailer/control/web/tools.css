@@ -44,3 +44,7 @@
 #tools-pages { position:sticky; top:var(--navigation-height); z-index:2; background:var(--void); padding:8px 0; }
 #tools-resource-title { scroll-margin-top:calc(var(--navigation-height) + 12px); }
 #tools-pages .actions { align-items:center; flex-wrap:wrap; }
+.role-grants { display: grid; gap: 6px; margin-top: 10px; font-size: 12px; overflow-wrap: anywhere; }
+.role-grants .check { margin: 0; }
+.role-assignment { display: grid; gap: 4px; margin: 0 6px 10px 25px; font-size: 12px; }
+.role-assignment select { min-width: 0; width: 100%; font: inherit; }

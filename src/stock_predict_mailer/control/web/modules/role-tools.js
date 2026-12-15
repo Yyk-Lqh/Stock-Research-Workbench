@@ -1,0 +1,109 @@
+/* Local grants live in settings. Per-turn assignments never enter the saved draft. */
+window.RoleTools = (() => {
+  const children = ['prediction','risk','advice'];
+  const plan = new Map();
+  const assignment = (task, binding) => {
+    const requests = task?.metadata?.request?.role_tools;
+    const key = children.find(role => requests?.[role] === binding);
+    return key ? roles[key] + '补查' : '';
+  };
+  function setup() {
+    const parent = $('role-main-tools');
+    if (!parent || parent.dataset.grantsReady) return;
+    parent.dataset.grantsReady = 'true';
+    for (const role of children) {
+      const field = $('role-' + role + '-tools');
+      const remote = $('role-' + role + '-endpoint_id');
+      const group = document.createElement('div');
+      group.className = 'role-grants';
+      group.setAttribute('role','group');
+      group.setAttribute('aria-label',roles[role] + '可分配的工具');
+      field.closest('label').hidden = true;
+      field.closest('.role-row').append(group);
+      function draw() {
+        group.replaceChildren();
+        const choices = new Set(csv(parent.value));
+        const selected = new Set(csv(field.value));
+        const readable = new Map();
+        for (const service of servers) {
+          for (const name of service.allowed_tools) {
+            const id = service.id + ':' + name;
+            if (choices.has(id) && service.effects[name] === 'read')
+              readable.set(id,service.name + ' · ' + name);
+          }
+        }
+        if (remote.value) text(group,'p','外部 A2A 对端不接收工具授权。请先取消已勾选的工具。','hint');
+        if (!readable.size && !selected.size) {
+          if (!remote.value) text(group,'p','先为主 Agent 配置只读工具，再选择此角色可补查的资料。','hint');
+          return;
+        }
+        text(group,'strong','可分配的只读工具');
+        for (const id of new Set([...selected, ...readable.keys()])) {
+          const label = text(group,'label','','check');
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.dataset.roleBinding = id;
+          box.checked = selected.has(id);
+          box.disabled = !box.checked && (!!remote.value || !readable.has(id));
+          box.onchange = () => {
+            if (box.checked) selected.add(id);
+            else selected.delete(id);
+            field.value = [...selected].join(',');
+            field.dispatchEvent(new Event('input',{bubbles:true}));
+            if (remote.value || !readable.has(id)) draw();
+          };
+          label.append(box);
+          text(label,'span',readable.get(id) || id + ' · 上级授权已移除或不可用');
+        }
+      }
+      parent.addEventListener('input',draw);
+      remote.addEventListener('change',draw);
+      draw();
+    }
+  }
+  function prune(selected, expert) {
+    for (const [id, item] of plan) {
+      if (!selected.includes(id) || expert !== 'general' || !AnalysisMode.current(item.scope) ||
+          item.cid !== $('conversation-id').value) plan.delete(id);
+    }
+  }
+  function choice(list, item, scope, cid, repaint) {
+    const eligible = children.filter(key => {
+      const config = settings?.agents[key];
+      return config && !config.endpoint_id && config.tools.includes(item.id);
+    });
+    if (!eligible.length && !plan.has(item.id)) return;
+    const wrap = text(list,'label','','role-assignment');
+    text(wrap,'span','本轮分工');
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', item.name + ' · 本轮分工');
+    select.dataset.assignTool = item.id;
+    select.add(new Option('主 Agent 先查询',''));
+    for (const role of eligible) {
+      const option = new Option(roles[role] + '补查事实', role);
+      option.disabled = [...plan].some(([id, row]) => id !== item.id && row.role === role);
+      select.add(option);
+    }
+    const current = plan.get(item.id);
+    if (current && !eligible.includes(current.role)) select.add(new Option('授权变化，请重新选择',current.role));
+    select.value = current?.role || '';
+    select.onchange = () => {
+      if (!list.isConnected || !AnalysisMode.current(scope) || cid !== $('conversation-id').value) return;
+      if (select.value) plan.set(item.id,{role:select.value,scope,cid});
+      else plan.delete(item.id);
+      repaint();
+      [...list.querySelectorAll('[data-assign-tool]')].find(el=>el.dataset.assignTool===item.id)?.focus({preventScroll:true});
+    };
+    wrap.append(select);
+    if (current) text(wrap,'small','仅向此角色补充事实，汇总时复核。','hint');
+  }
+  function apply(request, selected, expert, effort) {
+    prune(selected, expert);
+    if (!plan.size) return;
+    if (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple')
+      throw Error('角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。');
+    request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
+  }
+  return {setup, assignment, prune, choice, apply, clear:()=>plan.clear()};
+})();
+if ($('role-main-tools')) RoleTools.setup();

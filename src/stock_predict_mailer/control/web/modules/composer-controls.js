@@ -381,6 +381,8 @@ window.ComposerControls = (() => {
         else if (item.id === marketId) text(caption, 'small', `允许本轮按需查询 ${marketTicker()} 的沪深日线`);
         else if (item.id === marketContextId) text(caption, 'small', `允许本轮在价格不足时查询 ${marketTicker()} 的历史收盘价`);
         else if (item.kind === 'builtin') text(caption, 'small', item.requirements);
+        if (field.checked && item.kind === 'mcp-tool' && currentExpert().id === 'general')
+          RoleTools.choice(list, item, scope, cid, paint);
         const marketForMode = currentExpert().id === 'general' ? marketContextId :
           currentExpert().market ? marketId : null;
         if (item.id === marketForMode && item.installed && item.available && !marketTicker()) {
@@ -702,6 +704,7 @@ window.ComposerControls = (() => {
   message.addEventListener('input', () => refreshExpertPreparation?.());
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
+    RoleTools.prune(selectedTools, currentExpert().id);
     if (marketSelection && !marketSelected()) marketSelection = null;
     if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
@@ -757,6 +760,7 @@ window.ComposerControls = (() => {
     },
     toolSnapshot: () => [...selectedTools],
     restoreTools(values, legacy = false) {
+      RoleTools.clear();
       selectedTools = Array.isArray(values) ? [...new Set(values.filter(value => typeof value === 'string'))].slice(0, 12) : [];
       inheritedTools = legacy;
       marketSelection = null;
@@ -775,10 +779,11 @@ window.ComposerControls = (() => {
         if (!marketContextSelected()) throw Error('请在工具面板重新确认本轮沪深收盘行情授权。');
         request.market_subject = marketContextSelection.ticker;
       }
+      RoleTools.apply(request, selectedTools, currentExpert().id, effective());
       request.tools = [...selectedTools];
       request.tool_selection = 'installed';
     },
-    consumeExpertMarket(){marketSelection=marketContextSelection=null;refreshExpertPreparation?.();},
+    consumeExpertMarket(){RoleTools.clear();marketSelection=marketContextSelection=null;refreshExpertPreparation?.();},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
 })();
