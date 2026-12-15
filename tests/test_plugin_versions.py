@@ -1,10 +1,12 @@
 """只在临时工作区验证声明式插件的生命周期。"""
+import csv
 import json
 import unittest
 from unittest.mock import patch
 
 import test_control
 from stock_predict_mailer.plugins import github
+from stock_predict_mailer.plugins.builtin.export import FIELDS
 from stock_predict_mailer.plugins.errors import PluginError
 
 PATH = "/api/plugins/declarations/"
@@ -65,6 +67,54 @@ class PluginVersionTests(unittest.TestCase):
             self.assertEqual(github.export(root, PID, [], output)["manifest_sha256"], first["expected"]["candidate"])
             self.assertEqual(self.client.delete("/api/plugins/github/" + PID).status_code, 200)
             self.assertEqual(github.describe(root), [])
+
+    def test_export_impact_uses_effective_defaults_and_reverses_on_rollback(self):
+        def inspect(action, **request):
+            payload = {"action": action, **request}
+            response = self.client.post(PATH + "preview", json=payload)
+            self.assertEqual(response.status_code, 200, response.text)
+            preview = response.json()
+            applied = self.apply(**payload, expected=preview["expected"])
+            self.assertEqual(applied["impact"], preview["impact"])
+            return preview["impact"]
+
+        def update(**settings):
+            return inspect("local", manifest=declaration(export=settings))
+
+        self.assertEqual(update(format="json"), {"level": "install", "changes": []})
+        self.assertEqual(update(format="json", indent=0), {"level": "unchanged", "changes": []})
+        self.assertEqual(update(format="json", indent=4),
+                         {"level": "layout", "changes": [{"field": "indent", "before": 0, "after": 4}]})
+        self.assertEqual(update(format="csv"),
+                         {"level": "reader", "changes": [{"field": "format", "before": "json", "after": "csv"}]})
+        self.assertEqual(update(format="csv", delimiter=",", bom=False)["level"], "unchanged")
+        self.assertEqual(update(format="csv", delimiter="\t", bom=True), {"level": "reader", "changes": [
+            {"field": "delimiter", "before": ",", "after": "\t"}, {"field": "bom", "before": False, "after": True}]})
+        self.assertEqual(inspect("disable", id=PID)["level"], "disable")
+        self.assertEqual(inspect("rollback", id=PID), {"level": "reader", "changes": [
+            {"field": "delimiter", "before": "\t", "after": ","}, {"field": "bom", "before": True, "after": False}]})
+        self.assertFalse(self.current()["available"])
+        self.assertEqual(inspect("enable", id=PID)["level"], "enable")
+        self.assertEqual(inspect("enable", id=PID)["level"], "unchanged")
+
+    def test_preview_tracks_real_csv_bytes_and_leaves_old_exports_untouched(self):
+        root = self.server.store.root
+        old, updated, restored = [root / name for name in ("first.csv", "second.csv", "restored.csv")]
+        row = {key: "合成资料" if key == "source" else "0" for key in FIELDS}
+        self.apply(**self.preview(action="local", manifest=declaration(export={"format": "csv"})))
+        github.export(root, PID, [row], old)
+        baseline = old.read_bytes()
+        candidate = self.preview(action="local", manifest=declaration(export={"format": "csv", "delimiter": ";", "bom": True}))
+        self.assertEqual(self.current()["manifest_sha256"], candidate["expected"]["current"])
+        self.apply(**candidate)
+        github.export(root, PID, [row], updated)
+        self.assertTrue(updated.read_bytes().startswith(b"\xef\xbb\xbfdate;"))
+        with updated.open(encoding="utf-8-sig", newline="") as stream:
+            self.assertEqual(list(csv.DictReader(stream, delimiter=";")), [row])
+        self.apply(**self.preview(action="rollback", id=PID))
+        github.export(root, PID, [row], restored)
+        self.assertEqual(old.read_bytes(), baseline)
+        self.assertEqual(restored.read_bytes(), baseline)
 
     def test_origin_pin_and_candidate_changed_after_preview(self):
         with patch.object(github, "_download", return_value=declaration().encode()) as download:

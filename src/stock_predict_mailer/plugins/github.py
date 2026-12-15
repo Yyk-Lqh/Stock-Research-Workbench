@@ -137,6 +137,21 @@ def _snapshot(db, pid):
     return (*record, *_state(db, pid)) if record else ("", None, True, None)
 
 
+def _export_impact(before, after, enabled, target):
+    """Compare the writer options actually used, independent of manifest whitespace and label edits."""
+    if before is None:
+        return {"level": "install", "changes": []}
+    if enabled != target:
+        return {"level": "enable" if target else "disable", "changes": []}
+    old, new = DeclarativeExporter.effective(before), DeclarativeExporter.effective(after)
+    fields = ["format"] if old["format"] != new["format"] else old.keys()
+    changes = [{"field": key, "before": old[key], "after": new[key]} for key in fields if old[key] != new[key]]
+    level = "unchanged"
+    if changes:
+        level = "layout" if all(item["field"] == "indent" for item in changes) else "reader"
+    return {"level": level, "changes": changes}
+
+
 def change(root: Path, body: dict, *, apply: bool) -> dict:
     """Validate before locking, then compare both the preview and the database snapshot."""
     action = body.get("action")
@@ -189,6 +204,7 @@ def change(root: Path, body: dict, *, apply: bool) -> dict:
     changed = raw != current or target != bool(enabled)
     result = {"expected": expected, "changed": changed, "id": pid, "label": plugin.manifest.label, "enabled": target,
               "before": _parse(current).settings if current else None, "after": plugin.settings}
+    result["impact"] = _export_impact(result["before"], result["after"], enabled, target)
     if not apply:
         return result
     if body["expected"] != expected:

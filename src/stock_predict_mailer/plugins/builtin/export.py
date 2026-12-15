@@ -65,17 +65,23 @@ class DeclarativeExporter:
         self.manifest = manifest
         self.settings = settings
 
+    @staticmethod
+    def effective(settings):
+        defaults = {"delimiter": ",", "bom": False} if settings["format"] == "csv" else {"indent": 0}
+        return {**defaults, **settings}
+
     def export(self, rows, path):
-        fmt = self.settings["format"]
+        settings = self.effective(self.settings)
+        fmt = settings["format"]
         if fmt == "csv":
             stream = io.StringIO(newline="")
             writer = csv.DictWriter(stream, fieldnames=FIELDS,
-                                    delimiter=self.settings.get("delimiter", ","))
+                                    delimiter=settings["delimiter"])
             writer.writeheader()
             writer.writerows(_pick(rows))
-            raw = stream.getvalue().encode("utf-8-sig" if self.settings.get("bom") else "utf-8")
+            raw = stream.getvalue().encode("utf-8-sig" if settings["bom"] else "utf-8")
         else:
-            raw = (json.dumps(_pick(rows), ensure_ascii=False, indent=self.settings.get("indent") or None,
+            raw = (json.dumps(_pick(rows), ensure_ascii=False, indent=settings["indent"] or None,
                               allow_nan=False) + "\n").encode("utf-8")
         atomic_write(Path(path), raw)
         return {"format": fmt, "path": str(path), "rows": len(rows)}

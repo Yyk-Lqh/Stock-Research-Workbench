@@ -200,6 +200,27 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(task["metadata"]["error"]["code"], "PERMISSION_DENIED")
         self.assertFalse(any(row["kind"] == "tool" for row in self.events(task)))
 
+    def test_restart_rejects_reapproved_schema_after_durable_confirmation(self):
+        from mock_tool_review import review_context
+        from stock_predict_mailer.control import analysis_tools
+
+        self.setup_tool()
+        store = self.server.store
+        review_context(store, self.service)
+        self.pause()
+        with patch.object(self.server.engine, "_launch", side_effect=RuntimeError("worker unavailable")):
+            accepted = self.client.post(self.path, headers=MODE, json=self.payload)
+            self.assertEqual(accepted.status_code, 202, accepted.text)
+            new = {"name": "get_context", "inputSchema": {"type": "object"},
+                   "outputSchema": {"type": "object", "properties": {"summary": {"type": "string"}}}}
+            token = analysis_tools.record_discovery(store, self.service, {"tools": [new]})
+            analysis_tools.review(store, self.service["id"], {"tools": ["get_context"], "discovery_token": token})
+            self.restart_console(self.owner)
+        run = self.terminal(self.task)
+        self.assertEqual(run["status"]["state"], "failed")
+        self.assertEqual(run["metadata"]["error"]["code"], "TOOL_CONTRACT_CHANGED")
+        self.assertFalse(any(event["kind"] == "tool" for event in self.events(run)))
+
     def test_http_permission_and_target_identity_are_checked_before_accepting(self):
         self.setup_tool()
         self.graph["nodes"][2] = node("fetch", "http", target="quotes", source="start.arguments", timeout=3)
