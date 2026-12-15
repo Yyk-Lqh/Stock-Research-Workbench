@@ -23,6 +23,13 @@ window.WorkflowLinks = (() => {
       const ref = {agent:'Agent 候选',direct:'直接绑定'}[node.reference];
       const info = add(line,'div',ref ? node.label + ' · ' + ref : node.label);
       for (const name of node.uses) {
+        const check = node.compatibility?.[name];
+        if (check) {
+          const line = add(info,'p',name + ' · ' + (!data.enabled ? '服务已停用' : check.message),
+            check.status==='matched'?'pd-ok':'pd-warning');
+          line.dataset.contractState=check.status;
+          continue;
+        }
         const tool = data.tools?.find(item=>item.name===name);
         const explicit = data.kind==='mcp' && !['邮件配置','按主 Agent 授权动态选择'].includes(name);
         const warning = !explicit ? '' : !data.enabled ? '服务已停用' :

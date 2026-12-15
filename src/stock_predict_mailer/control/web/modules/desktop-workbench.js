@@ -247,7 +247,7 @@ window.DesktopWorkbench = (() => {
     }
   }
 
-  let diagnostics=[], checkedGraph=null, validationTimer, validationRequest=0, issuesDialog=null;
+  let diagnostics=[], checkedGraph=null, validationTimer, validationRequest=0, pendingReview=null, issuesDialog=null;
   function localIssues() {
     if(graph.mode==='system')return [];
     const result=[], variables=NodeUI.isVariable(graph);
@@ -367,12 +367,18 @@ window.DesktopWorkbench = (() => {
   }
   async function checkWorkflow({show=false, requireClean=false}={}) {
     clearTimeout(validationTimer);
-    const id=++validationRequest, source=graph, scope=AnalysisMode.capture();
+    const source=graph, scope=AnalysisMode.capture(), review=show||requireClean;
+    const model=AnalysisMode.read('model'), tools=AnalysisMode.read('tools')?AnalysisMode.tools():undefined;
+    // A background refresh must not discard the dependency dialog for the same inputs.
+    const settings=JSON.stringify([model,tools]);
+    if(!review && pendingReview?.source===source && pendingReview.settings===settings &&
+        AnalysisMode.current(pendingReview.scope))return false;
+    const id=++validationRequest;
+    pendingReview=review?{id,source,scope,settings}:null;
     try {
-      const data={workflow:graphSubmission(crypto.randomUUID()),include_dependencies:show||requireClean};
-      const model=AnalysisMode.read('model');
+      const data={workflow:graphSubmission(crypto.randomUUID()),include_dependencies:review};
       if(model)data.model_id=model;
-      if(AnalysisMode.read('tools'))data.tools=AnalysisMode.tools();
+      if(tools)data.tools=tools;
       const result=await api('workflows/validate','POST',data,undefined,scope);
       if(!AnalysisMode.current(scope) || graph!==source || id!==validationRequest || showingRun())return false;
       checkedGraph=source;diagnostics=result.issues;markIssues();
@@ -380,10 +386,12 @@ window.DesktopWorkbench = (() => {
       if(show || requireClean && !valid)showIssues(items,result.dependencies);
       return valid;
     } catch(error) {
-      if(AnalysisMode.current(scope) && graph===source && (show || requireClean)) {
+      if(AnalysisMode.current(scope) && graph===source && id===validationRequest && review && !showingRun()) {
         showIssues([{severity:'error',message:error.message}]);
       }
       return false;
+    } finally {
+      if(pendingReview?.id===id)pendingReview=null;
     }
   }
   function scheduleValidation() {

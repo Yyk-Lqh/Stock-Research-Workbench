@@ -84,6 +84,8 @@ window.PluginDetails = (() => {
     const count = flows.reduce((n,flow)=>n+flow.nodes.length,0);
     add(host,'h3','工作流引用 · ' + total + ' 个流程 · ' + count + ' 个节点');
     add(host,'p','仅含当前身份的已保存流程和启用中的触发版本。不同版本分别计数。','hint');
+    const changed=flows.filter(f=>f.nodes.some(n=>Object.values(n.compatibility || {}).some(c=>c.status==='changed')));
+    if (changed.length) add(host,'p',changed.length+' 个版本需要重新绑定。请核对参数和输出后再保存。','pd-warning');
     if (!flows.length) add(host,'p','在此范围内未发现引用。','pd-empty');
     for (const flow of flows) {
       const group = add(host,'section','','pd-flow');

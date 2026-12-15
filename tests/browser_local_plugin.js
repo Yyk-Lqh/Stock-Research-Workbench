@@ -1,7 +1,7 @@
 /* 临时工作区的声明全生命周期，无网络下载。 */
 (async()=>{
   if(location.origin!=='http://127.0.0.1:19542')throw Error('仅使用插件测试夹具');
-  const state=window.localPluginQA={stage:'starting'};
+  const state=window.localPluginQA={stage:'starting', changes:[]};
   const wait=async(check,message)=>{
     for(let i=0;i<200;i++){
       const result=check();
@@ -19,7 +19,26 @@
     if(format)form.elements.manifest.value=JSON.stringify({id:'export_example',api_version:1,kind:'exporter',label:'合成数据导出',export:{format}});
     form.requestSubmit();
     await wait(()=>form.querySelector('[type=submit]').textContent.startsWith('确认'),'没有预检结果');
-    if(format==='csv')await shot('preview');
+    const impact=form.querySelector('[data-export-impact]');
+    const action=button.dataset.declaration;
+    const expected=format==='json'?'install':format==='csv'||action==='rollback'?'reader':action;
+    if(impact?.dataset.exportImpact!==expected)throw Error('错误的兼容性提示 '+expected);
+    state.changes.push({action,level:expected,summary:impact.innerText});
+    if(format==='csv'){
+      if(!impact.textContent.includes('JSON → CSV'))throw Error('没有说明文件格式变化');
+      if(!form.querySelector('[role=status]').textContent.includes('逗号分隔 · 不写入 UTF-8 BOM'))throw Error('未显示默认值');
+      await shot('export-impact');
+      form.elements.manifest.dispatchEvent(new Event('input',{bubbles:true}));
+      if(form.querySelector('[data-export-impact]') || form.querySelector('[type=submit]').textContent!=='预检')
+        throw Error('编辑声明后仍能确认旧预检');
+      form.requestSubmit();
+      await wait(()=>form.querySelector('[data-export-impact=reader]'),'重新预检失败');
+    }
+    if(action==='rollback'){
+      if(!impact.textContent.includes('CSV → JSON') || !form.querySelector('[role=status]').textContent.includes('保持停用'))
+        throw Error('没有说明回退方向或停用状态');
+      await shot('rollback-impact');
+    }
     form.requestSubmit();
     await wait(()=>!form.isConnected,'变更没有保存');
   }

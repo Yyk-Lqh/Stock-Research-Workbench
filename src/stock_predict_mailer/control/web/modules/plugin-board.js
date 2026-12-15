@@ -46,6 +46,39 @@ globalThis.PonyPluginBoard=(()=>{
     return actions;
   }
 
+  function renderImpact(host, {impact,after}) {
+    const labels = {format:'文件格式',delimiter:'分隔符',bom:'UTF-8 BOM',indent:'JSON 缩进'};
+    const describe = (key,value) => {
+      if (key==='format') return value.toUpperCase();
+      if (key==='delimiter') return {',':'逗号',';':'分号','\t':'制表符'}[value];
+      if (key==='bom') return value?'写入':'不写入';
+      return value ? value+' 个空格' : '无缩进';
+    };
+    const notes = {
+      install:'首次安装，仅使用工作台内置的导出功能。',
+      enable:'启用后可再次导出，文件格式保持不变。',
+      disable:'停用后无法使用此插件导出，已生成的文件仍可读取。',
+      reader:'读取方式可能变化。请在确认前核对下游导入设置。',
+      layout:'仅缩进变化。JSON 数据结构不变，文件内容的校验值可能变化。',
+      unchanged:'生效的导出选项不变。'
+    };
+    host.replaceChildren();
+    host.dataset.exportImpact=impact.level;
+    host.className=impact.level==='reader'?'note warn':'hint';
+    const note=document.createElement('strong');
+    note.textContent=notes[impact.level];
+    host.append(note);
+    for (const {field,before,after} of impact.changes) {
+      const line=document.createElement('div');
+      line.textContent=labels[field]+' · '+describe(field,before)+' → '+describe(field,after);
+      host.append(line);
+    }
+    host.hidden=false;
+    return after.format==='csv'
+      ? 'CSV · '+describe('delimiter',after.delimiter ?? ',')+'分隔 · '+describe('bom',after.bom)+' UTF-8 BOM'
+      : 'JSON 数组 · '+describe('indent',after.indent);
+  }
+
   function openDeclaration(plugin,action,title) {
     const dialog=document.createElement('dialog'), scope=AnalysisMode.capture();
     dialog.className='plugin-dialog workflow-run-dialog';
@@ -55,7 +88,8 @@ globalThis.PonyPluginBoard=(()=>{
       <p class="hint">只支持声明式 JSON 或 CSV 数据导出。操作影响当前工作区后续导出，不改变历史文件。更新保留上一版，回退后不可撤销。</p>
       <label>清单文件（UTF-8，最多 8 KiB）<input type="file" accept=".json,application/json"></label>
       <label>或粘贴声明 JSON<textarea name="manifest" rows="5" required></textarea></label>
-      <p role="status"></p>
+      <div data-preview hidden></div>
+      <p role="status" class="hint"></p>
       <div class="actions"><button class="btn primary" type="submit">预检</button>
         <button type="button" class="btn" data-close>关闭</button></div></form>`;
     const form=dialog.querySelector('form'), raw=form.elements.manifest, file=form.querySelector('input');
@@ -64,8 +98,10 @@ globalThis.PonyPluginBoard=(()=>{
     raw.placeholder='{"id":"export_sample","kind":"exporter","label":"示例导出","api_version":1,"export":{"format":"json"}}';
     for(const field of [raw,file])field.parentElement.hidden=field.disabled=action!=='local';
     const current=()=>dialog.open && AnalysisMode.current(scope);
+    const impact=form.querySelector('[data-preview]');
     let preview=null, generation=0;
     function reset(){
+      impact.hidden=true;impact.replaceChildren();delete impact.dataset.exportImpact;
       generation++;preview=null;submit.textContent='预检';submit.disabled=false;status.textContent='';
     }
     raw.oninput=reset;
@@ -103,9 +139,11 @@ globalThis.PonyPluginBoard=(()=>{
           throw Error('清单标识或版本不一致，请刷新目录并选择同一插件。');
         if(!result.changed){status.textContent='内容和状态均无变化。';return;}
         const stamp=value=>value?.slice(0,12)||'未安装';
-        const diff=[result.before,result.after].map(value=>value?JSON.stringify(value):'无').join(' → ');
+        const target=renderImpact(impact,result);
+        const enabled=result.enabled===result.expected.enabled && result.before
+          ? (result.enabled?'保持启用':'保持停用') : (result.enabled?'确认后启用':'确认后停用');
         status.textContent=[result.label+' ('+result.id+')',stamp(result.expected.current)+' → '+stamp(result.expected.candidate),
-          '导出配置 '+diff, result.enabled?'确认后启用':'确认后停用'].join(' · ');
+          target, enabled].join(' · ');
         preview=result;submit.textContent='确认'+title;
       }catch(error){
         reset();

@@ -66,6 +66,7 @@
     assert(modal().textContent.includes('get_context 的角色引用'),'缺少具体工具角色');
     assert(panel().querySelectorAll('.pd-flow').length===2 && panel().textContent.includes('获取行情背景'),'incomplete impact');
     assert(!modal().textContent.includes('mock_services'),'command leaked');
+    assert(panel().querySelectorAll('[data-contract-state=matched]').length===2,'missing reviewed binding state');
     await stage('impact');
     press(modal(),'关闭');
     assert((await api('mcp/'+profile.id)).enabled,'cancel mutated state');
@@ -191,9 +192,18 @@
     const stale=structuredClone(saved.graph);
     lookup({graph:stale}).contracts={[alternative]:'a'.repeat(64)};
     const draft=await submit('',{name:'旧版契约校验',graph:stale,draft:true});
-    assert(draft.draft && DesktopWorkbench.useDefinition(draft),'open outdated draft');
-    WorkflowChat.showCanvas();
-    await DesktopWorkbench.checkWorkflow({show:true});
+    assert(draft.draft,'missing outdated draft');
+    const backup=()=>document.querySelector('[data-service="'+alternative.split(':')[0]+'"]');
+    ConsoleNavigation.navigate('tools');
+    await wait(backup,'backup directory');
+    tab('mcp');
+    press(backup(),'服务详情');
+    const staleReference=await wait(()=>panel()?.querySelector('[data-contract-state=changed]')?.closest('.pd-flow'),'stale reference');
+    assert(staleReference.textContent.includes('旧版契约校验') && panel().textContent.includes('1 个版本需要重新绑定') &&
+      panel().querySelector('[data-contract-state=matched]') && !panel().textContent.includes('a'.repeat(32)),'missing version-specific contract status');
+    await stage('upgrade-impact');
+    press(staleReference,'定位节点');
+    await wait(()=>issues()?.querySelector('[data-change="契约失配"]'),'locate mismatched workflow');
     const mismatch=issues()?.querySelector('[data-change="契约失配"]');
     assert(mismatch?.textContent.includes('工作区') && mismatch.textContent.includes('aaaaaaaaaaaa') &&
       !mismatch.textContent.includes('a'.repeat(64)),'missing contract change or exposed raw fingerprint');
@@ -246,6 +256,10 @@
     ConsoleNavigation.navigate('tools');
     await wait(()=>service() && !modal(),'return to tools');
     tab('mcp');
+    press(backup(),'服务详情');
+    await wait(()=>panel()?.querySelectorAll('[data-contract-state=matched]').length===2,'both versions reviewed');
+    assert(!panel().querySelector('[data-contract-state=changed]'),'rebound version still marked stale');
+    press(modal(),'关闭');
     press(service(),'服务详情');
     await wait(panel,'post-save references');
     assert(!target() && panel().textContent.includes('周报来源检查'),'wrong references changed');
@@ -325,7 +339,18 @@
     ConsoleNavigation.navigate('tools');
     await wait(service,'agent service');
     tab('mcp');
+    // A background canvas validation may start while the locate dialog is loading.
+    let overlap=false;
+    window.fetch=async(url,options)=>{
+      if (!overlap && String(url).endsWith('/workflows/validate') && JSON.parse(options.body).include_dependencies) {
+        overlap=true;
+        await DesktopWorkbench.checkWorkflow();
+      }
+      return raw(url,options);
+    };
     await inspectAgent(second);
+    window.fetch=raw;
+    assert(overlap,'missing overlapping validation');
     await wait(choice,'agent alternatives');
     await review();
     assert(issues().querySelector('.wl-check').textContent.includes('模型动态生成'),'static check on model arguments');
@@ -351,6 +376,6 @@
     assert(!reviewed() && lookup(state()).binding===before,'invalid draft applied');
     await stage('contract-blocked');
     press(issues(),'关闭');
-    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),callLocation:true,contracts:true,reboundTask,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
+    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),callLocation:true,contracts:true,verifiedImpact:true,originalTask:task.id,reboundTask,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
   })().catch(error=>{window.pluginDetailQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=raw;});
 })()

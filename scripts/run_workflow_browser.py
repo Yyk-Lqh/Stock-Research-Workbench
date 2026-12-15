@@ -689,6 +689,24 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             raise RuntimeError(f"历史节点详情溢出或关闭按钮不可达 {size}")
                         browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
+                elif stage in ("upgrade-impact", "export-impact", "rollback-impact"):
+                    for size in ("1600x1000", "1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const label=document.querySelector('dialog[open] [data-contract-state=changed],dialog[open] [data-export-impact]');
+                            const dialog=label.closest('dialog');
+                            const button=label.closest('.pd-flow')?.querySelector('button') || dialog.querySelector('button[type=submit]');
+                            button.scrollIntoView({block:'center',behavior:'instant'});
+                            return dialog.scrollWidth <= dialog.clientWidth+1 && [label,button].every(node=>{
+                                const r=node.getBoundingClientRect();
+                                return r.width>0 && r.left>=0 && r.right<=innerWidth+1 &&
+                                    node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                            });
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"升级影响或操作按钮不可达 {stage} {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "saved-comparison" and scenario.name == "contract-history":
                     for size in ("1366x768", "390x844", "375x812"):
                         browser("viewport", size)
