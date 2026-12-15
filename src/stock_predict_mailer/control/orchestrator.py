@@ -97,7 +97,7 @@ def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False, sect
         except ServiceError as exc:
             raise ServiceError("INVALID_AGENT_RESULT", exc.message) from None
         review = {"expert_review": raw["expert_review"]}
-    return {"role": role, "status": "completed", "conclusions": raw["conclusion_codes"], "evidence_ids": raw["evidence_ids"], **review,
+    return {"role": role, "status": "completed", "conclusions": raw["conclusion_codes"], "evidence_ids": list(dict.fromkeys(raw["evidence_ids"])), **review,
             "uncertainty": raw["uncertainty_codes"], "delegate_roles": list(dict.fromkeys(raw["delegate_roles"]))}
 
 
@@ -710,7 +710,12 @@ class Orchestrator:
         p = prediction(data.get("prediction"))
         c = context({"schema_version": "1", "context_id": "peer", "subject": p["subject"], "facts": data.get("facts", [])}, p["subject"])
         tid = inline[2] if inline and len(inline) > 2 else uuid.uuid4().hex
-        self.store.task(tid, a2a_task(tid, "working"))
+        # Inline children already have a parent-bound record. Only the parent writes it.
+        def persist(task):
+            if not inline:
+                self.store.task(tid, task)
+
+        persist(a2a_task(tid, "working"))
         settings, budget = inline[:2] if inline else (self.store.settings(), None)
         peer_event = threading.Event()
         if budget is None:
@@ -731,17 +736,17 @@ class Orchestrator:
             raw = {"conclusion_codes": result["conclusions"], "evidence_ids": result["evidence_ids"],
                    "uncertainty_codes": result["uncertainty"], "delegate_roles": []}
             task = a2a_task(tid, "completed", result=raw)
-            self.store.task(tid, task)
+            persist(task)
             return task
         except asyncio.CancelledError:
-            self.store.task(tid, a2a_task(tid, "canceled"))
+            persist(a2a_task(tid, "canceled"))
             raise
         except (ServiceError, TimeoutError) as exc:
             code = exc.code if isinstance(exc, ServiceError) else "CHILD_TIMEOUT"
-            self.store.task(tid, a2a_task(tid, "failed", error={"code": code}))
+            persist(a2a_task(tid, "failed", error={"code": code}))
             raise ServiceError(code, "子 Agent 执行失败或超时") from None
         except Exception:
-            self.store.task(tid, a2a_task(tid, "failed", error={"code": "CHILD_FAILED"}))
+            persist(a2a_task(tid, "failed", error={"code": "CHILD_FAILED"}))
             raise
         finally:
             if not inline:
@@ -1070,7 +1075,8 @@ class Orchestrator:
             final_plan[after_main:after_main] = [(role, role) for role in planned_roles] + [("merge", "复核子 Agent 结果")]
         progress.emit("plan", label=f"{subject} · {focus}最终执行计划", execution=execution, finalized=True,
                       steps=[{"id": key, "label": label} for key, label in final_plan])
-        for role in planned_roles:
+
+        async def delegate(role):
             budget.check()
             started = time.monotonic()
             child_id = uuid.uuid4().hex
@@ -1097,7 +1103,6 @@ class Orchestrator:
                             raise ServiceError(reply["error"]["data"]["code"], "子 Agent 失败")
                         raw = reply["result"]["artifacts"][0]["parts"][0]["data"]
                         result = validate_result(raw, role, p, facts)
-                results.append(result)
                 child.update(status="completed", result=result)
                 self.store.task(child_id, a2a_task(child_id, "completed", context_id=tid, result=result, mode=request.get("_mode", STANDARD)))
                 progress.emit("step", step=role, status="completed", label=f"{role} 子 Agent 已完成", summary=result["conclusions"],
@@ -1105,16 +1110,39 @@ class Orchestrator:
             except (ServiceError, TimeoutError) as exc:
                 code = exc.code if isinstance(exc, ServiceError) else "CHILD_TIMEOUT"
                 child.update(status="degraded", error=code)
-                notes.append(f"{role}/{code}：子 Agent 失败，未采纳其结论。")
+                warning = f"{role}/{code}：子 Agent 失败，未采纳其结论。"
                 self.store.task(child_id, a2a_task(child_id, "failed", context_id=tid, error={"code": code}, mode=request.get("_mode", STANDARD)))
-                progress.emit("step", step=role, status="degraded", label=notes[-1], code=code,
+                progress.emit("step", step=role, status="degraded", label=warning, code=code,
                               duration_ms=round((time.monotonic() - started) * 1000))
             except asyncio.CancelledError:
                 self.store.task(child_id, a2a_task(child_id, "canceled", context_id=tid, mode=request.get("_mode", STANDARD)))
                 progress.emit("step", step=role, status="canceled", label=f"{role} 子 Agent 已取消",
                               duration_ms=round((time.monotonic() - started) * 1000))
                 raise
-            children.append(child)
+            except Exception:
+                self.store.task(child_id, a2a_task(child_id, "failed", context_id=tid, error={"code": "CHILD_FAILED"},
+                                                   mode=request.get("_mode", STANDARD)))
+                progress.emit("step", step=role, status="failed", label=f"{role} 子 Agent 异常结束", code="CHILD_FAILED")
+                raise
+            return child
+
+        # All reservations run synchronously on this event loop against the same Budget.
+        # Wait for cleanup on every exit, even when a sibling raises before its first call.
+        jobs = [asyncio.create_task(delegate(role)) for role in planned_roles]
+        if jobs:
+            try:
+                children = await asyncio.gather(*jobs)
+            finally:
+                for job in jobs:
+                    if not job.done():
+                        job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
+            budget.check()
+            for child in children:
+                if child["status"] == "completed":
+                    results.append(child["result"])
+                else:
+                    notes.append(f"{child['role']}/{child['error']}：子 Agent 失败，未采纳其结论。")
         if children and results:
             progress.emit("adjustment", label="加入子 Agent 结果汇总步骤。",
                           steps=[{"id": "merge", "label": "复核子 Agent 结果"}])

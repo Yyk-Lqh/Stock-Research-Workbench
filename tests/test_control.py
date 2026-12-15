@@ -501,6 +501,70 @@ class OrchestrationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ServiceError):
             self.engine.prepare({"prediction": p, "chart_data": data})
 
+    async def test_parallel_children_share_budget_keep_context_and_merge_in_plan_order(self):
+        original = self.engine.models.generate
+        barrier = asyncio.Event()
+        started = []
+
+        async def generate(pid, role, data, settings, budget):
+            if role != "main":
+                started.append(role)
+                if len(started) == 3:
+                    barrier.set()
+                await asyncio.wait_for(barrier.wait(), 1)
+                if role == "prediction":
+                    await asyncio.sleep(0.04)
+            result = await original(pid, role, data, settings, budget)
+            if role == "main" and "peer_results" in data:
+                self.assertEqual([r["role"] for r in data["peer_results"]], ["main", "prediction", "risk", "advice"])
+            result["evidence_ids"] *= 2
+            return result
+
+        with patch.object(self.engine.models, "generate", side_effect=generate):
+            result = self.result(await self.run_task())
+        self.assertEqual(len(started), 3)
+        self.assertEqual(result["usage"]["calls"], 5)
+        self.assertEqual([c["role"] for c in result["children"]], ["prediction", "risk", "advice"])
+        for child in result["children"]:
+            saved = self.f.store.task(child["id"])
+            self.assertEqual(saved["contextId"], "test-task")
+            self.assertEqual(saved["status"]["state"], "completed")
+            ids = child["result"]["evidence_ids"]
+            self.assertEqual(ids, list(dict.fromkeys(ids)))
+
+    async def test_cancel_drains_parallel_children_and_skips_merge(self):
+        original = self.engine.models.generate
+        entered, release = asyncio.Event(), asyncio.Event()
+        active = set()
+        main_calls = []
+
+        async def generate(pid, role, data, settings, budget):
+            if role == "main":
+                main_calls.append(role)
+                return await original(pid, role, data, settings, budget)
+            active.add(role)
+            if len(active) == 3:
+                entered.set()
+            try:
+                await release.wait()
+            finally:
+                active.remove(role)
+
+        with patch.object(self.engine.models, "generate", side_effect=generate):
+            task = asyncio.create_task(self.run_task())
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                ids = [row["child_id"] for row in self.f.store.events("test-task") if "child_id" in row]
+                self.assertEqual(len(ids), 3)
+                self.assertTrue(all(self.f.store.task(key)["contextId"] == "test-task" for key in ids))
+            finally:
+                task.cancel()
+                result = await task
+        self.assertEqual(result["status"]["state"], "canceled")
+        self.assertFalse(active)
+        self.assertEqual(main_calls, ["main"])
+        self.assertTrue(all(self.f.store.task(key)["status"]["state"] == "canceled" for key in ids))
+
     async def test_complex_bounded_children(self):
         result = self.result(await self.run_task())
         self.assertEqual(len(result["children"]), 3)
