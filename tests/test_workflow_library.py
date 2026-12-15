@@ -91,6 +91,33 @@ class TemplateLibraryTests(unittest.TestCase):
                     self.assertEqual(output["observation"]["as_of"], "2025-11-26")
                     self.assertEqual(output["observation"]["source"], "样例市场")
 
+    def test_watchlist_comparison_requires_three_distinct_aligned_series(self):
+        self.access()
+        flow = self.catalog()["stock-watchlist"]
+        base = {**research.BARS, "basis": "不复权"}
+        symbols = ["600519.SH", "000001.SZ", "600000.SH"]
+        left, mid, right = [{**base, "symbol": symbol} for symbol in symbols]
+        for last, expected in (
+            (right, "上涨 3 只"),
+            (left, "存在重复证券"),
+            ({**right, "closes": [("2025-11-21", 1400), ("2025-11-26", 1410)]}, "日期不一致"),
+            ({**right, "basis": "前复权"}, "复权口径"),
+            (research.BARS | {"symbol": symbols[2]}, "复权口径"),
+            ({"status": "unavailable", "reason": "样本缺失"}, "样本缺失"),
+        ):
+            with self.subTest(expected=expected):
+                data = {"sh600519": left, "sz000001": mid, "sh600000": last}
+                with patch("stock_predict_mailer.control.workflow_stock.daily_bars",
+                           side_effect=lambda root, symbol, timeout: data[symbol]) as bars:
+                    task = self.terminal(self.start(flow, first=symbols[0], second=symbols[1], third=symbols[2]))
+                reply = research.ResearchWorkflowTests.reply(task)
+                self.assertIn(expected, reply)
+                self.assertEqual("上涨 3 只" in reply, last == right)
+                self.assertIn("样例市场", reply)
+                self.assertEqual(bars.call_count, 3)
+                self.assertEqual(self.result(task)["second"]["symbol"], symbols[1])
+                self.assertFalse(any(e["kind"] in ("mail", "model") for e in self.events(task)))
+
     def test_recovery_with_quote(self):
         self.access()
         flow = self.catalog()["stock-market-recovery"]

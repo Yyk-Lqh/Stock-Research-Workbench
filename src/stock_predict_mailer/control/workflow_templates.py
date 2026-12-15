@@ -326,6 +326,55 @@ def forecast_review():
                        nodes, [_edge("sample", "measure"), _edge("measure", "report"), _edge("report", "receipt")])
 
 
+def watchlist():
+    keys = ("first", "second", "third")
+    nodes = [_node("request", "input", "自选证券", 0, fields=[
+        _field(key, "text", f"自选股 {i} · 沪深证券代码", widget="short", description="例如 600519.SH。请填写不同证券。")
+        for i, key in enumerate(keys, 1)
+    ])]
+    for index, key in enumerate(keys):
+        nodes.append(_node(key, "tool", f"读取第 {index + 1} 只日线", index + 1, binding=TOOL,
+                           bindings=_bindings(symbol=f"request.{key}")))
+    nodes.extend([
+        _node("review", "code", "核对证券和相邻收盘日期", 4,
+              bindings=_bindings(a="first.value", b="second.value", c="third.value",
+                                 first="request.first", second="request.second", third="request.third"),
+              program="""def main(a, b, c, first, second, third):
+    ready = a["status"] == "ok" and b["status"] == "ok" and c["status"] == "ok"
+    same = ready and (a["symbol"] == b["symbol"] or b["symbol"] == c["symbol"] or a["symbol"] == c["symbol"])
+    x = a["closes"][-2:] if a["status"] == "ok" else []
+    y = b["closes"][-2:] if b["status"] == "ok" else []
+    z = c["closes"][-2:] if c["status"] == "ok" else []
+    start = ready and x[0][0] == y[0][0] and x[0][0] == z[0][0]
+    end = ready and x[1][0] == y[1][0] and x[1][0] == z[1][0]
+    issue = "资料不全" if not ready else "存在重复证券" if same else "" if start and end else "日期不一致"
+    up = (1 if x[1][1] > x[0][1] else 0) + (1 if y[1][1] > y[0][1] else 0) + (1 if z[1][1] > z[0][1] else 0) if not issue else None
+    down = (1 if x[1][1] < x[0][1] else 0) + (1 if y[1][1] < y[0][1] else 0) + (1 if z[1][1] < z[0][1] else 0) if not issue else None
+    return {"quotes": [{"data": a, "points": x, "requested": first},
+                       {"data": b, "points": y, "requested": second},
+                       {"data": c, "points": z, "requested": third}], "check": {"issue": issue, "up": up, "down": down, "flat": 3 - up - down if not issue else None}}
+""", fields=[_field("quotes", "list"), _field("check", "object")]),
+        _node("summary", "template", "并列展示收盘与来源", 5, mode="jinja2",
+              bindings=_bindings(rows="review.quotes", check="review.check"), template="""自选股复盘 · 最近两个可用历史收盘点
+{% for row in rows %}{% if row.data.status == 'ok' %}{{ row.data.symbol }} · {{ row.data.source }}{% if 'basis' in row.data %} · {{ row.data.basis }}{% endif %}
+{{ row.points[0][0] }} 为 {{ row.points[0][1] }} 元 → {{ row.points[1][0] }} 为 {{ row.points[1][1] }} 元{% else %}{{ row.requested }} · 行情不可用 · {{ row.data.reason }}{% endif %}
+{% endfor %}{% if check.issue %}{{ check.issue }}，不统计涨跌家数。
+{% elif 'basis' not in rows[0].data or 'basis' not in rows[1].data or 'basis' not in rows[2].data
+     or (rows[0].data.basis != '前复权' and rows[0].data.basis != '不复权')
+     or rows[0].data.basis != rows[1].data.basis or rows[0].data.basis != rows[2].data.basis %}复权口径不同或未知，不统计涨跌家数。
+{% else %}上涨 {{ check.up }} 只 · 下跌 {{ check.down }} 只 · 持平 {{ check.flat }} 只。
+{% endif %}仅反映自选样本，不代表整体市场。"""),
+        _node("answer", "answer", "查看自选股复盘", 6, template="{{summary.output}}"),
+        _node("receipt", "output", "留存各证券历史行情", 7, format="json", fields=[
+            *[_field(key, "object", source=f"{key}.value") for key in keys],
+            _field("summary", "text", source="summary.output"),
+        ]),
+    ])
+    return _definition("stock-watchlist", "三只自选股收盘复盘",
+                       "并列查看三只沪深证券，日期和复权口径匹配时统计涨跌。无需模型，不发送通知。",
+                       nodes, [_edge(left["id"], right["id"]) for left, right in zip(nodes[:-1], nodes[1:], strict=True)])
+
+
 def close_alert():
     nodes = [
         _node("request", "input", "证券与波动阈值", 0, fields=[
@@ -439,6 +488,7 @@ DEFINITIONS = {
     "stock-prediction-analysis": prediction_analysis,
     "stock-forecast-review": forecast_review,
     "stock-close-alert": close_alert,
+    "stock-watchlist": watchlist,
     "stock-market-recovery": market_recovery,
     "stock-market-snapshot": market_snapshot,
     "stock-filing-review": filing_review,

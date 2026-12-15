@@ -1,7 +1,7 @@
 /* Read the professional catalog in its original workspace. Never use an open canvas as copy input. */
 window.WorkflowTemplates = (() => {
   const groups = new Map([
-    ['行情分析', ['stock-market-snapshot', 'stock-close-alert']],
+    ['行情分析', ['stock-market-snapshot', 'stock-close-alert', 'stock-watchlist']],
     ['协同研究', ['stock-research', 'stock-qa', 'stock-filing-review']],
     ['预测报告', ['stock-prediction-analysis', 'stock-forecast-review', 'system']],
     ['人工复核', ['stock-market-recovery', 'stock-research-approval']]

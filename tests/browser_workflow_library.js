@@ -43,6 +43,12 @@
     click(picker(), '行情分析');
     assert(option('stock-close-alert')?.textContent.includes('收盘波动风险监测'), '缺少风险监测');
     await stage('close-alert');
+    const list = option('stock-watchlist');
+    assert(list?.textContent.includes('三只自选股收盘复盘'), '未列出自选股复盘');
+    click(list, '检查依赖');
+    await wait(() => list.textContent.includes('配置校验通过'), '自选股依赖检查');
+    list.scrollIntoView({block:'center'});
+    await stage('watchlist');
     click(picker(), '协同研究');
     const research = option('stock-research');
     assert(research && !option('stock-forecast-review') && research.textContent.includes('知识库'), 'Research filtering');
