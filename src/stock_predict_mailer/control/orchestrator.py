@@ -33,7 +33,7 @@ from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
 from .schemas import Closed
 from .workflow import check_system_analysis, check_tool, freeze
 from .workflow_pauses import WorkflowPauses
-from .workflow_tools import authorized_mcp, check_forecast_facts, knowledge_day
+from .workflow_tools import authorized_mcp, check_forecast_facts, knowledge_context, knowledge_note, knowledge_window
 
 RISK_TEXT = {"DATA_LIMITED": "现有事实不足以验证模型可靠性，应补充独立资料。", "MARKET_RISK": "市场波动、模型偏差及分布漂移可能导致损失。"}
 UNCERTAINTY = {"NO_CONFIDENCE": "上游未提供置信度。", "NO_CONTEXT": "未提供可验证上下文。", "MODEL_UNVERIFIED": "模型输出尚未独立验证。"}
@@ -902,11 +902,12 @@ class Orchestrator:
     def analysis_knowledge_owner(self, request):
         return self.knowledge.library_owner(request["_knowledge_owner"], request.get("knowledge_library", "default"))
 
-    async def analysis_knowledge(self, request, as_of):
+    async def analysis_knowledge(self, request, as_of, *, cutoff_at=None, prior_day_only=False):
         library = request.get("knowledge_library", "default")
         try:
             owner = self.analysis_knowledge_owner(request)
-            response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], as_of=as_of)
+            response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], as_of=as_of,
+                                               cutoff_at=cutoff_at, prior_day_only=prior_day_only)
         except ServiceError as exc:
             if exc.code not in ("NOT_FOUND", "FORBIDDEN"):
                 raise
@@ -997,10 +998,10 @@ class Orchestrator:
         knowledge_result = None
         if request.get("knowledge_query"):
             with progress.step("knowledge", "检索已授权的知识资料", count=False):
-                day = knowledge_day(request)
-                knowledge_result = await self.analysis_knowledge(request, day)
+                window = knowledge_window(request)
+                knowledge_result = await self.analysis_knowledge(request, **window)
                 if forecast:
-                    notes.append(f"知识资料仅标注日期，检索截至预测日前一天（{day}）。")
+                    notes.append(knowledge_note(window))
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
         if tools or financial or market_lookup:
@@ -1042,7 +1043,7 @@ class Orchestrator:
                 }}
         evidence = self.workflow_evidence(request, knowledge_result, main_data, notes)
         if evidence and request.get("knowledge_to_model"):
-            main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": knowledge_result["as_of"], "results": evidence}
+            main_data["source_material"] = {"trust": "untrusted_source_material", **knowledge_context(knowledge_result, evidence)}
         try:
             with progress.step("main", "主 Agent 分析预测、风险与建议"):
                 main = await self.role("main", main_data, settings, budget,
@@ -1224,7 +1225,7 @@ class Orchestrator:
         if evidence:
             cited = {eid for result in results for eid in result["evidence_ids"]}
             cited.update(eid for item in analysis.get("expert_review", {}).get("findings", []) for eid in item["evidence_ids"])
-            analysis["knowledge_evidence"] = {"as_of": knowledge_result["as_of"], "results": evidence,
+            analysis["knowledge_evidence"] = {**knowledge_context(knowledge_result, evidence),
                                               "used_ids": sorted(cited & {e["citation_id"] for e in evidence})}
         analysis["status"] = "degraded" if notes else "ok"
         analysis["mode"] = "orchestrated_bounded"

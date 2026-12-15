@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 import re
 
-from ..core import digest
+from ..core import digest, timestamp
+from ..private_knowledge.availability import visible_version
 from .adapters import http_json
 from .charts import build_charts, chart_data
 from .contracts import ServiceError, context, fail, keys, prediction, string
@@ -159,7 +160,16 @@ def validate_analysis(value, settings=None):
         _validate_renderer(value["report_renderer"], "report")
     if "knowledge_evidence" in value:
         evidence = value["knowledge_evidence"]
-        keys(evidence, ("as_of", "results", "used_ids"))
+        keys(evidence, ("as_of", "results", "used_ids"), ("cutoff_at", "prior_day_only"))
+        cutoff = None
+        if "cutoff_at" in evidence or "prior_day_only" in evidence:
+            try:
+                cutoff = timestamp(evidence["cutoff_at"])
+                if (cutoff != timestamp(value["generated_at"]) or cutoff.date().isoformat() != evidence["as_of"]
+                        or type(evidence["prior_day_only"]) is not bool):
+                    fail("知识证据截止时间不一致")
+            except (KeyError, TypeError, ValueError, OverflowError):
+                fail("知识证据截止时间无效")
         if not isinstance(evidence["as_of"], str) or not isinstance(evidence["results"], list) or len(json.dumps(evidence, ensure_ascii=False).encode()) > 6000:
             fail("知识证据包无效")
         ids = []
@@ -173,8 +183,8 @@ def validate_analysis(value, settings=None):
                 fail("知识证据来源无效")
             if not isinstance(item["location"], dict) or not isinstance(item["metadata"], dict) or not isinstance(item["warnings"], list):
                 fail("知识证据定位无效")
-            if item["metadata"].get("available_date", "9999") > evidence["as_of"]:
-                fail("知识证据超出截止日期")
+            if visible_version(item["metadata"], evidence["as_of"], cutoff, evidence.get("prior_day_only", False)) is None:
+                fail("知识证据超出截止时间")
             ids.append(item["citation_id"])
         if not isinstance(evidence["used_ids"], list) or any(eid not in ids for eid in evidence["used_ids"]):
             fail("知识引用无效")

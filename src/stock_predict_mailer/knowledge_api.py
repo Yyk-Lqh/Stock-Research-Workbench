@@ -6,9 +6,8 @@ three things: ``Config`` into a ``(Knowledge, owner)`` pair, the asynchronous
 import queue into a synchronous call, and the store's evidence shape back into
 the legacy dictionary.
 
-Two limits are deliberate and documented rather than hidden: dates replace
-timestamps (see ``_as_of``), and revocation now means ``retire`` - the encrypted
-original survives, which deletion cannot offer.
+Precise availability survives import, retrieval and citation checks. Revocation
+retires the document while preserving its encrypted original.
 """
 from __future__ import annotations
 
@@ -23,6 +22,7 @@ from pathlib import Path
 from .agent_service.contracts import ServiceError
 from .core import Config, digest, timestamp
 from .naming import env
+from .private_knowledge.availability import visible_version
 
 OWNER_MAP = "CREATE TABLE IF NOT EXISTS kb_owner_map (principal TEXT PRIMARY KEY, owner TEXT NOT NULL)"
 
@@ -118,13 +118,8 @@ def _as_of(cutoff: str) -> str:
     return timestamp(cutoff).date().isoformat()
 
 
-def _available(meta, as_of: str) -> bool:
-    day = meta.get("available_date")
-    if not day:
-        return False  # Unknown availability is treated as unavailable, never as usable
-    # Must match the engine, which skips only when available_date > as_of. Using a
-    # strict comparison here would accept what search returned and then reject it.
-    return day <= as_of
+def _available(meta, as_of: str, cutoff=None) -> bool:
+    return visible_version(meta, as_of, cutoff, prior_day_only=cutoff is not None) is not None
 
 
 def _drain(kb, owner, did):
@@ -158,9 +153,7 @@ def ingest_document(cfg: Config, path: Path, published_at: str, available_at: st
     # The slot identity must survive version changes, so it keeps the old
     # path-derived key instead of upload()'s filename default.
     logical = digest(str(path.resolve()).encode("utf-8"))
-    meta = {"source": "legacy-cli",
-            "document_date": timestamp(published_at).date().isoformat(),
-            "available_date": timestamp(available_at).date().isoformat()}
+    meta = {"source": "legacy-cli", "published_at": published_at, "available_at": available_at}
     # The old store attached several principals to one document; the new one grants
     # one owner per copy, so a multi-principal ACL becomes several encrypted copies.
     owners = {principal: _owner(store, memory, principal, primary=principal == cfg.principal)
@@ -180,12 +173,12 @@ def retrieve(cfg: Config, query: str, cutoff: str, limit: int = 5) -> list[dict]
     if not query.strip() or not 1 <= limit <= 20:
         raise ValueError("nonempty query and limit 1..20 required")
     kb, owner = _context(cfg)
-    found = kb.search(owner, query, as_of=_as_of(cutoff), limit=limit)
+    found = kb.search(owner, query, as_of=_as_of(cutoff), cutoff_at=cutoff, prior_day_only=True, limit=limit)
     return [{"chunk_id": item["chunk_id"], "document_id": item["document_id"],
              "ordinal": int(item["citation_id"].split(":")[1]), "content": item["text"],
              "sha256": digest(item["text"].encode("utf-8")), "title": item["filename"],
-             "published_at": item["metadata"].get("document_date") or "",
-             "available_at": item["metadata"].get("available_date") or "",
+             "published_at": item["metadata"].get("legacy", item["metadata"]).get("published_at") or item["metadata"].get("document_date") or "",
+             "available_at": item["metadata"].get("legacy", item["metadata"]).get("available_at") or item["metadata"].get("available_date") or "",
              "score": item["score"], "citation_id": item["citation_id"],
              "warnings": item.get("warnings", [])} for item in found["results"]]
 
@@ -208,7 +201,7 @@ def validate_citations(cfg: Config, evidence: list[dict], cutoff: str) -> None:
             available = (found["chunk"].get("legacy_chunk_id") == item["chunk_id"] and
                          timestamp(metadata["legacy"]["available_at"]) <= timestamp(cutoff))
         else:
-            available = _available(metadata, as_of)
+            available = _available({**metadata, "data_date": found["chunk"].get("data_date")}, as_of, timestamp(cutoff))
         document = found["document"]
         active = document["active"]
         if not active and available and document["status"] == "ready":

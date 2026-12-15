@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
 from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.control import workflow_tools
 from stock_predict_mailer.control.orchestrator import Orchestrator
 from stock_predict_mailer.core import Config, digest
 from stock_predict_mailer.knowledge_api import ingest_document, open_store, retrieve, revoke, validate_citations
@@ -77,6 +78,9 @@ class CutoverTests(unittest.TestCase):
             with self.assertRaises(ServiceError):
                 kb.original(owner, hit["document"]["id"])
             self.assertFalse(kb.search(owner, "营业收入星梭", as_of="2026-01-01")["results"])
+            self.assertFalse(kb.search(owner, "营业收入星梭", cutoff_at="2026-01-01T09:59:59Z")["results"])
+            exact = kb.search(owner, "营业收入星梭", cutoff_at="2026-01-01T10:00:00Z")
+            self.assertEqual(exact["results"][0]["text"], "营业收入星梭")
             self.assertEqual(kb.search(owner, "营业收入星梭", as_of="2026-01-02")["results"][0]["text"], "营业收入星梭")
             with self.assertRaises(ServiceError):
                 kb.citation(owner, "3" * 64 + ":0")
@@ -158,6 +162,51 @@ class CutoverTests(unittest.TestCase):
             revoke(owner, original["document_id"])
             self.assertEqual(retrieve(owner, "allocation", date), [])
             self.assertEqual(retrieve(reader, "allocation", date)[0]["document_id"], independent["document_id"])
+
+    def test_forecast_window_mixes_precise_and_date_only_records(self):
+        fixture = Fixture()
+        self.addCleanup(fixture.close)
+        today = {"available_date": "2026-12-15"}
+        stamp = "2026-12-15T00:01:00+08:00"
+        early = fixture.ready("a.txt", b"AlphaWindow early", {"published_at": stamp, "available_at": stamp})
+        fixture.ready("b.txt", b"AlphaWindow late", {"published_at": stamp, "available_at": "2026-12-14T16:01:01Z"})
+        fixture.ready("c.txt", b"AlphaWindow unknown", today)
+        yesterday = fixture.ready("d.txt", b"AlphaWindow old", {"available_date": "2026-12-14"})
+        request = {"_knowledge_owner": fixture.owner, "knowledge_query": "AlphaWindow",
+                   "prediction": {"generated_at": "2026-12-14T16:01:00Z"},
+                   "evaluation_definition": {"timezone": "Asia/Shanghai"}}
+        engine = Orchestrator(fixture.store)
+        def matches():
+            result = asyncio.run(engine.analysis_knowledge(request, **workflow_tools.knowledge_window(request)))
+            return {item["document_id"] for item in result["results"]}
+        self.assertEqual(matches(), {early, yesterday})
+        request["evaluation_definition"]["timezone"] = "UTC"
+        self.assertEqual(matches(), {early})
+        del request["evaluation_definition"]
+        self.assertEqual(matches(), {early, yesterday})
+        window = workflow_tools.knowledge_window(request, historical=True)
+        self.assertEqual(window["as_of"], "2026-12-14")
+        self.assertTrue(window["prior_day_only"])
+
+    def test_precise_document_does_not_make_date_only_rows_intraday(self):
+        fixture = Fixture()
+        self.addCleanup(fixture.close)
+        stamp = "2026-12-15T00:01:00+08:00"
+        fixture.ready("input.csv", b"date,value\n2026-12-14,AlphaPrevious\n2026-12-15,AlphaCurrent\n",
+                      {"published_at": stamp, "available_at": stamp})
+        hits = fixture.kb.search(fixture.owner, "AlphaPrevious AlphaCurrent", cutoff_at=stamp, prior_day_only=True)
+        self.assertEqual([hit["metadata"]["data_date"] for hit in hits["results"]], ["2026-12-14"])
+
+    def test_invalid_publication_metadata_is_rejected(self):
+        fixture = Fixture()
+        self.addCleanup(fixture.close)
+        stamp = "2026-12-15T00:01:00+08:00"
+        for data in ({"published_at": stamp}, {"available_at": stamp},
+                     {"published_at": stamp, "available_at": "2026-12-15T00:02:00"},
+                     {"published_at": stamp, "available_at": "2026-12-14T16:00:00Z"},
+                     {"published_at": stamp, "available_at": stamp, "available_date": "2026-12-14"}):
+            with self.subTest(data=data), self.assertRaises(ServiceError):
+                fixture.kb.metadata(data)
 
     def test_standard_query_never_falls_back_to_a_different_library(self):
         fixture = Fixture()

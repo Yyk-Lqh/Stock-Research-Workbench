@@ -707,9 +707,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             if consent is not True or not isinstance(model_id, str) or not 1 <= len(model_id) <= 100:
                                 raise ServiceError("INVALID_INPUT", "请明确授权本轮发送资料并选择模型")
                         allowed = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "retrieval", "preset",
-                                   "document_format", "topic"}
+                                   "document_format", "topic", "cutoff_at"}
                         if set(data) - allowed or "query" not in data or type(record) is not bool:
                             raise ServiceError("INVALID_INPUT", "检索参数无效")
+                        if "cutoff_at" in data:
+                            if not isinstance(data["cutoff_at"], str):
+                                raise ServiceError("INVALID_INPUT", "截止时间须包含时区")
+                            data["prior_day_only"] = True
                         data.setdefault("preset", "stock" if route == ["answer"] or "stock_code" in data else "general")
                         operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
                         found = operation(owner, **data)

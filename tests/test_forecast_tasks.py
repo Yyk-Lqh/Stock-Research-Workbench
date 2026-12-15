@@ -279,10 +279,38 @@ class TaskFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("forecast", [event["kind"] for event in self.f.store.events("late")])
         request = self.request()
         request.update(knowledge_query="历史资料")
-        expected = (issued.astimezone(ZoneInfo(self.d["timezone"])).date() - timedelta(days=1)).isoformat()
-        with patch.object(self.engine, "analysis_knowledge", return_value={"results": [], "as_of": expected}) as search:
+        expected = issued.astimezone(ZoneInfo(self.d["timezone"]))
+        with patch.object(self.engine, "analysis_knowledge", return_value={"results": [], "as_of": expected.date().isoformat()}) as search:
             completed(await self.engine.execute("scoped", request))
-        self.assertEqual(search.call_args.args[1], expected)
+        search.assert_awaited_once_with(request, as_of=expected.date().isoformat(), cutoff_at=expected.isoformat(), prior_day_only=True)
+
+    async def test_prediction_uses_only_the_document_available_at_issue(self):
+        kb = self.engine.knowledge
+        owner = self.engine.memory.create_owner()["owner"]
+        issued = instant(self.p["generated_at"])
+        local = issued.astimezone(ZoneInfo(self.d["timezone"]))
+        for name, meta in (
+            ("early", {"published_at": local.isoformat(), "available_at": issued.isoformat()}),
+            ("late", {"published_at": local.isoformat(), "available_at": (issued + timedelta(microseconds=1)).isoformat()}),
+            ("unknown", {"available_date": local.date().isoformat()}),
+        ):
+            doc = kb.upload(owner, name + ".txt", f"FixtureDisclosure {name}".encode(), meta)
+            self.assertEqual(kb.process_one(target=(owner, doc["id"]))["status"], "ready")
+        request = self.engine.prepare({"prediction": self.p, "evaluation_definition": self.d, "complexity": "simple",
+                                       "conversation_id": self.engine.memory.new(owner)["id"], "knowledge_to_model": True,
+                                       "knowledge_query": "FixtureDisclosure"}, owner)
+        with patch.object(self.engine.models, "generate", wraps=self.engine.models.generate) as generate:
+            output = completed(await self.engine.execute("knowledge-cutoff", request))
+        sent = generate.await_args_list[0].args[2]["source_material"]
+        evidence = output["analysis"]["knowledge_evidence"]
+        for source in (sent, evidence, output["knowledge"]):
+            self.assertEqual(source["cutoff_at"], local.isoformat())
+            self.assertTrue(source["prior_day_only"])
+            self.assertEqual([row["filename"] for row in source["results"]], ["early.txt"])
+        report = Path(output["report_path"]).read_text(encoding="utf8")
+        self.assertIn("early.txt", report)
+        self.assertNotIn("late.txt", report)
+        self.assertNotIn("unknown.txt", report)
 
     async def test_conflict_prevents_model_mcp_knowledge_and_mail(self):
         ForecastArchive(self.f.root).register(self.p, self.d)

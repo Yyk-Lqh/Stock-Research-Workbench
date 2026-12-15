@@ -681,7 +681,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
     async def test_opt_in_knowledge_context_and_private_task(self):
         f = Fixture()
         self.addCleanup(f.close)
-        f.ready('risk.txt', '甲公司供应链风险'.encode())
+        f.ready('risk.txt', '甲公司供应链风险'.encode(),
+                {"published_at": "2026-10-01T08:00:00+08:00", "available_at": "2026-10-01T09:30:00+08:00"})
         model = f.store.put('models', {'name': 'Mock'})
         settings = f.store.settings()
         settings['default_model_id'] = model['id']
@@ -712,6 +713,13 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             text, html = render(output['analysis'])
             self.assertIn(cid, text)
             self.assertIn(cid, html)
+            self.assertIn(evidence['cutoff_at'], text)
+        from stock_predict_mailer.agent_service.analysis import identity, validate_analysis
+        changed = json.loads(json.dumps(output['analysis']))
+        changed['knowledge_evidence']['results'][0]['metadata']['available_at'] = '2099-01-01T00:00:00Z'
+        changed['analysis_id'] = identity({k: v for k, v in changed.items() if k != 'analysis_id'})
+        with self.assertRaisesRegex(ServiceError, '知识证据超出截止时间'):
+            validate_analysis(changed)
         self.assertLessEqual(len(json.dumps(calls[0]['source_material']['results'], ensure_ascii=False).encode()), 4000)
 
         with self.assertRaises(ServiceError):

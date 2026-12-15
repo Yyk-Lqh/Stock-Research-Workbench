@@ -28,6 +28,7 @@ CASES = {
     "17-role-timeout": "test_role_tools.RoleToolTests.test_role_timeout_covers_mcp_and_does_not_discard_sibling",
     "18-cancel-workers": "test_role_tools.RoleToolTests.test_concurrent_cancellation_drains_all_workers_and_reopens_slots",
     "19-contract-approval": "test_workflow_dependencies.DependencyTests.test_changed_contract_preserves_pending_approval_until_restored",
+    "20-knowledge-cutoff": "test_forecast_tasks.TaskFlowTests.test_prediction_uses_only_the_document_available_at_issue",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
@@ -81,19 +82,19 @@ def collect(case, folder):
                                  "nodes": [event for event in events if event["kind"] == "node_result"]}
         return response
 
-    def collect_roles():
+    def collect_stored_tasks():
         for tid, store in list(stores.items()):
             task = store_task(store, tid)
             events = store.events(tid)
             runs[tid] = {"state": task["status"]["state"], "events": events, "result": task.get("artifacts"),
                          "nodes": [event for event in events if event["kind"] == "step"]}
 
-    if case.id().startswith(("test_control.OrchestrationTests.", "test_role_tools.RoleToolTests.")):
+    if case.id().startswith(("test_control.OrchestrationTests.", "test_role_tools.RoleToolTests.", "test_forecast_tasks.TaskFlowTests.")):
         setup = case.setUp
 
         def prepare():
             setup()
-            case.addCleanup(collect_roles)
+            case.addCleanup(collect_stored_tasks)
 
         case.setUp = prepare
     with patch.object(httpx.Client, "send", capture), patch.object(Store, "task", record_store):

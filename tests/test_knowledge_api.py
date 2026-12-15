@@ -51,6 +51,26 @@ class KnowledgeFacadeTests(unittest.TestCase):
             # The facade must not recreate the retired plaintext store.
             self.assertFalse((cfg.workspace / "state.sqlite3").exists())
 
+    def test_intraday_replay_and_citation_use_the_same_instant(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cfg = Config(Path(folder) / "state")
+            path = Path(folder) / "notice.txt"
+            path.write_text("合成公告早版", encoding="utf-8")
+            published = "2026-12-15T08:00:00+08:00"
+            early = ingest_document(cfg, path, published, "2026-12-15T08:30:00+08:00", ["owner"])
+            path.write_text("合成公告更正版", encoding="utf-8")
+            late = ingest_document(cfg, path, published, "2026-12-15T09:00:00+08:00", ["owner"])
+            before = "2026-12-15T00:59:59.999999Z"
+            self.assertEqual(retrieve(cfg, "合成公告", before, limit=1)[0]["document_id"], early["document_id"])
+            self.assertEqual(retrieve(cfg, "合成公告", "2026-12-15T00:29:59Z"), [])
+            evidence = retrieve(cfg, "合成公告", "2026-12-14T20:00:00-05:00")
+            self.assertEqual(evidence[0]["document_id"], late["document_id"])
+            self.assertEqual(evidence[0]["published_at"], published)
+            self.assertEqual(evidence[0]["available_at"], "2026-12-15T09:00:00+08:00")
+            validate_citations(cfg, evidence, "2026-12-15T01:00:00Z")
+            with self.assertRaisesRegex(ValueError, "not yet available"):
+                validate_citations(cfg, [{**evidence[0], "available_at": published}], before)
+
     def test_new_version_supersedes_old_and_rejects_invalid_time(self):
         with tempfile.TemporaryDirectory() as folder:
             cfg = Config(Path(folder) / "state")

@@ -110,7 +110,7 @@ def lines(analysis, timezone):
                        f"原始采集时间：{source['record']['collected_at']}"]
     evidence = analysis.get("knowledge_evidence")
     if evidence:
-        result += ["私有资料证据（来源声明，未独立核实）", "资料截止：" + evidence["as_of"]]
+        result += ["私有资料证据（来源声明，未独立核实）", "资料截止：" + (evidence.get("cutoff_at") or evidence["as_of"])]
         for item in evidence["results"]:
             result += [f"[{item['citation_id']}] {item['filename']}；位置：{item['location']}；"
                        f"版本校验：{item['source_hash']}；日期：{item['metadata']}",

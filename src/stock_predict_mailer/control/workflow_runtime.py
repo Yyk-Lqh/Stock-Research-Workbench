@@ -102,10 +102,10 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
                 else:
                     state["notes"] = [*state["notes"], result["reason"] + "，未估算历史表现。"]
     elif kind == "knowledge":
-        day = workflow_tools.knowledge_day(request, historical=_historical(spec))
-        state["knowledge"] = await engine.analysis_knowledge(request, day)
-        if request.get("evaluation_definition") or _historical(spec):
-            state["notes"] = [*state["notes"], f"知识资料仅标注日期，检索截至预测日前一天（{day}）。"]
+        window = workflow_tools.knowledge_window(request, historical=_historical(spec))
+        state["knowledge"] = await engine.analysis_knowledge(request, **window)
+        if window["prior_day_only"]:
+            state["notes"] = [*state["notes"], workflow_tools.knowledge_note(window)]
     elif kind == "retrieval":
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
@@ -203,7 +203,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         main_data["task_instruction"] = instruction
     evidence = engine.workflow_evidence(request, state.get("knowledge"), main_data, notes)
     if evidence and request["knowledge_to_model"] and config.get("context") != "facts":
-        main_data["source_material"] = {"trust": "untrusted_source_material", "as_of": state["knowledge"]["as_of"], "results": evidence}
+        main_data["source_material"] = {"trust": "untrusted_source_material", **workflow_tools.knowledge_context(state["knowledge"], evidence)}
     if kind == "merge":
         main_data["peer_results"] = results
     model = config.get("model")
@@ -238,7 +238,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         analysis["report_format"] = request["report_format"]
         analysis["user_constraints"] = request["constraints"]
     if evidence:
-        analysis["knowledge_evidence"] = {"as_of": state["knowledge"]["as_of"], "results": evidence,
+        analysis["knowledge_evidence"] = {**workflow_tools.knowledge_context(state["knowledge"], evidence),
                                           "used_ids": sorted({eid for result in results for eid in result["evidence_ids"]}
                                                              & {item["citation_id"] for item in evidence})}
     state.update(analysis=analysis, conflicts=conflicts, results=results, notes=notes)

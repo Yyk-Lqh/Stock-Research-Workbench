@@ -1,6 +1,5 @@
 """Read-only prediction checks and contract pins for professional workflow tools."""
 import re
-from datetime import timedelta
 from math import hypot, sqrt
 from zoneinfo import ZoneInfo
 
@@ -44,14 +43,22 @@ def _history(engine, state):
     return result, bool(result["rows"])
 
 
-def knowledge_day(request, *, historical=False):
-    # Documents carry a publication day, without a reliable intraday instant.
+def knowledge_window(request, *, historical=False):
     definition = request.get("evaluation_definition")
     issued = instant(request["prediction"]["generated_at"])
-    if not definition and not historical:
-        return issued.date().isoformat()
-    zone = ZoneInfo(definition["timezone"] if definition else "UTC")
-    return (issued.astimezone(zone).date() - timedelta(days=1)).isoformat()
+    if definition:
+        issued = issued.astimezone(ZoneInfo(definition["timezone"]))
+    return {"as_of": issued.date().isoformat(), "cutoff_at": issued.isoformat(),
+            "prior_day_only": bool(definition or historical)}
+
+
+def knowledge_context(result, evidence):
+    fields = {key: result[key] for key in ("as_of", "cutoff_at", "prior_day_only") if key in result}
+    return {**fields, "results": evidence}
+
+
+def knowledge_note(window):
+    return f"资料可用时间截至 {window['cutoff_at']}。仅标注日期的资料须早于 {window['as_of']}。"
 
 
 def check_forecast_facts(state):

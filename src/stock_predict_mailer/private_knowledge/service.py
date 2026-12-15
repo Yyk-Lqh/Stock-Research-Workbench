@@ -15,8 +15,9 @@ from pathlib import Path
 from cryptography.fernet import InvalidToken
 
 from ..agent_service.contracts import ServiceError, utcnow
-from ..core import atomic_write
+from ..core import atomic_write, timestamp
 from .aliases import expand
+from .availability import publication_metadata, row_available, visible_version
 from .companies import company_key, company_labels, company_pattern, label_text
 from .embedding import LOCAL_EMBEDDING, EmbeddingAdapter, configuration, endpoint_base, index_identity, local_endpoint
 from .parsing import FORMATS, clean, parse, segment_options
@@ -461,9 +462,10 @@ class Knowledge:
         return self.document(owner, did)
 
     def metadata(self, value):
-        allowed = {"source", "document_date", "available_date", "valid_to", "companies", "industries", "topics", "stock_codes"}
+        allowed = {"source", "document_date", "available_date", "published_at", "available_at", "valid_to", "companies", "industries", "topics", "stock_codes"}
         if not isinstance(value, dict) or set(value) - allowed:
             raise ServiceError("INVALID_INPUT", "资料元数据无效")
+        value = publication_metadata(value)
         value = {"source": "用户上传", "document_date": None, "available_date": utcnow().date().isoformat(),
                  "valid_to": None, "companies": [], "industries": [], "topics": [], "stock_codes": [], **value}
         for key in ("document_date", "available_date", "valid_to"):
@@ -1150,7 +1152,7 @@ class Knowledge:
 
     def search(self, owner, query, *, as_of=None, start_date=None, stock_code=None, entity=None,
                limit=DEFAULT_RETRIEVAL, domains=None, retrieval=DEFAULT_RETRIEVAL, preset="stock",
-               document_format=None, topic=None):
+               document_format=None, topic=None, cutoff_at=None, prior_day_only=False):
         if limit is DEFAULT_RETRIEVAL or retrieval is DEFAULT_RETRIEVAL:
             profile = self.profile(owner)
             limit = profile["top_k"] if limit is DEFAULT_RETRIEVAL else limit
@@ -1172,7 +1174,13 @@ class Knowledge:
         if topic is not None and (not isinstance(topic, str) or not 1 <= len(topic.strip()) <= 100):
             raise ServiceError("INVALID_INPUT", "主题标签须为 1–100 字符")
         topic_key = topic.strip().casefold() if topic else None
-        as_of = day(as_of or utcnow().date().isoformat())
+        try:
+            cutoff = timestamp(cutoff_at) if cutoff_at is not None else None
+        except (ValueError, TypeError, OverflowError):
+            raise ServiceError("INVALID_INPUT", "截止时间须包含时区") from None
+        as_of = day(as_of or (cutoff or utcnow()).date().isoformat())
+        if cutoff is not None and cutoff.date().isoformat() != as_of:
+            raise ServiceError("INVALID_INPUT", "检索日期与截止时间不一致")
         start_date = day(start_date) if start_date else None
         # 空列表代表「什么都不许读」，与 None（不限制）必须区分开。
         allowed_domains = domain_scope(domains)
@@ -1190,7 +1198,8 @@ class Knowledge:
                 if allowed_domains is not None and domain(version["logical"]) not in allowed_domains:
                     continue
                 meta = json.loads(version["metadata"])
-                if meta["available_date"] > as_of or (meta["document_date"] and meta["document_date"] > as_of):
+                version_time = visible_version(meta, as_of, cutoff, prior_day_only)
+                if version_time is None:
                     continue
                 # 主体注册表只由当前可读的版本构成：锚点指向读不到的资料，等于把人引向 403。
                 if stock:
@@ -1198,7 +1207,7 @@ class Knowledge:
                         registry.setdefault(name, set()).add(version["logical"])
                     for code in meta["stock_codes"]:
                         stocks.setdefault(code, set()).add(version["logical"])
-                key = (meta["available_date"], version["uploaded"], version["id"])
+                key = (version_time, version["uploaded"], version["id"])
                 if version["logical"] not in selected or key > selected[version["logical"]][0]:
                     selected[version["logical"]] = (key, version["id"])
             selected_ids = {v[1] for v in selected.values()}
@@ -1221,14 +1230,14 @@ class Knowledge:
                 meta = json.loads(row["metadata"])
                 if topic_key and not any(tag.casefold() == topic_key for tag in meta.get("topics", [])):
                     continue
-                if meta["available_date"] > as_of or (meta["document_date"] and meta["document_date"] > as_of):
-                    continue
                 if start_date and (not meta["document_date"] or meta["document_date"] < start_date):
                     continue
                 chunk = json.loads(row["body"])
                 if entity_key and not any(entity_key in flat(value) for value in (chunk["text"], *meta["companies"])):
                     continue
-                if chunk.get("data_date") and (chunk["data_date"] > as_of or (start_date and chunk["data_date"] < start_date)):
+                if not row_available(chunk.get("data_date"), as_of, prior_day_only):
+                    continue
+                if start_date and chunk.get("data_date") and chunk["data_date"] < start_date:
                     continue
                 if stock_code and not set(stock_codes(stock_code, explicit=True)) & set(meta["stock_codes"] + chunk.get("stock_codes", [])):
                     continue
@@ -1391,6 +1400,7 @@ class Knowledge:
         chosen.sort(key=lambda item: (next(i for i, g in enumerate(groups) if g["logical"] == item["logical"]), order[item["chunk_id"]]))
         chosen_ids = {r["chunk_id"] for r in chosen}
         return {"query": query, "aliases": aliases, "anchors": anchors, "as_of": as_of, "start_date": start_date, "results": chosen,
+                **({"cutoff_at": cutoff_at, "prior_day_only": prior_day_only} if cutoff else {}),
                 "groups": [g for g in groups if g["shown"]], "logical_total": len(groups), "limit": limit,
                 "retrieval_mode": effective_mode, "preset": preset,
                 "domains": sorted(allowed_domains) if allowed_domains is not None else None,
@@ -1399,7 +1409,8 @@ class Knowledge:
     def answer(self, owner, query, **filters):
         found = self.search(owner, query, **filters)
         citations = found["results"]
-        lines = [f"资料截止日期：{found['as_of']}。以下是可核对的来源摘录。"]
+        end = found.get("cutoff_at") or found["as_of"]
+        lines = [f"资料截止于 {end}。以下是可核对的来源摘录。"]
         if not citations:
             lines.append("证据不足：未找到当前权限与时间范围内的资料。")
         for item in citations:

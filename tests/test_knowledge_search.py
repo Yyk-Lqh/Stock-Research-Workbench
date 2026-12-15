@@ -248,7 +248,9 @@ class AnswerRouteTests(unittest.TestCase):
                 owner = engine.memory.local_knowledge_owner()
                 other = engine.memory.create_owner()["owner"]
                 model = engine.store.put("models", {"name": "RAG Mock", "provider": "mock"})
-                doc = engine.knowledge.upload(owner, "库存.txt", "晶圆库存为12片。".encode(), META)
+                doc = engine.knowledge.upload(owner, "库存.txt", "晶圆库存为12片。".encode(),
+                                              {"published_at": "2026-10-01T06:00:00+08:00",
+                                               "available_at": "2026-10-01T09:00:00+08:00"})
                 engine.knowledge.upload(owner, "未来.txt", "晶圆库存为20片。".encode(),
                                         {**META, "available_date": "2026-11-01"})
                 engine.knowledge.upload(other, "私有.txt", "晶圆库存为99片。".encode(), META)
@@ -267,7 +269,15 @@ class AnswerRouteTests(unittest.TestCase):
                         empty = client.post(path, json={**query, "as_of": "2026-09-30"}).json()
                         self.assertEqual(empty["rag"]["status"], "insufficient")
                         generate.assert_not_awaited()
-                        answered = client.post(path, json=query).json()
+                        precise = {**query, "as_of": "2026-10-01"}
+                        for invalid in (None, "bad", "2026-10-01T09:00:00", "2026-10-02T09:00:00Z"):
+                            self.assertEqual(client.post(path, json={**precise, "cutoff_at": invalid}).status_code, 400)
+                        early = client.post(path, json={**precise, "cutoff_at": "2026-10-01T00:59:59Z"}).json()
+                        self.assertEqual(early["rag"]["status"], "insufficient")
+                        generate.assert_not_awaited()
+                        boundary = {**precise, "cutoff_at": "2026-10-01T01:00:00Z"}
+                        answered = client.post(path, json=boundary).json()
+                        self.assertEqual(answered["cutoff_at"], boundary["cutoff_at"])
                         cid = f"{doc['id']}:0"
                         self.assertEqual(answered["rag"]["sections"][0]["citation_ids"], [cid])
                         sent = generate.await_args.kwargs["context"]
