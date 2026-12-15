@@ -1,4 +1,104 @@
-# 工作台交接与验收 · 2026-12-14
+# 工作台交接与验收 · 2026-12-15
+
+本轮独立克隆位于原工作区的 `.tmp/workbench-37`，分支 `codex/workbench-phase37`。代码和测试提交至 afd7fa8，文档提交可用 `git log -1 --oneline` 查看。没有修改旧目录的业务文件、推送、合并或部署。所有业务验收使用合成输入、临时工作区、测试模型、回环服务和模拟邮件。
+
+[阶段索引](README.md) · [路线与来源](development-roadmap.md) · [执行链](workbench-37.md) · [运行调试](workbench-38.md) · [业务回执](workbench-51.md) · [发布前限制](workbench-52.md)
+
+## 基线与运行版本
+
+- 启动及收尾只读核对 main 均为 `9be32591cdf787279d80a5a90035fb150ddfc8d1`。[PR #32](https://github.com/Yyk-Lqh/Stock-Research-Workbench/pull/32) 已合并，页面列出 78 笔提交。双亲 cda289a、4bf4742，合并树与后者一致。上一轮 workbench-1214 保留原样。[Actions #179](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/49442084999) 成功，用时 32 分 44 秒。远端结果仅适用于该基线。
+- 原工作区仍为带未提交修改的 codex/account-pages-full-width，起点 3f62fdb。本轮无旧补丁重放。8767 为 PID 20648 的 Python 3.11 launcher，原目录 config/agent-example.toml 和 data/agent-local。只读访问静态 memory.js 返回 200，页面文本长 3195499 个 UTF-16 单元，无 WorkflowCallLocation，与原工作区一致。上一轮独立克隆的对应文本长 2776014 且有该入口。进程未提供唯一后端提交号。未读取该服务的业务记录，未停止或替换该服务。
+- 已验证第 37 阶段列出的路径及第 38 阶段同版对照。39–48 的可用增量、49–52 的验证范围见各报告。尚未实现全部产品目标。截图中的股票代码、价格、收益、角色结果均是测试样本。
+
+## 问题与验收状态
+
+|编号|所属模块|问题描述|复现步骤|影响范围|根因|修复方案|验收标准|当前状态|
+|---|---|---|---|---|---|---|---|---|
+|37-1|历史调用|看不到备用调用|让主工具连续失败后查看第一次尝试|已保存流程|定位只覆盖当前节点|记录入边并按授权版本读终态事件|跳到备用并保留原尝试、草稿与滚动|已验证|
+|37-2|历史汇合|多条连线不证明命中|删除历史入边后重读|旧版本|缺运行来源|未知单独展示|无静态猜测|已验证|
+|38-1|调试|难以定位两次运行差异|同版分别走行情和公告|对照与导出|原先只有路径覆盖|按节点 ID 对比，匿名序号导出|区分跳过、缺失和零值|已验证|
+|39-1|画布|多选操作丢失草稿风险|选两节点删除后撤销|编辑器|操作只认单选|批量历史快照|两份草稿恢复，入口保留|已验证|
+|40-1|OpenAPI|仅能返回固定值|对合成服务做 GET|工具与 Agent|未绑定许可目标|端口和规范联合摘要|真实回环响应，越权、超限与重定向被拒|本机已验证|
+|41-1|MCP|服务可用但单工具受阻|撤销单项或变更契约|服务、插件|只看服务级引用|逐工具显示原因和角色|撤权阻断且旧记录保留|已验证|
+|43-1|协作|子任务串行且身份关联不稳定|并发三角色后取消|角色汇总|原调度与行内调用共享上下文|共享限额、独立关联、有序汇总|取消释放且跳过合并|三角色已验证|
+|44-1|行情|同日冲突被覆盖|注入重复日期不同价格|日线与图表|字典覆盖|整组回退并标口径|不混合来源|已验证|
+|45-1|预测|时间越界与基准分母偏差|加入晚于预测的事实和归档|预测、复盘|截止精度和样本条件不同|逐时刻核对并对齐可比样本|拒绝越界，基准同样本|已验证|
+|46-1|知识|同日资料可能晚于预测|只提供日级发布时间|历史评价|无日内时刻|保守截至前日|不纳入当日未知资料|已验证，精确发布时间待做|
+|47-1|自选复盘|异常样本不宜直接汇总|错开日期、重复证券、口径不明|模板|缺可比性检查|逐只列明并阻断汇总|弱证据不作涨跌统计|已验证|
+|48-1|普通分析|代码无效时难以找到修改位置|工具选择中使用 DEMO.SZ|行情授权|只显示禁用原因|聚焦标的字段并保留草稿|修改后仍待明确授权|已验证|
+|52-1|验证|目录指纹不一致、子进程测试报错|全量发现测试|构建与 Windows 测试|存储文件变化及隔离环境限制|重新生成指纹，隔离目录外层复测|无表结构变更，失败用例回归通过|已验证，符号链接仍跳过|
+
+## 本轮验证
+
+本机相对路径均以本克隆为根。打开 `.tmp/验收证据-37-52.md` 可逐个查看 39 个通过的 gstack /browse 场景、448 张 PNG 和 14 份业务 JSON。重复场景仅计最后通过的一轮。未将截图、临时数据库、测试参数、原始日志或本机验收目录纳入 Git。手机尺寸均为浏览器模拟。
+
+|批次|Python 3.11.15|Python 3.13.6|解释|
+|---|---|---|---|
+|全量 discover 初跑|1367 项，1 失败、6 错误、2 跳过|1368 项，6 错误、2 跳过|运行时测试仍在补充，次数不同。多条错误是同一用例及其清理重复报错|
+|子进程与本机服务|4 通过|4 通过|沙箱外单独复测。两项符号链接测试仍受系统权限限制|
+|主要流程及补充回归|143、71、33、57 通过|143、71、33、57 通过|相互重叠，包含修复后目录指纹测试。不可累加为独立总数|
+|合并回归|320 通过，260.496 秒|320 通过，294.054 秒|end311.log 和 end313.log，含授权、流程、模板、备份、子进程和调度|
+|追加涨跌分项与运行器|20 通过|20 通过|latest311.log 和 latest313.log。Ruff 指出测试闭包引用循环变量，已绑定每组样本|
+
+全量初跑的问题均已定向复测，最终代码未再完整跑一遍 discover。符号链接相关跳过位于 test_diagnostics 和 test_forecast_evaluation。Windows 进程限制不通过修改时间预算或跳过用例处理。Ruff、Python 编译、构建一致性、资源预算、Schema、运行图、命名、仓库卫生、Git 空白检查、234 个 JavaScript 语法检查、18 组 CJS 和 0.6.0 离线 wheel 见 static-end.log、wheel-end.log。
+
+业务演练捕获 150 次请求、32 条完成、5 条取消和 871 个事件。详细场景和局限见[联合验收](workbench-51.md)。[性能记录](workbench-50.md)包含 12 万事件查询和上轮对比。新控制台没有在 8767 上运行。
+
+## 复现步骤
+
+使用 PowerShell 在独立克隆运行。若要重建本地环境，使用 `uv sync --locked --offline --all-extras --python 3.11`。另一个环境使用 `UV_PROJECT_ENVIRONMENT=.tmp/venv313` 和 Python 3.13。离线同步需要本机已有锁定依赖缓存。临时目录及浏览器状态由测试脚本管理。不要指向原工作区的数据目录。
+
+```powershell
+# 以下命令均从独立克隆根目录启动
+$env:PYTHONPATH="$PWD\src;$PWD\tests"
+$env:PYTHONIOENCODING="utf-8"
+$env:TMP=$env:TEMP="$PWD\.tmp"
+$p=".venv/Scripts/python.exe"
+$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+git status -sb
+git log --oneline origin/main..HEAD
+& .venv/Scripts/ruff check src/stock_predict_mailer src/mcp_server scripts tests
+& $p -m compileall -q src tests scripts
+& $p scripts/build_console.py --check --check-budget
+& $p scripts/build_schema_catalog.py --check
+& $p scripts/build_runtime_diagram.py --check
+& $p scripts/check_repo_hygiene.py
+& $p scripts/check_naming.py
+git diff --check origin/main
+foreach ($file in (git ls-files '*.js' '*.cjs' '*.mjs')) { node --check $file }
+foreach ($file in (Get-ChildItem tests/test_*.cjs)) { node $file.FullName }
+foreach ($python in @($p, ".tmp/venv313/Scripts/python.exe")) {
+    & $python -m unittest discover -s tests -v
+    & $python -m unittest test_control.OrchestrationTests test_analysis_experts test_a2a_knowledge test_prediction_analysis test_workflow test_forecast_tasks test_workflow_revision_runs test_workflow_tool_recovery test_workflow_browser_runner test_openapi_get test_finance_tools test_mode_isolation test_market_context test_plugin_impact test_workflow_library test_workflow_stock test_schema_planning test_openapi_mock test_workflow_research test_workflow_call_timeline test_workflow_agent_node test_workflow_tool_contract test_workspace_backup test_workflow_schedule test_workflow_chat test_crawler_jobs.ProcessTests test_crawler_service.CrawlerTransportTests.test_http_discovery_and_status -v
+}
+& $p scripts/run_workflow_browser.py --browse $B --case tool-recovery --case revisions --case contract-history
+& $p scripts/run_workflow_browser.py --browse $B --case library --case market-context --case prediction-analysis --case viewports
+& $p scripts/check_business_scenarios.py
+& $p scripts/benchmark_workflow_trace.py
+& $p scripts/check_installed_wheel.py --offline
+```
+
+## 本轮提交索引
+
+|提交|内容|
+|---|---|
+|5049b59|能力核对与路线|
+|e8b977d、59a1f45、356a5c3|执行链、画布、调用恢复|
+|e78aa65、033deab|运行对照与跨视口验证|
+|4088f61、f6fbd7a、5784eba|本机 GET、目录指纹与工具级引用|
+|f3938cb|子任务并发与取消|
+|7b7f6b3、461016a|评价与资料时点|
+|debb11f、8b69fac、afd7fa8|行情降级、风险监测与自选股|
+|359ebb7|演练与负载基准|
+|f57cc61|普通分析标的填写与授权|
+
+## 下一轮
+
+先将多角色调用前后撤权、失败重试及取消写成独立测试，保持现有角色的最小权限。补充第 51 阶段两个缺少连续回执的流程，再按 42、47、48 的缺口完善插件兼容性、行业研究、市场复盘及个人工作台。补齐真实设备与长时压力证据后再评估发布。真实外部接口、生产数据、邮件、正式调度与远端操作均待明确授权。
+
+---
+
+# 历史交接 · 2026-12-14
 
 本地开发分支 `codex/workbench-1214`，独立克隆位于原工作区的 `.tmp/workbench-1214`。本目录是继续开发的入口。原工作区、历史发布目录和正在使用的控制台均未切换到本分支。未推送、合并或部署。测试使用临时工作区、回环地址、模拟模型、合成资料和文件模拟邮件。
 

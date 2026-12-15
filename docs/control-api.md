@@ -1,5 +1,7 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+两种保存版运行详情均会返回 [trace](workbench-37.md)。它是按首次步骤排序的节点数组，无顺序证据的节点排在末尾。id 与 state 对应历史节点。parents 为经图校验的实际来源，null 表示缺少可核实记录，空数组表示记录明确为空。calls、call 分别是可见终态调用数及最近事件编号字符串。retries 只统计工具及 HTTP 的后续尝试，models、tokens、duration_ms、code、shape 分别为关联模型记录数、用量、步骤耗时、错误码和摘要顶层类型计数。未知量可能为 null 或省略。调用编号不能单独作为访问凭证。
+
 工具接口的增量契约见[工具开发与接入](plugin-development.md)。`GET /api/workflows/tools/mcp` 兼容原有字段，新增 `definitions`。`GET /api/memory/tools/{binding}/history` 返回当前身份和模式下的近期调用摘要。绑定标识按单个路径段编码，专业模式发送 `X-Analysis-Mode: professional`。
 
 这是现有 [预测/事实/分析契约](interfaces.md) 的扩展。所有接口仅在本机服务开放；JSON UTF-8，请求/业务响应最大 1 MiB；未知配置字段拒绝。时间沿用 UTC offset/Z 约定。错误为 `{"error":{"code":"…","message":"已脱敏说明","retryable":false}}`。HTTP 400 表示输入/配置/服务调用失败，403 越权，404 不存在；任务失败使用其 status/metadata，不把 failed 当成 HTTP 成功分析。
@@ -110,7 +112,7 @@
 **对照目标版本的运行记录**
 
 - `GET /api/workflows/definitions/{id}/revisions/{revision}/runs` 返回 `revision`、`items` 和 `next_before`。每次按任务插入顺序从新到旧读取至多 20 条，下一页传 `?before={next_before}`。每条只含任务 `id`、`state` 和状态时间 `timestamp`。
-- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 默认返回 `revision`、`run` 和以节点 ID 为键的 `nodes`。可选参数 `call` 用于下文的单次调用定位。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
+- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 默认返回 `revision`、`run`、`trace` 和以节点 ID 为键的 `nodes`。可选参数 `call` 用于下文的单次调用定位。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
 - 需要专业模式、当前记忆身份、未删除的自定义流程及可见的保存版本。任务必须由该身份持有，记录中包含相同流程 ID 与版本号，且为非调试的独立任务。无显式归属或仅图指纹相同的旧任务不纳入。目标不存在或无权访问则返回 `NOT_FOUND`。
 - 不带 `call` 的详情在同一个只读快照中读取任务和事件。无节点事件时返回空对象。每个节点的字段都可能缺失，不能将缺失解释为跳过。
 
@@ -124,7 +126,7 @@
 
 **定位单次调用**
 
-`GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}?call={event_id}` 只接受一个正整数事件编号，范围为 1 至 9223372036854775807。响应包含 `revision`、`run`、`call`、`location` 和 `timeline`。其中 `call` 使用与调用记录相同的字段投影。此参数仅适用于单项任务详情，不能用于运行列表。
+`GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}?call={event_id}` 只接受一个正整数事件编号，范围为 1 至 9223372036854775807。响应包含 `revision`、`run`、`call`、`location`、`trace` 和 `timeline`。其中 `call` 使用与调用记录相同的字段投影。此参数仅适用于单项任务详情，不能用于运行列表。
 
 `location.name` 是历史流程名称。`location.node` 含节点 `id`、`label` 和任务内节点状态 `state`。缺少状态时为 `null`。`upstream`、`downstream` 按保存版节点顺序列出直接邻接或有明确参数解析证据的节点，另含 `linked` 布尔值和 `inputs` 状态列表。上游用来核对当前节点读取了什么来源，下游用来核对其他节点是否读取当前节点的输出。空列表表示没有可用的读取证据。
 
@@ -325,6 +327,6 @@ HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新�
 | GET `/api/workflows/impact/mcp/{sid}?tool={name}` | [单工具的工作流引用与版本](workbench-26.md) | 使用专业模式和当前身份，只查询本地保存的明确绑定 |
 | GET `/api/memory/tools/history` | [时间、任务、流程、节点、错误码与使用统计](tools-1214.md) | 当前身份与模式，游标分页 |
 | POST `/api/plugins/declarations/preview`、`/api/plugins/declarations/apply` | [清单预检和确认](plugin-development.md) | 工作区声明式导出插件 |
-| POST `/api/mcp/presets/openapi-mock` | [规范预检、按指纹保存模拟服务](openapi-1214.md) | 本机只读示例，首次保存默认无工具授权 |
+| POST `/api/mcp/presets/openapi-mock` | [规范预检、按指纹保存测试服务](openapi-1214.md) | 固定示例或显式许可本机 GET，首次保存默认无工具授权 |
 
 预测复核在原恢复入口增加 `revise` 和 `reject`，保留 `send` 与 `skip`。所有写入沿用既有会话和防跨站请求检查。历史权限不授予新执行。

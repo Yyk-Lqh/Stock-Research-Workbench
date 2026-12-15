@@ -1,0 +1,19 @@
+# 48 · 普通模式行情填写与授权
+
+2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · f57cc61 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
+
+## 本轮范围
+
+无效证券代码会使行情工具禁用，缺少直接修改入口。
+
+composer-controls.js 在可用的已安装行情工具旁提供代码填写操作，定位到分析资料的标的代码。保留初始草稿，切换标的后重新授权。不新增 API 或默认选择。
+
+## 本机验证
+
+375×812 从 DEMO.SZ 定位到标的输入，改为 600519.SH 后验证仍未勾选。明确授权后生成报告。tool-directory、tool-input-preview、usage-guide、mode-isolation 等场景验证历史、预检重试和权限。
+
+浏览器回执和截图位于 `.tmp/workflow-browser/run-ga5ep1d8/market-context/`，可查看 result.json 和 ticker-entry-1366x768.png、ticker-entry-375x812.png。窄屏为浏览器模拟视口。 使用交接中的环境，在独立目录执行 `& $p scripts/run_workflow_browser.py --browse $B --case market-context` 可复测相关界面。
+
+## 限制和下一步
+
+仍需普通模式的自选列表、最近研究聚合和独立报告中心。当前行情用于补充已有预测上下文。

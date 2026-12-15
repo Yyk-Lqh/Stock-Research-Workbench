@@ -2,6 +2,8 @@
 
 **本机股票研究、预测分析与可追溯的可视化工作流。**
 
+[历史调用追踪](docs/workbench-37.md) · [运行调试](docs/workbench-38.md) · [本机 OpenAPI 测试](docs/openapi-1214.md) · [行情监测与自选股复盘](docs/workbench-47.md) · [开发交接](docs/development-handoff.md)
+
 [English](README.md) · 简体中文
 
 [![主分支 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)

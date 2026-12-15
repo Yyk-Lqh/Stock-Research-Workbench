@@ -1,6 +1,6 @@
 # 股票研究工作台开发路线与能力矩阵
 
-2026-12-15 · 本地分支 `codex/workbench-1214` · [验收与后续交接](development-handoff.md)
+2026-12-15 · 本地分支 `codex/workbench-phase37` · [验收与后续交接](development-handoff.md)
 
 ## 37–52 实施顺序与验收矩阵
 
@@ -33,7 +33,11 @@
 - [Dify 变量检查器](https://docs.dify.ai/zh/cloud/use-dify/debug/variable-inspect)支持调试时编辑缓存。历史窗口保持只读，只展示来源、解析状态和类型，不返回变量内容。
 - [n8n 单流程执行](https://docs.n8n.io/build/understand-workflows/understand-executions/view-executions-for-a-single-workflow)区分执行历史与版本历史，并限制凭据关联数据可见性。沿用保存版本和身份联合查询，删除后拒绝重新读取。
 
-## 阶段计划与当前状态
+## 本轮进度与优先事项
+
+37 的十四类回归与 38 的同版本运行调试均有本机证据。39 至 48 分项交付，49 至 52 为专项验证。各项结果及剩余工作见[阶段报告索引](README.md)与[交接问题表](development-handoff.md)。优先继续验证跨角色动态撤权、历史资料发布时间及备份恢复，再扩展插件类型、行业模板和普通首页。尚未开放外部授权或发布。
+
+## 前轮阶段计划与状态
 
 按权限和数据正确性优先处理。P0 表示运行安全或数据准确性，P1 表示主要使用路径，P2 表示扩展和体验优化。状态只针对左侧列出的范围。
 

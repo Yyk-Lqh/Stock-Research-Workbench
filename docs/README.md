@@ -1,6 +1,18 @@
 # Documentation / 文档索引
 
-[历史节点调用时间线](workbench-36.md) · [从调用记录定位历史节点](workbench-35.md) · [历史运行与路径对照](workbench-34.md) · [只读路径与节点定位](workbench-33.md) · [版本变化的下游影响](workbench-32.md) · [两个保存版本对比](workbench-31.md) · [工具字段版本对照](workbench-30.md) · [原工具重新绑定](workbench-29.md) · [日历、契约与恢复验收](workbench-28.md) · [预测与画布增量验收](workbench-27.md) · [工具中心增量验收](workbench-26.md) · [开发路线与 Dify 对照](development-roadmap.md) · [本轮交接与验收](development-handoff.md) · [完整预测分析](prediction-1214.md) · [工具历史与统计](tools-1214.md) · [OpenAPI 模拟服务](openapi-1214.md)
+## 2026-12-15 本机开发与验证
+
+[37 跨节点追踪](workbench-37.md) · [38 运行调试](workbench-38.md) · [39 专业画布多选与定位](workbench-39.md) · [40 本机 OpenAPI 只读工具](workbench-40.md)
+
+[41 MCP 逐项授权与故障定位](workbench-41.md) · [42 插件升级和引用关系](workbench-42.md) · [43 受限多角色并发](workbench-43.md) · [44 历史行情的来源和降级](workbench-44.md)
+
+[45 预测、历史评价与审批](workbench-45.md) · [46 知识库的历史可用日期](workbench-46.md) · [47 收盘风险监测与自选股复盘](workbench-47.md) · [48 普通模式行情填写与授权](workbench-48.md)
+
+[49 界面与移动端回归](workbench-49.md) · [50 历史读取和资源开销](workbench-50.md) · [51 联合业务演练](workbench-51.md) · [52 发布准备与已知限制](workbench-52.md)
+
+## 历史报告与专题
+
+[历史节点调用时间线](workbench-36.md) · [从调用记录定位历史节点](workbench-35.md) · [历史运行与路径对照](workbench-34.md) · [只读路径与节点定位](workbench-33.md) · [版本变化的下游影响](workbench-32.md) · [两个保存版本对比](workbench-31.md) · [工具字段版本对照](workbench-30.md) · [原工具重新绑定](workbench-29.md) · [日历、契约与恢复验收](workbench-28.md) · [预测与画布增量验收](workbench-27.md) · [工具中心增量验收](workbench-26.md) · [开发路线与 Dify 对照](development-roadmap.md) · [本轮交接与验收](development-handoff.md) · [完整预测分析](prediction-1214.md) · [工具历史与统计](tools-1214.md) · [OpenAPI 测试服务](openapi-1214.md)
 
 [统一调用记录与稳定性验收](tool-history-20261213.md) · [预测报告交付复核与验收](prediction-review-20261213.md) · [插件开发、工具接入与示例](plugin-development.md) · [插件审计](plugin-audit-20261212.md) · [Dify 逐篇对照](plugin-dify-20261212.md) · [联合验收](plugin-acceptance-20261213.md)
 

@@ -1,0 +1,36 @@
+# 51 · 联合业务演练
+
+2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 359ebb7 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
+
+## 本轮范围
+
+旧脚本依赖固定的 HTTP 服务对象，无法采集独立 Store 和进程内子任务回执。
+
+scripts/check_business_scenarios.py 在测试生命周期内关联任务存储，真实执行 14 个本机测试，记录请求和终态事件。应用 API 不变。
+
+## 本机验证
+
+.tmp/scenarios-325jxhi7 共 150 次捕获请求、32 条完成和 5 条取消记录、871 个事件。两组角色测试直接使用执行器，HTTP 请求数为零。
+
+浏览器回执和截图位于 `.tmp/workflow-browser/run-51uo33td/tool-recovery/`，可查看 result.json 和 call-chain-1366x768.png、call-chain-375x812.png。窄屏为浏览器模拟视口。 使用交接中的环境，在独立目录执行 `& $p scripts/run_workflow_browser.py --browse $B --case tool-recovery` 可复测相关界面。
+
+## 十条路径的证据边界
+
+执行 `& $p scripts/check_business_scenarios.py`。每次在 .tmp/scenarios-* 生成新回执。请求数仅统计脚本捕获的客户端请求。工具事件只计 kind=tool 的终态，共 10 条完成和 4 条失败。另存 2 条模拟邮件事件。各 JSON 的 runs 以任务编号为键，含事件、节点与可用的结果。不同隔离实例可复用 test-task，子任务事件可能只记在父任务中。
+
+|路径|本轮记录|结论|
+|---|---|---|
+|普通研究到历史|market-context、usage-guide、tool-directory|合成标的补价、选择、报告和回看分场景验证|
+|MCP 配置到轨迹|05-06-permissions 及 plugin-details|发现、复核、授权、执行、变更与历史通过|
+|OpenAPI|09-readonly-get 及 openapi-mock|工作流与 Agent 各一次终态工具调用|
+|主备追踪|10-execution-chain，任务 7a6d3fd3ce2a4b05a7e48c0e013563b8|两次 CALL_TIMEOUT，先 retry 后 error，主节点 degraded，备用和输出完成。浏览器另验往返|
+|多角色|13-roles、14-cancel-roles|并发、顺序合并和取消通过。子角色没有并发工具权限|
+|预测审批|03-07-review、prediction-analysis|归档、审批、图表、模拟投递与历史通过|
+|改版与重绑|contract-history、plugin-details|21 版对照、重绑后复测及旧历史分场景通过|
+|撤权|05-06-permissions、08 系列和 09-readonly-get|权限变更和跨范围访问阻断通过|
+|取消释放|11-cancel、14-cancel-roles|取消与重试、并行退出均有记录，尚需高负载下反复取消|
+|备份恢复|12-backup，含 3c6e1885898a47e6b346e4ed193b8984|四个独立任务全部结束后建档，验摘要和 SQLite integrity_check，四份报告与任务对应，恢复启动服务数为零|
+
+## 限制和下一步
+
+演练和浏览器回执来自不同任务。尚缺完整的多角色并发工具到最终报告，以及主备恢复后直接追踪到成文报告的连续验收。
