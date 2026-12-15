@@ -124,9 +124,14 @@
 
 **定位单次调用**
 
-`GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}?call={event_id}` 只接受一个正整数事件编号，范围为 1 至 9223372036854775807。响应包含 `revision`、`run`、`call` 和 `location`。其中 `call` 使用与调用记录相同的字段投影。此参数仅适用于单项任务详情，不能用于运行列表。
+`GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}?call={event_id}` 只接受一个正整数事件编号，范围为 1 至 9223372036854775807。响应包含 `revision`、`run`、`call`、`location` 和 `timeline`。其中 `call` 使用与调用记录相同的字段投影。此参数仅适用于单项任务详情，不能用于运行列表。
 
 `location.name` 是历史流程名称。`location.node` 含节点 `id`、`label` 和任务内节点状态 `state`。缺少状态时为 `null`。`upstream`、`downstream` 按保存版节点顺序列出直接邻接或有明确参数解析证据的节点，另含 `linked` 布尔值和 `inputs` 状态列表。上游用来核对当前节点读取了什么来源，下游用来核对其他节点是否读取当前节点的输出。空列表表示没有可用的读取证据。
+
+`timeline.items` 按事件编号升序返回同一任务和节点的终态调用。以 `call.event_id` 为中心，两边各取最多 20 条。`more_before` 和 `more_after` 标记窗口外是否还有记录。每项包含字符串 `event_id`、`source`、`binding`、`timestamp`、`status`、`attempt`、`duration_ms` 和 `code`，沿用历史记录的 Agent 回执字段和 HTTP 目标隐藏规则。
+
+- 工具或 HTTP 节点的相邻尝试编号连续且来源与绑定相同，才用 `retry_of` 关联上一次事件。缺少对应前序记录时标记 `gap: true`，窗口起点外的记录不作判断。Agent 轮次和调用序号独立显示。
+- 工具节点匹配到紧随调用的恢复或调整回执时，可附带 `decision`，取值为 `retry`、`value`、`empty`、`error` 或 `stop`。`interval_ms` 表示配置的重试间隔。重试决定本身不能证明下一次调用已经发生。详见[时间线验收](workbench-36.md)。
 
 `call.status` 对应一次尝试，节点状态和输入证据属于该次任务，可能覆盖多次尝试。服务停用或执行授权撤回不影响有权查看的本人历史，也不会触发重新发现、执行或授权。无关任务的事件、进行中的调用、缺失或重复的节点、已删除流程均不可定位。详见[历史调用节点验收](workbench-35.md)。
 

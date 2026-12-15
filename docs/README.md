@@ -1,6 +1,6 @@
 # Documentation / 文档索引
 
-[从调用记录定位历史节点](workbench-35.md) · [历史运行与路径对照](workbench-34.md) · [只读路径与节点定位](workbench-33.md) · [版本变化的下游影响](workbench-32.md) · [两个保存版本对比](workbench-31.md) · [工具字段版本对照](workbench-30.md) · [原工具重新绑定](workbench-29.md) · [日历、契约与恢复验收](workbench-28.md) · [预测与画布增量验收](workbench-27.md) · [工具中心增量验收](workbench-26.md) · [开发路线与 Dify 对照](development-roadmap.md) · [本轮交接与验收](development-handoff.md) · [完整预测分析](prediction-1214.md) · [工具历史与统计](tools-1214.md) · [OpenAPI 模拟服务](openapi-1214.md)
+[历史节点调用时间线](workbench-36.md) · [从调用记录定位历史节点](workbench-35.md) · [历史运行与路径对照](workbench-34.md) · [只读路径与节点定位](workbench-33.md) · [版本变化的下游影响](workbench-32.md) · [两个保存版本对比](workbench-31.md) · [工具字段版本对照](workbench-30.md) · [原工具重新绑定](workbench-29.md) · [日历、契约与恢复验收](workbench-28.md) · [预测与画布增量验收](workbench-27.md) · [工具中心增量验收](workbench-26.md) · [开发路线与 Dify 对照](development-roadmap.md) · [本轮交接与验收](development-handoff.md) · [完整预测分析](prediction-1214.md) · [工具历史与统计](tools-1214.md) · [OpenAPI 模拟服务](openapi-1214.md)
 
 [统一调用记录与稳定性验收](tool-history-20261213.md) · [预测报告交付复核与验收](prediction-review-20261213.md) · [插件开发、工具接入与示例](plugin-development.md) · [插件审计](plugin-audit-20261212.md) · [Dify 逐篇对照](plugin-dify-20261212.md) · [联合验收](plugin-acceptance-20261213.md)
 
