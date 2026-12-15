@@ -304,6 +304,32 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertEqual([e["action"] for e in steps], ["tool", "final"])
         self.assertEqual(steps[-1]["usage"]["total_tokens"], 16)
 
+    def test_two_agent_rounds_are_not_retries_in_saved_run(self):
+        model = self.model("two-turn", capabilities=["tool_calls"])
+        binding = self.tool()
+        self.provider.actions = [{"content": None, "tool_calls": [
+            {"id": name, "type": "function", "function": {"name": "tool_1", "arguments": "{}"}}
+        ]} for name in ("one", "two")] + ["已复核"]
+        flow = self.save("连续复核", self.flow({"strategy": "function_calling", "model": model["id"], "tools": [binding],
+                                            "template": "{{start.message}}", "format": "text", "max_iterations": 3}))
+        mcp = self.server.engine.mcp
+        tools = [{"name": "get_context", "inputSchema": {"type": "object", "properties": {}}}]
+        with (patch.object(mcp, "discover", new=AsyncMock(return_value={"tools": tools})),
+              patch.object(mcp, "call", new=AsyncMock(return_value={"note": "PRIVATE_RESULT"})) as call):
+            task = self.run_flow(flow, "PRIVATE_INPUT")
+            self.assertEqual(self.result(task), "已复核")
+            path = f"{BASE}/{flow['id']}/revisions/{flow['revision']}/runs/{task['id']}"
+            run = self.client.get(path, headers=MODE).raise_for_status().json()
+            agent = next(row for row in run["trace"] if row["id"] == "agent")
+            self.assertEqual((agent["calls"], agent["retries"]), (2, 0))
+            self.assertEqual((agent["models"], agent["tokens"]), (3, 3 * 8))
+            response = self.client.get(path, headers=MODE, params={"call": agent["call"]}).raise_for_status()
+            self.assertNotIn("PRIVATE", response.text)
+            items = response.json()["timeline"]["items"]
+            self.assertEqual([row["iteration"] for row in items], [1, 2])
+            self.assertTrue(all("retry_of" not in row for row in items))
+            self.assertEqual((call.await_count, len(self.provider.requests)), (2, 3))
+
     def test_react_limit_activates_only_error_port(self):
         model = self.model("react-agent", native=False)
         binding = self.tool()

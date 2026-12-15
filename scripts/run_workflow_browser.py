@@ -520,7 +520,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
                 if scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
-                                 "1280x800", "1024x768", "768x1024", "390x844", "375x812")
+                                 "1280x800", "1280x720", "1024x768", "768x1024", "430x932", "390x844", "375x812")
                     for size in viewports:
                         browser("viewport", size)
                         layout = read_object(browser("js", "window.measureViewport()"))
