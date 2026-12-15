@@ -27,7 +27,7 @@
     assert(ComposerControls.selectExpert(expert), 'Cannot select ' + expert);
     $('load-mock').click();
     const draft = JSON.parse($('task-data').value);
-    const cutoff = new Date(Date.now() - 600000).toISOString().slice(0,19) + '+00:00';
+    const cutoff = new Date(Date.now() - (split ? 1200000 : 600000)).toISOString().slice(0,19) + '+00:00';
     draft.prediction = {...draft.prediction, subject, generated_at:cutoff};
     delete draft.context;
     delete draft.chart_data;

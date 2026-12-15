@@ -51,9 +51,12 @@
       node('normal','output','正常输出',{source:'fetch.value',format:'json'}),
       node('empty','output','提示补充资料',{source:'fetch.empty',format:'json'}),
       node('backup','tool','备用资料查询',read('备用资料')),
-      node('other','output','备用输出',{source:'backup.value',format:'json'})],
-      edges:[edge('start','fetch'),edge('fetch','normal'),edge('fetch','empty','empty'),edge('fetch','backup','error'),edge('backup','other')]};
-    const positions=[[40,220],[320,220],[620,80],[620,250],[620,430],[905,430]];
+      node('summary','template','整理备用事实',{mode:'jinja2',bindings:[{name:'data',source:'backup.value'}],
+        template:'备用资料 · {{ data.subject }}{% for fact in data.facts %}\n{{ fact.name }} {{ fact.value }} {{ fact.unit }} [{{ fact.id }} · {{ fact.source }}]{% else %}\n无可用事实{% endfor %}'}),
+      node('reply','answer','备用资料报告',{template:'{{summary.value}}'}),
+      node('other','output','报告存档',{format:'json',fields:[{name:'summary',type:'text',required:true,source:'summary.value'}]})],
+      edges:[edge('start','fetch'),edge('fetch','normal'),edge('fetch','empty','empty'),edge('fetch','backup','error'),edge('backup','summary'),edge('summary','reply'),edge('reply','other')]};
+    const positions=[[40,220],[320,220],[620,80],[620,250],[620,430],[905,430],[1190,430],[1475,430]];
     graph.nodes.forEach((n,i)=>{const [x,y]=positions[i];n.position={x,y};});
     const flow=await api('workflows/definitions','POST',{graph,name:'研究资料故障恢复'},undefined,{...AnalysisMode.capture(),mode:'professional'});
     ConsoleNavigation.navigate('workflow-canvas');
@@ -93,6 +96,17 @@
     assert(trace().textContent.includes('1 次调用'),'backup called more than once');
     trace().scrollIntoView({block:'start'});
     await stage('recovery-backup');
+    select('other');
+    const report=await wait(()=>[...$('desktop-node-runtime').querySelectorAll('details[open]')].find(node=>
+      node.textContent.includes('备用资料 · FIXTURE.SZ') && node.textContent.includes('10.2 CNY [mcp-close · mock]')),'backup report');
+    report.scrollIntoView({block:'center',behavior:'instant'});
+    await wait(()=>[...$('desktop-node-runtime').querySelectorAll('button')].find(node=>
+      node.textContent==='查看流程输出' && node.offsetWidth),'show outputs');
+    click($('desktop-node-runtime'),'查看流程输出');
+    const output=await wait(()=>document.querySelector('dialog[open] .wfchat-answer'),'rendered fallback report');
+    assert(output.textContent.includes('备用资料 · FIXTURE.SZ') && output.textContent.includes('10.2 CNY [mcp-close · mock]'),'missing citation');
+    await stage('recovery-report');
+    output.closest('dialog').close();
     document.querySelector('[data-workflow-surface=edit]').click();
     await run('NO-DATA');
     await wait(()=>trace()?.textContent.includes('空结果出口'),'empty route');
@@ -112,7 +126,15 @@
     async function inspect(message,recovered) {
       const task=await call('workflows/definitions/'+saved.id+'/runs','POST',{
         key:crypto.randomUUID(),revision:saved.revision,message,parameters:{}});
-      await wait(async()=> (await call('tasks/'+task.id)).status.state==='completed','saved retry task');
+      const data=await wait(async()=>{
+        const run=await call('tasks/'+task.id);
+        return run.status.state==='completed' && run.artifacts[0].parts[0].data;
+      },'saved retry task');
+      const [output]=data.workflow_outputs;
+      assert(data.workflow_outputs.length===1 && output.node===(recovered?'normal':'other'),'wrong report route');
+      if(!recovered) assert(output.value.summary.includes('备用资料 · '+message) && output.value.summary.includes('[mcp-close · mock]') &&
+        data.workflow_replies.length===1 && data.workflow_replies[0].value===output.value.summary,'missing backup citation');
+      else assert(!data.workflow_replies?.length,'fallback answer appeared on successful retry');
       form.elements.task.value=task.id;
       form.elements.step.value='fetch';
       form.requestSubmit();
@@ -180,7 +202,9 @@
       } finally {
         window.fetch=original;
       }
-      return {task:task.id,calls:[...calls].reverse().map(el=>el.dataset.call),reads};
+      const reloaded=await call('tasks/'+task.id);
+      assert(JSON.stringify(reloaded.artifacts[0].parts[0].data.workflow_outputs)===JSON.stringify(data.workflow_outputs),'history changed report');
+      return {task:task.id,report:recovered?undefined:output.value.summary,calls:[...calls].reverse().map(el=>el.dataset.call),reads};
     }
     const fallback=await inspect('FIXTURE.SZ',false);
     const recovered=await inspect('TRANSIENT',true);

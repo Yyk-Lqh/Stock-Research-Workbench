@@ -922,6 +922,16 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
             actual = trace["mcp_calls"][offset:end]
             expected = result["expected_calls"][offset:end]
             if task.get("role_tools"):  # Only parallel role calls may finish out of selection order.
+                inputs = [json.loads(call["messages"][-1]["content"])
+                          for call in trace["model_requests"] if call["messages"][-1]["role"] == "user"]
+                inputs = [row for row in inputs if row["data"]["prediction"]["generated_at"] == task["cutoff"]]
+                facts = {receipt["binding"]: receipt["evidence_ids"] for receipt in task["receipts"]}
+                isolated = {role: facts[binding] for role, binding in task["role_tools"].items()}
+                isolated.update(main=[], merge=[item["id"] for item in task["facts"]])
+                observed = {("merge" if "peer_results" in row["data"] else row["role"]):
+                            [item["id"] for item in row["data"]["facts"]] for row in inputs}
+                if len(inputs) != len(isolated) or observed != isolated:
+                    raise RuntimeError("Unexpected evidence scope in the local model requests")
                 actual.sort(key=lambda call: call["tool"])
                 expected.sort(key=lambda call: call["tool"])
             if actual != expected:

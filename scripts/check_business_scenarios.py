@@ -23,6 +23,7 @@ CASES = {
     "12-backup": "test_workspace_backup.BackupTests.test_concurrent_predictions_history_and_quiesced_backup",
     "13-roles": "test_control.OrchestrationTests.test_parallel_children_share_budget_keep_context_and_merge_in_plan_order",
     "14-cancel-roles": "test_control.OrchestrationTests.test_cancel_drains_parallel_children_and_skips_merge",
+    "15-role-tools": "test_role_tools.RoleToolTests.test_parallel_scoped_facts_and_merge",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
@@ -83,7 +84,7 @@ def collect(case, folder):
             runs[tid] = {"state": task["status"]["state"], "events": events, "result": task.get("artifacts"),
                          "nodes": [event for event in events if event["kind"] == "step"]}
 
-    if case.id().startswith("test_control.OrchestrationTests."):
+    if case.id().startswith(("test_control.OrchestrationTests.", "test_role_tools.RoleToolTests.")):
         setup = case.setUp
 
         def prepare():

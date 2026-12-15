@@ -145,7 +145,15 @@ class ToolRecoveryTests(unittest.TestCase):
         self.graph["edges"] = [e for e in self.graph["edges"] if e["target"] not in ("other", "review")]
         self.cfg["recovery"].pop("path")
         self.cfg["recovery"]["empty"] = False
-        self.graph["edges"].append(edge("backup", "review"))
+        self.graph["nodes"].extend([
+            node("summary", "template", mode="jinja2", bindings=[{"name": "data", "source": "backup.value"}],
+                 template="备用资料 · {{ data.subject }}{% for fact in data.facts %}\n"
+                          "{{ fact.name }} {{ fact.value }} {{ fact.unit }} [{{ fact.id }} · {{ fact.source }}]"
+                          "{% else %}\n无可用事实{% endfor %}"),
+            node("draft", "answer", template="{{summary.value}}")])
+        final = next(n for n in self.graph["nodes"] if n["id"] == "done")
+        final["data"]["config"] = {"template": "{{summary.value}}\n复核意见 · {{review.note}}", "format": "text"}
+        self.graph["edges"].extend([edge("backup", "summary"), edge("summary", "draft"), edge("draft", "review")])
         flow = self.save("备用资料人工补充", self.graph)
         original = self.server.engine.mcp.call
 
@@ -161,7 +169,16 @@ class ToolRecoveryTests(unittest.TestCase):
             reply = {"node": "review", "request_id": event["request_id"], "values": {"note": "仅为合成测试资料"}}
             response = self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json=reply)
             self.assertEqual(response.status_code, 202, response.text)
-            self.assertEqual(self.result(self.terminal(tid)), reply["values"]["note"])
+            run = self.terminal(tid)
+            data = run["artifacts"][0]["parts"][0]["data"]
+            drafts = data["workflow_replies"]
+            self.assertEqual([item["node"] for item in drafts], ["draft"])
+            self.assertIn("备用资料 · TEST.SZ", drafts[0]["value"])
+            self.assertIn("10.2 CNY [mcp-close · mock]", drafts[0]["value"])
+            self.assertEqual(self.result(run), drafts[0]["value"] + "\n复核意见 · " + reply["values"]["note"])
+            self.assertEqual(self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json=reply).status_code, 400)
+            self.assertEqual(sum(e["kind"] == "workflow_reply" for e in self.events(run)), 1)
+            self.assertEqual(self.result(self.terminal(tid)), self.result(run))
             self.assertEqual([item.args[0] for item in call.call_args_list],
                              [self.service["id"], self.service["id"], self.backup.split(":")[0]])
 
