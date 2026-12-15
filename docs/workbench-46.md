@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 461016a · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+最新进展见[资料时点、预测与引用复核](workbench-46-cutoff.md)。20 组业务演练通过。下文保留上一轮实现与当时的限制。
+
 ## 本轮范围
 
 只有发布日期的资料在同一天可能晚于预测，使用当天检索无法区分先后。

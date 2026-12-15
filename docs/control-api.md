@@ -343,6 +343,12 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-15 知识库精确截止时间
+
+`POST /api/knowledge/documents` 支持在 `metadata` 中成对提交 `published_at` 和 `available_at`，时间须含时区偏移。可用时间须大于等于发布时间。字段不完整或与对应日期矛盾返回 400。
+
+`POST /api/knowledge/search`、`/api/knowledge/answer` 和 `/api/knowledge/rag` 增加可选的 `cutoff_at`。传入时按绝对时刻检索，响应带 `cutoff_at` 及 `prior_day_only=true`。仅有日期的资料和表格行须早于截止日。`as_of` 可省略，填写时须等于截止时间在所给偏移下的日期。只传 `as_of` 仍按日查询，包含当天。RAG 保留原有显式发送授权。预测分析以预测生成时刻为准，评价定义决定所用时区。含知识证据的新报告记录截止时刻与仅日期资料的处理方式。
+
 ## 2026-12-15 插件兼容与确认恢复
 
 - `GET /api/workflows/impact/mcp/{sid}` 支持 `?tool=get_context`。显式工具引用在 `flows[].nodes[].compatibility` 下以工具名返回 `status` 和 `message`。`matched` 表示复核且绑定一致，`changed` 需重绑，`blocked` 先处理服务或授权，`unverified` 缺固定契约或发现依据。只检查本地记录。当前保存版和启用触发器固定的旧版分别判断。客户端需兼容无此字段的节点。

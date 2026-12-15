@@ -117,7 +117,9 @@ uv run stock-research-workbench --config config/local.toml knowledge-worker --on
 - `POST /rag` 额外要求 `model_id` 和 `send_to_model: true`。返回检索结果和 `rag.status`（`answered`、`insufficient` 或 `failed`）。回答段落在 `rag.sections` 中携带 `citation_ids`。生成使用单次调用预算和最多 8 段完整片段，生成结果不会自动写入知识库。
 - `GET /citations/{document_id}:{ordinal}`：按当前用户权限定位片段和源版本；退休版本仍可对照，已删除则不存在。
 
-metadata 支持 source、document_date、available_date、valid_to、companies、industries、topics、stock_codes。默认 available_date 为上传当天；历史回放需填写真实可用日期，不能把文件里出现的未来时间当作当时已知。document_date 缺失会提示未知，不自动从文件名猜测。单位保留在字段名与原始文本，不做金额换算；JSON 数字按词法字符串保留，避免小数精度在清洗时变化。
+metadata 支持 source、document_date、available_date、valid_to、companies、industries、topics、stock_codes。默认 available_date 为上传当天。仅有日期的历史资料应填写真实可用日期。document_date 缺失会提示未知。单位保留在字段名与原始文本，JSON 数字按词法字符串保留。
+
+有准确依据时，上传接口可在 metadata 同时填入 `published_at` 与 `available_at`，例如 `2026-12-15T08:30:00+08:00` 和 `2026-12-15T09:00:00+08:00`。日期从各自的本地时间推导，若同时提供日期则必须一致。普通上传界面沿用日期录入。文档详情在有精确记录时显示两个时刻和时区偏移。检索与报告边界见[资料时点验收](workbench-46-cutoff.md)。
 
 ## Embedding 配置示例
 
