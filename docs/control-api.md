@@ -343,6 +343,12 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-15 插件兼容与确认恢复
+
+- `GET /api/workflows/impact/mcp/{sid}` 支持 `?tool=get_context`。显式工具引用在 `flows[].nodes[].compatibility` 下以工具名返回 `status` 和 `message`。`matched` 表示复核且绑定一致，`changed` 需重绑，`blocked` 先处理服务或授权，`unverified` 缺固定契约或发现依据。只检查本地记录。当前保存版和启用触发器固定的旧版分别判断。客户端需兼容无此字段的节点。
+- `POST /api/tasks/{id}/continue` 在消耗确认前复核所选路径。契约变更未复核可返回 403 `PERMISSION_DENIED`，复核后仍与锁定版本不符返回 400 `TOOL_CONTRACT_CHANGED`。确认仍待处理且未过期时可在恢复原契约并复核后重提原请求。已接受的确认不可重复使用。
+- `POST /api/plugins/declarations/preview` 与 `POST /api/plugins/declarations/apply` 返回 `impact.level` 及 `impact.changes[]`，每项含 `field`、`before`、`after`。级别见[插件维护](plugin-development.md)。应用仍须携带最新预览的 `expected`。`changed` 表示声明或停启变化，`impact` 解释导出行为。
+
 ## 2026-12-14 增量接口
 
 | 方法与路径 | 用途 | 范围 |

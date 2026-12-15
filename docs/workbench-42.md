@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 5784eba · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+续验见[插件升级、人工确认恢复和回退](workbench-42-compatibility.md)。本轮 19 组业务演练、6 个浏览器场景和离线安装通过，以下保留此前验收范围。
+
 ## 本轮范围
 
 更新工具声明时，单看服务启用开关会漏掉角色和已保存工作流中的旧绑定。

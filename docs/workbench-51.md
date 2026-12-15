@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 359ebb7 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+续验见[插件升级、人工确认恢复和回退](workbench-42-compatibility.md)。本轮 19 组业务演练、6 个浏览器场景和离线安装通过，以下保留此前验收范围。
+
 ## 本轮范围
 
 旧脚本依赖固定的 HTTP 服务对象，无法采集独立 Store 和进程内子任务回执。

@@ -8,7 +8,7 @@
 
 [37 跨节点追踪](workbench-37.md) · [38 运行调试](workbench-38.md) · [39 专业画布多选与定位](workbench-39.md) · [40 本机 OpenAPI 只读工具](workbench-40.md)
 
-[41 MCP 逐项授权与故障定位](workbench-41.md) · [42 插件升级和引用关系](workbench-42.md) · [43 受限多角色并发](workbench-43.md) · [44 历史行情的来源和降级](workbench-44.md)
+[41 MCP 逐项授权与故障定位](workbench-41.md) · [42 插件升级和引用关系](workbench-42.md) · [兼容与确认恢复](workbench-42-compatibility.md) · [43 受限多角色并发](workbench-43.md) · [44 历史行情的来源和降级](workbench-44.md)
 
 [45 预测、历史评价与审批](workbench-45.md) · [46 知识库的历史可用日期](workbench-46.md) · [47 收盘风险监测与自选股复盘](workbench-47.md) · [48 普通模式行情填写与授权](workbench-48.md)
 
