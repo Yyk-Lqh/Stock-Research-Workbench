@@ -33,7 +33,7 @@ from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
 from .schemas import Closed
 from .workflow import check_system_analysis, check_tool, freeze
 from .workflow_pauses import WorkflowPauses
-from .workflow_tools import authorized_mcp
+from .workflow_tools import authorized_mcp, check_forecast_facts, knowledge_day
 
 RISK_TEXT = {"DATA_LIMITED": "现有事实不足以验证模型可靠性，应补充独立资料。", "MARKET_RISK": "市场波动、模型偏差及分布漂移可能导致损失。"}
 UNCERTAINTY = {"NO_CONFIDENCE": "上游未提供置信度。", "NO_CONTEXT": "未提供可验证上下文。", "MODEL_UNVERIFIED": "模型输出尚未独立验证。"}
@@ -986,6 +986,7 @@ class Orchestrator:
                       summary=summary({"request": request, "facts": facts, "series": series}))
         if request.get("evaluation_definition") is not None:
             with progress.step("forecast", "归档本次预测与事前评价定义"):
+                check_forecast_facts({"request": request, "facts": facts})
                 forecast = ForecastArchive(self.store.root).register(p, request["evaluation_definition"])
             progress.emit("forecast", step="forecast", label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
                           created=forecast["created"])
@@ -993,7 +994,10 @@ class Orchestrator:
         knowledge_result = None
         if request.get("knowledge_query"):
             with progress.step("knowledge", "检索已授权的知识资料", count=False):
-                knowledge_result = await self.analysis_knowledge(request, p["generated_at"][:10])
+                day = knowledge_day(request)
+                knowledge_result = await self.analysis_knowledge(request, day)
+                if forecast:
+                    notes.append(f"知识资料仅标注日期，检索截至预测日前一天（{day}）。")
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
         if tools or financial or market_lookup:
@@ -1013,6 +1017,8 @@ class Orchestrator:
                     series = await market_context.prefetch(self, request, facts, series, budget, notes, receipts)
                 if financial:
                     await finance_tools.prefetch(self, request, financial, facts, series, budget, notes, receipts)
+                if forecast:
+                    check_forecast_facts({"request": request, "facts": facts})
                 if cid and tools and selected is None and not notes:
                     self.memory.checkpoint(owner, cid, facts=facts, chart_data=series, tools=tools, completed_step="tools")
             progress.emit("node_result", step="tools", label="本轮工具输出摘要" if financial or market_lookup else "MCP 上下文输出摘要",

@@ -1,6 +1,8 @@
 """Read-only prediction checks and contract pins for professional workflow tools."""
 import re
+from datetime import timedelta
 from math import hypot, sqrt
+from zoneinfo import ZoneInfo
 
 from ..agent_service.charts import backtest_pairs
 from ..agent_service.contracts import ServiceError, instant
@@ -40,6 +42,16 @@ def _history(engine, state):
     result = query(engine.store, request, {**DEFAULTS, "query": "archived", "limit": 5},
                    archive_before=request["prediction"]["generated_at"])
     return result, bool(result["rows"])
+
+
+def knowledge_day(request, *, historical=False):
+    # Documents carry a publication day, without a reliable intraday instant.
+    definition = request.get("evaluation_definition")
+    issued = instant(request["prediction"]["generated_at"])
+    if not definition and not historical:
+        return issued.date().isoformat()
+    zone = ZoneInfo(definition["timezone"] if definition else "UTC")
+    return (issued.astimezone(zone).date() - timedelta(days=1)).isoformat()
 
 
 def check_forecast_facts(state):

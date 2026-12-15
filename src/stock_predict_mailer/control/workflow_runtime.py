@@ -63,6 +63,11 @@ def _check_binding(engine, frozen, category, reference, key):
         raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{key} · 配置已更改，请重新校验后提交")
 
 
+def _historical(spec):
+    return any(node["data"]["enabled"] and node["data"]["type"] == "tool"
+               and node["data"]["config"].get("tool") == "forecast_performance" for node in spec["graph"]["nodes"])
+
+
 async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     kind = data["type"]
     debug = spec["debug"]
@@ -97,7 +102,10 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
                 else:
                     state["notes"] = [*state["notes"], result["reason"] + "，未估算历史表现。"]
     elif kind == "knowledge":
-        state["knowledge"] = await engine.analysis_knowledge(request, p["generated_at"][:10])
+        day = workflow_tools.knowledge_day(request, historical=_historical(spec))
+        state["knowledge"] = await engine.analysis_knowledge(request, day)
+        if request.get("evaluation_definition") or _historical(spec):
+            state["notes"] = [*state["notes"], f"知识资料仅标注日期，检索截至预测日前一天（{day}）。"]
     elif kind == "retrieval":
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
@@ -184,10 +192,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
     request = state["request"]
     p, facts = request["prediction"], state["facts"]
     # After all collection, including when the history check allowed skipping.
-    if request.get("evaluation_definition") or any(
-        node["data"]["enabled"] and node["data"]["type"] == "tool" and node["data"]["config"].get("tool") == "forecast_performance"
-        for node in spec["graph"]["nodes"]
-    ):
+    if request.get("evaluation_definition") or _historical(spec):
         workflow_tools.check_forecast_facts(state)
     notes, results = list(state["notes"]), list(state.get("results", []))
     kind, config = data["type"], data["config"]

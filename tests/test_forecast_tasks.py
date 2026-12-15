@@ -267,6 +267,23 @@ class TaskFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(again["analysis"]["analysis_id"], result["analysis"]["analysis_id"])
         self.assertFalse(next(e for e in self.f.store.events("repeat") if e["kind"] == "forecast")["created"])
 
+    async def test_standard_evaluation_excludes_later_facts_and_intraday_documents(self):
+        issued = instant(self.p["generated_at"])
+        fact = {"id": "private", "source": "样例", "name": "样例", "value": 1, "unit": "元",
+                "observed_at": issued.isoformat(), "available_at": (issued + timedelta(microseconds=1)).isoformat()}
+        request = self.request(context={"schema_version": "1", "context_id": "fixture", "subject": self.p["subject"], "facts": [fact]})
+        with patch.object(self.engine.models, "generate", new_callable=AsyncMock) as model:
+            task = await self.engine.execute("late", request)
+        self.assertEqual(task["metadata"]["error"]["code"], "FORECAST_FUTURE_DATA")
+        model.assert_not_called()
+        self.assertNotIn("forecast", [event["kind"] for event in self.f.store.events("late")])
+        request = self.request()
+        request.update(knowledge_query="历史资料")
+        expected = (issued.astimezone(ZoneInfo(self.d["timezone"])).date() - timedelta(days=1)).isoformat()
+        with patch.object(self.engine, "analysis_knowledge", return_value={"results": [], "as_of": expected}) as search:
+            completed(await self.engine.execute("scoped", request))
+        self.assertEqual(search.call_args.args[1], expected)
+
     async def test_conflict_prevents_model_mcp_knowledge_and_mail(self):
         ForecastArchive(self.f.root).register(self.p, self.d)
         request = self.request(evaluation_definition={**self.d, "flat_tolerance": 0.5})
