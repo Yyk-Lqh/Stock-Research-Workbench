@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from cryptography.fernet import Fernet
 
 from stock_predict_mailer.agent_service.adapters import MockContextAdapter, MockPredictionAdapter
 from stock_predict_mailer.agent_service.contracts import ServiceError
+from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
 from stock_predict_mailer.control.forecast_views import detail as forecast_detail
 from stock_predict_mailer.control.orchestrator import Orchestrator, a2a_task
 from stock_predict_mailer.control.store import Store
@@ -498,8 +500,18 @@ class WorkflowTests(unittest.TestCase):
         settings = self.store.settings()
         settings["mail"].update(transport="file", recipient_allowlist=[recipient], allow_synthetic=True)
         self.store.save_settings(settings)
-        self.store.task("archived", a2a_task("archived", "completed", mode="professional", brief={"subject": prediction["subject"]},
-                                            result={"analysis": {"forecast_evidence": {"forecast_id": "tool-fixture"}}}))
+        owner = self.engine.memory.create_owner()["owner"]
+        prior, definition = forecast_inputs()
+        stamp = datetime.fromisoformat(prediction["generated_at"]) - timedelta(hours=2)
+        prior.update(generated_at=stamp.isoformat(), valid_until=(stamp + timedelta(minutes=30)).isoformat())
+        definition["target_at"] = (stamp + timedelta(hours=1)).isoformat()
+        definition["reference"].update(observed_at=stamp.isoformat(), available_at=stamp.isoformat())
+        key = ForecastArchive(self.store.root).register(prior, definition, now=stamp)["record"]["forecast_id"]
+        archived = a2a_task("archived", "completed", mode="professional", brief={"subject": prediction["subject"], "synthetic": True},
+                            result={"analysis": {"forecast_evidence": {"forecast_id": key}}})
+        archived["status"]["timestamp"] = prediction["generated_at"]
+        self.store.task("archived", archived)
+        self.engine.memory.bind_child(owner, "", "archived")
         expected = {
             "prediction_check": ("confidence", 0),
             "facts_audit": ("sources", ["mock"]),
@@ -520,7 +532,7 @@ class WorkflowTests(unittest.TestCase):
                                        context={key: val for key, val in context.items() if key != "chart_data"},
                                        chart_data=context["chart_data"], notify=True, recipient=recipient)
                 request["workflow"]["debug"] = "tool"
-                task = self.terminal(self.engine.submit(request)["id"])
+                task = self.terminal(self.engine.submit(request, owner)["id"])
                 self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
                 result = task["artifacts"][0]["parts"][0]["data"]["summary"]
                 self.assertEqual((result["tool"], result["ready"], result[field]), (tool, True, value))

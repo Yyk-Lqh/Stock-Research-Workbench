@@ -1,6 +1,7 @@
 """在隔离的专业工作区内执行完整预测分析、复核、模拟交付和历史回放。"""
 import unittest
 from datetime import timedelta
+from math import sqrt
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ import test_workflow_chat as chat
 from stock_predict_mailer.agent_service.adapters import MockContextAdapter
 from stock_predict_mailer.agent_service.contracts import instant
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
+from stock_predict_mailer.control import workflow_tools
 from test_forecast_tasks import inputs
 from test_prediction_review import ADDRESS
 from test_workflow_chat import BASE, MODE
@@ -79,6 +81,9 @@ class PredictionAnalysisTests(unittest.TestCase):
         self.assertEqual(values["forecast_performance:mae"], 3)
         self.assertEqual(values["forecast_performance:sample"], 1)
         self.assertAlmostEqual(values["forecast_performance:paired_mae"], .05)
+        self.assertAlmostEqual(values["forecast_performance:paired_rmse"], .05)
+        self.assertEqual(values["forecast_performance:baseline_mae"], 13)
+        self.assertIn("历史均方根误差", preview["report"])
         self.assertEqual(values["forecast_performance:pairs"], 4)
         self.assertIn("平均绝对误差 0.05", analysis["charts"][1]["caption"])
         self.assertEqual(analysis["analysis_id"], preview["analysis_id"])
@@ -115,6 +120,75 @@ class PredictionAnalysisTests(unittest.TestCase):
         self.assertEqual(event["summary"]["archive_count"], 1)
         self.assertEqual(event["summary"]["archives"][0]["forecast_id"], owned)
         self.assertFalse(self.outbox())
+
+    def test_same_samples_compare_to_frozen_references_and_keep_direction_denominator(self):
+        p, d = inputs()
+        self.cutoff = instant(p["generated_at"])
+        owner = self.server.engine.memory.owner(self.key)
+        archive = ForecastArchive(self.f.root)
+        for suffix, prediction, definition, actual in (
+            ("above", p, d, 114), ("below", {**p, "direction": "down"}, d, 108),
+            ("no-direction", {k: v for k, v in p.items() if k != "direction"}, d, 110),
+            ("other-tolerance", p, {**d, "flat_tolerance": 20}, 110),
+            ("other-basis", p, {**d, "metric": "close_adjusted"}, 500),
+        ):
+            key = self.archived(prediction, definition, actual, archive, suffix=suffix)
+            self.put_task(owner, suffix, key, mode="professional")
+        self.tid = self.submit(self.flow, self.payload(self.flow, prediction=p, evaluation_definition=d))
+        analysis = self.completed()["analysis"]
+        facts = {f["id"].split(":")[-1]: f["value"] for f in analysis["facts"]}
+        self.assertEqual((facts["sample"], facts["mae"], facts["bias"]), (4, 1.5, .5))
+        self.assertAlmostEqual(facts["rmse"], sqrt(5), places=5)
+        self.assertEqual(facts["baseline_mae"], 10.5)
+        self.assertAlmostEqual(facts["baseline_rmse"], sqrt(115), places=5)
+        self.assertEqual((facts["direction_sample"], facts["direction_hit"], facts["flat_tolerance"]), (2, 50, .1))
+        self.assertFalse(self.outbox())
+
+    def test_future_fact_never_reaches_review_model_even_if_history_node_is_skippable(self):
+        p, d = inputs()
+        context = MockContextAdapter().fetch()
+        del context["chart_data"]
+        later = (instant(p["generated_at"]) + timedelta(microseconds=1)).isoformat()
+        context["facts"][0].update(observed_at=p["generated_at"], available_at=later, value="私有事实")
+        base = self.flow
+        for custom in (False, True):
+            with self.subTest(custom=custom):
+                if custom:
+                    next(n for n in base["graph"]["nodes"] if n["id"] == "history")["data"]["failurePolicy"] = "skip"
+                    self.flow = self.save("允许跳过历史", base["graph"], inputs=base["inputs"])
+                payload = self.payload(self.flow, prediction=p, context=context, **({} if custom else {"evaluation_definition": d}))
+                models = self.server.engine.models
+                with patch.object(models, "generate", wraps=models.generate) as model:
+                    tid = self.submit(self.flow, payload)
+                    task = self.terminal(tid)
+                self.assertEqual(task["status"]["state"], "failed")
+                self.assertEqual(task["metadata"]["error"]["code"], "FORECAST_FUTURE_DATA")
+                self.assertNotIn("私有事实", str(task["metadata"]["error"]))
+                model.assert_not_called()
+                self.assertFalse(any(e["kind"] == "forecast" for e in self.store.events(tid)))
+                self.assertFalse(task["artifacts"])
+                self.assertFalse(self.outbox())
+
+    def test_forecast_history_limits_to_owned_completed_analyses_at_exact_cutoff(self):
+        p, _ = inputs()
+        self.cutoff = instant(p["generated_at"]).replace(microsecond=0)
+        p["generated_at"] = self.cutoff.isoformat()
+        owner = self.server.engine.memory.owner(self.key)
+        self.put_task(owner, "known", "a" * 64, mode="professional")
+        for index in range(6):
+            self.put_task(owner, f"late{index}", "b" * 64, mode="professional", when=self.cutoff + timedelta(microseconds=1))
+        self.put_task(None, "legacy", "c" * 64, mode="professional")
+        self.put_task(owner, "standard", "d" * 64)
+        self.put_task(owner, "real", "e" * 64, mode="professional", synthetic=False)
+        self.put_task(self.server.engine.memory.create_owner()["owner"], "other", "f" * 64, mode="professional")
+        request = {"_mode": "professional", "_owner": owner, "prediction": p}
+        config = {"tool": "forecast_history", "required": False}
+        result = workflow_tools.call(self.server.engine, {"request": request}, config, "history")
+        self.assertEqual([row["task_id"] for row in result["rows"]], ["known"])
+        self.assertEqual((result["row_count"], result["has_more"]), (1, False))
+        for missing in ("_mode", "_owner"):
+            scoped = {k: v for k, v in request.items() if k != missing}
+            self.assertFalse(workflow_tools.call(self.server.engine, {"request": scoped}, config, "history")["rows"])
 
     def test_mcp_synthetic_facts_and_chart_data_cannot_enter_a_non_synthetic_report(self):
         profile = self.f.mcp()

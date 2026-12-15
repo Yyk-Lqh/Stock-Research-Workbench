@@ -73,6 +73,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         prediction(p)
         context(_context(p, facts), p["subject"])
     elif kind == "forecast":
+        workflow_tools.check_forecast_facts(state)
         forecast = state["forecast"] = ForecastArchive(engine.store.root).register(p, request["evaluation_definition"])
         progress.emit("forecast", step=key, label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
                       created=forecast["created"])
@@ -182,6 +183,12 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
 async def _analysis(engine, data, state, settings, budget, progress, key, spec):
     request = state["request"]
     p, facts = request["prediction"], state["facts"]
+    # After all collection, including when the history check allowed skipping.
+    if request.get("evaluation_definition") or any(
+        node["data"]["enabled"] and node["data"]["type"] == "tool" and node["data"]["config"].get("tool") == "forecast_performance"
+        for node in spec["graph"]["nodes"]
+    ):
+        workflow_tools.check_forecast_facts(state)
     notes, results = list(state["notes"]), list(state.get("results", []))
     kind, config = data["type"], data["config"]
     use_strategy = kind == "analysis" and workflow_agent.prediction_model(config)

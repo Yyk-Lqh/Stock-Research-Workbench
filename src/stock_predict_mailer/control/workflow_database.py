@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from time import monotonic
 
-from ..agent_service.contracts import ServiceError, utcnow
+from ..agent_service.contracts import ServiceError, instant, utcnow
 from .modes import TASK_MODE_SQL
 
 SOURCES = {"tasks": "项目任务库", "sqlite": "本机 SQLite 文件"}
@@ -244,6 +244,17 @@ def query(store, request, config, *, archive_before=None):
     subject = request["prediction"]["subject"] if config["scope"] == "subject" else None
     mode = request.get("_mode")
     with store.db() as con:
+        # SQLite julianday() rounds to milliseconds. A late row must not occupy
+        # the page or affect has_more, even if it is late by only a microsecond.
+        cutoff = instant(archive_before) if archive_before is not None else None
+
+        def completed_by(stamp):
+            try:
+                return cutoff is not None and instant(stamp) <= cutoff
+            except ServiceError:
+                return False
+
+        con.create_function("completed_by", 1, completed_by)
         rows = con.execute(
             f"""
             SELECT t.id, json_extract(t.body,'$.metadata.request.subject'),
@@ -257,12 +268,13 @@ def query(store, request, config, *, archive_before=None):
               AND json_type(t.body,'$.artifacts[0].parts[0].data.analysis')='object'
               AND (? IS NULL OR json_extract(t.body,'$.metadata.request.subject')=? COLLATE NOCASE)
               AND (?=0 OR json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL)
-              AND (? IS NULL OR (m.owner=? AND julianday(json_extract(t.body,'$.status.timestamp'))<=julianday(?)
+              AND (? IS NULL OR (m.owner=? AND ? IS NOT NULL AND completed_by(json_extract(t.body,'$.status.timestamp'))
+                                 AND json_type(t.body,'$.metadata.request.synthetic') IN ('true','false')
                                  AND json_extract(t.body,'$.metadata.request.synthetic')=?))
             ORDER BY t.rowid DESC LIMIT ?
             """,
             (request.get("_owner"), mode, mode, subject, subject, config["query"] == "archived",
-             archive_before, request.get("_owner"), archive_before, (request.get("prediction") or {}).get("synthetic"),
+             archive_before, request.get("_owner"), mode, (request.get("prediction") or {}).get("synthetic"),
              config["limit"] + 1),
         ).fetchall()
     return {

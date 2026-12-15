@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from itertools import pairwise
-from math import isfinite, log
+from math import hypot, isfinite, log, sqrt
 from statistics import fmean, stdev
 
 from ..agent_service.contracts import ServiceError, context, instant
@@ -84,7 +84,30 @@ def price_observations(binding, series, cutoff):
     return [(key, name, round(value, 6), metric_unit) for key, name, value, metric_unit in values], points[-1]["at"], observed["source"]
 
 
-def numeric_errors(views, request, source):
+def _benchmark(group, definition, unit):
+    # Each reference was known at issuance. Forecasting no change uses
+    # exactly the same actuals and denominators as the numeric predictions.
+    errors = [row["metrics"]["signed_error"] for row in group]
+    baseline = [row["metrics"]["change_from_reference"] for row in group]
+    divisor = sqrt(len(group))
+    values = [
+        ("rmse", "历史均方根误差", round(hypot(*errors) / divisor, 6), unit),
+        ("baseline_mae", "同样本基准不变平均绝对误差", round(fmean(map(abs, baseline)), 6), unit),
+        ("baseline_rmse", "同样本基准不变均方根误差", round(hypot(*baseline) / divisor, 6), unit),
+    ]
+    if not all(isfinite(value) for _, _, value, _ in values):
+        raise OverflowError
+    tolerance = definition["flat_tolerance"] if definition else max(group, key=lambda row: instant(row["evaluated_at"]))["flat_tolerance"]
+    hits = [row["metrics"]["direction_correct"] for row in group
+            if row["flat_tolerance"] == tolerance and row["metrics"]["direction_correct"] is not None]
+    values.extend([("flat_tolerance", "方向评价持平阈值", tolerance, unit),
+                   ("direction_sample", "同阈值且有方向预测的数值样本数", len(hits), "条")])
+    if hits:
+        values.append(("direction_hit", "上述方向样本的相符比例", round(fmean(hits) * 100, 6), "%"))
+    return values
+
+
+def numeric_errors(views, request, source, *, compare=False):
     p = request["prediction"]
     definition = request.get("evaluation_definition")
     groups = {}
@@ -96,7 +119,7 @@ def numeric_errors(views, request, source):
             continue
         metric, unit = record["definition"]["metric"], record["definition"]["unit"]
         if p.get("value_unit", unit) == unit:
-            groups.setdefault((metric, unit), []).append(evaluations[-1])
+            groups.setdefault((metric, unit), []).append({**evaluations[-1], "flat_tolerance": record["definition"]["flat_tolerance"]})
     if not groups:
         return [], "", source
     if definition:
@@ -109,12 +132,13 @@ def numeric_errors(views, request, source):
     try:
         absolute = fmean(row["metrics"]["absolute_error"] for row in group)
         signed = fmean(row["metrics"]["signed_error"] for row in group)
+        benchmark = _benchmark(group, definition, unit) if compare else []
     except OverflowError:
         raise ServiceError("INVALID_TOOL_DATA", "历史误差的数量级超出可计算范围") from None
     values = [("metric", "历史数值评价指标", metric, "指标"), ("sample", "可比数值评价样本数", len(group), "条"),
               ("mae", "历史平均绝对误差", round(absolute, 6), unit), ("bias", "历史平均偏差（实际减预测）", round(signed, 6), unit)]
     as_of = max((row["evaluated_at"] for row in group), key=instant)
-    return values, as_of, source
+    return values + benchmark, as_of, source
 
 
 def archive_views(store, request, cutoff):

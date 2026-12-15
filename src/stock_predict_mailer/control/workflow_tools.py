@@ -1,5 +1,6 @@
 """Read-only prediction checks and contract pins for professional workflow tools."""
 import re
+from math import hypot, sqrt
 
 from ..agent_service.charts import backtest_pairs
 from ..agent_service.contracts import ServiceError, instant
@@ -35,15 +36,24 @@ def _series(engine, state):
 
 
 def _history(engine, state):
-    result = query(engine.store, state["request"], {**DEFAULTS, "query": "archived", "limit": 5})
+    request = state["request"]
+    result = query(engine.store, request, {**DEFAULTS, "query": "archived", "limit": 5},
+                   archive_before=request["prediction"]["generated_at"])
     return result, bool(result["rows"])
 
 
+def check_forecast_facts(state):
+    cutoff = instant(state["request"]["prediction"]["generated_at"])
+    if any(instant(fact["available_at"]) > cutoff for fact in state["facts"]):
+        raise ServiceError("FORECAST_FUTURE_DATA", "存在预测生成后才可用的事实，请核对资料的可用时间和预测时点")
+
+
 def _performance(engine, state):
+    check_forecast_facts(state)
     request = state["request"]
     stamp = request["prediction"]["generated_at"]
     views = finance_tools.archive_views(engine.store, request, instant(stamp))
-    metrics, as_of, source = finance_tools.numeric_errors(views, request, "工作区预测归档")
+    metrics, as_of, source = finance_tools.numeric_errors(views, request, "工作区预测归档", compare=True)
     series = (state["series"] or {}).get("series", {})
     pairs, error = backtest_pairs(series)
     facts = []
@@ -58,6 +68,9 @@ def _performance(engine, state):
         origin = f"历史预测 {series['backtest']['source'][:200]} · 实际观测 {series['observed']['source'][:200]}"
         fact("pairs", "输入序列同一时点配对数", len(pairs), "组", origin)
         fact("paired_mae", "输入序列平均绝对误差", float(f"{error:.6g}"), state["series"]["unit"], origin)
+        actual = {p["at"]: p["value"] for p in series["observed"]["points"]}
+        rmse = hypot(*(actual[p["at"]] - p["value"] for p in pairs)) / sqrt(len(pairs))
+        fact("paired_rmse", "输入序列均方根误差", float(f"{rmse:.6g}"), state["series"]["unit"], origin)
     return {"archive_count": len(views), "paired_count": len(pairs), "as_of": stamp, "facts": facts,
             "archives": [{"forecast_id": view["record"]["forecast_id"],
                           "evaluation_id": view["evaluations"][-1]["evaluation_id"] if view["evaluations"] else None}
@@ -79,8 +92,8 @@ TOOLS = {
     "prediction_check": ("预测检查", "读取预测周期、有效期、上游模型及置信度", "上游未提供置信度", _prediction),
     "facts_audit": ("事实来源盘点", "统计已校验事实并列出来源和最近观测时间", "没有已校验事实", _facts),
     "series_audit": ("时间序列盘点", "检查已校验序列的来源、点数和覆盖时间", "没有已校验的时间序列", _series),
-    "forecast_history": ("历史归档查询", "查询当前标的最近五条可访问的已归档分析", "当前标的没有可访问的归档分析", _history),
-    "forecast_performance": ("历史表现分析", "核对本人同标的可比数值归档与本轮配对误差，将汇总事实提供给下游分析",
+    "forecast_history": ("历史归档查询", "查询本人在预测生成时已完成的同模式、同标的、同合成标记的最近五条归档分析", "当前标的没有可访问的归档分析", _history),
+    "forecast_performance": ("历史表现分析", "用同批归档对照预测与基准不变假设的误差，另算可比方向相符比例与输入序列配对误差",
                              "没有可比的历史数值评价或同时间点的历史预测与实际观测", _performance),
     "mail_check": ("邮件交付检查", "预检通知开关、当前收件人授权及合成数据策略", "当前任务不具备邮件交付条件", _mail),
 }
