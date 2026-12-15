@@ -130,6 +130,7 @@ class ToolRecoveryTests(unittest.TestCase):
         self.assertEqual(steps["other"]["parents"], ["backup"])
         self.assertEqual(steps["backup"]["calls"], 1)
         self.assertEqual(steps["fetch"]["state"], "degraded")
+        self.assertEqual(steps["fetch"]["retries"], 1)
         self.assertEqual(call.await_count, 3)
         events = self.events(run)
         end = next(e for e in events if e["kind"] == "node_result" and e["step"] == "fetch")

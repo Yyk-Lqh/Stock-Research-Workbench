@@ -69,6 +69,27 @@ class RevisionRunTests(unittest.TestCase):
             con.execute("UPDATE task_events SET body=json_remove(body,'$.active_parents') WHERE task_id=?", (self.tid,))
         self.assertTrue(all(row["parents"] is None for row in self.read("/" + self.tid)["trace"]))
 
+    def test_trace_counts_only_recorded_usage_and_projects_types_not_content(self):
+        self.prepare()
+        with self.store.db() as con:
+            def emit(kind, key="quote", **fields):
+                con.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)",
+                            (self.tid, json.dumps(dict(kind=kind, step=key, **fields))))
+
+            emit("model", prompt="PRIVATE")
+            emit("model_attempt", usage={"total_tokens": 9}, response="PRIVATE")
+            emit("model_attempt", usage={"total_tokens": 7})
+            emit("model", "reply")
+            emit("model_attempt", "reply", usage={"total_tokens": True})
+            emit("node_result", summary={"PRIVATE": "PRIVATE", "secret": [1]}, status="completed", code="a PRIVATE")
+            emit("step", "report", status="running", active_parents=["quote", "PRIVATE"])
+            emit("step", "report", status="completed")
+        rows = {row["id"]: row for row in self.read("/" + self.tid)["trace"]}
+        self.assertEqual((rows["quote"]["tokens"], rows["quote"]["models"]), (16, 2))
+        self.assertEqual(rows["quote"]["shape"], {"string": 1, "array": 1})
+        self.assertIsNone(rows["reply"]["tokens"])
+        self.assertIsNone(rows["report"]["parents"])
+
     def test_owner_mode_version_and_deleted_flow(self):
         self.prepare()
         later = self.client.put(self.base, headers=MODE, json={

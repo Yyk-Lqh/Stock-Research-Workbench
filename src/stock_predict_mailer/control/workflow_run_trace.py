@@ -7,7 +7,9 @@ from . import tool_history as history
 # Group before returning to Python. Retain only a pointer to the latest visible call.
 _CALLS = f"""
     WITH events AS ({history.EVENT_COLUMNS} FROM task_events WHERE task_id=? AND {history.TERMINAL})
-    SELECT step, count(*), max(seq) FROM events
+    SELECT step, count(*), max(seq),
+           sum(CASE WHEN typeof(attempt)='integer' AND attempt>1 THEN 1 ELSE 0 END)
+    FROM events
     WHERE source IN ({','.join('?' for _ in history.SOURCES)})
       AND status IN ({','.join('?' for _ in history.STATES)})
       AND typeof(binding)='text' AND length(binding) BETWEEN 1 AND 193
@@ -33,6 +35,7 @@ class Trace:
         self.sources = defaultdict(set)
         for edge in graph["edges"]:
             self.sources[edge["target"]].add(edge["source"])
+        self.retry_nodes = {node["id"] for node in graph["nodes"] if node["data"]["type"] in ("tool", "http")}
         self.started = Counter()
         self.finished = Counter()
         self.order = 0
@@ -71,19 +74,22 @@ class Trace:
                 row["duration_ms"] = event["duration_ms"]
             if kind == "node_result":
                 row["shape"] = _shape(event.get("summary"))
-                row["retries"] = _count(event.get("retries")) or 0
+                row["reported_retries"] = _count(event.get("retries"))
             code = event.get("code")
             if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code):
                 row["code"] = code
 
     def parents(self, key, ids):
+        self.rows[key]["parents"] = None
         if isinstance(ids, list) and all(isinstance(i, str) and i in self.sources[key] for i in ids):
             self.rows[key]["parents"] = list(dict.fromkeys(ids))
 
     def finish(self, con, task, nodes):
-        for key, count, event in con.execute(_CALLS, (task, *history.SOURCES, *history.STATES)):
+        for key, count, event, retries in con.execute(_CALLS, (task, *history.SOURCES, *history.STATES)):
             if key in self.rows:
                 self.rows[key].update(calls=count, call=str(event))
+                if key in self.retry_nodes:
+                    self.rows[key]["retries"] = retries
         for key, row in self.rows.items():
             row["state"] = nodes.get(key, {}).get("state")
             row["models"] = max(self.started[key], self.finished[key])

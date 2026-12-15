@@ -130,6 +130,30 @@
     exit.dispatchEvent(new Event('change'));
     assert(path.textContent.includes('本次选中此出口') && path.querySelector('[data-run-node=quote]').textContent==='已完成',
       'Rebuilt path did not retain task evidence');
+    press(runs,'设为对照');
+    choose(tasks.filing);
+    await wait(()=>runs.querySelector('[data-diagnostic=quote]')?.textContent.includes('原为已完成'),'运行差异');
+    const search=runs.querySelector('input[type=search]');
+    search.value=tasks.filing;
+    search.dispatchEvent(new Event('input'));
+    assert([...picker.options].filter(o=>o.value&&!o.hidden).length===1,'任务搜索错误');
+    const report=runs.querySelector('[data-diagnostic=report]');
+    report.open=true;
+    assert(report.textContent.includes('命中上游') && report.textContent.includes('filing') &&
+      !report.textContent.includes('quote') && runs.textContent.includes('Token 未知'),'汇合来源错误');
+    const save=HTMLAnchorElement.prototype.click;
+    const create=URL.createObjectURL;
+    let exported,download;
+    URL.createObjectURL=blob=>{exported=blob.text();return create.call(URL,blob);};
+    HTMLAnchorElement.prototype.click=function(){download=this.download;};
+    try {
+      press(runs,'导出脱敏诊断');
+      const json=await exported;
+      assert(download==="运行诊断.json" && JSON.parse(json).length===6 && !/PRIVATE|quote|filing|资料整理/.test(json),'诊断导出未脱敏');
+    } finally { HTMLAnchorElement.prototype.click=save; URL.createObjectURL=create; }
+    report.scrollIntoView({block:'center'});
+    window.workflowRevisionsQA={phase:'debug-run'};
+    await wait(()=>window.workflowRevisionsContinue==='debug-run','诊断截图',600);
     press(runs,'仅看静态路径');
     assert(!path.textContent.includes('已完成') && !path.textContent.includes('本次选中此出口'),'Reset left evidence');
     press(runs,'对照历史运行');

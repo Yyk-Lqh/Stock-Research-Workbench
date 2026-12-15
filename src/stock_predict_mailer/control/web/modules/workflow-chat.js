@@ -394,6 +394,11 @@ window.WorkflowChat = (() => {
         feedback.textContent = '版本 ' + version.revision.slice(0, 8);
         text(preview, 'h3', version.name);
         if (version.description) text(preview, 'p', version.description);
+        if (!version.draft && version.graph?.nodes && version.graph?.edges) {
+          const routes=WorkflowRevisionRoutes(version.graph,version.graph.edges.map(()=>true));
+          WorkflowRevisionRuns({box:preview,routes,revision:version.revision,url,context,
+            visible:()=>visible() && request===selection,mk,button});
+        }
         renderGraph(preview, version);
         if (row.revision === latest) { baseline ||= Promise.resolve(version); return; }
         const comparison = mk('details', 'wfcat-revision-diff');
