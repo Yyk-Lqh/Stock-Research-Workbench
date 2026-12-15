@@ -2,6 +2,8 @@
 
 ## 2026-12-15 本机开发与验证
 
+[追加验收 · 43 角色补查、51 主备报告及 52 双版本复测](workbench-43-role-tools.md)
+
 [37 跨节点追踪](workbench-37.md) · [38 运行调试](workbench-38.md) · [39 专业画布多选与定位](workbench-39.md) · [40 本机 OpenAPI 只读工具](workbench-40.md)
 
 [41 MCP 逐项授权与故障定位](workbench-41.md) · [42 插件升级和引用关系](workbench-42.md) · [43 受限多角色并发](workbench-43.md) · [44 历史行情的来源和降级](workbench-44.md)
