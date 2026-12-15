@@ -71,6 +71,26 @@ class TemplateLibraryTests(unittest.TestCase):
             self.assertIn("个百分点", research.ResearchWorkflowTests.reply(task))
             self.assertFalse(any(e["kind"] in ("tool", "model") for e in self.events(task)))
 
+    def test_close_alert_uses_unrounded_move_and_never_claims_missing_data_is_safe(self):
+        self.access()
+        flow = self.catalog()["stock-close-alert"]
+        for value, expected in ((95, "达到阈值"), (95.001, "未达到阈值"), (105, "达到阈值"), (None, "无法判断")):
+            with self.subTest(value=value):
+                bars = {**research.BARS, "closes": [("2025-11-25", 100), ("2025-11-26", value)]}
+                if value is None:
+                    bars = {"status": "unavailable", "reason": "合成样本不足"}
+                with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=bars):
+                    task = self.terminal(self.start(flow, symbol="600519.SH", threshold="5"))
+                output = self.result(task)
+                self.assertEqual(output["status"], expected)
+                self.assertIn(expected, research.ResearchWorkflowTests.reply(task))
+                self.assertFalse(any(e["kind"] in ("mail", "model") for e in self.events(task)))
+                if value is None:
+                    self.assertIn("合成样本不足", research.ResearchWorkflowTests.reply(task))
+                else:
+                    self.assertEqual(output["observation"]["as_of"], "2025-11-26")
+                    self.assertEqual(output["observation"]["source"], "样例市场")
+
     def test_recovery_with_quote(self):
         self.access()
         flow = self.catalog()["stock-market-recovery"]

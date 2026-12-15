@@ -70,7 +70,7 @@ def daily_bars(root, symbol, timeout, *, as_of=None):
         now = min(now, as_of.astimezone(SHANGHAI))
     capability = "bars" if as_of is not None else "candles"
     last_closed = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
-    for plugin_id in _sources(raw) or registry.DEFAULT_MARKET_SOURCES:
+    for index, plugin_id in enumerate(_sources(raw) or registry.DEFAULT_MARKET_SOURCES):
         remaining = deadline - monotonic()
         if remaining <= 0:
             break
@@ -84,13 +84,27 @@ def daily_bars(root, symbol, timeout, *, as_of=None):
             closes = {}
             for row in rows:
                 day, close = date.fromisoformat(row["at"]), row["close"]
-                if day <= last_closed and type(close) in (float, int) and math.isfinite(close) and 0 < close <= 1e9:
-                    closes[day.isoformat()] = close
-        except (PluginError, MarketError, OSError, ValueError, TypeError, KeyError):
+                if day > last_closed:
+                    continue
+                stamp = day.isoformat()
+                if type(close) not in (float, int) or not 0 < close <= 1e9 or not math.isfinite(close):
+                    raise ValueError("日线收盘价无效")
+                if stamp in closes and closes[stamp] != close:
+                    raise ValueError("同一交易日存在冲突收盘价")
+                closes[stamp] = close
+        except (PluginError, MarketError, OSError, ValueError, TypeError, KeyError, OverflowError):
             continue
         if len(closes) >= 2:
             points = sorted(closes.items())[-20:]
+            # Candles may return unadjusted day rows even for a qfq request.
+            basis = "未确认复权口径"
+            if plugin_id in ("market_tencent", "market_eastmoney"):
+                if capability == "bars":
+                    basis = "不复权"
+                elif plugin_id == "market_eastmoney":
+                    basis = "前复权"
             return {"status": "ok", "source": adapter.manifest.label, "as_of": points[-1][0],
+                    "basis": basis, "data_kind": "历史收盘", "fallback": index > 0,
                     "symbol": symbol[2:] + "." + symbol[:2].upper(), "closes": points}
     return {"status": "unavailable", "reason": "所配置的行情源未返回足够的日线"}
 
@@ -115,13 +129,17 @@ async def execute(root, arguments, budget, key, *, on_dispatch=None, as_of=None)
             result = {"status": "unavailable", "reason": "工作区行情源配置无效"}
         budget.check()
         counts.update(argument_count=len(arguments), point_count=len(result.get("closes", ())))
-        observation = {field: result[field] for field in ("status", "source", "as_of", "reason") if field in result}
+        observation = {field: result[field] for field in ("status", "source", "as_of", "reason", "basis", "data_kind", "fallback") if field in result}
         observation["symbol"] = result.get("symbol") or f"{symbol[2:]}.{symbol[:2].upper()}"
         label = " · ".join(observation[field] for field in ("symbol", "source", "as_of") if observation.get(field))
         budget.progress.emit("market_observation", step=key, label=label, **observation)
         if result["status"] == "ok" and arguments.get("chart"):
             title = f"{result['symbol']} · 日线收盘价"
             caption = f"历史收盘数据 · {result['source']} · 截至 {result['as_of']}"
+            if result.get("basis"):
+                caption += " · " + result["basis"]
+            if result.get("fallback"):
+                caption += " · 备用来源"
             points = close_points(result["closes"])
             chart = {"title": title, "caption": caption, "unit": "CNY",
                      "series": {"observed": {"source": result["source"], "points": points}}}

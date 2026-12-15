@@ -40,6 +40,9 @@
     applyTheme('light', false);
     await open();
     assert(picker().querySelectorAll('[data-template]').length >= 9 && option('stock-prediction-analysis'), 'Missing built-ins');
+    click(picker(), '行情分析');
+    assert(option('stock-close-alert')?.textContent.includes('收盘波动风险监测'), '缺少风险监测');
+    await stage('close-alert');
     click(picker(), '协同研究');
     const research = option('stock-research');
     assert(research && !option('stock-forecast-review') && research.textContent.includes('知识库'), 'Research filtering');

@@ -556,7 +556,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("find-node", "local-get", "call-chain", "debug-run"):
+                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")

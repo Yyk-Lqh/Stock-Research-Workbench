@@ -39,6 +39,20 @@ class MarketContextTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ServiceError, "行情已停用"):
             analysis_tools.freeze(self.store, self.owner, [market_context.TOOL], self.prepare())
 
+    def test_conflicting_closes_fall_back_without_mixing_sources(self):
+        rows = [{"at": "2025-01-02", "close": 11}, {"at": "2025-01-03", "close": 14}]
+        def source(label, data):
+            return SimpleNamespace(manifest=SimpleNamespace(capabilities=["bars"], label=label), bars=Mock(return_value=data))
+        write_json(self.store.root / "market.json", {"sources": ["market_tencent", "market_eastmoney"]})
+        for bad in [999, None, 0, True, float("nan")]:
+            with self.subTest(bad=bad), patch.object(workflow_stock.registry, "resolve", side_effect=[
+                source("主源", [*rows, {"at": rows[-1]["at"], "close": bad}]), source("合成备用", rows)
+            ]):
+                result = workflow_stock.daily_bars(self.store.root, "sh600519", 2, as_of=utcnow())
+                self.assertEqual((result["source"], result["basis"], result["data_kind"]), ("合成备用", "不复权", "历史收盘"))
+                self.assertTrue(result["fallback"])
+                self.assertEqual(result["closes"][-1][1], 14)
+
     def test_market_source_filters_before_close_at_the_prediction_time(self):
         cutoff = (utcnow().astimezone(SHANGHAI) - timedelta(days=2)).replace(hour=14, minute=59, second=0, microsecond=0)
         dates = [(cutoff.date() + timedelta(days=offset)).isoformat() for offset in (-2, -1, 0, 1)]

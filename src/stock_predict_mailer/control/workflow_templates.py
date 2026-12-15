@@ -326,6 +326,43 @@ def forecast_review():
                        nodes, [_edge("sample", "measure"), _edge("measure", "report"), _edge("report", "receipt")])
 
 
+def close_alert():
+    nodes = [
+        _node("request", "input", "证券与波动阈值", 0, fields=[
+            _field("symbol", "text", "沪深证券代码", widget="short", description="例如 600519.SH。只读取历史收盘价。"),
+            _field("threshold", "text", "涨跌幅绝对值阈值（%）", widget="select", options=["2", "3", "5", "10"]),
+        ]),
+        _node("market", "tool", "读取最近的历史日线", 1, binding=TOOL, bindings=_bindings(symbol="request.symbol")),
+        _node("check", "code", "比较相邻两个收盘点", 2, bindings=_bindings(data="market.value", threshold="request.threshold"),
+              program="""def main(data, threshold):
+    ok = data["status"] == "ok"
+    limit = {"2": 2, "3": 3, "5": 5, "10": 10}[threshold]
+    previous = data["closes"][-2] if ok else ["", 0]
+    latest = data["closes"][-1] if ok else ["", 0]
+    above = latest[1] * 100 >= previous[1] * (100 + limit)
+    below = latest[1] * 100 <= previous[1] * (100 - limit)
+    status = "无法判断" if not ok else "达到阈值" if above or below else "未达到阈值"
+    return {"status": status, "details": {"source": data["source"] if ok else "", "as_of": latest[0],
+            "previous": previous if ok else None, "latest": latest if ok else None, "reason": "" if ok else data["reason"]}}
+""", fields=[_field("status", "text"), _field("details", "object")]),
+        _node("summary", "template", "列明价格、日期与来源", 3, mode="jinja2",
+              bindings=_bindings(observation="check.details"), template="""{% if observation.as_of %}
+历史收盘 · {{ observation.previous[0] }} 为 {{ observation.previous[1] }} 元，{{ observation.as_of }} 为 {{ observation.latest[1] }} 元。
+来源 · {{ observation.source }}。仅比较最近两个可用收盘点，可能存在停牌或数据缺口。
+{% else %}行情不可用。{{ observation.reason }}{% endif %}"""),
+        _node("answer", "answer", "查看本次监测结果", 4, template="""{{request.symbol}} · {{check.status}}
+涨跌幅绝对值阈值 {{request.threshold}}%（含等于）
+{{summary.output}}"""),
+        _node("receipt", "output", "保留判定依据", 5, format="json", fields=[
+            _field("symbol", "text", source="request.symbol"), _field("threshold_pct", "text", source="request.threshold"),
+            _field("status", "text", source="check.status"), _field("observation", "object", source="check.details"),
+        ]),
+    ]
+    return _definition("stock-close-alert", "收盘波动风险监测",
+                       "用最近两个历史收盘价检查涨跌幅是否达到自选阈值。单次执行，无需模型，不发送通知。",
+                       nodes, [_edge(left["id"], right["id"]) for left, right in zip(nodes[:-1], nodes[1:], strict=True)])
+
+
 def market_recovery():
     nodes = [
         _node("request", "input", "证券代码", 0, fields=[
@@ -401,6 +438,7 @@ def prediction_analysis():
 DEFINITIONS = {
     "stock-prediction-analysis": prediction_analysis,
     "stock-forecast-review": forecast_review,
+    "stock-close-alert": close_alert,
     "stock-market-recovery": market_recovery,
     "stock-market-snapshot": market_snapshot,
     "stock-filing-review": filing_review,
