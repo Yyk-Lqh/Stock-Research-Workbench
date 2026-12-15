@@ -214,6 +214,8 @@ def start_finance_context_provider(port):
     from mcp_server import finance_context
 
     data = finance_context.demo_data()
+    for rows in (data.quotes, data.filings):
+        rows.append(rows[0].model_copy(update={"symbol": "SLOW.SZ"}))
     recent = utcnow() - timedelta(minutes=4)
     data.quotes.append(data.quotes[0].model_copy(update={"close": 9999, "observed_at": recent, "available_at": recent}))
     data.filings.append(data.filings[0].model_copy(update={"revenue": 9999, "observed_at": recent, "available_at": recent}))
@@ -224,6 +226,8 @@ def start_finance_context_provider(port):
     def record(rows, subject, as_of):
         tool = "quote_snapshot" if rows is data.quotes else "filing_snapshot"
         calls.append({"tool": tool, "arguments": {"subject": subject, "as_of": as_of.isoformat()}})
+        if subject == "SLOW.SZ" and tool == "quote_snapshot":
+            time.sleep(3)  # Only the isolated fixture. Simulate a response beyond the role deadline.
         return lookup(rows, subject, as_of)
 
     app = finance_context.build(data, port)

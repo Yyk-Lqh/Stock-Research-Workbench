@@ -48,3 +48,5 @@
 .role-grants .check { margin: 0; }
 .role-assignment { display: grid; gap: 4px; margin: 0 6px 10px 25px; font-size: 12px; }
 .role-assignment select { min-width: 0; width: 100%; font: inherit; }
+.role-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+.role-limits .field { min-width: 0; }

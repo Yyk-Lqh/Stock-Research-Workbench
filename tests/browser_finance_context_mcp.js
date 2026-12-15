@@ -27,7 +27,8 @@
     assert(ComposerControls.selectExpert(expert), 'Cannot select ' + expert);
     $('load-mock').click();
     const draft = JSON.parse($('task-data').value);
-    const cutoff = new Date(Date.now() - (split ? 1200000 : 600000)).toISOString().slice(0,19) + '+00:00';
+    const slow = subject === 'SLOW.SZ';
+    const cutoff = new Date(Date.now() - (slow ? 1800000 : split ? 1200000 : 600000)).toISOString().slice(0,19) + '+00:00';
     draft.prediction = {...draft.prediction, subject, generated_at:cutoff};
     delete draft.context;
     delete draft.chart_data;
@@ -56,7 +57,7 @@
         select.dispatchEvent(new Event('change',{bubbles:true}));
       }
       await wait(() => $('notice').hidden, 'sample notice cleared');
-      await screenshot('role-assignment');
+      if (!slow) await screenshot('role-assignment');
     }
     ComposerControls.close();
     $('conversation-message').value = question;
@@ -83,12 +84,22 @@
       }, 'series task result');
       assert(task.status.state === 'completed', JSON.stringify(task.metadata));
       const {analysis:result, children} = task.artifacts[0].parts[0].data;
-      if (split) {
+      if (slow) {
+        const [late, fast] = children;
+        assert(late.role === 'prediction' && late.error === 'CHILD_TIMEOUT' && late.usage.timeout_seconds === 2 &&
+          late.usage.calls === 1 && fast.role === 'risk' && fast.status === 'completed' && fast.usage.calls === 2,
+          'Role timeout did not isolate the slow tool: ' + JSON.stringify(children));
+        assert(result.status === 'degraded' && result.tool_receipts[0].code === 'CHILD_TIMEOUT' &&
+          result.tool_receipts[1].status === 'returned' && result.facts.length === 2 &&
+          result.facts.every(f => f.id.includes('.filing.')), 'Late observations entered the report');
+      } else if (split) {
         assert(task.metadata.tool_activity.length === 2 && task.metadata.tool_activity.every(item =>
           item.status === 'returned' && item.attempts === 1), 'Role dispatch was repeated or missing');
         assert(result.facts.length === 4 && new Set(result.facts.map(f => f.id)).size === 4, 'Merged evidence missing or repeated');
         for (const [index, key] of ['prediction','risk'].entries()) {
           const child = children.find(row => row.role === key);
+          assert(child.usage.calls === 2 && child.usage.max_calls === 2 + index &&
+            child.usage.timeout_seconds === 8 + index, 'Incorrect role usage ' + key);
           const own = result.tool_receipts.find(item => item.binding === ids[index]);
           const other = result.tool_receipts.find(item => item.binding !== ids[index]);
           assert(submitted.role_tools[key] === ids[index] && task.metadata.request.role_tools[key] === ids[index] &&
@@ -148,11 +159,43 @@
       assert(option && !option.checked && !option.disabled, 'Missing explicit role grant ' + key);
       option.click();
     }
+    const limit = (role, name, value) => {
+      const input = $('role-' + role + '-' + name);
+      input.value = String(value);
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      return input;
+    };
+    assert(!$('role-main-max_calls') && !$('role-main-timeout_seconds'), 'Main should use the global budget');
+    assert(!limit('prediction','max_calls',0).checkValidity() && !limit('risk','timeout_seconds',121).checkValidity(),
+      'Out-of-range limits should be invalid');
+    for (const [index, key] of ['prediction','risk'].entries()) {
+      limit(key,'max_calls',2 + index);
+      limit(key,'timeout_seconds',8 + index);
+    }
+    renderSettings();
+    assert($('role-prediction-max_calls').value === '2' && $('role-risk-timeout_seconds').value === '9' &&
+      $('role-prediction-tools').value === ids[0], 'Settings refresh lost role limits or grants');
+    await wait(() => $('notice').hidden, 'clear settings notice');
+    await screenshot('role-limits');
     $('role-prediction-tools').closest('.role-row').scrollIntoView({block:'center',behavior:'instant'});
     await screenshot('role-grants');
     $('settings-form').requestSubmit();
     await wait(() => settings.agents.main.tools.join() === ids.join() &&
       settings.agents.prediction.tools.join() === ids[0] && settings.agents.risk.tools.join() === ids[1], 'saved Agent settings');
+    await wait(() => !settingsDirty && !$('settings-form').querySelector('[type=submit]').disabled, 'role save complete');
+    const saved = await api('settings');
+    assert(saved.agents.prediction.max_calls === 2 && saved.agents.risk.timeout_seconds === 9,'Limits not persisted');
+    limit('risk','max_calls','');
+    limit('risk','timeout_seconds','');
+    $('settings-form').requestSubmit();
+    await wait(() => !settingsDirty && !$('settings-form').querySelector('[type=submit]').disabled &&
+      settings.agents.risk.max_calls === null && settings.agents.risk.timeout_seconds === null, 'inherit limits again');
+    assert(settings.agents.prediction.max_calls === 2 && settings.agents.risk.tools[0] === ids[1], 'Clear changed another field');
+    limit('risk','max_calls',3);
+    limit('risk','timeout_seconds',9);
+    $('settings-form').requestSubmit();
+    await wait(() => !settingsDirty && settings.agents.risk.timeout_seconds === 9, 'restore risk limits');
+    state.checks.push('Role limits survived form refresh, server save and selective reset');
     ConsoleNavigation.navigate('tools');
     await wait(() => ids.every(id => card(id)?.textContent.includes('可用于普通分析')), 'available catalog entries');
     await screenshot('finance-installed');
@@ -179,7 +222,23 @@
     assigned.parentElement.open = true;
     assigned.scrollIntoView({block:'center', behavior:'instant'});
     await screenshot('role-report');
+    const usage = $('sec-usage');
+    assert(usage.textContent.includes('已调用 2 / 2 次 · 时限 8 秒') &&
+      usage.textContent.includes('已调用 2 / 3 次 · 时限 9 秒'), 'Report omitted role usage');
+    await screenshot('role-usage');
     state.checks.push('Local roles cited only their assigned supplemental facts and the report preserved both assignments');
+
+    const config = await api('settings');
+    config.agents.prediction.timeout_seconds = 2;
+    await api('settings','PUT', config);
+    await refresh();
+    await run(ids, {split:true, subject:'SLOW.SZ'});
+    $('report-open').click();
+    AnalysisInput.open('report');
+    await wait(() => $('sec-usage')?.textContent.includes('已调用 1 / 2 次 · 时限 2 秒 · 角色超时') &&
+      $('sec-usage').textContent.includes('已调用 2 / 3 次 · 时限 9 秒'), 'degraded report usage');
+    await screenshot('role-timeout');
+    state.checks.push('The slow quote timed out. Only the filing reached the successful role and final report.');
 
     await api('memory/experts/research-notes','PUT');
     await ExpertSettings.refresh();

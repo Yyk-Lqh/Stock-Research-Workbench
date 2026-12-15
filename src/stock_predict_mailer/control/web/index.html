@@ -1018,7 +1018,8 @@
 
         <div class="setting-group" data-settings-group="roles">
           <h2>主 Agent 与角色覆盖</h2>
-          <p class="hint">模型留空时继承默认选择。本机角色只能从主 Agent 的只读工具中选择。保存后，在通用分析的「本轮工具」里指定分工才会补查。移除主 Agent 授权会同时撤销对应角色权限。</p>
+          <p class="hint">模型和限额留空时继承默认设置。角色时限从补查开始，工具、模型、重试和对端轮询共用角色与任务额度，分派工具至少需要两次调用。角色限额不能提高运行边界。</p>
+          <p class="hint">本机角色只能从主 Agent 的只读工具中选择。保存后，在通用分析的「本轮工具」里指定分工才会补查。移除主 Agent 授权会同时撤销对应角色权限。</p>
           <div id="role-settings"></div>
         </div>
 

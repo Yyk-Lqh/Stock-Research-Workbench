@@ -7,7 +7,53 @@ window.RoleTools = (() => {
     const key = children.find(role => requests?.[role] === binding);
     return key ? roles[key] + '补查' : '';
   };
+  const bounds = [
+    ['max_calls','调用上限（次）',50],
+    ['timeout_seconds','执行时限（秒）',120]
+  ];
+  function limits(row, role) {
+    const group = text(row,'div','','grid-2 role-limits');
+    for (const [key, label, max] of bounds) {
+      const wrap = text(group,'label','','field');
+      text(wrap,'span',label);
+      const field = document.createElement('input');
+      field.id = 'role-' + role + '-' + key;
+      field.type = 'number';
+      field.min = 1;
+      field.max = max;
+      field.step = 1;
+      field.placeholder = '继承运行边界';
+      field.value = settings.agents[role][key] ?? '';
+      wrap.append(field);
+    }
+  }
+  function readLimits(role, issue) {
+    const result = {};
+    for (const [key, label, max] of bounds) {
+      const field = $('role-' + role + '-' + key);
+      if (!field.validity.valid) {
+        issue(field.id,roles[role] + '的' + label + '应为 1 至 ' + max + ' 的整数，也可以留空。');
+        return null;
+      }
+      result[key] = field.value === '' ? null : field.valueAsNumber;
+    }
+    return result;
+  }
+  function usage(list, children) {
+    const reasons = {ROLE_CALL_LIMIT:'角色调用次数已用完', CHILD_TIMEOUT:'角色超时', BUDGET_EXHAUSTED:'总预算不足'};
+    for (const child of children) {
+      if (!child.usage) continue;
+      const {calls, max_calls, timeout_seconds} = child.usage;
+      text(list,'dt',roles[child.role] || child.role);
+      text(list,'dd',[`已调用 ${calls} / ${max_calls} 次`, `时限 ${timeout_seconds} 秒`,
+        reasons[child.error] || child.error].filter(Boolean).join(' · '));
+    }
+  }
   function setup() {
+    for (const role of children) {
+      const row = $('role-' + role + '-tools')?.closest('.role-row');
+      if (row && !row.querySelector('.role-limits')) limits(row,role);
+    }
     const parent = $('role-main-tools');
     if (!parent || parent.dataset.grantsReady) return;
     parent.dataset.grantsReady = 'true';
@@ -80,8 +126,9 @@ window.RoleTools = (() => {
     select.dataset.assignTool = item.id;
     select.add(new Option('主 Agent 先查询',''));
     for (const role of eligible) {
-      const option = new Option(roles[role] + '补查事实', role);
-      option.disabled = [...plan].some(([id, row]) => id !== item.id && row.role === role);
+      const limited = settings.agents[role].max_calls === 1 || settings.limits.max_calls === 1;
+      const option = new Option(roles[role] + (limited ? ' · 至少需要两次调用' : '补查事实'), role);
+      option.disabled = limited || [...plan].some(([id, row]) => id !== item.id && row.role === role);
       select.add(option);
     }
     const current = plan.get(item.id);
@@ -104,6 +151,6 @@ window.RoleTools = (() => {
       throw Error('角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。');
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, assignment, prune, choice, apply, clear:()=>plan.clear()};
+  return {setup, limits, readLimits, usage, assignment, prune, choice, apply, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();

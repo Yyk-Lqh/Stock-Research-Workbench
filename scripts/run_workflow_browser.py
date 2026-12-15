@@ -560,7 +560,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
                 elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "ticker-entry",
-                               "role-grants", "role-assignment", "role-report"):
+                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
@@ -571,12 +571,17 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
                             const stage = window.financeContextQA?.stage;
                             if (stage?.startsWith('role-')) {
-                                const el = stage === 'role-report' ? document.querySelector('#report details[open]:has(.source-excerpt)') :
+                                const usage = ['role-usage','role-timeout'].includes(stage);
+                                const el = stage === 'role-limits' ? document.querySelector('#role-prediction-max_calls').closest('.role-limits') :
+                                    usage ? document.querySelector('#sec-usage') :
+                                    stage === 'role-report' ? document.querySelector('#report details[open]:has(.source-excerpt)') :
                                     stage === 'role-grants' ? document.querySelector('[data-role-binding]:checked') :
                                     document.querySelector('[data-assign-tool]');
                                 if (!el) return false;
                                 if (stage !== 'role-assignment') el.scrollIntoView({block:'center',behavior:'instant'});
-                                const targets = stage === 'role-assignment' ? document.querySelectorAll('[data-assign-tool]') :
+                                const targets = stage === 'role-limits' ? el.querySelectorAll('input') :
+                                    usage ? [...el.querySelectorAll('dd')].slice(-2) :
+                                    stage === 'role-assignment' ? document.querySelectorAll('[data-assign-tool]') :
                                     stage === 'role-report' ? el.querySelectorAll('.source-excerpt p') : [el];
                                 return targets.length > 0 && [...targets].every(node => {
                                     const r=node.getBoundingClientRect();
@@ -925,8 +930,8 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
                 inputs = [json.loads(call["messages"][-1]["content"])
                           for call in trace["model_requests"] if call["messages"][-1]["role"] == "user"]
                 inputs = [row for row in inputs if row["data"]["prediction"]["generated_at"] == task["cutoff"]]
-                facts = {receipt["binding"]: receipt["evidence_ids"] for receipt in task["receipts"]}
-                isolated = {role: facts[binding] for role, binding in task["role_tools"].items()}
+                facts = {row["binding"]: row["evidence_ids"] for row in task["receipts"] if row["status"] == "returned"}
+                isolated = {role: facts[binding] for role, binding in task["role_tools"].items() if binding in facts}
                 isolated.update(main=[], merge=[item["id"] for item in task["facts"]])
                 observed = {("merge" if "peer_results" in row["data"] else row["role"]):
                             [item["id"] for item in row["data"]["facts"]] for row in inputs}

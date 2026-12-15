@@ -895,6 +895,7 @@ function renderSettings() {
     ti.placeholder = servers[0] ? `${servers[0].id}:get_context` : '先添加 MCP 服务';
     toolWrap.append(ti);
     grid.append(toolWrap);
+    if (role !== 'main') window.RoleTools?.limits(row, role);
     container.append(row);
 
     const update = () => {
@@ -1010,7 +1011,10 @@ $('settings-form').onsubmit = async event => {
       const effective = override ?? model?.parameters?.temperature ?? value.global_temperature;
       if (model?.supported_parameters.includes('temperature') && (effective<model.temperature_min || effective>model.temperature_max))
         return issue(override==null?'global-temperature':temp.id,`${roles[role]}的模型温度范围为 ${model.temperature_min}–${model.temperature_max}。`);
+      const limits = role === 'main' ? {} : RoleTools.readLimits(role, issue);
+      if (!limits) return;
       value.agents[role] = {
+        ...value.agents[role], ...limits,
         model_id: modelId,
         endpoint_id: role === 'main' ? null : ($(`role-${role}-endpoint_id`).value || null),
         temperature: override,
@@ -1756,6 +1760,7 @@ function renderReport(task) {
     text(kv2, 'dt', key);
     text(kv2, 'dd', value);
   }
+  window.RoleTools?.usage(kv2, result.children || []);
   coop.append(kv2);
 
   const mail = block('邮件回执', null, 'mail');
