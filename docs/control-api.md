@@ -343,6 +343,12 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-15 行业研究模板
+
+`GET /api/workflows/definitions` 的专业模式目录新增 `stock-industry-review`。沿用既有流程副本、运行与历史接口。`industry` 节点配置将 `target`、`period`、`classification`、`samples` 分别绑定到上游文本变量。默认值为合成示例，正式使用请传全四项。[样本表说明](professional-workflow.md)列出格式和示例。
+
+节点返回对象 `value`。模板最终输出 `comparison` 和 `summary`。`comparison.status` 为 `ok` 时有同业中位数 `median_pct` 和目标减中位数的百分点差 `difference_pp`。`unavailable` 表示目标缺失或无效，`insufficient` 表示有效同业不足两家，两种情况下统计值均为 `null`。`subject`、`peers` 和 `excluded` 记录目标、同业及排除行，包含输入行号和来源。格式、表头、行数或参数错误触发 `WORKFLOW_VALUE`。缺失的上游绑定由流程校验定位到对应字段。
+
 ## 2026-12-15 知识库精确截止时间
 
 `POST /api/knowledge/documents` 支持在 `metadata` 中成对提交 `published_at` 和 `available_at`，时间须含时区偏移。可用时间须大于等于发布时间。字段不完整或与对应日期矛盾返回 400。
