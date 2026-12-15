@@ -11551,6 +11551,32 @@ window.WorkflowCanvasUI = (() => {
     }
   }
 
+  // Only coordinates change. A malformed draft must survive an attempted layout.
+  function layout({nodes,edges},measure) {
+    const incoming=new Map(nodes.map(node=>[node.id,new Set()]));
+    if(incoming.size!==nodes.length)return null;
+    for(const {source,target} of edges) {
+      if(!incoming.has(source) || !incoming.has(target))return null;
+      incoming.get(target).add(source);
+    }
+    const positions=new Map();
+    let x=48;
+    while(incoming.size) {
+      const column=[...incoming].filter(([,parents])=>!parents.size);
+      if(!column.length)return null;
+      let y=64, width=0;
+      for(const [id] of column){
+        const size=measure(id);
+        positions.set(id,{x,y});
+        y+=size.height+48;width=Math.max(width,size.width);
+        incoming.delete(id);
+        for(const parents of incoming.values())parents.delete(id);
+      }
+      x+=width+88;
+    }
+    return nodes.map(node=>({...node,position:positions.get(node.id)}));
+  }
+
   function install(api) {
     const {board,rail,layer,button}=api;
     const surface=board.querySelector('.desktop-flow-surface');
@@ -11751,6 +11777,38 @@ window.WorkflowCanvasUI = (() => {
       const data=target.closest('[data-edge-id],[data-edge-hit],[data-edge-insert]')?.dataset;
       return data?.edgeId || data?.edgeHit || data?.edgeInsert;
     }
+    function findNode() {
+      const source=api.data();
+      if(!source || !api.editable())return;
+      const dialog=element('dialog','plugin-dialog workflow-run-dialog workflow-issues');
+      dialog.setAttribute('aria-label','查找画布节点');
+      label(dialog,'h3','查找画布节点');
+      const search=element('input'), results=element('div','workflow-issues');
+      search.type='search';search.placeholder='输入节点名称、类型或 ID';
+      search.setAttribute('aria-label',search.placeholder);
+      dialog.append(search,results,button('关闭',()=>dialog.close()));
+      search.oninput=()=>{
+        results.replaceChildren();
+        const query=search.value.trim().toLowerCase();
+        for(const {id,data} of source.nodes){
+          const caption=[data.label,api.typeLabel(data.type),id].join(' · ');
+          if(!caption.toLowerCase().includes(query) && !data.type.toLowerCase().includes(query))continue;
+          const item=button(caption,()=>{
+            dialog.close();
+            if(api.data()!==source || !api.editable())return;
+            api.select(id);api.fit(id);board.querySelector(`[data-workflow-node="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+          });
+          item.className='desktop-flow-issue';item.dataset.findNode=id;results.append(item);
+        }
+        if(!results.children.length)label(results,'p',source.nodes.length?'没有匹配的节点':'画布还没有节点');
+      };
+      search.onkeydown=event=>{
+        if(event.key==='Enter' && !event.isComposing){event.preventDefault();results.querySelector('button')?.click();}
+      };
+      dialog.onclose=()=>dialog.remove();
+      document.body.append(dialog);search.oninput();dialog.showModal();search.focus();
+    }
+    const deleteSelection=()=>['删除选中节点','Delete',()=>api.remove(selection)];
     function context(target,anchor) {
       dropNoteFocus();closeComment();
       const edge=edgeAt(target);
@@ -11758,6 +11816,10 @@ window.WorkflowCanvasUI = (() => {
       const card=target.closest('[data-workflow-node]'), node=card && api.node(card.dataset.workflowNode);
       const location=api.world({clientX:anchor.x,clientY:anchor.y});
       if(node){
+        if(selection.length>1 && selection.includes(node.id)){
+          showMenu([deleteSelection(),['取消框选','Esc',()=>{selection=[];api.boxSelect(selection);}]],anchor);
+          return;
+        }
         api.select(node.id);
         showMenu([['运行此步骤','',()=>api.debug(node),api.debugReason(node)],
           ['更改节点','',()=>api.replace(node,anchor)],
@@ -11790,7 +11852,11 @@ window.WorkflowCanvasUI = (() => {
     document.addEventListener('keydown',event=>{
       if(event.defaultPrevented || !api.editable() || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
       const key=event.key.toLowerCase(), modified=event.ctrlKey || event.metaKey, node=api.selected();
-      if(key==='escape'){closeMenu(true);closeComment();dropNoteFocus();setBoxTool(false);return;}
+      if(key==='escape'){
+        closeMenu(true);closeComment();dropNoteFocus();setBoxTool(false);
+        if(selection.length){selection=[];api.boxSelect(selection);}
+        return;
+      }
       if((key==='contextmenu' || key==='f10' && event.shiftKey) && (board.contains(event.target)||event.target===board)){
         event.preventDefault();const card=event.target.closest('[data-workflow-node]');
         const rect=(card || board).getBoundingClientRect(), anchor={x:rect.left+20,y:rect.top+40};
@@ -11799,6 +11865,7 @@ window.WorkflowCanvasUI = (() => {
       if(key===' ' && event.target===board){setSpaceHeld(true);event.preventDefault();return;}
       let action;
       if(event.altKey && key==='r')action=api.run;
+      else if(modified && key==='f' && board.contains(event.target))action=findNode;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
       else if(modified && key==='c' && node && !active)action=()=>saveCopy(node);
       else if(modified && key==='d' && node && !active)action=()=>api.duplicate(node);
@@ -11806,7 +11873,7 @@ window.WorkflowCanvasUI = (() => {
       else if(key==='delete'){
         const edge=menuEdge || edgeAt(event.target);
         if(edge)action=()=>{closeMenu(true);api.removeEdge(edge);};
-        else if(active || node)action=()=>active?removeNote():api.remove(node.id);
+        else if(active || node)action=()=>active?removeNote():api.remove(selection.includes(node.id)?selection:node.id);
       }
       if(action){event.preventDefault();action();}
     });
@@ -11833,7 +11900,9 @@ window.WorkflowCanvasUI = (() => {
     rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),selectionTool);
     rail.append(tool('fit','⛶','适应视图',api.fit),tool('more','⋯','更多操作',event=>{
       const rect=event.currentTarget.getBoundingClientRect();
-      showMenu([['添加评论','',()=>openComment(api.center())],['测试运行','Alt + R',api.run],['导出流程','',api.export]],{x:rect.right+6,y:rect.top});
+      showMenu([['查找画布节点','Ctrl/Cmd + F',findNode],['自动排列节点','',api.arrange],
+        ...(selection.length>1?[deleteSelection()]:[]),
+        ['添加评论','',()=>openComment(api.center())],['测试运行','Alt + R',api.run],['导出流程','',api.export]],{x:rect.right+6,y:rect.top});
     }));
     setBoxTool(false);board.tabIndex=0;
     const resize=new ResizeObserver(sync);resize.observe(board);resize.observe(api.panel);
@@ -11856,10 +11925,10 @@ window.WorkflowCanvasUI = (() => {
         const rect=bounds();selection=w+h<5?[]:[...board.querySelectorAll('[data-workflow-node]')].filter(card=>{
           const b=card.getBoundingClientRect();return b.right>=rect.left+x && b.left<=rect.left+x+w && b.bottom>=rect.top+y && b.top<=rect.top+y+h;
         }).map(card=>card.dataset.workflowNode);
-        api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点`);
+        api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动或按 Delete 删除`);
       },ignoreClick(){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);}};
   }
-  return {install,normalize,decorate,markdown};
+  return {install,normalize,decorate,markdown,layout};
 })();
 
 /* Compare explicit tool bindings locally. No graph writes or authorization queries. */
@@ -12818,7 +12887,10 @@ window.DesktopWorkbench = (() => {
   }
   function commit(next, announcement, clearDraft, nextDraft) {
     const snapshot=clone(graph);
-    if(clearDraft){
+    if(Array.isArray(clearDraft)){
+      snapshot.editors=clearDraft.map(id=>[id,nodeDrafts.get(id) || null]);
+      for(const id of clearDraft)nodeDrafts.delete(id);
+    }else if(clearDraft){
       snapshot.editor=[clearDraft,nodeDrafts.get(clearDraft) || null];
       if(nextDraft)nodeDrafts.set(clearDraft,nextDraft);else nodeDrafts.delete(clearDraft);
     }
@@ -12834,17 +12906,32 @@ window.DesktopWorkbench = (() => {
     if (moveFocus) nodeElement(id)?.focus({preventScroll:true});
     if (inspectorOpen && inspectorTab==='runtime' && !showingRun()) loadLastRun();
   }
-  function removeNode(id=selected) {
-    const node=nodeById(id);
-    if(!node || showingRun())return;
-    const links=graph.edges.filter(edge=>edge.target===node.id || edge.source===node.id);
-    const readers=graph.nodes.filter(item=>item.id!==node.id && [item.data.config,nodeDrafts.get(item.id)?.config]
-      .some(config=>NodeUI.references(config).some(ref=>String(ref).startsWith(node.id+'.'))));
-    if((links.length || readers.length) && !confirm('删除 '+node.data.label+' 会移除 '+links.length+' 条连线'+
-      (readers.length?'；需检查变量引用：'+readers.map(item=>item.data.label).join('、'):'')+'。此操作可撤销。'))return;
-    const remaining=graph.nodes.filter(item=>item.id!==node.id);
-    selected=remaining[0]?.id || '';selectedEdge=null;
-    commit({nodes:remaining,edges:graph.edges.filter(edge=>!links.includes(edge))},'节点与连线已删除，可撤销',node.id);
+  function selectionFor(id) {
+    return canvasUI?.contains(id)?graph.nodes.filter(node=>canvasUI.contains(node.id)).map(node=>node.id):[id];
+  }
+  function removeNode(target=selected) {
+    if(showingRun() || canvasDrag)return;
+    const ids=new Set(Array.isArray(target)?target:[target]);
+    const removed=graph.nodes.filter(node=>ids.has(node.id));
+    if(!ids.size || removed.length!==ids.size)return;
+    const nodes=graph.nodes.filter(node=>!ids.has(node.id));
+    // The input's fields distinguish variable workflows from prediction workflows.
+    // Removing that marker would silently discard typed settings on surviving nodes.
+    if(NodeUI.isVariable(graph) && !NodeUI.isVariable({nodes}) &&
+        nodes.some(node=>['analysis','tool','knowledge','delivery'].includes(node.data.type))){
+      setMessage('删除入口会丢失其他节点的变量配置。请编辑入口设置，或同时删除依赖入口类型的节点。');return;
+    }
+    const edges=graph.edges.filter(edge=>!ids.has(edge.target) && !ids.has(edge.source));
+    const readers=nodes.filter(item=>[item.data.config,nodeDrafts.get(item.id)?.config]
+      .some(config=>NodeUI.references(config).some(ref=>ids.has(String(ref).split('.')[0]))));
+    const links=graph.edges.length-edges.length;
+    const caption=ids.size===1?removed[0].data.label:ids.size+' 个节点（'+removed.map(item=>item.data.label).join('、')+'）';
+    const hasEdits=removed.some(node=>nodeDrafts.has(node.id));
+    if((ids.size>1 || links || readers.length || hasEdits) && !confirm('删除 '+caption+' 会移除 '+links+' 条连线'+
+      (readers.length?'；需检查变量引用：'+readers.map(item=>item.data.label).join('、'):'')+
+      (hasEdits?'；包含未应用的节点表单':'')+'。此操作可撤销。'))return;
+    selected=nodes[0]?.id || '';selectedEdge=null;canvasUI?.deselect();
+    commit({nodes,edges},'节点与连线已删除，可撤销',[...ids]);
   }
   const TYPE_DEFAULTS = {
     input: ['资料输入', '分析所需的行情、财报或研究资料。'], validation: ['数据校验', '核对交易日、缺口与价格口径。'],
@@ -13064,10 +13151,12 @@ window.DesktopWorkbench = (() => {
   function restoreEdit(from,to,message) {
     if(showingRun() || !from.length) return;
     const previous=from.pop(), snapshot=clone(graph);
-    if(previous.editor){
-      const [id,fields]=previous.editor;snapshot.editor=[id,nodeDrafts.get(id) || null];
+    const edits=previous.editors || (previous.editor?[previous.editor]:[]);
+    if(edits.length)snapshot.editors=edits.map(([id])=>[id,nodeDrafts.get(id) || null]);
+    for(const [id,fields] of edits){
       if(fields)nodeDrafts.set(id,fields);else nodeDrafts.delete(id);
     }
+    canvasUI?.deselect();
     to.push(snapshot);graph=normalizeGraph(previous);dirty=true;selectingPort=null;
     if(!nodeById(selected))selected=graph.nodes[0]?.id || '';
     for(const id of nodeDrafts.keys())if(!nodeById(id))nodeDrafts.delete(id);
@@ -13259,7 +13348,7 @@ window.DesktopWorkbench = (() => {
   }
 
   function nodePosition(node) {
-    return canvasDrag?.id === node.id && canvasDrag.preview ? canvasDrag.preview : node.position;
+    return canvasDrag?.preview?.get(node.id) || node.position;
   }
 
   function drawNodePosition(element, {x, y}) {
@@ -13268,10 +13357,30 @@ window.DesktopWorkbench = (() => {
     element.style.top = `${y}px`;
   }
 
-  function moveNode(id, position) {
-    selected = id;
-    commit({...graph, nodes: graph.nodes.map(node => node.id === id ? {...node, position} : node)}, '节点位置已更新。');
+  function shiftedPositions(ids,dx,dy) {
+    return new Map(ids.map(id=>{
+      const {x,y}=nodeById(id).position;
+      return [id,{x:x+dx,y:y+dy}];
+    }));
+  }
+  function moveNodes(id, positions) {
+    if(showingRun())return;
+    if(!canvasUI?.contains(id))canvasUI?.deselect();
+    selected=id;selectedEdge=null;
+    commit({nodes:graph.nodes.map(node=>positions.has(node.id)?{...node,position:positions.get(node.id)}:node)},
+      `已移动 ${positions.size} 个节点，可撤销`);
     nodeElement(id)?.focus({preventScroll: true});
+  }
+  function arrangeNodes(){
+    if(showingRun() || canvasDrag || !graph.nodes.length)return;
+    const nodes=CanvasUI.layout(graph,id=>{
+      const card=nodeElement(id);
+      return {width:card?.offsetWidth || 208,height:card?.offsetHeight || 126};
+    });
+    if(!nodes){setMessage('请先检查重复节点、断开的连线或循环路径，原有布局已保留。');return;}
+    if(nodes.some(({position:{x,y}},i)=>x!==graph.nodes[i].position.x || y!==graph.nodes[i].position.y))
+      commit({nodes},'已按连线排列节点，注释与评论保留原位，可撤销');
+    fitCanvas();
   }
 
   function createNodeElement(node) {
@@ -13517,11 +13626,10 @@ window.DesktopWorkbench = (() => {
         if (event.key === 'ArrowRight') next.x += step;
         if (event.key === 'ArrowUp') next.y -= step;
         if (event.key === 'ArrowDown') next.y += step;
-        moveNode(node.id, next);
+        moveNodes(node.id,shiftedPositions(selectionFor(node.id),next.x-node.position.x,next.y-node.position.y));
       } else if (event.key === 'Delete' && document.activeElement === article) {
         event.preventDefault();
-        selected = node.id;
-        removeNode();
+        removeNode(selectionFor(node.id));
       }
     });
     return article;
@@ -13560,17 +13668,17 @@ window.DesktopWorkbench = (() => {
     commit({edges:graph.edges.filter(edge=>edge.id!==id)},'连线已删除，可撤销');
   }
 
-  function renderEdges(movedId) {
+  function renderEdges(moved) {
     const layer = $('desktop-workflow-edge-paths');
     if (!layer) return;
     const focused=layer.contains(document.activeElement) && document.activeElement.dataset.edgeId;
     const paths = [];
     for (const edge of shownGraph().edges) {
-      if (movedId && edge.source !== movedId && edge.target !== movedId) continue;
+      if (moved && !moved.has(edge.source) && !moved.has(edge.target)) continue;
       const source = nodeById(edge.source), target = nodeById(edge.target);
       if (!source || !target) continue;
       const geometry = edgePath(edge,source,target);
-      if (movedId) {
+      if (moved) {
         for(const path of layer.querySelectorAll(`[data-edge-id="${CSS.escape(edge.id)}"],[data-edge-hit="${CSS.escape(edge.id)}"]`))path.setAttribute('d',geometry);
         continue;
       }
@@ -13601,7 +13709,7 @@ window.DesktopWorkbench = (() => {
       }
       paths.push(group);
     }
-    if (!movedId) {
+    if (!moved) {
       layer.replaceChildren(...paths);
       if(focused)(layer.querySelector(`[data-edge-id="${CSS.escape(focused)}"]`) || $('desktop-workflow-canvas')).focus({preventScroll:true});
     }
@@ -15692,13 +15800,13 @@ window.DesktopWorkbench = (() => {
       data:()=>showingRun()?null:graph,node:nodeById,selected:()=>nodeById(selected),owner:()=>AnalysisMode.capture().key,
       editable:()=>AnalysisMode.active()===professional && !showingRun() && board.getClientRects().length,
       commit,message:setMessage,copy:safeNode,duplicate:duplicateNode,remove:removeNode,removeEdge:removeConnection,run:runWorkflow,undo,redo,
-      fit:fitCanvas,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),
+      fit:fitCanvas,arrange:arrangeNodes,typeLabel:nodeTypeLabel,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),
       world:event=>worldPoint(canvasPoint(board,event)),
       screen:point=>{const rect=board.getBoundingClientRect();return {x:rect.left+canvasPan.x+point.x*canvasZoom,y:rect.top+canvasPan.y+point.y*canvasZoom};},
       center:centerCanvas,
       canvasFocus:()=>board.focus({preventScroll:true}),
       annotationFocus:()=>{if(!desktop.matches && inspectorOpen)showCanvasPanel('inspector',false);},
-      boxSelect:ids=>{selected=ids[0] || '';renderCanvas();renderInspector();persistUI();},
+      boxSelect:ids=>{selected=ids[0] || '';selectedEdge=null;renderCanvas();renderInspector();persistUI();},
       panning:()=>canvasUI?.panning(),
       debugReason:node=>NodeUI.entryKind(NodeUI.startConfig(graph))!=='manual'?'请使用入口的触发测试':node.data.enabled===false?'节点已停用':
         workflowCatalog?.nodes[node.data.type]?.testable?'':'此节点不支持单步调试',
@@ -16165,11 +16273,12 @@ window.DesktopWorkbench = (() => {
       return 0;
     };
     const updateDrag = () => {
-      const {id, position, offset} = canvasDrag;
+      if(graph!==canvasDrag.source || showingRun())return;
+      const {ids,position,origin}=canvasDrag;
       const world = worldPoint(position);
-      canvasDrag.preview = {x: world.x - offset.x, y: world.y - offset.y};
-      drawNodePosition(nodeElement(id), canvasDrag.preview);
-      renderEdges(id);
+      canvasDrag.preview=shiftedPositions(ids,world.x-origin.x,world.y-origin.y);
+      for(const [id,point] of canvasDrag.preview)drawNodePosition(nodeElement(id),point);
+      renderEdges(canvasDrag.preview);
     };
     const panAtEdge = timestamp => {
       canvasDrag.frame = null;
@@ -16201,8 +16310,9 @@ window.DesktopWorkbench = (() => {
       const box=clearOnClick&&(event.shiftKey||canvasUI?.boxSelecting());
       canvasDrag = {pointerId:event.pointerId,id:node?.id,box,clearOnClick,start,pan:canvasPan,preview:null,frame:null,lastFrame:null};
       if (node) {
-        const world = worldPoint(start);
-        canvasDrag.offset = {x: world.x - node.position.x, y: world.y - node.position.y};
+        canvasDrag.source=graph;
+        canvasDrag.origin=worldPoint(start);
+        canvasDrag.ids=selectionFor(node.id);
       } else canvas.classList.add(box?'selecting-box':'panning');
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(event.pointerId);
@@ -16228,15 +16338,15 @@ window.DesktopWorkbench = (() => {
     });
     const finish = event => {
       if (event.pointerId !== canvasDrag?.pointerId) return;
-      const {id, box, clearOnClick, start, moved, preview, frame} = canvasDrag;
+      const {id, box, clearOnClick, start, moved, preview, frame, source} = canvasDrag;
       canvasDrag = null;
       if (frame !== null) cancelAnimationFrame(frame);
       canvas.classList.remove('panning','selecting-box');
       if(box)canvasUI?.marquee(start,event.type==='pointerup'?canvasPoint(canvas,event):start,true);
       else if(moved)canvasUI?.ignoreClick();
       else if(clearOnClick && event.type==='pointerup')canvasUI?.clearSelection();
-      if (id && event.type === 'pointerup') {
-        if (preview) moveNode(id, preview);
+      if (id && event.type === 'pointerup' && graph===source && !showingRun()) {
+        if (preview) moveNodes(id, preview);
         else selectNode(id, true);
       } else if (id && preview) renderCanvas();
       saveCanvasViewport();
@@ -18436,7 +18546,34 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     window.removeEventListener('hashchange',close);
   },{once:true});
 
-  function neighbors(title,rows) {
+  let current, request;
+  const stack = [];
+  const original = {step:item.step,id:item.event_id};
+  function navigate(next) {
+    current.scroll = layer.scrollTop;
+    current.expand = body.querySelector('.call-timeline')?.open;
+    stack.push(current);
+    if (stack.length>40) stack.shift();
+    load(next);
+  }
+  function back() {
+    if (stack.length) load(stack.pop());
+  }
+  function controls() {
+    const bar = mk('div','revision-heading');
+    text(bar,'span','原始调用 #'+item.event_id+' · '+item.step);
+    if (stack.length) {
+      const prev = button('返回上一节点',back);
+      prev.dataset.chainBack = 'true';
+      bar.append(prev);
+    }
+    if (stack.length || current.id!==item.event_id) bar.append(button('恢复原调用',()=>{
+      stack.length=0;
+      load({...original});
+    }));
+    body.append(bar);
+  }
+  function neighbors(title,rows,trace,upstream) {
     if (!rows.length) return;
     text(body,'h3',title+' · '+rows.length);
     for (const row of rows) {
@@ -18444,6 +18581,17 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       text(group,'strong',row.label+' ('+row.id+')');
       text(group,'div',[states[row.state] || '无状态证据',row.linked ? '直接连线' : '跨节点引用',
         row.inputs.length ? '工具参数'+row.inputs.map(state=>inputs[state]).join('、') : '无参数读取证据'].join(' · '));
+      const step = trace.get(row.id);
+      const target = upstream ? trace.get(current.step) : step;
+      const source = upstream ? row.id : current.step;
+      const evidence = !row.linked ? '' : !target?.parents ? '仅有静态连接' :
+        target.parents.includes(source) ? '已命中上游分支' : '未命中此连线';
+      text(group,'div',[evidence,step?.call ? '有 '+step.calls+' 条调用记录' : '未取得调用证据'].filter(Boolean).join(' · '));
+      if (step?.call) {
+        const go = button('查看调用 #'+step.call,()=>navigate({step:row.id,id:step.call}));
+        go.dataset.chainNode = row.id;
+        group.append(go);
+      }
       body.append(group);
     }
   }
@@ -18461,6 +18609,7 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       return parts.join(' · ');
     }
     function select(row) {
+      current.selected=row.event_id;
       info.replaceChildren();
       const parts = ['调用 #'+row.event_id,ToolActivity.title(row.binding),ordinal(row),states[row.status] || '状态未知'];
       text(info,'p',parts.filter(Boolean).join(' · '));
@@ -18474,7 +18623,7 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     if (!timeline) return select(call);
     const list = mk('details','revision-path call-timeline');
     const rows = timeline.items;
-    list.open = rows.length>1;
+    list.open = current.expand ?? (rows.length>1);
     text(list,'summary','节点调用时间线 · '+rows.length+' 条');
     if (timeline.more_before) text(list,'p','还有更早的调用未显示','hint');
     for (const [index,row] of rows.entries()) {
@@ -18489,20 +18638,21 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       const labels = [recovered ? '重试调用成功' : states[row.status],decision];
       if (row.gap) labels.push('缺少相邻的上次尝试记录');
       text(line,'span',labels.filter(Boolean).join(' · '));
-      if (row.event_id===call.event_id) text(line,'strong','原记录');
+      if (row.event_id===item.event_id) text(line,'strong','原记录');
       list.append(line);
     }
     if (timeline.more_after) text(list,'p','还有更晚的调用未显示','hint');
     body.append(list);
-    select(call);
+    select(rows.find(row=>row.event_id===current.selected) || call);
   }
-  function render({location,call,run,revision,timeline}) {
+  function render({location,call,run,revision,timeline,trace=[]}) {
     const node = location.node;
     if (revision!==item.revision || run.id!==item.task || call.task!==run.id || call.workflow!==item.workflow ||
-        call.revision!==revision || call.event_id!==item.event_id || call.step!==item.step || node.id!==item.step ||
-        call.binding!==item.binding || call.attempt!==item.attempt || call.status!==item.status)
+        call.revision!==revision || call.event_id!==current.id || call.step!==current.step || node.id!==current.step ||
+        (current.id===item.event_id && (call.binding!==item.binding || call.attempt!==item.attempt || call.status!==item.status)))
       throw Error('调用与历史记录不符');
     body.replaceChildren();
+    controls();
     text(body,'h3',location.name);
     text(body,'p','保存版本 '+revision.slice(0,12)+' · 任务 '+run.id.slice(0,8)+' · '+(states[run.state] || '状态未知'),'hint');
     const card = mk('section','revision-node');
@@ -18512,30 +18662,57 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     card.append(head);
     body.append(card);
     attempts(card,call,timeline);
-    neighbors('上游节点',location.upstream);
-    neighbors('下游节点',location.downstream);
+    const byId=new Map(trace.map(row=>[row.id,row]));
+    neighbors('下游节点',location.downstream,byId,false);
+    neighbors('上游节点',location.upstream,byId,true);
+    const chain=mk('details','revision-path');
+    text(chain,'summary','全流程执行记录 · '+trace.length+' 个节点');
+    text(chain,'p','按首次步骤事件排序。先后顺序不代表触发关系，跳过和无步骤记录的节点列在末尾。','hint');
+    for (const row of trace) {
+      const line=mk('div','revision-heading');
+      text(line,'strong',(row.order ? row.order+' · ' : '')+row.id+(row.id===node.id?'（当前）':''));
+      text(line,'span',states[row.state] || (row.call?'已执行 · 缺少节点终态':'历史证据不完整'));
+      if (row.call && row.id!==node.id)
+        line.append(button('查看 #'+row.call,()=>navigate({step:row.id,id:row.call})));
+      chain.append(line);
+    }
+    chain.open=!!current.chain;
+    chain.ontoggle=()=>{ if (chain.isConnected) current.chain=chain.open; };
+    body.append(chain);
     text(body,'p','节点状态和参数读取记录覆盖本次任务。多次尝试时，无法据此确认某一次尝试读取了哪些参数。','hint');
   }
 
-  async function load() {
+  async function load(target) {
+    request?.abort();
+    const ticket=request=new AbortController();
+    current=target;
+    const active=()=>ticket===request && visible();
     if (!visible()) return;
     body.replaceChildren();
+    controls();
     const message = text(body,'p','正在核对原始版本与调用记录…','hint');
     message.role = 'status';
     try {
       const path = ['workflows','definitions',item.workflow,'revisions',item.revision,'runs',item.task]
-        .map(encodeURIComponent).join('/')+'?'+new URLSearchParams({call:item.event_id});
-      const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]);
+        .map(encodeURIComponent).join('/')+'?'+new URLSearchParams({call:target.id});
+      const signal = AbortSignal.any([controller.signal,ticket.signal,AbortSignal.timeout(10000)]);
       const result = await api(path,'GET',undefined,signal,scope);
-      if (visible()) render(result);
+      if (!active()) return;
+      render(result);
+      const focus=body.querySelector('[data-chain-back]') || body.querySelector('h3');
+      if (focus.tagName==='H3') focus.tabIndex=-1;
+      focus.focus({preventScroll:true});
+      layer.scrollTop=target.scroll || 0;
     } catch {
-      if (!visible()) return;
-      body.replaceChildren(message);
+      if (!active()) return;
+      body.replaceChildren();
+      controls();
+      body.append(message);
       message.textContent = '无法定位这次调用。请检查历史版本是否可见，或稍后重试。';
-      body.append(button('重新定位',load));
+      body.append(button('重新定位',()=>load(target)));
     }
   }
-  load();
+  load({...original});
 };
 
 /* Compare only explicitly selected, saved revisions. The editor is never opened. */

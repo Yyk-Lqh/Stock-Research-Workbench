@@ -45,6 +45,7 @@ SEED_KNOWLEDGE = ("--workflow-knowledge-fixtures",)
 STOCK = ("--stock-fixture",)
 GROUPS = {
     "main": (
+        Scenario("canvas-actions", "canvas_actions", 18806, "canvasQA", signal="stage"),
         Scenario("catalog", "catalog_consistency", 18807),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
@@ -555,6 +556,23 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
+                elif stage in ("find-node", "local-get", "call-chain", "debug-run"):
+                    sizes = ("1600x1000", "1366x768", "390x844", "375x812")
+                    if stage == "call-chain":
+                        sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
+                    for size in sizes:
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
+                            if (layer.scrollWidth > layer.clientWidth+1) return false;
+                            if (!document.querySelector('[data-chain-back]')) return true;
+                            const b=document.querySelector('[data-chain-back]'), r=b.getBoundingClientRect();
+                            return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"弹窗溢出或返回操作不可达 {stage} {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "375x812" if stage == "call-chain" else "1600x1000")
                 elif stage in ("call-timeline", "call-recovered") and scenario.name == "tool-recovery":
                     for size in ("1366x768", "390x844", "375x812"):
                         browser("viewport", size)

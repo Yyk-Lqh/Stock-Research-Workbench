@@ -484,7 +484,10 @@ window.DesktopWorkbench = (() => {
   }
   function commit(next, announcement, clearDraft, nextDraft) {
     const snapshot=clone(graph);
-    if(clearDraft){
+    if(Array.isArray(clearDraft)){
+      snapshot.editors=clearDraft.map(id=>[id,nodeDrafts.get(id) || null]);
+      for(const id of clearDraft)nodeDrafts.delete(id);
+    }else if(clearDraft){
       snapshot.editor=[clearDraft,nodeDrafts.get(clearDraft) || null];
       if(nextDraft)nodeDrafts.set(clearDraft,nextDraft);else nodeDrafts.delete(clearDraft);
     }
@@ -500,17 +503,32 @@ window.DesktopWorkbench = (() => {
     if (moveFocus) nodeElement(id)?.focus({preventScroll:true});
     if (inspectorOpen && inspectorTab==='runtime' && !showingRun()) loadLastRun();
   }
-  function removeNode(id=selected) {
-    const node=nodeById(id);
-    if(!node || showingRun())return;
-    const links=graph.edges.filter(edge=>edge.target===node.id || edge.source===node.id);
-    const readers=graph.nodes.filter(item=>item.id!==node.id && [item.data.config,nodeDrafts.get(item.id)?.config]
-      .some(config=>NodeUI.references(config).some(ref=>String(ref).startsWith(node.id+'.'))));
-    if((links.length || readers.length) && !confirm('删除 '+node.data.label+' 会移除 '+links.length+' 条连线'+
-      (readers.length?'；需检查变量引用：'+readers.map(item=>item.data.label).join('、'):'')+'。此操作可撤销。'))return;
-    const remaining=graph.nodes.filter(item=>item.id!==node.id);
-    selected=remaining[0]?.id || '';selectedEdge=null;
-    commit({nodes:remaining,edges:graph.edges.filter(edge=>!links.includes(edge))},'节点与连线已删除，可撤销',node.id);
+  function selectionFor(id) {
+    return canvasUI?.contains(id)?graph.nodes.filter(node=>canvasUI.contains(node.id)).map(node=>node.id):[id];
+  }
+  function removeNode(target=selected) {
+    if(showingRun() || canvasDrag)return;
+    const ids=new Set(Array.isArray(target)?target:[target]);
+    const removed=graph.nodes.filter(node=>ids.has(node.id));
+    if(!ids.size || removed.length!==ids.size)return;
+    const nodes=graph.nodes.filter(node=>!ids.has(node.id));
+    // The input's fields distinguish variable workflows from prediction workflows.
+    // Removing that marker would silently discard typed settings on surviving nodes.
+    if(NodeUI.isVariable(graph) && !NodeUI.isVariable({nodes}) &&
+        nodes.some(node=>['analysis','tool','knowledge','delivery'].includes(node.data.type))){
+      setMessage('删除入口会丢失其他节点的变量配置。请编辑入口设置，或同时删除依赖入口类型的节点。');return;
+    }
+    const edges=graph.edges.filter(edge=>!ids.has(edge.target) && !ids.has(edge.source));
+    const readers=nodes.filter(item=>[item.data.config,nodeDrafts.get(item.id)?.config]
+      .some(config=>NodeUI.references(config).some(ref=>ids.has(String(ref).split('.')[0]))));
+    const links=graph.edges.length-edges.length;
+    const caption=ids.size===1?removed[0].data.label:ids.size+' 个节点（'+removed.map(item=>item.data.label).join('、')+'）';
+    const hasEdits=removed.some(node=>nodeDrafts.has(node.id));
+    if((ids.size>1 || links || readers.length || hasEdits) && !confirm('删除 '+caption+' 会移除 '+links+' 条连线'+
+      (readers.length?'；需检查变量引用：'+readers.map(item=>item.data.label).join('、'):'')+
+      (hasEdits?'；包含未应用的节点表单':'')+'。此操作可撤销。'))return;
+    selected=nodes[0]?.id || '';selectedEdge=null;canvasUI?.deselect();
+    commit({nodes,edges},'节点与连线已删除，可撤销',[...ids]);
   }
   const TYPE_DEFAULTS = {
     input: ['资料输入', '分析所需的行情、财报或研究资料。'], validation: ['数据校验', '核对交易日、缺口与价格口径。'],
@@ -730,10 +748,12 @@ window.DesktopWorkbench = (() => {
   function restoreEdit(from,to,message) {
     if(showingRun() || !from.length) return;
     const previous=from.pop(), snapshot=clone(graph);
-    if(previous.editor){
-      const [id,fields]=previous.editor;snapshot.editor=[id,nodeDrafts.get(id) || null];
+    const edits=previous.editors || (previous.editor?[previous.editor]:[]);
+    if(edits.length)snapshot.editors=edits.map(([id])=>[id,nodeDrafts.get(id) || null]);
+    for(const [id,fields] of edits){
       if(fields)nodeDrafts.set(id,fields);else nodeDrafts.delete(id);
     }
+    canvasUI?.deselect();
     to.push(snapshot);graph=normalizeGraph(previous);dirty=true;selectingPort=null;
     if(!nodeById(selected))selected=graph.nodes[0]?.id || '';
     for(const id of nodeDrafts.keys())if(!nodeById(id))nodeDrafts.delete(id);
@@ -925,7 +945,7 @@ window.DesktopWorkbench = (() => {
   }
 
   function nodePosition(node) {
-    return canvasDrag?.id === node.id && canvasDrag.preview ? canvasDrag.preview : node.position;
+    return canvasDrag?.preview?.get(node.id) || node.position;
   }
 
   function drawNodePosition(element, {x, y}) {
@@ -934,10 +954,30 @@ window.DesktopWorkbench = (() => {
     element.style.top = `${y}px`;
   }
 
-  function moveNode(id, position) {
-    selected = id;
-    commit({...graph, nodes: graph.nodes.map(node => node.id === id ? {...node, position} : node)}, '节点位置已更新。');
+  function shiftedPositions(ids,dx,dy) {
+    return new Map(ids.map(id=>{
+      const {x,y}=nodeById(id).position;
+      return [id,{x:x+dx,y:y+dy}];
+    }));
+  }
+  function moveNodes(id, positions) {
+    if(showingRun())return;
+    if(!canvasUI?.contains(id))canvasUI?.deselect();
+    selected=id;selectedEdge=null;
+    commit({nodes:graph.nodes.map(node=>positions.has(node.id)?{...node,position:positions.get(node.id)}:node)},
+      `已移动 ${positions.size} 个节点，可撤销`);
     nodeElement(id)?.focus({preventScroll: true});
+  }
+  function arrangeNodes(){
+    if(showingRun() || canvasDrag || !graph.nodes.length)return;
+    const nodes=CanvasUI.layout(graph,id=>{
+      const card=nodeElement(id);
+      return {width:card?.offsetWidth || 208,height:card?.offsetHeight || 126};
+    });
+    if(!nodes){setMessage('请先检查重复节点、断开的连线或循环路径，原有布局已保留。');return;}
+    if(nodes.some(({position:{x,y}},i)=>x!==graph.nodes[i].position.x || y!==graph.nodes[i].position.y))
+      commit({nodes},'已按连线排列节点，注释与评论保留原位，可撤销');
+    fitCanvas();
   }
 
   function createNodeElement(node) {
@@ -1183,11 +1223,10 @@ window.DesktopWorkbench = (() => {
         if (event.key === 'ArrowRight') next.x += step;
         if (event.key === 'ArrowUp') next.y -= step;
         if (event.key === 'ArrowDown') next.y += step;
-        moveNode(node.id, next);
+        moveNodes(node.id,shiftedPositions(selectionFor(node.id),next.x-node.position.x,next.y-node.position.y));
       } else if (event.key === 'Delete' && document.activeElement === article) {
         event.preventDefault();
-        selected = node.id;
-        removeNode();
+        removeNode(selectionFor(node.id));
       }
     });
     return article;
@@ -1226,17 +1265,17 @@ window.DesktopWorkbench = (() => {
     commit({edges:graph.edges.filter(edge=>edge.id!==id)},'连线已删除，可撤销');
   }
 
-  function renderEdges(movedId) {
+  function renderEdges(moved) {
     const layer = $('desktop-workflow-edge-paths');
     if (!layer) return;
     const focused=layer.contains(document.activeElement) && document.activeElement.dataset.edgeId;
     const paths = [];
     for (const edge of shownGraph().edges) {
-      if (movedId && edge.source !== movedId && edge.target !== movedId) continue;
+      if (moved && !moved.has(edge.source) && !moved.has(edge.target)) continue;
       const source = nodeById(edge.source), target = nodeById(edge.target);
       if (!source || !target) continue;
       const geometry = edgePath(edge,source,target);
-      if (movedId) {
+      if (moved) {
         for(const path of layer.querySelectorAll(`[data-edge-id="${CSS.escape(edge.id)}"],[data-edge-hit="${CSS.escape(edge.id)}"]`))path.setAttribute('d',geometry);
         continue;
       }
@@ -1267,7 +1306,7 @@ window.DesktopWorkbench = (() => {
       }
       paths.push(group);
     }
-    if (!movedId) {
+    if (!moved) {
       layer.replaceChildren(...paths);
       if(focused)(layer.querySelector(`[data-edge-id="${CSS.escape(focused)}"]`) || $('desktop-workflow-canvas')).focus({preventScroll:true});
     }
@@ -3358,13 +3397,13 @@ window.DesktopWorkbench = (() => {
       data:()=>showingRun()?null:graph,node:nodeById,selected:()=>nodeById(selected),owner:()=>AnalysisMode.capture().key,
       editable:()=>AnalysisMode.active()===professional && !showingRun() && board.getClientRects().length,
       commit,message:setMessage,copy:safeNode,duplicate:duplicateNode,remove:removeNode,removeEdge:removeConnection,run:runWorkflow,undo,redo,
-      fit:fitCanvas,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),
+      fit:fitCanvas,arrange:arrangeNodes,typeLabel:nodeTypeLabel,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),
       world:event=>worldPoint(canvasPoint(board,event)),
       screen:point=>{const rect=board.getBoundingClientRect();return {x:rect.left+canvasPan.x+point.x*canvasZoom,y:rect.top+canvasPan.y+point.y*canvasZoom};},
       center:centerCanvas,
       canvasFocus:()=>board.focus({preventScroll:true}),
       annotationFocus:()=>{if(!desktop.matches && inspectorOpen)showCanvasPanel('inspector',false);},
-      boxSelect:ids=>{selected=ids[0] || '';renderCanvas();renderInspector();persistUI();},
+      boxSelect:ids=>{selected=ids[0] || '';selectedEdge=null;renderCanvas();renderInspector();persistUI();},
       panning:()=>canvasUI?.panning(),
       debugReason:node=>NodeUI.entryKind(NodeUI.startConfig(graph))!=='manual'?'请使用入口的触发测试':node.data.enabled===false?'节点已停用':
         workflowCatalog?.nodes[node.data.type]?.testable?'':'此节点不支持单步调试',
@@ -3831,11 +3870,12 @@ window.DesktopWorkbench = (() => {
       return 0;
     };
     const updateDrag = () => {
-      const {id, position, offset} = canvasDrag;
+      if(graph!==canvasDrag.source || showingRun())return;
+      const {ids,position,origin}=canvasDrag;
       const world = worldPoint(position);
-      canvasDrag.preview = {x: world.x - offset.x, y: world.y - offset.y};
-      drawNodePosition(nodeElement(id), canvasDrag.preview);
-      renderEdges(id);
+      canvasDrag.preview=shiftedPositions(ids,world.x-origin.x,world.y-origin.y);
+      for(const [id,point] of canvasDrag.preview)drawNodePosition(nodeElement(id),point);
+      renderEdges(canvasDrag.preview);
     };
     const panAtEdge = timestamp => {
       canvasDrag.frame = null;
@@ -3867,8 +3907,9 @@ window.DesktopWorkbench = (() => {
       const box=clearOnClick&&(event.shiftKey||canvasUI?.boxSelecting());
       canvasDrag = {pointerId:event.pointerId,id:node?.id,box,clearOnClick,start,pan:canvasPan,preview:null,frame:null,lastFrame:null};
       if (node) {
-        const world = worldPoint(start);
-        canvasDrag.offset = {x: world.x - node.position.x, y: world.y - node.position.y};
+        canvasDrag.source=graph;
+        canvasDrag.origin=worldPoint(start);
+        canvasDrag.ids=selectionFor(node.id);
       } else canvas.classList.add(box?'selecting-box':'panning');
       canvas.focus({preventScroll:true});
       canvas.setPointerCapture(event.pointerId);
@@ -3894,15 +3935,15 @@ window.DesktopWorkbench = (() => {
     });
     const finish = event => {
       if (event.pointerId !== canvasDrag?.pointerId) return;
-      const {id, box, clearOnClick, start, moved, preview, frame} = canvasDrag;
+      const {id, box, clearOnClick, start, moved, preview, frame, source} = canvasDrag;
       canvasDrag = null;
       if (frame !== null) cancelAnimationFrame(frame);
       canvas.classList.remove('panning','selecting-box');
       if(box)canvasUI?.marquee(start,event.type==='pointerup'?canvasPoint(canvas,event):start,true);
       else if(moved)canvasUI?.ignoreClick();
       else if(clearOnClick && event.type==='pointerup')canvasUI?.clearSelection();
-      if (id && event.type === 'pointerup') {
-        if (preview) moveNode(id, preview);
+      if (id && event.type === 'pointerup' && graph===source && !showingRun()) {
+        if (preview) moveNodes(id, preview);
         else selectNode(id, true);
       } else if (id && preview) renderCanvas();
       saveCanvasViewport();

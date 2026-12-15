@@ -110,7 +110,29 @@
       assert(!runDialog(),'Invalid graph reached execution');
       assert(problem.querySelector('.desktop-flow-issue'),'Issue has no node or edge navigation');
       click(problem,'关闭');sessionStorage.removeItem(storage);
-      window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true};
+      const detached=graph();detached.edges.pop();
+      const pending=detached.nodes.slice(0,2).map(node=>[node.id,{...node.data,label:'待修改 '+node.id}]);
+      detached.nodes.push(newNode('tool','query',1150,145,{tool:'synthetic',arguments:{subject:{source:'entry.message'}}}));
+      DesktopWorkbench.useDefinition({...model,id:'canvas-editors',graph:detached,draft_edits:pending});
+      WorkflowChat.showCanvas();DesktopWorkbench.fitCanvas();
+      const previousConfirm=window.confirm;
+      try {
+        window.confirm=()=>true;
+        right(card('entry'),center(card('entry')));row('删除');
+        assert(card('entry')&&graph().nodes.find(item=>item.id==='query').data.config.arguments.subject.source==='entry.message',
+          '删除唯一入口丢失了工具变量配置');
+        const first=card('entry').getBoundingClientRect(), last=card('query').getBoundingClientRect();
+        drag(board(),{x:first.left-5,y:first.top-5},{x:last.right+5,y:first.bottom+5},board(),{shiftKey:true});
+        assert(board().querySelectorAll('.box-selected').length===4,'未选中待删除的四个节点');
+        focus();keys(board(),'Delete');
+        assert(!graph().nodes.length&&!DesktopWorkbench.canvasSnapshot().edits.length,'旧表单残留在空画布中');
+        $('desktop-workflow-undo').click();
+        const restored=DesktopWorkbench.canvasSnapshot();
+        assert(restored.graph.nodes.length===4&&restored.edits.length===2&&restored.edits.every(([id,item])=>item.label==='待修改 '+id),
+          '撤销批量删除后未恢复两个独立表单');
+      }finally{window.confirm=previousConfirm;}
+      window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true,
+        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true};
       return;
     }
     DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();
@@ -153,8 +175,49 @@
     combined.click();
     assert(combined.getAttribute('aria-pressed')==='true','The combined control should enable marquee without a keyboard');
     box({pointerType:'touch'});
+    const baseline=graph(), original=JSON.stringify(baseline);
+    const point=center(card('brief'));
+    drag(card('brief'),point,{x:point.x+36,y:point.y+24},board());
+    const positions=graph().nodes.map(({position},i)=>({x:position.x-baseline.nodes[i].position.x,y:position.y-baseline.nodes[i].position.y}));
+    assert(positions[0].x>0&&positions[0].y>0&&at(positions[0],positions[1])&&at(positions[2],{x:0,y:0}),'框选节点未整体移动');
+    keys(card('brief'),'ArrowRight',{shiftKey:true});
+    assert(graph().nodes.slice(0,2).every((item,i)=>at(item.position,{x:baseline.nodes[i].position.x+positions[i].x+32,y:baseline.nodes[i].position.y+positions[i].y})),
+      '方向键未同步移动选区');
+    await stage('selection');
+    $('desktop-workflow-undo').click();$('desktop-workflow-undo').click();
+    assert(JSON.stringify(graph())===original,'整体移动未按操作次数撤销');
+    box({shiftKey:true});
+    const oldConfirm=window.confirm;
+    try{
+      let warning='';
+      window.confirm=value=>{warning=value;return false;};
+      focus();keys(board(),'Delete');
+      assert(warning.includes('2 个节点')&&warning.includes('2 条连线')&&warning.includes('需检查变量引用')&&JSON.stringify(graph())===original,
+        '取消批量删除时内容发生变化或没有影响提示');
+      window.confirm=()=>true;
+      tool('more').click();row('删除选中节点');
+      assert(graph().nodes.length===1&&graph().nodes[0].id==='reply'&&!graph().edges.length,'删除选区未清理相关连线');
+      $('desktop-workflow-undo').click();
+      assert(JSON.stringify(graph())===original,'批量删除撤销未恢复全部节点和连线');
+      $('desktop-workflow-redo').click();
+      assert(graph().nodes.length===1&&!graph().edges.length,'批量删除重做失败');
+      $('desktop-workflow-undo').click();
+    }finally{window.confirm=oldConfirm;}
     keys(board(),'Escape');
     assert(combined.getAttribute('aria-pressed')==='false','Escape should restore the combined tool');
+    tool('more').click();row('自动排列节点');
+    assert(JSON.stringify(graph())!==original&&JSON.stringify(graph().edges)===JSON.stringify(baseline.edges),'自动排布无效或修改了连线');
+    $('desktop-workflow-undo').click();
+    assert(JSON.stringify(graph())===original,'自动排布未完整撤销');
+    focus();keys(board(),'f',{ctrlKey:true});
+    const finder=document.querySelector('dialog[open][aria-label="查找画布节点"]');
+    const search=finder.querySelector('input');
+    search.value='BRIEF';search.dispatchEvent(new Event('input'));
+    assert(finder.querySelectorAll('[data-find-node]').length===1,'画布查找未匹配节点 ID');
+    await stage('find-node');
+    keys(search,'Enter');
+    assert(!finder.open&&card('brief').classList.contains('selected')&&JSON.stringify(graph())===original,'定位未选中目标或修改了草稿');
+    DesktopWorkbench.fitCanvas();
     const blank=area(.25,.72);
     right(board(),blank);assert(!menu().hidden&&menu().textContent.includes('Alt + R')&&!menu().textContent.includes('更改节点'),'Wrong blank menu');
     await stage('blank-menu');row('添加节点');

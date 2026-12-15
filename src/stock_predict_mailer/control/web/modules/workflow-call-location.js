@@ -14,7 +14,34 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     window.removeEventListener('hashchange',close);
   },{once:true});
 
-  function neighbors(title,rows) {
+  let current, request;
+  const stack = [];
+  const original = {step:item.step,id:item.event_id};
+  function navigate(next) {
+    current.scroll = layer.scrollTop;
+    current.expand = body.querySelector('.call-timeline')?.open;
+    stack.push(current);
+    if (stack.length>40) stack.shift();
+    load(next);
+  }
+  function back() {
+    if (stack.length) load(stack.pop());
+  }
+  function controls() {
+    const bar = mk('div','revision-heading');
+    text(bar,'span','原始调用 #'+item.event_id+' · '+item.step);
+    if (stack.length) {
+      const prev = button('返回上一节点',back);
+      prev.dataset.chainBack = 'true';
+      bar.append(prev);
+    }
+    if (stack.length || current.id!==item.event_id) bar.append(button('恢复原调用',()=>{
+      stack.length=0;
+      load({...original});
+    }));
+    body.append(bar);
+  }
+  function neighbors(title,rows,trace,upstream) {
     if (!rows.length) return;
     text(body,'h3',title+' · '+rows.length);
     for (const row of rows) {
@@ -22,6 +49,17 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       text(group,'strong',row.label+' ('+row.id+')');
       text(group,'div',[states[row.state] || '无状态证据',row.linked ? '直接连线' : '跨节点引用',
         row.inputs.length ? '工具参数'+row.inputs.map(state=>inputs[state]).join('、') : '无参数读取证据'].join(' · '));
+      const step = trace.get(row.id);
+      const target = upstream ? trace.get(current.step) : step;
+      const source = upstream ? row.id : current.step;
+      const evidence = !row.linked ? '' : !target?.parents ? '仅有静态连接' :
+        target.parents.includes(source) ? '已命中上游分支' : '未命中此连线';
+      text(group,'div',[evidence,step?.call ? '有 '+step.calls+' 条调用记录' : '未取得调用证据'].filter(Boolean).join(' · '));
+      if (step?.call) {
+        const go = button('查看调用 #'+step.call,()=>navigate({step:row.id,id:step.call}));
+        go.dataset.chainNode = row.id;
+        group.append(go);
+      }
       body.append(group);
     }
   }
@@ -39,6 +77,7 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       return parts.join(' · ');
     }
     function select(row) {
+      current.selected=row.event_id;
       info.replaceChildren();
       const parts = ['调用 #'+row.event_id,ToolActivity.title(row.binding),ordinal(row),states[row.status] || '状态未知'];
       text(info,'p',parts.filter(Boolean).join(' · '));
@@ -52,7 +91,7 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     if (!timeline) return select(call);
     const list = mk('details','revision-path call-timeline');
     const rows = timeline.items;
-    list.open = rows.length>1;
+    list.open = current.expand ?? (rows.length>1);
     text(list,'summary','节点调用时间线 · '+rows.length+' 条');
     if (timeline.more_before) text(list,'p','还有更早的调用未显示','hint');
     for (const [index,row] of rows.entries()) {
@@ -67,20 +106,21 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
       const labels = [recovered ? '重试调用成功' : states[row.status],decision];
       if (row.gap) labels.push('缺少相邻的上次尝试记录');
       text(line,'span',labels.filter(Boolean).join(' · '));
-      if (row.event_id===call.event_id) text(line,'strong','原记录');
+      if (row.event_id===item.event_id) text(line,'strong','原记录');
       list.append(line);
     }
     if (timeline.more_after) text(list,'p','还有更晚的调用未显示','hint');
     body.append(list);
-    select(call);
+    select(rows.find(row=>row.event_id===current.selected) || call);
   }
-  function render({location,call,run,revision,timeline}) {
+  function render({location,call,run,revision,timeline,trace=[]}) {
     const node = location.node;
     if (revision!==item.revision || run.id!==item.task || call.task!==run.id || call.workflow!==item.workflow ||
-        call.revision!==revision || call.event_id!==item.event_id || call.step!==item.step || node.id!==item.step ||
-        call.binding!==item.binding || call.attempt!==item.attempt || call.status!==item.status)
+        call.revision!==revision || call.event_id!==current.id || call.step!==current.step || node.id!==current.step ||
+        (current.id===item.event_id && (call.binding!==item.binding || call.attempt!==item.attempt || call.status!==item.status)))
       throw Error('调用与历史记录不符');
     body.replaceChildren();
+    controls();
     text(body,'h3',location.name);
     text(body,'p','保存版本 '+revision.slice(0,12)+' · 任务 '+run.id.slice(0,8)+' · '+(states[run.state] || '状态未知'),'hint');
     const card = mk('section','revision-node');
@@ -90,28 +130,55 @@ window.WorkflowCallLocation = ({item,scope,dialog,mk,button}) => {
     card.append(head);
     body.append(card);
     attempts(card,call,timeline);
-    neighbors('上游节点',location.upstream);
-    neighbors('下游节点',location.downstream);
+    const byId=new Map(trace.map(row=>[row.id,row]));
+    neighbors('下游节点',location.downstream,byId,false);
+    neighbors('上游节点',location.upstream,byId,true);
+    const chain=mk('details','revision-path');
+    text(chain,'summary','全流程执行记录 · '+trace.length+' 个节点');
+    text(chain,'p','按首次步骤事件排序。先后顺序不代表触发关系，跳过和无步骤记录的节点列在末尾。','hint');
+    for (const row of trace) {
+      const line=mk('div','revision-heading');
+      text(line,'strong',(row.order ? row.order+' · ' : '')+row.id+(row.id===node.id?'（当前）':''));
+      text(line,'span',states[row.state] || (row.call?'已执行 · 缺少节点终态':'历史证据不完整'));
+      if (row.call && row.id!==node.id)
+        line.append(button('查看 #'+row.call,()=>navigate({step:row.id,id:row.call})));
+      chain.append(line);
+    }
+    chain.open=!!current.chain;
+    chain.ontoggle=()=>{ if (chain.isConnected) current.chain=chain.open; };
+    body.append(chain);
     text(body,'p','节点状态和参数读取记录覆盖本次任务。多次尝试时，无法据此确认某一次尝试读取了哪些参数。','hint');
   }
 
-  async function load() {
+  async function load(target) {
+    request?.abort();
+    const ticket=request=new AbortController();
+    current=target;
+    const active=()=>ticket===request && visible();
     if (!visible()) return;
     body.replaceChildren();
+    controls();
     const message = text(body,'p','正在核对原始版本与调用记录…','hint');
     message.role = 'status';
     try {
       const path = ['workflows','definitions',item.workflow,'revisions',item.revision,'runs',item.task]
-        .map(encodeURIComponent).join('/')+'?'+new URLSearchParams({call:item.event_id});
-      const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]);
+        .map(encodeURIComponent).join('/')+'?'+new URLSearchParams({call:target.id});
+      const signal = AbortSignal.any([controller.signal,ticket.signal,AbortSignal.timeout(10000)]);
       const result = await api(path,'GET',undefined,signal,scope);
-      if (visible()) render(result);
+      if (!active()) return;
+      render(result);
+      const focus=body.querySelector('[data-chain-back]') || body.querySelector('h3');
+      if (focus.tagName==='H3') focus.tabIndex=-1;
+      focus.focus({preventScroll:true});
+      layer.scrollTop=target.scroll || 0;
     } catch {
-      if (!visible()) return;
-      body.replaceChildren(message);
+      if (!active()) return;
+      body.replaceChildren();
+      controls();
+      body.append(message);
       message.textContent = '无法定位这次调用。请检查历史版本是否可见，或稍后重试。';
-      body.append(button('重新定位',load));
+      body.append(button('重新定位',()=>load(target)));
     }
   }
-  load();
+  load({...original});
 };

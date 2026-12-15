@@ -148,6 +148,26 @@
           assert(info.textContent.includes('节点已完成') && !info.textContent.includes('MCP_UNAVAILABLE'),'stale failure');
         }
         await stage(recovered?'call-recovered':'call-timeline');
+        const jump=dialog.querySelector('[data-chain-node=backup]');
+        if (recovered) assert(!jump && dialog.textContent.includes('已跳过'),'跳过的备用工具不应有调用');
+        else {
+          buttons[1].click();
+          assert(jump && jump.parentNode.textContent.includes('已命中上游分支'),'缺少备用调用');
+          jump.scrollIntoView({block:'center'});
+          const offset=dialog.scrollTop;
+          jump.click();
+          await wait(()=>dialog.querySelector('.revision-node')?.textContent.includes('备用资料查询'),'备用节点');
+          assert(dialog.querySelector('[data-chain-node=fetch]') && dialog.textContent.includes('原始调用 #'+locate.dataset.call),'未保留上游或原记录');
+          await stage('call-chain');
+          dialog.querySelector('[data-chain-back]').click();
+          await wait(()=>dialog.querySelector('.revision-node')?.textContent.includes('重试自 #'+locate.dataset.call),'返回重试');
+          assert(dialog.querySelector('.call-timeline').open && form.elements.task.value===task.id,'展开或筛选状态丢失');
+          dialog.querySelector('[data-chain-node=backup]').click();
+          await wait(()=>dialog.querySelector('.revision-node')?.textContent.includes('备用资料查询'),'再次定位');
+          [...dialog.querySelectorAll('button')].find(btn=>btn.textContent==='恢复原调用').click();
+          await wait(()=>dialog.querySelector('.revision-node')?.textContent.includes('调用 #'+locate.dataset.call+' · '),'原始调用');
+          assert(reads===5 && offset>=0,'额外读取');
+        }
         dialog.close();
       } finally {
         window.fetch=original;
