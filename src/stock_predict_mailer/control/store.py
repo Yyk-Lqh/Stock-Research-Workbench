@@ -200,9 +200,16 @@ class Store:
             raise ServiceError("INVALID_CONFIG", "邮件授权须使用单一邮箱地址") from None
         if value["agents"]["main"]["endpoint_id"]:
             raise ServiceError("INVALID_CONFIG", "主 Agent 编排在本机运行，A2A 对端仅用于子 Agent")
+        previous = self.settings()["agents"]
+        main_tools = set(value["agents"]["main"]["tools"])
+        removed = set(previous["main"]["tools"]) - main_tools
         for role, conf in value["agents"].items():
             if role != "main" and conf["tools"]:
-                raise ServiceError("PERMISSION_DENIED", "子 Agent 本阶段不开放工具；由主 Agent 获取并校验事实")
+                # Revoking a parent binding must never be blocked by its previous role grants.
+                inherited = removed.intersection(previous[role]["tools"])
+                conf["tools"] = [tool for tool in dict.fromkeys(conf["tools"]) if tool not in inherited]
+                if (conf["endpoint_id"] and conf["tools"]) or any(tool not in main_tools for tool in conf["tools"]):
+                    raise ServiceError("PERMISSION_DENIED", "仅本机角色可使用主 Agent 已授权的只读工具")
             mid = conf["model_id"] or value["default_model_id"]
             if mid:
                 effective_temperature(self.get("models", mid), value, role)
@@ -210,7 +217,9 @@ class Store:
                 self.get("agents", conf["endpoint_id"])
             for tool in conf["tools"]:
                 sid, sep, name = tool.partition(":")
-                if not sep or name not in self.get("mcp", sid)["allowed_tools"]:
+                profile = self.get("mcp", sid) if sep else None
+                if not profile or name not in profile["allowed_tools"] or (
+                        role != "main" and profile["effects"].get(name) != "read"):
                     raise ServiceError("PERMISSION_DENIED", "角色工具必须属于服务允许清单")
         if value["mail"]["transport"] == "mcp":
             server = self.get("mcp", value["mail"]["mcp_server_id"])

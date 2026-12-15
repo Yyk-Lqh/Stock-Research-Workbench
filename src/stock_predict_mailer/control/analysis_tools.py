@@ -87,6 +87,19 @@ def context_facts(raw, arguments):
     return facts
 
 
+def checked_facts(raw, arguments, prediction, extra=None):
+    synthetic = raw.get("synthetic")
+    if synthetic is not None and type(synthetic) is not bool:
+        raise ServiceError("INVALID_TOOL_DATA", "工具合成标记无效")
+    incoming = context_facts(raw, arguments)
+    sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
+    if any(source.lower().startswith("mock") for source in sources):
+        synthetic = True
+    if synthetic and not prediction["synthetic"]:
+        raise ServiceError("TOOL_SYNTHETIC_MISMATCH", "合成工具资料不能用于非合成预测报告")
+    return incoming, sources, synthetic
+
+
 def _compatible(tool):
     inputs = tool["inputSchema"]
     probe = _arguments(inputs, "DEMO.SZ", "2000-01-01T00:00:00+00:00")

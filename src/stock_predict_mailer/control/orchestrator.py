@@ -21,7 +21,7 @@ from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
-from . import analysis_tools, finance_tools, market_context, prediction_review
+from . import analysis_tools, finance_tools, market_context, prediction_review, role_tools
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -56,6 +56,7 @@ class TaskRequest(Closed):
     market_subject: str | None = Field(default=None, max_length=12)
     tools: list[str] | None = None
     tool_selection: Literal["installed"] | None = None
+    role_tools: dict[Literal["prediction", "risk", "advice"], str] = Field(default_factory=dict, max_length=3)
     chart_data: dict | None = None
     goal: Literal["overview", "risk", "comparison"] = "overview"
     conversation_id: str | None = None
@@ -140,6 +141,7 @@ def task_brief(request):
             **({"tools": [{"id": key, "name": item["name"], "source": item["source"]}
                           for key, item in request["_installed_tools"].items()],
                 "tool_dispatch_tracking": True} if "_installed_tools" in request else {}),
+            **({"role_tools": request["role_tools"]} if request.get("role_tools") else {}),
             **({"submission": request["_submission"]} if "_submission" in request else {}),
             **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private",
                 "knowledge_library": request.get("knowledge_library", "default")}
@@ -287,7 +289,7 @@ class Orchestrator:
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
         if mode not in MODES or (graph is not None) != (mode == PROFESSIONAL):
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
-        if mode != STANDARD and ({"expert_id", "expert_market", "tool_selection"} & raw.keys()):
+        if mode != STANDARD and ({"expert_id", "expert_market", "tool_selection", "role_tools"} & raw.keys()):
             raise ServiceError("INVALID_INPUT", "专家选择仅用于普通分析")
         if mode != STANDARD and "market_subject" in raw:
             raise ServiceError("INVALID_INPUT", "本轮行情授权仅用于通用分析")
@@ -394,6 +396,8 @@ class Orchestrator:
             if installed_selection:
                 selection = request["_installed_tools"] = analysis_tools.freeze(self.store, owner, raw.get("tools"), request)
                 settings["agents"]["main"]["tools"] = [key for key in selection if key not in analysis_tools.BUILTINS]
+            if request.get("role_tools"):
+                role_tools.freeze(self, settings, request)
             if request.get("market_subject") is not None and market_context.TOOL not in request.get("_installed_tools", {}):
                 raise ServiceError("INVALID_INPUT", "行情授权需要选择本轮沪深收盘行情工具")
             if admission := settings.get("_model_admission"):
@@ -810,19 +814,11 @@ class Orchestrator:
                         details.update(input_keys=list(arguments), retry_count=attempt - 1)
                     raw = await self.mcp.call(sid, name, arguments, role_tools=tools,
                                               before_call=dispatch, **contract_check)
+                    authorize()
                     if workflow_spec is not None:
-                        authorize()
                         details.update(output_keys=workflow_agent.receipt_keys(raw))
                     extra = chart_data(raw.get("chart_data"), p)
-                    synthetic = raw.get("synthetic")
-                    if synthetic is not None and type(synthetic) is not bool:
-                        raise ServiceError("INVALID_TOOL_DATA", "工具合成标记无效")
-                    incoming = analysis_tools.context_facts(raw, arguments)
-                    sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
-                    if any(source.lower().startswith("mock") for source in sources):
-                        synthetic = True
-                    if synthetic and not p["synthetic"]:
-                        raise ServiceError("TOOL_SYNTHETIC_MISMATCH", "合成工具资料不能用于非合成预测报告")
+                    incoming, sources, synthetic = analysis_tools.checked_facts(raw, arguments, p, extra)
                     if {f["id"] for f in facts} & {f["id"] for f in incoming}:
                         raise ServiceError("INVALID_TOOL_DATA", "外部事实 ID 与已有事实冲突")
                 except ServiceError as exc:
@@ -954,7 +950,9 @@ class Orchestrator:
         notes, children, results = [], [], []
         expert = request.get("_expert")
         specialist = expert and expert["id"] != "general"
-        tools = [] if specialist else settings["agents"]["main"]["tools"]
+        assignments = request.get("role_tools", {})
+        tools = [] if specialist else [key for key in settings["agents"]["main"]["tools"] if key not in assignments.values()]
+        contributions = {}
         selected = request.get("_installed_tools")
         market_lookup = market_context.TOOL in (selected or {}) and not specialist
         financial = [key for key in selected or {} if key in finance_tools.CATALOG] if not specialist else []
@@ -1058,6 +1056,8 @@ class Orchestrator:
         complexity = request["complexity"]
         complex_task = complexity == "complex" or (complexity == "auto" and (len(facts) > 1 or bool(p["metrics"])))
         planned = main["delegate_roles"] if complex_task and budget.limits["max_subagents"] else []
+        if assignments:
+            planned = list(dict.fromkeys([*assignments, *planned]))
         limit = settings["limits"]
         if request["depth"] >= limit["max_depth"]:
             if planned:
@@ -1081,7 +1081,7 @@ class Orchestrator:
             started = time.monotonic()
             child_id = uuid.uuid4().hex
             child = {"id": child_id, "role": role, "status": "working", "depth": request["depth"] + 1,
-                     "tools": [], "data_fields": ["prediction", "facts"]}
+                     "tools": [assignments[role]] if role in assignments else [], "data_fields": ["prediction", "facts"]}
             child_task = a2a_task(child_id, "working", context_id=tid, mode=request.get("_mode", STANDARD))
             if owner:
                 self.memory.bind_child(owner, cid or "", child_id, task=child_task)
@@ -1093,22 +1093,37 @@ class Orchestrator:
                 async with asyncio.timeout(min(limit["child_timeout_seconds"], max(0.01, budget.deadline - time.monotonic()))):
                     # Lifecycle belongs here; local child uses the same structured A2A contract.
                     from .a2a import A2AService, message
+                    child_data, child_settings = data, settings
+                    if role in assignments:
+                        extra, receipt = await role_tools.fetch(self, request, role, facts, progress)
+                        child_data = {**data, "facts": [*facts, *extra]}
+                        child_settings = {**settings, "_model_admission": request["_role_models"][role]}
+                        role_tools.check(self, request, role, budget)
                     if settings["agents"][role]["endpoint_id"]:
                         result = await self.role(role, data, settings, budget)
                     else:
                         reply = await A2AService(self).dispatch({"jsonrpc": "2.0", "id": child_id, "method": "message/send",
-                                                                "params": {"message": message({**data, "depth": 1, "tools": []}, tid)}}, role,
-                                                               inline=(settings, budget, child_id))
+                                                                "params": {"message": message({**child_data, "depth": 1, "tools": []}, tid)}}, role,
+                                                               inline=(child_settings, budget, child_id))
                         if "error" in reply:
                             raise ServiceError(reply["error"]["data"]["code"], "子 Agent 失败")
                         raw = reply["result"]["artifacts"][0]["parts"][0]["data"]
-                        result = validate_result(raw, role, p, facts)
+                        result = validate_result(raw, role, p, child_data["facts"])
+                        if role in assignments:
+                            role_tools.check(self, request, role, budget)
+                            contributions[role] = extra, receipt
                 child.update(status="completed", result=result)
                 self.store.task(child_id, a2a_task(child_id, "completed", context_id=tid, result=result, mode=request.get("_mode", STANDARD)))
                 progress.emit("step", step=role, status="completed", label=f"{role} 子 Agent 已完成", summary=result["conclusions"],
                               duration_ms=round((time.monotonic() - started) * 1000))
             except (ServiceError, TimeoutError) as exc:
                 code = exc.code if isinstance(exc, ServiceError) else "CHILD_TIMEOUT"
+                if code in ("CANCELLED", "TASK_TIMEOUT"):
+                    self.store.task(child_id, a2a_task(child_id, "canceled", context_id=tid, mode=request.get("_mode", STANDARD)))
+                    progress.emit("step", step=role, status="canceled", label=f"{role} 子 Agent 已取消", code=code)
+                    raise
+                if role in assignments:
+                    role_tools.record(progress, request, receipts, role, {"status": "failed", "code": code})
                 child.update(status="degraded", error=code)
                 warning = f"{role}/{code}：子 Agent 失败，未采纳其结论。"
                 self.store.task(child_id, a2a_task(child_id, "failed", context_id=tid, error={"code": code}, mode=request.get("_mode", STANDARD)))
@@ -1138,6 +1153,10 @@ class Orchestrator:
                         job.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
             budget.check()
+            if contributions:
+                facts = role_tools.combine(self, request, progress, facts, contributions, receipts)
+                main_data["facts"] = facts
+                c = {"schema_version": "1", "context_id": "task-" + tid, "subject": p["subject"], "facts": facts}
             for child in children:
                 if child["status"] == "completed":
                     results.append(child["result"])
@@ -1153,6 +1172,8 @@ class Orchestrator:
                 results.append(merged)
             except ServiceError as exc:
                 notes.append(exc.code + "：汇总调用失败，采用经过校验的已有结论。")
+        for role in contributions:
+            role_tools.check(self, request, role, budget)
         analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress)
         if request.get("_prediction_run"):
             analysis["prediction_run"] = request["_prediction_run"]
