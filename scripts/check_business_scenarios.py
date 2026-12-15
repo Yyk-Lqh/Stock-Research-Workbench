@@ -17,6 +17,12 @@ CASES = {
     "05-06-permissions": "test_workflow_tool_contract.WorkflowToolContractTests.test_stdio_discover_review_debug_run_revoke_restore_and_endpoint_change",
     "08-workspaces": "test_mode_isolation.ModeIsolationTests.test_two_live_workspaces_scope_models_knowledge_tasks_and_history",
     "08-modes": "test_mode_isolation.ModeIsolationTests.test_conversations_and_tasks_enforce_mode_and_keep_global_history",
+    "09-readonly-get": "test_openapi_get.GetWorkflowTests.test_get_from_workflow_agent_history_and_revocation",
+    "10-execution-chain": "test_workflow_tool_recovery.ToolRecoveryTests.test_exhausted_then_real_backup_only",
+    "11-cancel": "test_workflow_chat.WorkflowChatTests.test_cancel_retry_and_legacy_version_matching",
+    "12-backup": "test_workspace_backup.BackupTests.test_concurrent_predictions_history_and_quiesced_backup",
+    "13-roles": "test_control.OrchestrationTests.test_parallel_children_share_budget_keep_context_and_merge_in_plan_order",
+    "14-cancel-roles": "test_control.OrchestrationTests.test_cancel_drains_parallel_children_and_skips_merge",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
@@ -31,7 +37,16 @@ def clean(obj):
 
 
 def collect(case, folder):
-    calls, runs = [], {}
+    from stock_predict_mailer.control.store import Store
+
+    calls, runs, stores = [], {}, {}
+    store_task = Store.task
+
+    def record_store(store, tid, value=None, **options):
+        task = store_task(store, tid, value, **options)
+        if value is not None:
+            stores[tid] = store
+        return task
     original = httpx.Client.send
 
     def capture(client, request, **options):
@@ -53,14 +68,30 @@ def collect(case, folder):
                 tid = task["id"]
                 if tid not in runs:
                     events = []
-                    server = getattr(case, "servers", {}).get(request.url.port, case.server)
-                    while chunk := server.store.events(tid, events[-1]["seq"] if events else 0):
+                    server = getattr(case, "servers", {}).get(request.url.port, getattr(case, "server", None))
+                    store = stores.get(tid) or server.store
+                    while chunk := store.events(tid, events[-1]["seq"] if events else 0):
                         events.extend(chunk)
                     runs[tid] = {"state": task["status"]["state"], "events": events, "result": task.get("artifacts"),
                                  "nodes": [event for event in events if event["kind"] == "node_result"]}
         return response
 
-    with patch.object(httpx.Client, "send", capture):
+    def collect_roles():
+        for tid, store in list(stores.items()):
+            task = store_task(store, tid)
+            events = store.events(tid)
+            runs[tid] = {"state": task["status"]["state"], "events": events, "result": task.get("artifacts"),
+                         "nodes": [event for event in events if event["kind"] == "step"]}
+
+    if case.id().startswith("test_control.OrchestrationTests."):
+        setup = case.setUp
+
+        def prepare():
+            setup()
+            case.addCleanup(collect_roles)
+
+        case.setUp = prepare
+    with patch.object(httpx.Client, "send", capture), patch.object(Store, "task", record_store):
         result = unittest.TextTestRunner(verbosity=2).run(case)
     ok = result.wasSuccessful() and not result.skipped
     evidence = {"synthetic": True, "test": case.id(), "passed": ok, "requests": calls, "runs": runs}
