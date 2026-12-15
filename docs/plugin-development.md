@@ -108,3 +108,22 @@ $tool
 4. `GET /api/memory/tools/{binding}/history` 按单个路径段编码绑定。专业模式带 `X-Analysis-Mode: professional`，缺省普通模式。取当前身份该模式近 100 个任务中最多 12 条非运行中事件，返回 `items` 的 `task / timestamp / step / status / duration_ms`，部分事件无耗时。它是近期活动视图，完整历史在任务中查看。
 5. 在「工具中心 → 调用记录」按标识、来源或执行结果筛选，点击「查看任务」核对原始运行。切换身份或模式后重新查询。新工具使用既有 `Progress.tool` 上下文记录尝试与预算，提供稳定的 `tool` 标识和 `transport`。预测检查及渲染步骤使用 `Progress.plugin` 记录已在工作流计步的本地操作，外部调用仍需原来的授权与预算。列表不读取事件中的自由文本。详见[控制接口](control-api.md)和[稳定性验收](tool-history-20261213.md)。
 6. 开发验收再跑 `test_workflow_tool_contract.py`、`test_plugin_lifecycle.py`、`test_workflow_agent_node.py`、`test_prediction_tool_chain.py` 及浏览器 `tool-fields`。构建与复跑方法见[验收报告](plugin-acceptance-20261213.md)。
+
+## 工作区声明式导出插件（2026-12-14）
+
+在工具中心「添加插件」选择本地声明，粘贴以下 UTF-8 清单，查看预检结果后确认。专业画布的插件管理也提供声明操作。示例由内置导出器解释，输入为已授权快照的行集合，输出写入调用者指定的文件。清单没有脚本入口、凭据、输出路径和网络权限。
+
+```json
+{
+  "id": "export_example",
+  "kind": "exporter",
+  "label": "合成数据导出",
+  "api_version": 1,
+  "export": {"format": "json"}
+}
+```
+
+- 试用时运行 `.venv/Scripts/python -m unittest discover -s tests -p test_plugin_versions.py -v`。该示例测试在临时工作区完成安装、实际写出空数组、升级为带 BOM 的 CSV、停用、拒绝导出、回退、启用及移除。实际导出入口为 `dataset-export`。停用保留清单，卸载会移除当前与备份声明。
+- 使用相同 ID，把 `export` 改为 `{"format":"csv","bom":true}` 重新预检。对比格式、状态和指纹。版本使用清单原始字节的 SHA-256，换行也会影响指纹。只保留上一版，回退会消耗备份，保留当前启停状态。GitHub 更新只读原仓库且要求标识相同，本地清单不能覆盖该来源。
+- `POST /api/plugins/declarations/preview` 接受 `{"action":"local","manifest":"…"}`，其中 manifest 为上面的 JSON 文本。其他动作使用 `{"action":"disable","id":"export_example"}`，支持 `enable`、`disable`、`update`、`rollback`。确认时带上原参数和响应中的完整 `expected`，发给 `POST /api/plugins/declarations/apply`。须使用已认证会话及 CSRF 令牌。候选字节、来源、当前或备份版本及启停状态变化均须重新预检。预检不会创建插件库。
+- 声明上限 8 KiB。未知字段、重复键、保留标识和不兼容的 API 版本会被拒绝。工作区级清单存入 `github-plugins.sqlite3`。该导出器只在导出命令中执行，不能直接充当 Agent 工具。需要工作流调用时可参考[只读 OpenAPI 本机示例](openapi-1214.md)和金融 MCP 服务。

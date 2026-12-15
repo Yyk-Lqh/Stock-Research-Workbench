@@ -1,6 +1,8 @@
 """Console history must page only the active owner's terminal events."""
 import json
+import sqlite3
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import test_control
@@ -53,6 +55,8 @@ class ToolHistoryTests(unittest.TestCase):
             self.log(private, tool="secret:hidden-value")
         page = self.page(limit=1)
         self.assertEqual([row["attempt"] for row in page["items"]], [2])
+        self.assertNotIn("event_id", page["items"][0])
+        self.assertNotIn("event_id", self.page(MODE)["items"][0])
         self.log(tid, attempt=3)
         older = self.page(limit=1, before=page["next_before"])
         self.assertIsNone(older["next_before"])
@@ -63,6 +67,69 @@ class ToolHistoryTests(unittest.TestCase):
         self.assertEqual(self.page(source="market")["items"], [])
         self.owner()
         self.assertFalse(self.page(before=page["next_before"])["items"])
+
+    def test_usage_matches_terminal_attempts_across_tasks_in_event_order(self):
+        peer = self.task(self.owner())
+        owner = self.owner()
+        first, second = self.task(owner), self.task(owner)
+        self.log(first, attempt=1, status="failed")
+        self.log(first, attempt=2)
+        self.log(first, tool="demo:other")
+        stamp = "2026-12-11T00:00:00Z"
+        self.log(second, timestamp=stamp)
+        for noise in ({"status": "running"}, {"kind": "step"}, {"kind": "agent_tool"}, {"transport": "invalid"}):
+            self.log(second, **noise)
+        for private in (peer, self.task(owner, "professional"), self.task(None)):
+            self.log(private)
+        usage = self.page(view="usage")
+        self.assertFalse(usage["truncated"])
+        self.assertEqual(usage["items"], [
+            {"binding": "demo:price", "count": 3, "recent": stamp},
+            {"binding": "demo:other", "count": 1, "recent": "2026-12-12T09:00:00+00:00"},
+        ])
+        self.assertEqual(sum(row["count"] for row in usage["items"]), len(self.page()["items"]))
+
+    def test_history_reader_cannot_write_and_sees_only_committed_events(self):
+        from stock_predict_mailer.control.tool_history import page
+
+        owner = self.owner()
+        tid = self.task(owner)
+        self.log(tid)
+        store = self.server.store
+        with store.history_reader() as reader:
+            with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+                reader.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)", (tid, "{}"))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with store.db() as writer:
+                writer.execute("INSERT INTO task_events(task_id,body) SELECT task_id,body FROM task_events WHERE task_id=?", (tid,))
+                jobs = [pool.submit(page, store, owner, "standard", query) for query in ({}, {"view": ["usage"]})]
+                self.assertEqual(len(jobs[0].result(timeout=5)["items"]), 1)
+                self.assertEqual(jobs[1].result(timeout=5)["items"][0]["count"], 1)
+        self.assertEqual(len(self.page()["items"]), 2)
+        self.assertEqual(self.page(view="usage")["items"][0]["count"], 2)
+
+    def test_binding_matches_exactly_before_limit(self):
+        tid = self.task(self.owner())
+        self.log(tid)
+        for other in ("demo:price_more", "demo:Price", "peer:price", "demo:price.2"):
+            self.log(tid, tool=other)
+        self.assertEqual([row["binding"] for row in self.page(binding="demo:price", limit=1)["items"]], ["demo:price"])
+        self.assertFalse(self.page(binding="price")["items"])
+        self.assertEqual(self.client.get(PATH, params={"binding": "a" * 194}).status_code, 400)
+
+    def test_summary_uses_only_measured_integer_counts_from_this_completed_event(self):
+        tid = self.task(self.owner())
+        self.log(tid)
+        self.log(tid, tool_counts={"argument_count": 1, "fact_count": 0, "point_count": 5, "raw": "hidden-value"})
+        self.log(tid, tool_counts={"argument_count": True, "fact_count": -1, "point_count": 2**31})
+        self.log(tid, tool_counts={"argument_count": "hidden-value", "fact_count": [], "point_count": 1.5})
+        self.log(tid, tool_counts={"raw": "hidden-value" * 100, "fact_count": 99})
+        self.log(tid, tool_counts='{"fact_count":99}')
+        self.log(tid, status="failed", tool_counts={"fact_count": 4})
+        keys = {"argument_count", "fact_count", "point_count"}
+        rows = self.page()["items"]
+        self.assertEqual([{k: item[k] for k in item.keys() & keys} for item in rows],
+                         [{}, {}, {}, {}, {}, {"argument_count": 1, "fact_count": 0, "point_count": 5}, {}])
 
     def test_damaged_legacy_event_cannot_block_upgrade_or_expose_its_payload(self):
         from stock_predict_mailer.control.store import Store
@@ -78,6 +145,39 @@ class ToolHistoryTests(unittest.TestCase):
         items = self.page()["items"]
         self.assertEqual([(e["binding"], e["source"]) for e in items], [("fixture:old", "mcp")])
 
+    def test_combined_filters_trace_and_scoped_usage(self):
+        other = self.task(self.owner(), "professional")
+        owner = self.owner()
+        tid = self.task(owner, "professional")
+        self.log(other, tool="another:tool")
+        self.log(self.task(owner), tool="another:tool")
+        workflow = {"flow": {"id": "demo-flow", "revision": "8" * 64, "input": "hidden-value"},
+                    "graph": {"nodes": [{"id": "read", "data": {"config": {
+                        "contracts": {"demo:price": "c" * 64}, "arguments": {"key": "hidden-value"}}}}],
+                              "edges": [{"source": "read", "target": "report"}, {"source": "read", "target": "report"}]}}
+        self.server.store.task(tid, {"id": tid, "metadata": {"workflow": workflow}})
+        self.log(tid, timestamp="2026-12-11T23:59:59+08:00")
+        self.log(tid, timestamp="2026-12-11T16:00:00Z", code="TOOL_FAILED", status="failed")
+        self.log(tid, kind="agent_tool", iteration=2, strategy="react", order=3, input_keys=["hidden-value"], status="failed")
+        self.log(tid, timestamp="2026-12-12T16:00:00+00:00")
+        self.log(tid, kind="agent_tool", iteration=3, step="other")
+        filters = dict(start="2026-12-12", end="2026-12-12", task=tid, workflow="demo-flow", step="read", code="tool_failed")
+        result, = self.page(MODE, **filters)["items"]
+        self.assertEqual((result["workflow"], result["revision"], result["contract"]), ("demo-flow", "8" * 64, "c" * 64))
+        self.assertEqual((result["iteration"], result["input_count"], result["output_count"]), (2, 1, None))
+        self.assertEqual(result["downstream"], ["report"])
+        self.assertEqual((result["strategy"], result["order"]), ("react", 3))
+        self.assertEqual(len(self.page(MODE, start=filters["start"], end=filters["end"])["items"]), 1)
+        self.assertNotIn("iteration", self.page(MODE, limit=1)["items"][0])
+        for field in ("task", "workflow", "step", "code"):
+            self.assertEqual(self.page(MODE, **{**filters, field: "DIFFERENT"})["items"], [])
+        self.assertFalse(self.page(**filters)["items"])
+        usage, = self.page(MODE, view="usage")["items"]
+        self.assertEqual(usage, {"binding": "demo:price", "count": 3, "recent": "2026-12-12T16:00:00+00:00"})
+        self.owner()
+        self.assertEqual(self.page(MODE, view="usage")["items"], [])
+        self.assertEqual(self.page(MODE, task=tid)["items"], [])
+
     def test_filters_validate_and_keep_older_events(self):
         owner = self.owner()
         tid = self.task(owner)
@@ -92,7 +192,9 @@ class ToolHistoryTests(unittest.TestCase):
         self.assertEqual([x["source"] for x in self.page()["items"]], ["http", "mail", "local"])
         self.assertEqual(self.page(source="local")["items"][0]["task"], tid)
         for suffix in ("limit=0", "limit=51", "limit=2&limit=3", "before=0", "before=9223372036854775808",
-                       "before=", "status=running", "source=unknown", "owner=x", "q=" + "a" * 129):
+                       "before=", "status=running", "source=unknown", "owner=x", "q=" + "a" * 129,
+                       "start=2026-02-30", "end=20261211", "end=2026-01-01&start=2026-01-02", "view=all",
+                       "task=a&task=b", "step=%00", "workflow=" + "q" * 129, "code=%25", "view=usage&before=2"):
             self.assertEqual(self.client.get(PATH + "?" + suffix).status_code, 400, suffix)
         self.assertEqual(self.client.get(PATH, headers={"X-Analysis-Mode": "legacy"}).status_code, 400)
         self.assertEqual(self.client.get(PATH, headers={"X-Memory-Key": "invalid"}).status_code, 403)

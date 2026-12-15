@@ -94,6 +94,41 @@ class WorkflowToolContractTests(unittest.TestCase):
         self.assertFalse(self.validate(flow["graph"])["runnable"])
         history = self.client.get(f"/api/tasks/{task['id']}", headers=MODE).json()
         self.assertEqual(self.result(history), "mcp-close")
+        response = self.client.get("/api/memory/tools/history", headers=MODE, params={
+            "task": task["id"], "workflow": flow["id"], "step": "read", "source": "mcp"})
+        self.assertEqual(response.status_code, 200, response.text)
+        event, = response.json()["items"]
+        self.assertEqual(event["contract"], definition["contract"])
+        self.assertEqual(event["revision"], flow["revision"])
+        self.assertEqual(event["downstream"], ["out"])
+        self.assertNotIn("FIXTURE.SZ", response.text)
+        # Re-authorize the replacement instance. A frozen historical run stays unchanged.
+        discovered = self.client.post(f"/api/mcp/{self.sid}/test", json={})
+        self.assertEqual(discovered.status_code, 200, discovered.text)
+        self.review(discovered.json()["discovery_token"])
+        stale = self.validate(flow["graph"])
+        self.assertFalse(stale["runnable"])
+        self.assertTrue(any(issue["code"] == "TOOL_CONTRACT_CHANGED" for issue in stale["issues"]))
+        replacement = deepcopy(flow["graph"])
+        preview = self.client.post("/api/workflows/tools/replacement", headers=MODE, json={
+            "graph": replacement, "node": "read", "before": self.binding, "after": self.binding, "rebind": True})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertFalse(preview.json()["errors"])
+        new_contract = preview.json()["current_contract"]
+        self.assertEqual(new_contract, self.directory()["definitions"][self.binding]["contract"])
+        self.assertNotEqual(new_contract, definition["contract"])
+        replacement["nodes"][1]["data"]["config"]["contracts"][self.binding] = new_contract
+        self.assertTrue(self.validate(replacement)["runnable"])
+        updated = self.client.put(f"{BASE}/{flow['id']}", headers=MODE, json={
+            "name": flow["name"], "base_revision": flow["revision"], "graph": replacement})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertNotEqual(updated.json()["revision"], flow["revision"])
+        version = self.client.get(f"{BASE}/{flow['id']}/revisions/{flow['revision']}", headers=MODE).json()
+        self.assertEqual(version["graph"], flow["graph"])
+        fresh = self.run_flow(updated.json(), "NEW.SZ")
+        self.assertEqual(self.result(fresh), "mcp-close")
+        self.assertNotEqual(fresh["id"], task["id"])
+        self.assertEqual(self.client.get(f"/api/tasks/{task['id']}", headers=MODE).json(), history)
 
     def test_mapping_schema_validation_falsy_values_template_paths_and_redaction(self):
         schema = {"type": "object", "required": ["subject", "n", "flag"], "additionalProperties": False, "properties": {
@@ -110,6 +145,14 @@ class WorkflowToolContractTests(unittest.TestCase):
         graph = self.graph(arguments=arguments)
         graph["nodes"][0]["data"]["config"]["fields"] = [{"name": "rows", "type": "list", "required": True}]
         task_input = {"rows": [{"n": 0}]}
+        preview = self.client.post("/api/workflows/tools/arguments", headers=MODE, json={
+            "binding": self.binding, "node": "read", "graph": graph,
+            "request": {"message": "TEST", "parameters": task_input}})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn("契约参数", preview.json()["source"])
+        self.assertEqual(preview.json()["errors"], [])
+        self.assertEqual(preview.json()["arguments"]["flag"], False)
+        self.assertEqual(preview.json()["arguments"]["n"], 0)
         captured = []
 
         async def invoke(sid, name, params, *, check_contract, before_call, **kwargs):
@@ -174,9 +217,106 @@ class WorkflowToolContractTests(unittest.TestCase):
             task = self.run_flow(flow, "TEST")
             self.assertEqual(self.result(task), "retried")
             self.assertTrue(any(event.get("retries") == 1 for event in self.events(task)))
+            events = self.events(task)
+            trace = next(e["tool_trace"] for e in events if e["kind"] == "node_result" and e["step"] == "read")
+            self.assertEqual(trace, [{"name": "subject", "mapping": "source", "state": "resolved", "type": "string",
+                                      "source": "start.message", "depth": 0}])
+            self.assertEqual([e["attempt"] for e in events if e["kind"] == "tool" and e["status"] == "running"], [1, 2])
             missing = self.run_flow(flow, "TEST")
             self.assertEqual(self.result(missing)["code"], "WORKFLOW_TOOL_OUTPUT")
+            path = f"{BASE}/{flow['id']}/revisions/{flow['revision']}/runs/"
+            for run, status in ((task, "completed"), (missing, "degraded")):
+                receipt = self.client.get(path + run["id"], headers=MODE).raise_for_status()
+                self.assertEqual(receipt.json()["nodes"]["read"], {
+                    "state": status, "inputs": [{"source": "start", "state": "resolved"}]})
+                self.assertNotIn("subject", receipt.text)
+                self.assertNotIn("TEST", receipt.text)
             self.assertEqual(call.await_count, 3)
+
+    def test_lookup_call_uses_exact_attempt_step_owner_and_revision(self):
+        graph = self.graph(retry=1)
+        graph["nodes"].insert(2, node("second", "tool", binding=self.binding, arguments={
+            "subject": {"source": "read.quote_id"}}, outputs=[
+                {"name": "quote_id", "path": ["facts", 0, "id"], "type": "text"}]))
+        graph["nodes"][2]["data"]["label"] = "read"
+        graph["nodes"][-1]["data"]["config"]["source"] = "second.quote_id"
+        graph["edges"] = [edge("start", "read"), edge("read", "second"), edge("second", "out")]
+        flow = self.save("两次读取", graph)
+        with patch.object(self.server.engine.mcp, "call", side_effect=[
+            ServiceError("MCP_UNAVAILABLE", "PRIVATE_FAILURE", True),
+            {"facts": [{"id": "PRIVATE_FIRST"}]}, {"facts": [{"id": "PRIVATE_SECOND"}]}
+        ]) as call:
+            task = self.run_flow(flow, "PRIVATE_INPUT")
+            self.assertEqual(self.result(task), "PRIVATE_SECOND")
+            tid = task["id"]
+            history = self.client.get("/api/memory/tools/history", headers=MODE, params={"task": tid}).json()["items"]
+            self.assertEqual(len(history), 3)
+            second, success, failed = history
+            self.assertEqual(len({row["event_id"] for row in history}), 3)
+            root = f"{BASE}/{flow['id']}"
+            path = f"{root}/revisions/{flow['revision']}/runs/{tid}"
+            # Newer definitions must not replace the saved node or its neighbors.
+            latest = self.client.put(root, headers=MODE, json={
+                "base_revision": flow["revision"], "name": "新版", "graph": self.graph()
+            }).raise_for_status().json()
+
+            def locate(event, url=path, status=200):
+                result = self.client.get(url, headers=MODE, params={"call": event})
+                self.assertEqual(result.status_code, status, result.text[:300])
+                self.assertNotIn("PRIVATE", result.text)
+                self.assertNotIn("quote_id", result.text)
+                return result.json()
+
+            before = self.events(task)
+            for row, key, attempt, state in [(failed, "read", 1, "failed"), (success, "read", 2, "completed"),
+                                             (second, "second", 1, "completed")]:
+                item = locate(row["event_id"])
+                self.assertEqual(item["call"]["event_id"], row["event_id"])
+                self.assertEqual((item["call"]["attempt"], item["call"]["status"]), (attempt, state))
+                self.assertEqual(item["location"]["node"], {"id": key, "label": "read", "state": "completed"})
+                events = item["timeline"]["items"]
+                if key == "read":
+                    self.assertEqual([e["event_id"] for e in events], [failed["event_id"], success["event_id"]])
+                    self.assertEqual(events[0]["decision"], "retry")
+                    self.assertEqual(events[1]["retry_of"], failed["event_id"])
+                else:
+                    self.assertEqual([e["event_id"] for e in events], [second["event_id"]])
+                self.assertEqual(item["location"]["name"], "两次读取")
+            first = locate(failed["event_id"])["location"]
+            self.assertEqual(first["downstream"][0]["id"], "second")
+            self.assertEqual(first["downstream"][0]["inputs"], ["resolved"])
+            self.assertEqual(locate(second["event_id"])["location"]["upstream"][0]["id"], "read")
+            self.assertEqual(self.events(task), before)
+            self.assertEqual(call.await_count, 3)
+            locate(failed["event_id"], path.replace(flow["revision"], latest["revision"]), 404)
+            locate(failed["event_id"], path.replace(tid, "f"*32), 404)
+            locate("9223372036854775807", status=404)
+            for bad in ("0", "1.5", "9223372036854775808", "x"):
+                locate(bad, status=400)
+            self.assertEqual(self.client.get(path+"?call=1&call=2", headers=MODE).status_code, 400)
+            self.assertNotEqual(self.client.get(path+"?call=1", headers={"X-Analysis-Mode": "standard"}).status_code, 200)
+            self.grant(False)
+            self.assertEqual(locate(second["event_id"])["location"]["node"]["id"], "second")
+            self.assertEqual(call.await_count, 3)
+            key = self.client.headers["X-Memory-Key"]
+            self.access()
+            locate(failed["event_id"], status=404)
+            self.client.headers["X-Memory-Key"] = key
+            self.client.request("DELETE", root, headers=MODE, json={"base_revision": latest["revision"]}).raise_for_status()
+            locate(second["event_id"], status=404)
+
+    def test_argument_receipts_omit_values_expressions_and_nested_keys(self):
+        from stock_predict_mailer.control.workflow_values import tool_arguments
+
+        trace = []
+        cfg = {"arguments": {"a": {"value": "PRIVATE"}, "b": {"template": "PRIVATE"},
+                             "c": {"source": "start.input", "path": ["PRIVATE", 0]}}}
+        values = {"start.input": {"PRIVATE": [42]}}
+        self.assertEqual(tool_arguments(cfg, values, {}, "read", trace=trace), {"a": "PRIVATE", "b": "PRIVATE", "c": 42})
+        self.assertEqual([row["mapping"] for row in trace], ["value", "template", "source"])
+        self.assertEqual(trace[-1]["depth"], 2)
+        self.assertNotIn("PRIVATE", repr(trace))
+        self.assertNotIn("42", repr(trace))
 
     def test_legacy_service_has_a_live_pin_and_is_not_silently_replaced(self):
         graph = self.graph()

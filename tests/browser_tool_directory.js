@@ -234,6 +234,7 @@
     failHistory = false;
     form.requestSubmit();
     await wait(() => entries().length === 2, 'history retry');
+    assert(!historyPanel.querySelector('[data-call]'),'Historical node link leaked into ordinary mode');
     historyPanel.querySelector('[data-older]').click();
     await wait(() => historyPanel.textContent.includes('第 2 页') && entries().length === 2, 'older history');
     historyPanel.querySelector('[data-newer]').click();
@@ -248,10 +249,57 @@
     form.reset();
     form.requestSubmit();
     await wait(() => entries().length === 2, 'all history');
+    form.querySelector('details').open = true;
+    form.elements.task.value = receipts[3].id;
+    form.elements.task.dispatchEvent(new Event('input'));
+    assert(!entries().length && historyPanel.querySelector('[data-older]').disabled, 'edited filter kept stale page');
+    form.requestSubmit();
+    await wait(() => entries().length === 1 && entries()[0].textContent.includes(receipts[3].id), 'task filter');
+    entries()[0].querySelector('summary').click();
+    assert(entries()[0].querySelector('details').open && entries()[0].textContent.includes(a), 'call detail binding');
+    const summaryText = entries()[0].querySelector('details').textContent;
+    assert(summaryText.includes('输入参数 · 1 项') && summaryText.includes('有效事实数 · 1') &&
+      !summaryText.includes('fixture-closes'), 'expert call counts without values: ' + summaryText);
+    form.elements.task.value = receipts[0].id;
+    form.requestSubmit();
+    await wait(() => entries().length === 1 && entries()[0].textContent.includes(receipts[0].id), 'ordinary call');
+    entries()[0].querySelector('summary').click();
+    const normal = entries()[0].querySelector('details').textContent;
+    assert(normal.includes('有效事实数 · 1') && normal.includes('序列数据点数 · ') &&
+      !normal.includes('fixture-closes'), 'ordinary call counts without values: ' + normal);
+    checks.push('expert and ordinary calls show measured counts only');
     window.scrollTo(0,0);
     await shot('history');
     $('history-toggle').click();
     assert(historyPanel.hidden && search.checkVisibility(), 'Cannot return to catalog');
+    document.querySelector('[data-directory-reset]').click();
+    const sort = document.querySelector('[data-tools-sort]');
+    sort.value = 'count';
+    sort.dispatchEvent(new Event('change'));
+    await wait(() => grid.firstElementChild === card(a) && card(a).textContent.includes('3 次 · 最近') &&
+      card(b).textContent.includes('1 次 · 最近'), 'usage sort');
+    checks.push('history filters by exact task, displays full binding, sorts by completed attempts');
+    const impact = () => document.querySelector('dialog.pd-dialog[open]');
+    const node = (id,type,config) => ({id,data:{type,label:id,config}});
+    for (const binding of [a,b]) {
+      const graph = {version:2,nodes:[
+        node('start','input',{fields:[{name:'args',type:'object',required:true}]}),
+        node('read','tool',{binding,source:'start.args'}),
+        node('out','output',{source:'read.value',format:'json'})],
+        edges:[{source:'start',target:'read'},{source:'read',target:'out'}]};
+      await api('workflows/definitions','POST',{name:binding===a?'收盘资料检查':'基本面资料检查',graph,draft:true,
+        draft_edits:[['read',{label:'待复核'}]]},
+        undefined,{...AnalysisMode.capture(),mode:'professional'});
+    }
+    find(card(a),'检查工具引用').click();
+    await wait(() => impact()?.querySelectorAll('.pd-record').length===3,'scoped history');
+    const info = impact().textContent;
+    assert(info.includes('草稿'), 'saved draft not marked');
+    assert(info.includes('收盘资料检查') && info.includes('直接绑定') &&
+      !info.includes('基本面资料检查') && !info.includes('fundamentals'), 'cross-tool reference');
+    await shot('binding-impact');
+    find(impact(),'关闭').click();
+    checks.push('tool reference excludes sibling draft and sibling execution on one service');
     $('history-toggle').click();
     await wait(() => entries().length === 2, 'reopened desktop history');
     checks.push('history error, retry, two pages, source, binding, status and empty state');
@@ -267,6 +315,7 @@
     const firstKey = memoryKey;
     const secondIdentity = await api('memory/access', 'POST', {});
     await useMemoryKey(secondIdentity.key);
+    assert(!grid.textContent.includes('次 · 最近'), 'usage visible after identity change');
     assert(historyPanel.hidden && !entries().length && !form.elements.q.value, 'old history visible after identity change');
     $('history-toggle').click();
     await wait(() => historyPanel.textContent.includes('没有已结束的调用'), 'second owner history');

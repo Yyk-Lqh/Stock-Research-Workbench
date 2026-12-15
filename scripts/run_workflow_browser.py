@@ -102,12 +102,16 @@ GROUPS = {
         Scenario("prediction-agent", "prediction_agent", 9328, "workflowAgentQA", options=("--agent-provider-port", "9428", "--agent-prediction")),
     ),
     "tools": (
+        Scenario("prediction-analysis", "browser_prediction_analysis.js", 19626, "predictionAnalysisQA",
+                 options=STOCK, query="#workflow-catalog"),
         Scenario("prediction-review", "prediction_review", 20198, "predictionReviewQA", options=STOCK),
         Scenario("tool-fields", "tool_fields", 20197, "workflowToolFieldsQA", options=STOCK, query="#tools"),
         Scenario("tool-recovery", "browser_tool_recovery.js", 19614, "recoveryQA",
                  options=("--agent-provider-port", "19615", "--backup-service", "--tool-recovery"), query="#analysis"),
         Scenario("tool-mapping", "browser_tool_mapping.js", 19598, "mappingQA",
                  options=("--agent-provider-port", "19599", "--backup-service"), query="#analysis"),
+        Scenario("contract-history", "browser_contract_history.js", 19647, "contractHistoryQA",
+                 options=("--agent-provider-port", "19648", "--contract-history"), query="#analysis"),
         Scenario("plugin-details", "browser_plugin_details.js", 19540, "pluginDetailQA",
                  options=("--agent-provider-port", "19541", "--backup-service"), query="#analysis"),
         Scenario(TOOL_DIRECTORY, "browser_tool_directory.js", 19530, "toolDirectoryQA", query="#analysis",
@@ -119,6 +123,12 @@ GROUPS = {
         Scenario("standard-tools", "browser_standard_tools.js", 8947, "standardToolsQA", query="#analysis"),
         Scenario("expert-preparation", "browser_expert_preparation.js", 18783, "expertPreparationQA", query="#analysis",
                  options=("--expert-fixture",)),
+        Scenario("large-directory", "browser_large_directory.js", 19627, "largeDirectoryQA", query="#analysis"),
+        Scenario("viewports", "browser_workbench_viewports.js", 19625, "viewportsQA", query="#analysis"),
+        Scenario("metrics", "browser_workbench_metrics.js", 19624, "metricsQA", query="#analysis"),
+        Scenario("local-plugin", "browser_local_plugin.js", 19542, "localPluginQA", query="#tools"),
+        Scenario("theme-gallery", "browser_console_theme_gallery.js", 8948, "themeGalleryQA"),
+        Scenario("openapi-mock", "browser_openapi_mock.js", 19621, "openApiMockQA", query="#tools"),
         Scenario("openapi-summary", "browser_openapi_summary.js", 19540, "openApiQA", query="#tools"),
         Scenario("finance-tools", "browser_finance_tools.js", 19560, "financeToolsQA", query="#analysis",
                  options=("--expert-fixture",)),
@@ -220,6 +230,20 @@ def capture_tool_stage(browser, stage, folder):
         browser("screenshot", str(folder / "dark.png"))
         browser("click", "#theme-toggle")
         browser("wait", 'html[data-theme="light"]')
+    elif stage == "binding-impact":
+        browser("viewport", "390x844")
+        fits = browser("js", """(() => {
+          const el = document.querySelector('dialog.pd-dialog[open]');
+          const box = el.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+            el.scrollWidth <= el.clientWidth && el.querySelector('.pd-refs').scrollWidth <= el.clientWidth;
+        })()""".replace("\n", " "))
+        if fits != "true":
+            raise RuntimeError("Tool references overflow on mobile")
+        browser("screenshot", "--viewport", str(folder / "binding-impact-mobile.png"))
+        browser("viewport", "1600x1000")
+        browser("screenshot", "--viewport", str(folder / "binding-impact.png"))
+        return
     elif stage == "history":
         for width, height in ((1920, 1080), (1366, 768), (1024, 820), (390, 900)):
             browser("viewport", f"{width}x{height}")
@@ -427,7 +451,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY):
         web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
         paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
-                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "app.js"]
+                 "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "tool-activity.js", "openapi-mock.js", "app.js"]
         expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
         browser("js", """window.qaAssets = async names => {
           const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
@@ -458,7 +482,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + 145
+    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis") else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -493,13 +517,60 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name == TOOL_DIRECTORY:
+                if scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
+                    viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
+                                 "1280x800", "1024x768", "768x1024", "390x844", "375x812")
+                    for size in viewports:
+                        browser("viewport", size)
+                        layout = read_object(browser("js", "window.measureViewport()"))
+                        save_json(folder / f"{stage}-{size}.json", layout)
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if layout["overflow"] > 1 or not layout["visible"]:
+                            raise RuntimeError(f"{stage} {size} 布局异常 {layout}")
+                    browser("viewport", "1600x1000")
+                    if scenario.name == "prediction-analysis":
+                        browser("screenshot", str(folder / f"{stage}.png"))
+                elif scenario.name == "large-directory" and stage == "page":
+                    for size in ("1366x768", "1920x1080", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const nav = document.getElementById('tools-pages');
+                            document.getElementById('tools-resource-title').scrollIntoView({block:'start'});
+                            const clear = [...nav.querySelectorAll('button')].every(button => {
+                                const box = button.getBoundingClientRect();
+                                return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2) === button;
+                            });
+                            return clear && nav.offsetWidth && nav.scrollWidth <= nav.clientWidth+1 &&
+                              document.documentElement.scrollWidth <= innerWidth+1;
+                        })()""".replace("\n"," "))
+                        if fits != "true":
+                            raise RuntimeError(f"目录分页在 {size} 溢出")
+                        browser("screenshot", "--viewport", str(folder / f"page-{size}.png"))
+                    browser("viewport", "1600x1000")
+                elif scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
                 elif stage == "model-services-mobile":
                     browser("viewport", "390x844")
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
                         raise RuntimeError("The model directory exceeds the narrow viewport")
                     browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage in ("call-timeline", "call-recovered") and scenario.name == "tool-recovery":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-call-location[open]');
+                            const list=dialog.querySelector('.call-timeline');
+                            list.scrollIntoView({block:'center'});
+                            return list.open && dialog.scrollWidth<=dialog.clientWidth+1 &&
+                                list.scrollWidth<=list.clientWidth+1 && [...list.querySelectorAll('button')].every(btn=>{
+                                    const r=btn.getBoundingClientRect();
+                                    return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===btn;
+                                });
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"调用时间线溢出或尝试按钮不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "recovery-debug" and scenario.name == "tool-recovery":
                     browser("screenshot", str(folder / "recovery-debug.png"))
@@ -526,6 +597,134 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     if fits.strip() != "true":
                         raise RuntimeError("Mapping preview exceeds narrow viewport")
                     browser("screenshot", str(folder / f"{stage}-narrow.png"))
+                    browser("viewport", "1600x1000")
+                elif stage in ("paths", "run-paths") and scenario.name == "revisions":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const path=document.querySelector('.revision-path[open]');
+                            const dialog=path.closest('dialog');
+                            path.scrollIntoView({block:'center'});
+                            const box=path.getBoundingClientRect(), rect=dialog.getBoundingClientRect();
+                            const controls=[path.querySelector('select'),path.querySelector('[data-node=report]'),
+                                ...path.querySelectorAll('.revision-node button')];
+                            return box.left>=0 && box.right<=innerWidth && rect.right<=innerWidth &&
+                                path.scrollWidth<=path.clientWidth+1 && dialog.scrollWidth<=dialog.clientWidth+1 &&
+                                controls.every(control=>{
+                                    const r=control.getBoundingClientRect();
+                                    return r.top>=rect.top && r.bottom<=rect.bottom &&
+                                        document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===control;
+                                });
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"路径出口或节点定位不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if stage == "run-paths":
+                            reachable = browser("js", """(() => {
+                                const host=document.querySelector('.revision-runs');
+                                host.scrollIntoView({block:'center'});
+                                const select=host.querySelector('select');
+                                const r=select.getBoundingClientRect();
+                                return select.value && host.scrollWidth<=host.clientWidth+1 &&
+                                    document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===select;
+                            })()""".replace("\n", " "))
+                            if reachable != "true":
+                                raise RuntimeError(f"目标版本任务选择不可达 {size}")
+                            browser("screenshot", "--viewport", str(folder / f"run-picker-{size}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "call-location" and scenario.name == "contract-history":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-call-location[open]');
+                            const r=dialog.getBoundingClientRect();
+                            const close=dialog.querySelector('header button'), box=close.getBoundingClientRect();
+                            return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+                                dialog.scrollWidth<=dialog.clientWidth+1 && dialog.querySelectorAll('.revision-target').length===2 &&
+                                document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===close;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"历史节点详情溢出或关闭按钮不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "saved-comparison" and scenario.name == "contract-history":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-chat-dialog[open]');
+                            const panel=dialog.querySelector('.revision-pair');
+                            const fields=panel.querySelector('.wl-check details');
+                            dialog.scrollTop=0;
+                            const button=panel.querySelector('.primary');
+                            const box=button.getBoundingClientRect();
+                            return fields.open && dialog.scrollWidth<=dialog.clientWidth+1 &&
+                                panel.scrollWidth<=panel.clientWidth+1 && dialog.getBoundingClientRect().right<=innerWidth &&
+                                document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"版本对照溢出或操作不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        fits = browser("js", """(() => {
+                            const box=document.querySelector('.revision-impact');
+                            box.scrollIntoView({block:'center'});
+                            const rect=box.getBoundingClientRect();
+                            const dialog=box.closest('dialog').getBoundingClientRect();
+                            return rect.top>=dialog.top && rect.bottom<=dialog.bottom &&
+                                rect.left>=0 && rect.right<=innerWidth && box.scrollWidth<=box.clientWidth+1;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"下游影响未完整显示 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"saved-impact-{size}.png"))
+                        if size == "375x812":
+                            browser("js", "document.querySelector('.revision-tool').scrollIntoView({block:'center'})")
+                            browser("screenshot", "--viewport", str(folder / "saved-fields-375x812.png"))
+                    browser("viewport", "1600x1000")
+                elif stage == "field-diff" and scenario.name == "contract-history":
+                    for size in ("1366x768", "390x844", "375x812"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-issues[open]');
+                            const diff=dialog.querySelector('.wl-check details');
+                            diff.scrollIntoView({block:'center'});
+                            const rect=diff.getBoundingClientRect();
+                            return diff.open && rect.top>=0 && rect.bottom<=innerHeight &&
+                                dialog.scrollWidth<=dialog.clientWidth+1 && diff.scrollWidth<=diff.clientWidth+1;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"工具字段变化未完整显示 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        reachable = browser("js", """(() => {
+                            const button=document.querySelector('.wl-choice .primary:not(:disabled)');
+                            button.scrollIntoView({block:'center'});
+                            const r=button.getBoundingClientRect();
+                            return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===button;
+                        })()""".replace("\n", " "))
+                        if reachable != "true":
+                            raise RuntimeError(f"工具字段变化确认按钮不可达 {size}")
+                    browser("viewport", "1600x1000")
+                elif stage in ("draft-bindings", "contract-drift", "contract-rebind") and scenario.name == "plugin-details":
+                    for size in ("1366x768", "390x844"):
+                        browser("viewport", size)
+                        fits = browser("js", """(() => {
+                            const dialog=document.querySelector('dialog.workflow-issues[open]');
+                            const list=dialog.querySelector('.binding-preview');
+                            return list.open && list.scrollWidth <= list.clientWidth + 1 &&
+                                dialog.scrollWidth <= dialog.clientWidth + 1 && dialog.getBoundingClientRect().right <= innerWidth;
+                        })()""".replace("\n", " "))
+                        if fits != "true":
+                            raise RuntimeError(f"工具引用预览溢出 {size}")
+                        if stage == "contract-rebind":
+                            reachable = browser("js", """(() => {
+                                const box=document.querySelector('dialog.workflow-issues[open] .wl-choice');
+                                const button=box.querySelector('.primary:not(:disabled)');
+                                button.scrollIntoView({block:'nearest'});
+                                const rect=button.getBoundingClientRect();
+                                return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===button &&
+                                    box.textContent.includes('旧版指纹');
+                            })()""".replace("\n", " "))
+                            if reachable != "true":
+                                raise RuntimeError(f"重新绑定确认按钮不可达 {size}")
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
                 elif stage == "impact" and scenario.name == "plugin-details":
                     browser("screenshot", str(folder / "impact.png"))

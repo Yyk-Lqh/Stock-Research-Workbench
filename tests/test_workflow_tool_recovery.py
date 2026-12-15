@@ -10,7 +10,7 @@ import test_workflow_nodes as fixtures
 from stock_predict_mailer.agent_service.contracts import ServiceError
 from stock_predict_mailer.control import workflow_tool_recovery as recovery
 from stock_predict_mailer.control import workflow_values
-from test_workflow_chat import MODE
+from test_workflow_chat import BASE, MODE
 from test_workflow_nodes import edge, node
 
 
@@ -43,6 +43,22 @@ class ToolRecoveryTests(unittest.TestCase):
         self.graph["edges"].extend([edge("fetch", "backup", "error"), edge("backup", "other"),
                                     edge("fetch", "review", "empty"), edge("review", "done")])
 
+    def timeline(self, flow, tid, index=0):
+        params = {"step": "fetch", "task": tid}
+        history = self.client.get("/api/memory/tools/history", params=params, headers=MODE).raise_for_status().json()
+        selected = history["items"][index]["event_id"]
+        path = f"{BASE}/{flow['id']}/revisions/{flow['revision']}/runs/{tid}"
+        response = self.client.get(path, headers=MODE, params={"call": selected}).raise_for_status()
+        for private in ("private-example", "TEST.SZ", "补充来源", "隔离测试超时", "facts"):
+            self.assertNotIn(private, response.text)
+        data = response.json()
+        self.assertEqual(data["call"]["event_id"], selected)
+        timeline = data["timeline"]
+        self.assertFalse(timeline["more_before"] or timeline["more_after"])
+        self.assertEqual([item["event_id"] for item in timeline["items"]],
+                         [item["event_id"] for item in reversed(history["items"])])
+        return timeline["items"]
+
     def test_retry_success_does_not_invoke_backup(self):
         self.routes()
         flow = self.save("重试恢复", self.graph)
@@ -50,6 +66,12 @@ class ToolRecoveryTests(unittest.TestCase):
                 ServiceError("MCP_UNAVAILABLE", "private-example"), {"facts": [0]}]) as call:
             run = self.run_flow(flow, "重试", ticker="TEST.SZ")
         self.assertEqual(self.result(run), {"facts": [0]})
+        first, last = self.timeline(flow, run["id"], -1)
+        self.assertEqual((first["attempt"], first["status"], first["decision"], first["interval_ms"]),
+                         (1, "failed", "retry", 0))
+        self.assertEqual((last["attempt"], last["status"], last["decision"]), (2, "completed", "value"))
+        self.assertEqual(last["retry_of"], first["event_id"])
+        self.assertEqual([first, last], self.timeline(flow, run["id"]))
         self.assertEqual([c.args[0] for c in call.call_args_list], [self.service["id"]] * 2)
         events = self.events(run)
         self.assertNotIn("private-example", str(events))
@@ -69,12 +91,42 @@ class ToolRecoveryTests(unittest.TestCase):
         with patch.object(self.server.engine.mcp, "call", side_effect=invoke) as call:
             run = self.run_flow(flow, "备用", ticker="TEST.SZ")
         self.assertEqual(self.result(run)["subject"], "TEST.SZ")
+        first, last = self.timeline(flow, run["id"])
+        self.assertEqual([first["decision"], last["decision"]], ["retry", "error"])
+        self.assertEqual(last["status"], "failed")
         self.assertEqual(call.await_count, 3)
         events = self.events(run)
         end = next(e for e in events if e["kind"] == "node_result" and e["step"] == "fetch")
         self.assertEqual(end["status"], "degraded")
         self.assertEqual(end["summary"], {"error": {"code": "CALL_TIMEOUT", "attempts": 2}})
         self.assertFalse(any(e["kind"] == "node_result" and e["step"] in ("out", "review") for e in events))
+
+    def test_retry_then_backup_and_manual_supplement_once(self):
+        self.routes()
+        # A successful backup still requires a person to review the source.
+        self.graph["nodes"] = [n for n in self.graph["nodes"] if n["id"] != "other"]
+        self.graph["edges"] = [e for e in self.graph["edges"] if e["target"] not in ("other", "review")]
+        self.cfg["recovery"].pop("path")
+        self.cfg["recovery"]["empty"] = False
+        self.graph["edges"].append(edge("backup", "review"))
+        flow = self.save("备用资料人工补充", self.graph)
+        original = self.server.engine.mcp.call
+
+        async def invoke(sid, *args, **kwargs):
+            if sid == self.service["id"]:
+                raise ServiceError("CALL_TIMEOUT", "隔离测试超时")
+            return await original(sid, *args, **kwargs)
+
+        with patch.object(self.server.engine.mcp, "call", side_effect=invoke) as call:
+            tid = self.submit(flow, {"key": uuid.uuid4().hex, "revision": flow["revision"], "message": "补充来源",
+                                     "parameters": {"ticker": "TEST.SZ"}})
+            event = self.waiting(tid, "review")
+            reply = {"node": "review", "request_id": event["request_id"], "values": {"note": "仅为合成测试资料"}}
+            response = self.client.post(f"/api/tasks/{tid}/continue", headers=MODE, json=reply)
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(self.result(self.terminal(tid)), reply["values"]["note"])
+            self.assertEqual([item.args[0] for item in call.call_args_list],
+                             [self.service["id"], self.service["id"], self.backup.split(":")[0]])
 
     def test_empty_pauses_and_resumes_without_calling_again(self):
         self.routes()
@@ -87,6 +139,8 @@ class ToolRecoveryTests(unittest.TestCase):
                 "node": "review", "request_id": event["request_id"], "values": {"note": "已复核"}})
             self.assertEqual(response.status_code, 202, response.text)
             self.assertEqual(self.result(self.terminal(tid)), "已复核")
+            only, = self.timeline(flow, tid)
+            self.assertEqual((only["status"], only["decision"]), ("completed", "empty"))
             self.assertEqual(call.await_count, 1)
 
     def test_timeout_is_bounded_and_not_a_cancellation(self):

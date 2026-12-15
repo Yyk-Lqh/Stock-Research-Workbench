@@ -56,6 +56,8 @@ def park(engine, key, data, state, settings, budget, progress):
     form = {"dialog": DIALOG, "wait_seconds": seconds, "expires_at": deadline, "fields": [],
             "prompt": "请核对预测报告和收件人。跳过或超时将保留报告，不投递邮件。",
             "actions": [{"id": "skip", "label": "仅保留报告", "style": "secondary"},
+                        {"id": "revise", "label": "退回修改", "style": "secondary"},
+                        {"id": "reject", "label": "拒绝投递", "style": "secondary"},
                         {"id": "send", "label": "确认模拟投递" if policy["transport"] == "file" else "确认发送邮件",
                          "style": "primary"}]}
     progress.reserve_step()
@@ -87,7 +89,7 @@ async def resume(engine, spec, state, budget, progress):
     key, result = runner["node"], runner["result"]
     data = next(node["data"] for node in spec["graph"]["nodes"] if node["id"] == key)
     action = state["answer"]["@action"]
-    if state["dialog"] != DIALOG or action not in ("send", "skip", "timeout"):
+    if state["dialog"] != DIALOG or action not in ("send", "skip", "timeout", "revise", "reject"):
         raise ServiceError("WORKFLOW_CHECKPOINT_INVALID", "预测报告复核记录无效")
     progress.emit("delivery_review", step=key, action=action, analysis_id=result["analysis"]["analysis_id"])
     receipt = None
@@ -96,7 +98,8 @@ async def resume(engine, spec, state, budget, progress):
             check_authorization(engine.store, request, runner)
             receipt = await deliver(engine, result["analysis"], request, budget, progress, key, expected=runner["route"])
     else:
-        reason = "等待复核超时，已保留报告" if action == "timeout" else "用户选择仅保留报告"
+        reason = {"timeout": "等待复核超时，已保留报告", "skip": "用户选择仅保留报告",
+                  "revise": "已退回，保留原报告。请修改输入后重新运行并复核。", "reject": "已拒绝投递，保留原报告"}[action]
         progress.emit("step", step=key, label=data["label"], status="skipped", reason=reason)
     progress.emit("node_result", step=key, label=data["label"], status="completed" if receipt else "skipped",
                   summary={"mail_status": receipt["status"] if receipt else None, "review": action,

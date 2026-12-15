@@ -46,3 +46,48 @@ def create_local_finance(store, raw):
         profile = store.put("mcp", {"name": name, "transport": "stdio", "command": sys.executable,
                                     "args": args, "timeout_seconds": 30})
         return profile, True
+
+
+def open_api_mock(store, body):
+    """先检查接口，确认相同文件指纹后再建立无授权的本地配置。"""
+    from mcp_server.openapi_mock import DEMO, SpecError, load
+
+    if not isinstance(body, dict) or set(body) - {"path", "sha256"}:
+        raise ServiceError("INVALID_INPUT", "请选择内置示例或本机 OpenAPI 文件")
+    raw = body.get("path")
+    path = DEMO
+    args = ["-I", "-m", "mcp_server.openapi_mock"]
+    try:
+        if "path" in body:
+            if not isinstance(raw, str) or not 1 <= len(raw) <= 2000 or any(c in raw for c in "\r\n\0"):
+                raise ServiceError("INVALID_INPUT", "请填写本机规范文件的绝对路径")
+            path = Path(raw)
+            if not path.is_absolute() or str(path).startswith(("\\\\", "//")) or path.suffix.lower() not in (".json", ".yaml", ".yml"):
+                raise ServiceError("INVALID_INPUT", "请选择本机 JSON 或 YAML 规范文件")
+            path = path.resolve(strict=True)
+            if str(path).startswith(("\\\\", "//")) or not path.is_file() or path.suffix.lower() not in (".json", ".yaml", ".yml"):
+                raise OSError()
+            args.extend(["--file", str(path)])
+        digest, operations = load(path)
+    except (OSError, RuntimeError):
+        raise ServiceError("OPENAPI_FILE", "无法读取本机 OpenAPI 文件，请检查路径与权限") from None
+    except SpecError as error:
+        raise ServiceError("OPENAPI_SCHEMA", str(error)) from None
+
+    if "sha256" not in body:
+        return {"sha256": digest, "operations": [
+            {"name": name, "path": op.route, "parameters": op.locations, "required": op.tool.inputSchema["required"]}
+            for name, op in operations.items()
+        ]}
+    if body["sha256"] != digest:
+        raise ServiceError("CONFIG_CONFLICT", "规范文件已变化，请重新预览")
+    args.extend(["--sha256", digest])
+    with store.lock:
+        for profile in store.list("mcp"):
+            if (profile["transport"] == "stdio" and profile["command"] == sys.executable and profile["args"] == args
+                    and not profile["env_keys"]):
+                return {"profile": profile, "created": False}
+        label = "内置示例" if path == DEMO else path.stem[:55]
+        profile = store.put("mcp", {"name": f"OpenAPI 模拟 · {label} · {digest[:8]}", "transport": "stdio",
+                                    "command": sys.executable, "args": args, "timeout_seconds": 30})
+        return {"profile": profile, "created": True}

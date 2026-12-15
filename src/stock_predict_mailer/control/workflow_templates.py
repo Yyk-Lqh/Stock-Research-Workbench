@@ -365,7 +365,41 @@ def market_recovery():
                        "取得行情时返回最新收盘记录。行情缺失或代码有误时暂停，请人工补充意见并留存原因。", nodes, edges)
 
 
+def prediction_analysis():
+    from .workflow import system_position
+
+    nodes = [
+        _node("input", "input", "预测与观察口径", 0),
+        _node("validate", "validation", "核验结构、标的和时效", 1),
+        _node("prediction_check", "tool", "核对预测周期和来源", 2, tool="prediction_check"),
+        _node("knowledge", "knowledge", "查询授权知识资料", 3),
+        _node("sources", "retrieval", "从只读 MCP 补充行情与事实", 4),
+        _node("facts", "tool", "盘点已核验事实及来源", 5, tool="facts_audit"),
+        _node("series", "tool", "盘点观测、预测与历史序列", 6, tool="series_audit"),
+        _node("history", "tool", "查询历史归档并计算配对误差", 7, tool="forecast_performance"),
+        _node("archive", "forecast", "按本轮评价定义归档预测", 8),
+        _node("risk", "analysis", "分析风险与汇总证据", 9, instruction=(
+            "根据本轮预测、已核验的资料及可比历史样本评估风险，区分预测、观测事实和模型推断。"
+            "没有可比样本时保留不确定性，不推算长期准确率或收益。")),
+        _node("charts", "chart", "展示观测与历史预测的差异", 10, renderer="chart_line"),
+        _node("report", "report", "生成带来源的 HTML 报告", 11, renderer="report_evidence"),
+        _node("mail", "delivery", "复核报告并按授权投递", 12, review_seconds=3600),
+    ]
+    for index, node in enumerate(nodes):
+        node["position"] = system_position(index)
+    edges = [{"source": a["id"], "target": b["id"], "condition": "always"} for a, b in zip(nodes[:-1], nodes[1:], strict=True)]
+    graph = {"version": 2, "nodes": nodes, "edges": edges}
+    version = identity(graph)
+    inputs = {name: name == "prediction" for name in (
+        "prediction", "context", "chart_data", "evaluation_definition", "constraints", "goal",
+        "knowledge_query", "knowledge_to_model", "notify", "recipients")}
+    return {"id": "stock-prediction-analysis", "mode": "custom", "builtin": True, "name": "完整预测分析与报告",
+            "description": "核验预测、行情和历史表现，将可比样本摘要交给模型。填写评价定义会归档预测。启用邮件后须本人复核。",
+            "revision": version, "graph_version": version, "graph": graph, "start": "input", "inputs": inputs}
+
+
 DEFINITIONS = {
+    "stock-prediction-analysis": prediction_analysis,
     "stock-forecast-review": forecast_review,
     "stock-market-recovery": market_recovery,
     "stock-market-snapshot": market_snapshot,

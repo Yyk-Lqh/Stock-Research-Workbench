@@ -1369,7 +1369,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         return {"selected": port, "label": label, "class_name": description, "class_label": label, "class_id": port, "usage": usage}
     if kind == "tool":
         if {"arguments", "outputs", "timeout", "retry", "on_error"} & cfg.keys():
-            return await workflow_tool_fields.execute(engine, cfg, values, bound, budget, spec, key)
+            return await workflow_tool_fields.execute(engine, cfg, values, bound, budget, spec, key, trace=tool_trace)
         arguments = tool_arguments(cfg, values, bound, key, trace=tool_trace)
         return {"value": await read_tool(engine, cfg["binding"], arguments, budget, spec, key)}
     if kind in ("template", "analysis", "answer") or kind == "output" and "template" in cfg:
@@ -1503,7 +1503,7 @@ def tool_arguments(config, values, bound, key, *, trace=None):
                                              list: "array", dict: "object", type(None): "null"}.get(type(value), "unknown"))
 
     if "arguments" in config:
-        return workflow_tool_fields.arguments(config, values, key)
+        return workflow_tool_fields.arguments(config, values, key, trace=trace)
     if "bindings" in config:
         if "source" in bound or config.get("source"):
             error(key, "逐项映射不能同时传入参数对象", field="bindings")

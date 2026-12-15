@@ -96,7 +96,7 @@ def daily_bars(root, symbol, timeout, *, as_of=None):
 
 
 async def execute(root, arguments, budget, key, *, on_dispatch=None, as_of=None):
-    with budget.progress.tool(key, TOOL_NAME, tool=TOOL, transport="market"):
+    with budget.progress.tool(key, TOOL_NAME, tool=TOOL, transport="market") as counts:
         try:
             validate_data(DEFINITION["parameters"], arguments)
         except ServiceError as exc:
@@ -114,6 +114,7 @@ async def execute(root, arguments, budget, key, *, on_dispatch=None, as_of=None)
         except ValueError:
             result = {"status": "unavailable", "reason": "工作区行情源配置无效"}
         budget.check()
+        counts.update(argument_count=len(arguments), point_count=len(result.get("closes", ())))
         observation = {field: result[field] for field in ("status", "source", "as_of", "reason") if field in result}
         observation["symbol"] = result.get("symbol") or f"{symbol[2:]}.{symbol[:2].upper()}"
         label = " · ".join(observation[field] for field in ("symbol", "source", "as_of") if observation.get(field))

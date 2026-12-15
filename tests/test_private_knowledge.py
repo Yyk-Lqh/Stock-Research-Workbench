@@ -516,7 +516,7 @@ class HTTPTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}") as client:
+                with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", trust_env=False) as client:
                     self.assertEqual(client.get("/api/knowledge/documents").status_code, 403)
                     client.get("/")
                     self.assertEqual(client.post("/api/knowledge/search", json={"query": "供应链风险"}).status_code, 403)
@@ -581,7 +581,7 @@ class HTTPTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}') as client:
+                with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', trust_env=False) as client:
                     client.get('/')
                     csrf = client.get('/api/session').json()['csrf_token']
                     client.headers['X-CSRF-Token'] = csrf
@@ -617,7 +617,7 @@ class HTTPTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}') as client:
+                with httpx.Client(base_url=f'http://127.0.0.1:{server.server_port}', trust_env=False) as client:
                     client.get('/')
                     client.headers['X-CSRF-Token'] = client.get('/api/session').json()['csrf_token']
                     client.headers['X-Memory-Key'] = client.post('/api/memory/access', json={}).json()['key']

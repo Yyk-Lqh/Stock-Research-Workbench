@@ -38,7 +38,7 @@ window.PluginDetails = (() => {
     const plain = data.kind === 'report_renderer' && !data.capabilities.includes('html');
     const [scope, input, output, help] = uses[data.kind] || ['扩展', '', '', ''];
     const list = add(host, 'dl');
-    pair(list,'来源',data.github_url || '工作台内置');
+    pair(list,'来源',data.github_url || (data.manifest_sha256?'本地声明':'工作台内置'));
     pair(list,'接口版本','v' + data.api_version);
     pair(list,'内容指纹',(data.manifest_sha256 || data.module_digest)?.slice(0,12));
     pair(list,'插件能力',data.capabilities.join(' · '));
@@ -51,7 +51,7 @@ window.PluginDetails = (() => {
     }
     if (plain) {
       add(host,'p','用于生成纯文本报告，不能绑定到 HTML 报告节点。','hint');
-    } else if (data.github_url) add(host,'p','使用已导入的声明式导出配置。只处理导出数据，不加载仓库代码。','hint');
+    } else if (data.manifest_sha256) add(host,'p','使用已导入的声明式导出配置。只处理导出数据，不加载仓库代码。','hint');
     else add(host,'p',help,'hint');
     for (const reason of data.problems) add(host,'p',reason,'pd-warning');
   }
@@ -90,10 +90,12 @@ window.PluginDetails = (() => {
     }
   }
 
-  async function recent(host, data, scope, visible, dialog) {
+  async function recent(host, data, scope, visible, dialog, tool) {
     const source = {mcp:'mcp',chart_renderer:'chart',report_renderer:'report'}[data.kind];
     if (!source) return;
-    const query = new URLSearchParams({source,q:data.id + (source === 'mcp' ? ':' : ''),limit:5});
+    const query = new URLSearchParams({source,limit:5});
+    if (source === 'mcp' && !tool) query.set('q',data.id + ':');
+    else query.set('binding',tool ? data.id + ':' + tool : data.id);
     add(host,'h3','近期调用 · ' + (scope.mode === 'professional' ? '专业模式' : '普通模式'));
     const status = add(host,'p','正在读取…','hint');
     try {
@@ -102,14 +104,17 @@ window.PluginDetails = (() => {
       const rows = response.items.filter(row=>source==='mcp' ? row.binding.startsWith(data.id+':') : row.binding===data.id);
       status.textContent = rows.length ? '最近匹配的已结束调用，最多 5 条。' : '暂无匹配的已结束调用。';
       for (const row of rows) {
-        const label = row.binding.split(':').pop() + ' · ' + (states[row.status] || row.status) + ' · ' +
-          new Date(row.timestamp).toLocaleString();
-        control(host,label,()=>{
+        const label = [row.binding.split(':').pop(),states[row.status] || row.status,
+          row.event_id && row.step,row.attempt && '第 '+row.attempt+' 次尝试',
+          new Date(row.timestamp).toLocaleString()].filter(Boolean).join(' · ');
+        const group = add(host,'div','','revision-heading');
+        control(group,label,()=>{
           if (!visible()) return;
           dialog.close();
           document.querySelector('dialog.plugin-workspace[open]')?.close();
           ConsoleNavigation.recordChanged(row.task);
         }, 'btn tiny pd-record');
+        ToolActivity.locate(group,row,scope);
       }
     } catch {
       if (visible()) status.textContent = '调用记录读取失败，请重新检查。';
@@ -117,6 +122,7 @@ window.PluginDetails = (() => {
   }
 
   function open(category, id, change, controls) {
+    const tool = !change && category === 'mcp' && controls?.tool;
     current?.close();
     const dialog = document.createElement('dialog');
     current = dialog;
@@ -157,7 +163,8 @@ window.PluginDetails = (() => {
         if (!valid()) return;
         const scope = AnalysisMode.capture();
         const visible = () => valid() && AnalysisMode.current(scope);
-        const path = 'workflows/impact/' + category + '/' + encodeURIComponent(id);
+        const path = 'workflows/impact/' + category + '/' + encodeURIComponent(id) +
+          (tool ? '?tool=' + encodeURIComponent(tool) : '');
         const result = await api(path,'GET',undefined,AbortSignal.timeout(10000),{...scope,mode:'professional'});
         if (!visible()) return;
         const data = result.resource;
@@ -170,11 +177,15 @@ window.PluginDetails = (() => {
         add(line,'h3',kinds[data.kind] || data.kind);
         add(line,'span',mcp ? (ready?'已启用':'已停用') : (ready?'依赖就绪':'缺少依赖'),ready?'pd-ok':'pd-warning');
         add(info,'code',id,'hint');
-        if (mcp) mcpInfo(info,data); else pluginInfo(info,data);
+        if (tool) {
+          title.textContent = '工具引用 · ' + tool;
+          add(info,'p',data.name + ' · 仅检查已保存的明确绑定。Agent 候选工具不代表已实际调用。','hint');
+        } else if (mcp) mcpInfo(info,data); else pluginInfo(info,data);
         const refs = add(body,'section','','pd-refs');
         impact(refs,result.flows,{data,scope,visible,dialog,status,change});
-        if (!change) recent(refs,data,scope,visible,dialog);
+        if (!change) recent(refs,data,scope,visible,dialog,tool);
         status.textContent = '本地检查 · ' + new Date(result.checked_at).toLocaleTimeString();
+        if (tool) return;
         if (mcp && !change) {
           const edit = async callback=>{
             try {

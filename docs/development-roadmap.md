@@ -1,0 +1,51 @@
+# 股票研究工作台开发路线与能力矩阵
+
+2026-12-15 · 本地分支 `codex/workbench-1214` · [验收与后续交接](development-handoff.md)
+
+## 阶段计划与当前状态
+
+按权限和数据正确性优先处理。P0 表示运行安全或数据准确性，P1 表示主要使用路径，P2 表示扩展和体验优化。状态只针对左侧列出的范围。
+
+| 阶段 | 本轮可核实结果 | 继续实施及通过条件 |
+|---|---|---|
+|15 合并审计|已验证合并树、安装资源、回归及旧版本兼容，修复行尾、测试隔离与连接队列|下一次集成前对比最新 main，重复打包及两版 Python 回归|
+|16 预测|已验证 13 节点副本、历史查询、误差、审批、模拟投递和恢复|已加入结构化周期、日历和基准表单。[已支持口径预检与字段定位](workbench-27.md)，[已验证日历导入与时区摘要](workbench-28.md)，真实交易日仍需自行核实|
+|17 工具中心|已验证目录排序、记录筛选、身份切换和历史跳转|[已增加可核实的数量摘要](workbench-26.md)。[已验证并发历史读取和未提交事务隔离](workbench-28.md)，下一步复测更大归档|
+|18 插件|已验证本地导出声明、同源更新模拟、启停与单步回退|[已检查单个 MCP 工具的明确引用](workbench-26.md)。[已区分保存版、画布及未提交参数](workbench-27.md)，[已对照契约指纹并定位](workbench-28.md)，[已验证原工具重新绑定](workbench-29.md)，[已对照保存版和当前声明的顶层字段](workbench-30.md)，[已支持跨页选择两个历史版本](workbench-31.md)，[已标记下游引用、路径及字段变化](workbench-32.md)，[已支持目标版本路径切换及节点定位](workbench-33.md)|
+|19 画布|已验证两种参数结构的映射、调试、追踪和替换|对数组缺失策略、批量选中、重做、快捷键逐项验收，保留旧图与草稿|
+|20 Agent|已验证现有多工具协作、轮次、选择策略和顺序|多 Agent 并发取消时检验共享预算和引用去重，交叉验证模型配置与角色授权|
+|21 MCP 与 OpenAPI|已验证本机规范、stdio 调用、回环 HTTP、撤权和契约变化|真实外部服务待环境验证。优先做受控 HTTP 只读绑定，逐个拦截越权目标、重定向、超时和大响应|
+|22 可观测性|已验证按任务定位、同节点对比、脱敏参数、重试与降级|已在[目标版本路径](workbench-33.md)上增加[同版本运行对照](workbench-34.md)，区分静态可达、节点状态和显式参数读取。[已从工具详情只读定位到历史节点](workbench-35.md)。[已对照同一节点的尝试、分流与恢复](workbench-36.md)，下一步沿异常出口检查实际执行的备用节点及其调用|
+|23 性能|已分离主题图层，完成同机六轮对照测量|[已完成 6 万事件与千工具验收](workbench-26.md)。[已测并发查询和数据库重开](workbench-27.md)，继续测试并发读写及备份|
+|24 UI|已完成十个尺寸的十三个页面或弹窗状态，另有专项浏览器场景|补齐详情页逐断点、浏览器缩放、键盘全流程及主题组合。长文档可滚动、主操作可达|
+|25 联合验收|八类场景使用真实本机执行器和合成输入，保存请求及回执|持续纳入变更后的回归，按接口授权范围再验证真实数据源。生产邮件、部署、推送与合并需另行授权|
+
+## Dify 官方文档与项目取舍
+
+沿用[前次逐篇研究](plugin-dify-20261212.md)与[插件审计](plugin-audit-20261212.md)。本轮用 gstack /browse 复核下表链接涉及的插件、工具授权、节点和调试文档。工具授权采用自托管版文档，云版同名路径检查时为 404。表内实施方案是本项目的工程选择。已有能力包含上一轮成果。
+
+| Dify 能力 | 项目现状 | 已完成程度 | 存在问题 | 实施方案 | 优先级 | 验收方法 |
+|---|---|---|---|---|---|---|
+|[插件系统](https://docs.dify.ai/zh/cloud/use-dify/workspace/plugins)|注册表、声明导入、诊断、启停|受限可用|本地导入限导出器|保持清单白名单及内置解释器|P0|拒绝未知字段并验证停用后无法导出|
+|[工具提供者与工具](https://docs.dify.ai/zh/develop-plugin/dev-guides-and-walkthroughs/tool-plugin)|MCP 服务与 binding 分离|已验证|部分工具无可运行样例|为契约提供合成示例|P1|发现、复核、撤权和替换|
+|[Agent 策略](https://docs.dify.ai/zh/develop-plugin/dev-guides-and-walkthroughs/agent-strategy-plugin)|固定顺序、函数调用、ReAct|内置已验证|不支持第三方策略执行|复用预算、角色及轮次事件|P1|查看实际轮次并阻止越权工具|
+|[模型提供者](https://docs.dify.ai/zh/cloud/use-dify/workspace/model-providers)|模型目录、修订号和能力检查|已有|外部提供者差异|依[提供者扩展](https://docs.dify.ai/zh/develop-plugin/dev-guides-and-walkthroughs/creating-new-model-provider)分离配置与适配器|P1|换版后拒绝旧测试回执|
+|[MCP](https://docs.dify.ai/zh/cloud/use-dify/workspace/tools)|HTTP、stdio、发现、复核|本地已验证|外部状态依赖服务|按服务和工具分别复核|P0|契约漂移后阻止旧图运行|
+|[自定义工具与 OpenAPI](https://docs.dify.ai/zh/cloud/use-dify/workspace/tools)|浏览器摘要和后端固定示例|部分|无通用 Body 或鉴权|先固定规范摘要及只读 GET|P0|JSON 与 YAML 等价，文件变化阻断|
+|[Workflow](https://docs.dify.ai/zh/cloud/use-dify/build/workflow-chatflow)|版本化图、模板和触发器|已验证|模板输入契约不同|复制后独立保存|P1|原模板不变，副本可执行|
+|[Chatflow](https://docs.dify.ai/zh/cloud/use-dify/build/workflow-chatflow)|工作流对话、会话历史|已有|模式切换易混淆|绑定当前身份、模式和对话|P0|跨模式读取被拒绝|
+|[变量赋值](https://docs.dify.ai/zh/cloud/use-dify/nodes/variable-assigner)|会话变量、路径、模板|已有|旧配置结构不同|双结构分别校验|P0|空值、数组越界和旧草稿|
+|[工具节点](https://docs.dify.ai/zh/cloud/use-dify/nodes/tools)|字段映射、预览、输出投影|已验证|缺失策略有差异|参数追踪只保留类型和来源|P0|调试及重跑都按当前权限|
+|[Agent 节点](https://docs.dify.ai/zh/cloud/use-dify/nodes/agent)|授权子集、循环预算、观察结果|已验证|多角色协同覆盖有限|在调用前后核对角色授权|P0|撤权后阻断下一轮|
+|[知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval)|资料筛选、引用和片段|已验证|外部索引依赖用户配置|保留本机检索路径|P0|研究报告引用合成公告，跨工作区不可读|
+|[代码节点](https://docs.dify.ai/zh/cloud/use-dify/nodes/code)|受限程序和输出约束|已有|非任意包环境|保持受限运行与超时|P0|代码模板、错误分支和执行预算|
+|[条件分支](https://docs.dify.ai/zh/cloud/use-dify/nodes/ifelse)|条件端口、独占出口|已有|未走分支变量不可用|关联条件与输出来源|P1|未命中分支不调用工具|
+|[变量聚合](https://docs.dify.ai/zh/cloud/use-dify/nodes/variable-aggregator)|合并上游证据|已有|来源类型不统一|按端口和引用校验|P1|混合类型与跳过分支|
+|[参数提取](https://docs.dify.ai/zh/cloud/use-dify/nodes/parameter-extractor)|结构化提取与失败处理|已有|模型能力不同|提取后核实字段类型和必填项|P1|错误输入不得填造数值|
+|[迭代](https://docs.dify.ai/zh/cloud/use-dify/nodes/iteration)|列表和子图执行|已有|大输入压力待测|约束迭代次数与总调用|P2|空数组、部分失败和中止|
+|[循环](https://docs.dify.ai/zh/cloud/use-dify/nodes/loop)|重复节点与停止条件|已有|跨轮次耗时定位|追加循环摘要|P2|验证最大轮次与提前停止|
+|[人工介入](https://docs.dify.ai/zh/cloud/use-dify/nodes/human-input)|普通检查点及预测复核|已验证|退回后需新开运行|保留原稿并按响应恢复|P0|超时、撤权、重启、重复确认|
+|[错误处理与重试](https://docs.dify.ai/zh/cloud/use-dify/build/predefined-error-handling-logic)|只读重试、分支、备用及人工补充|已验证|两种配置项不同|区分可恢复异常与权限错误|P0|主工具两次、备用一次、恢复无重复|
+|[历史记录](https://docs.dify.ai/zh/cloud/use-dify/debug/history-and-logs)、[变量检查](https://docs.dify.ai/zh/cloud/use-dify/debug/variable-inspect)、[单步调试](https://docs.dify.ai/zh/cloud/use-dify/debug/step-run)|任务事件、回放和同节点比较|部分|跨流程对比有限|按版本与任务关联摘要|P1|只读回看不生成调用|
+|[工具授权](https://docs.dify.ai/zh/self-host/use-dify/nodes/tool-node-authorization)|工作区、角色、复核和本轮选择|已验证|不同层次容易混同|界面逐层解释未授权原因|P0|安装不自动授权，恢复时复查|
+|[升级与依赖](https://docs.dify.ai/zh/cloud/use-dify/workspace/plugins)|来源固定、指纹、引用检查和单步回退|部分|无跨插件依赖求解|更新前核实快照和候选清单|P0|预检后变动阻断，回退保留停用状态|

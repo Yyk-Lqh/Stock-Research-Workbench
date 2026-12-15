@@ -1,17 +1,47 @@
 /* Directory projections and scope filters. */
 window.ToolDirectory = (() => {
-  function renderTags(root,resources) {
-    const select = root.querySelector('[data-tools-tag]');
+  function options(select, label, values) {
+    if (select.options.length === values.length + 1 &&
+        values.every((value,i) => select.options[i+1].value === value)) return;
     const current = select.value;
-    const tags = [...new Set(resources.flatMap(item => item.tags || []))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-    select.replaceChildren(new Option('全部标签', ''));
-    tags.forEach(tag => select.add(new Option(tag, tag)));
-    select.value = tags.includes(current) ? current : '';
+    select.replaceChildren(new Option(label,''), ...values.map(value => new Option(value,value)));
+    select.value = values.includes(current) ? current : '';
+  }
+
+  // Filter and rank the complete catalog before building DOM for a single page.
+  const size = 36;
+  let offset = 0, previous = '';
+  function page(root, items, tab, render) {
+    const signature = JSON.stringify([AnalysisMode.capture().owner,tab,
+      ...[...root.querySelectorAll('[data-tools-search],[data-directory],[data-tools-tag],[data-tools-sort]')].map(el=>el.value)]);
+    if (previous !== signature) offset = 0;
+    previous = signature;
+    const last = Math.max(0,Math.floor((items.length-1)/size)*size);
+    offset = Math.min(offset,last);
+    const nav = root.querySelector('#tools-pages');
+    nav.hidden = !last;
+    if (last) {
+      nav.querySelector('[role=status]').textContent =
+        (offset+1)+'–'+Math.min(offset+size,items.length)+' / '+items.length+' · 第 '+(offset/size+1)+' 页';
+      for (const [i,button] of [...nav.querySelectorAll('button')].entries()) {
+        const next = [0,offset-size,offset+size,last][i];
+        button.disabled = next < 0 || next > last || next === offset;
+        button.onclick = () => {
+          offset = next;
+          render();
+          const title = root.querySelector('#tools-resource-title');
+          title.focus({preventScroll:true});
+          title.scrollIntoView({block:'start'});
+        };
+      }
+    }
+    return items.slice(offset,offset+size);
   }
 
   function filtered(root, resources, activeTab) {
     const query = root.querySelector('[data-tools-search]').value.trim().toLowerCase();
-    renderTags(root,resources);
+    const tags = [...new Set(resources.flatMap(item => item.tags || []))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+    options(root.querySelector('[data-tools-tag]'),'全部标签',tags);
     const tag = root.querySelector('[data-tools-tag]').value;
     const terms = query.normalize('NFKC').split(/\s+/);
     const facets = [...root.querySelectorAll('[data-directory]')];
@@ -19,10 +49,8 @@ window.ToolDirectory = (() => {
     for (const select of facets) {
       const field = select.dataset.directory;
       if (field !== 'source' && field !== 'node') continue;
-      const selected = select.value;
       const values = [...new Set(resources.flatMap(row => row[field] || []))].sort();
-      select.replaceChildren(new Option(field === 'source' ? '全部来源' : '全部节点', ''), ...values.map(v => new Option(v,v)));
-      select.value = values.includes(selected) ? selected : '';
+      options(select,field === 'source' ? '全部来源' : '全部节点',values);
     }
     const filters = facets.filter(el => el.value).map(el => [el.dataset.directory,el.value]);
     const mode = root.querySelector('[data-directory="mode"]').value;
@@ -39,9 +67,10 @@ window.ToolDirectory = (() => {
         (activeTab === 'mcp' && item.type === 'mcp-tool') ||
         (activeTab === 'analysis' && ['builtin', 'mcp-tool'].includes(item.type) && !['email','incompatible'].includes(item.data.state));
       const tagMatch = !tag || item.tags.includes(tag);
+      if (!tabMatch || !tagMatch) return false;
+      if (!query) return true;
       const searchable = [item.label, item.description, item.source, item.id, ...item.mode, ...item.node, ...(item.tags || [])].join(' ').normalize('NFKC').toLowerCase();
-      const textMatch = terms.every(term => searchable.includes(term));
-      return tabMatch && tagMatch && textMatch;
+      return terms.every(term => searchable.includes(term));
     });
   }
 
@@ -103,6 +132,10 @@ window.ToolDirectory = (() => {
       if (item.node.length) add(area,'p','预测流程 · ' + item.node.join('、'));
       if (data.available && data.workflow_nodes?.length) choose(data.workflow_nodes[0],id);
     }
+    if (type === 'mcp-tool' && data.server_id) {
+      const tool = id.slice(data.server_id.length + 1);
+      details.append(action('检查工具引用', () => PluginDetails.open('mcp',data.server_id,null,{tool})));
+    }
     if (type === 'mcp-tool' && data.tested_at) {
       add(details,'p','最近发现 · ' + new Date(data.tested_at).toLocaleString() + ' · ' +
         (data.diagnostic || (data.reviewed ? '已复核' : '未复核')));
@@ -143,5 +176,5 @@ window.ToolDirectory = (() => {
       reset();
     };
   }
-  return {filtered, decorate, bind};
+  return {filtered, decorate, bind, page};
 })();

@@ -142,6 +142,21 @@ class PredictionReviewTests(unittest.TestCase):
         self.assertIsNone(self.completed()["mail"])
         self.assertEqual(self.outbox(), [])
 
+    def test_revise_and_reject_keep_frozen_report_without_delivery(self):
+        for action in ("revise", "reject"):
+            with self.subTest(action=action):
+                self.start()
+                original = self.review().json()
+                self.assertEqual(self.respond(action).status_code, 202)
+                result = self.completed()
+                self.assertIsNone(result["mail"])
+                self.assertEqual(result["analysis"]["analysis_id"], original["analysis_id"])
+                self.assertTrue(Path(result["report_path"]).is_file())
+                self.assertEqual([event["action"] for event in self.server.store.events(self.tid)
+                                  if event["kind"] == "delivery_review"], [action])
+                self.assertEqual(self.respond("send").json()["error"]["code"], "WORKFLOW_CONFLICT")
+                self.assertFalse(self.outbox())
+
     def test_accepted_reply_rechecks_permissions_after_restart(self):
         self.start()
         with patch.object(self.server.engine, "_resume_paused"):

@@ -348,11 +348,17 @@ window.DesktopWorkbench = (() => {
     text(dialog,'h3','流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
     else text(dialog,'p',dependencies.some(item=>item.binding)?'当前流程校验通过。工具参数将在调用时核对。':'校验通过，可以运行。');
+    const source=graph;
+    WorkflowBindingPreview.show(dialog,savedGraph,graph,nodeDrafts,dependencies,id=>{
+      if(source!==graph || !canvasVisible() || showingRun() || !nodeById(id))return;
+      dialog.close();
+      focusReference(id);
+    });
     if(dependencies.length) WorkflowLinks.dependencies(dialog,dependencies,{
-      graph, snapshot:()=>canvasSnapshot().graph, nodeById, focus:focusReference, check:checkWorkflow,
+      graph, snapshot:canvasSnapshot, nodeById, focus:focusReference, check:checkWorkflow,
       pending:id=>nodeDrafts.has(id),
       current:source=>source===graph && graph===checkedGraph && canvasVisible() && !showingRun(),
-      replace:nodes=>commit({nodes},'已替换工具 · 本机草稿，可撤销')
+      replace:(nodes,rebind)=>commit({nodes},(rebind?'已重新绑定':'已替换工具')+' · 本机草稿，可撤销')
     });
     const close=makeButton('关闭',()=>dialog.close());
     close.className='btn';dialog.append(close);
@@ -2733,6 +2739,78 @@ window.DesktopWorkbench = (() => {
     };
     document.body.append(dialog);dialog.showModal();inputs.loadFiles();
   }
+  function predictionSources(form,scope,current) {
+    const {request,reviewNotify,reviewTo}=form.elements;
+    const status=form.querySelector('[role=status]');
+    const panel=document.createElement('section');
+    panel.className='prediction-sources';
+    panel.innerHTML=`<div class="actions"><button type="button" class="btn tiny" data-history>选择已有预测</button>
+      <button type="button" class="btn tiny" data-basis>设置复盘口径</button>
+      <label class="btn tiny">导入 JSON<input type="file" accept=".json,application/json" aria-label="导入预测 JSON"></label></div>
+      <label hidden>最近完成且仍有效的专业预测<select></select></label>
+      <div class="basis-summary" hidden></div>
+      <details><summary>观察区间与复盘口径</summary>
+        <p class="hint">预测周期由 prediction.horizon 指定。chart_data.series 中的 observed 是观测值，backtest 是历史预测，forecast 是本轮预测。仅比较同一时点的可比值。</p>
+        <p class="hint">提供 evaluation_definition 时会归档预测。请核对目标时间 target_at、时区 timezone、指标 metric、单位 unit、平盘阈值 flat_tolerance 和含来源的基准 reference。缺少实测数据时不计算准确率。</p>
+      </details>`;
+    request.closest('label').before(panel);
+    const select=panel.querySelector('select'),load=panel.querySelector('button'),file=panel.querySelector('input');
+    const summary=panel.querySelector('.basis-summary');
+    const updateSummary=()=>PredictionCalendar.summarize(summary,request.value);
+    request.addEventListener('input',updateSummary);
+    updateSummary();
+    let rows=[],generation=0;
+    const valid=ticket=>ticket===generation && form.closest('dialog')?.open && current();
+    function replace(data) {
+      if(!data || Array.isArray(data) || typeof data!=='object')throw Error('需要预测或任务 JSON 对象');
+      const next=data.prediction_id?{prediction:data}:{...data};
+      if(!next.prediction)throw Error('资料中缺少 prediction');
+      for(const key of ['notify','recipient','recipients','conversation_id','workflow','tools','model_id','knowledge_to_model'])delete next[key];
+      if(reviewNotify){reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();}
+      request.value=JSON.stringify(next,null,2);
+      updateSummary();
+      status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+'已载入预测。请核对资料并重新确认本轮授权。';
+      request.focus();
+    }
+    panel.querySelector('[data-basis]').onclick=()=>{
+      ++generation;
+      try{PredictionBasis(request,replace,current,scope);}
+      catch(error){status.textContent=error instanceof SyntaxError?'请检查预测输入 JSON 格式。':error.message;}
+    };
+    load.onclick=async()=>{
+      const ticket=++generation;
+      select.parentElement.hidden=true;
+      status.textContent='正在读取当前身份的预测…';
+      try{
+        const data=await api('workflows/predictions','GET',undefined,AbortSignal.timeout(10000),scope);
+        if(!valid(ticket))return;
+        rows=data.items;
+        select.replaceChildren(new Option('请选择，仅载入预测，不沿用授权',''));
+        rows.forEach(({prediction:p,task_id:id},i)=>select.add(new Option(
+          [p.subject,p.synthetic?'合成数据':'上游预测',new Date(p.generated_at).toLocaleString(),id.slice(0,8)].join(' · '),i)));
+        select.parentElement.hidden=!rows.length;
+        status.textContent=rows.length?'选择记录将替换当前输入。':'近 30 条已完成记录中没有有效预测。可粘贴或导入 JSON。';
+        if(rows.length)select.focus();
+      }catch(error){if(valid(ticket))status.textContent=error.message;}
+    };
+    select.onchange=()=>{
+      if(current() && select.value!=='')replace({prediction:rows[Number(select.value)].prediction});
+    };
+    file.onchange=async()=>{
+      const source=file.files[0];
+      if(!source)return;
+      const ticket=++generation, initial=request.value;
+      file.value='';
+      select.parentElement.hidden=true;
+      try{
+        if(source.size>1024*1024)throw Error('请选择 1 MiB 以内的 JSON 文件。');
+        const data=JSON.parse(await source.text());
+        if(valid(ticket) && request.value===initial)replace(data);
+      }catch(error){if(valid(ticket))status.textContent=error instanceof SyntaxError?'无法解析 JSON 文件。':error.message;}
+    };
+    return replace;
+  }
+
   function openPredictionInput(run = false) {
     if (!canvasVisible() || document.querySelector('[data-workflow-prediction-input][open]')) return;
     const snapshot=canvasSnapshot(), scope=AnalysisMode.capture();
@@ -2753,19 +2831,19 @@ window.DesktopWorkbench = (() => {
     const mail=review && run && PredictionReview.inputs(form);
     field.value=JSON.stringify(currentTestInput(),null,2);
     dialog.querySelector('[data-sample]').onclick=()=>{
-      field.value=JSON.stringify(window.sample(),null,2);
-      status.textContent='';
-      field.focus();
+      replaceInput(window.sample());
     };
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
     dialog.onclose=()=>dialog.remove();
     const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
+    const replaceInput=predictionSources(form,scope,ownsCanvas);
     let signature, key, newConversation;
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || !dialog.open || !ownsCanvas()) return;
+      const submitted=field.value;
       try {
-        const parsed=JSON.parse(field.value);
+        const parsed=JSON.parse(submitted);
         if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error('预测输入需要使用 JSON 对象');
         const input=parsed.schema_version==='1' && parsed.prediction_id ? {prediction:parsed} : parsed;
         if (!input.prediction && !input.conversation_id) throw Error('请提供预测或可续用预测的专业会话');
@@ -2803,8 +2881,12 @@ window.DesktopWorkbench = (() => {
         setMessage('本次结果与进度见运行记录');
         scheduleArchive(0);
       } catch(error) {
+        if (!dialog.open || !ownsCanvas() || field.value!==submitted) return;
         status.textContent=error instanceof SyntaxError ? '预测输入 JSON 无法解析，请检查格式' : error.message;
-        if (run && ownsCanvas()) explainError(error);
+        if (error.field && !document.querySelector('[data-prediction-basis][open]')) {
+          try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
+          catch { field.focus(); }
+        } else if (run && !error.field) explainError(error);
       } finally { submit.disabled=false; }
     };
     document.body.append(dialog);
@@ -3098,12 +3180,12 @@ window.DesktopWorkbench = (() => {
       {message:'',parameters:{},model_id:AnalysisMode.read('model')} : currentTestInput(),null,2);
     } catch(_){form.elements.request.value='{}';}
     const inputKey = canvasKey('debug-input.' + node.id), runKey=nodeRunKey(), debugGraph=graph, receiptKey=canvasKey('submitted-run');
-    const tool=node.data.type==='tool' && NodeUI.isVariable(graph) && !node.data.config.arguments;
-    const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
-    if(!tool){
+    const tool=node.data.type==='tool' && NodeUI.isVariable(graph);
+    if(!tool || node.data.config.arguments){
       form.elements.request.value = read(inputKey) ?? form.elements.request.value;
       form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
     }
+    const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
     debugNode = node.id;
     let currentId=null, frozenKey=null, previous=null;
     const ownsDebug=()=>AnalysisMode.current(scope) && dialog.open && graph===debugGraph && archivedId===currentId && showingRun();
@@ -3114,7 +3196,9 @@ window.DesktopWorkbench = (() => {
     form.append(cancel);
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
     form.onsubmit=async event=>{
-      event.preventDefault();const submit=form.querySelector('[type=submit]');submit.disabled=true;
+      event.preventDefault();const submit=form.querySelector('[type=submit]');
+      if(submit.disabled)return;
+      submit.disabled=true;
       try {
         if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
           throw Error('画布或工作区已切换，请重新打开单节点调试。');

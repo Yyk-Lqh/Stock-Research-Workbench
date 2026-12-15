@@ -101,6 +101,11 @@
     $('desktop-node-test').click();
     const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug unavailable');
     set(debug.elements.request,JSON.stringify({message:'600519.SH',parameters:{}}));
+    click(debug,'预览请求');
+    await wait(()=>debug.querySelector('.tm-preview')?.textContent.includes('契约参数'),'参数来源错误');
+    const preview=debug.querySelector('.tm-preview pre')?.textContent;
+    assert(preview && JSON.parse(preview).chart===false && JSON.parse(preview).symbol==='600519.SH','预览丢失参数');
+    debug.requestSubmit();
     debug.requestSubmit();
     await wait(()=>runtime()?.textContent.includes('1490'),'Debug did not return close');
     state.checks.push('single node');
@@ -122,6 +127,11 @@
     state.output=runtime().innerText.slice(-600);
     state.checks.push('save, full run, synthetic close consumed');
     await shot('result');
+    card(tool).click();
+    const trace=await wait(()=>runtime()?.querySelector('.tt-panel'),'参数追踪不可见');
+    assert(trace.textContent.includes('固定值') && trace.textContent.includes(start.id+'.message') &&
+      !trace.querySelector('.tt-sample'),'逐字段追踪泄露参数或遗漏类型');
+    await shot('trace');
     edit();
     const legacy='fixture:count_tokens';
     const old={version:2,mode:'custom',nodes:[

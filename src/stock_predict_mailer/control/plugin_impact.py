@@ -1,6 +1,7 @@
 """Read-only dependency summaries. Never load remote code, probe endpoints or return graphs."""
 
 import json
+import re
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
@@ -25,12 +26,19 @@ GROUP BY w.rowid ORDER BY w.rowid DESC
 """
 
 
-def service_details(store, sid):
+def service_details(store, sid, tool=None):
     profile = store.get("mcp", sid)
     settings = store.settings()
     roles = settings["agents"]
     granted = set(roles["main"]["tools"])
-    tools = [{"name": name, "effect": profile["effects"].get(name, "unknown"), "main": f"{sid}:{name}" in granted} for name in profile["allowed_tools"]]
+    tools = [{"name": name, "effect": profile["effects"].get(name, "unknown"), "main": f"{sid}:{name}" in granted}
+             for name in profile["allowed_tools"] if tool is None or name == tool]
+
+    def uses_service(config):
+        if tool:
+            return f"{sid}:{tool}" in config["tools"]
+        return any(binding.startswith(sid + ":") for binding in config["tools"])
+
     return {
         "id": sid,
         "name": profile["name"],
@@ -39,8 +47,8 @@ def service_details(store, sid):
         "transport": profile["transport"],
         "timeout": profile["timeout_seconds"],
         "tools": tools,
-        "roles": [role for role, config in roles.items() if any(t.startswith(sid + ":") for t in config["tools"])],
-        "mail": settings["mail"]["mcp_server_id"] == sid,
+        "roles": [role for role, config in roles.items() if uses_service(config)],
+        **({} if tool else {"mail": settings["mail"]["mcp_server_id"] == sid}),
         "revision": identity(profile),
     }
 
@@ -84,9 +92,15 @@ def matches(resource, data, typed):
     return links
 
 
-def inspect(store, owner, category, pid):
+def inspect(store, owner, category, pid, query=None):
+    tool = None
+    if query:
+        if (category != "mcp" or set(query) != {"tool"} or len(query["tool"]) != 1
+                or not re.fullmatch(r"[\w.-]{1,128}", query["tool"][0])):
+            raise ServiceError("INVALID_INPUT", "请指定单个有效的 MCP 工具名称")
+        tool = query["tool"][0]
     if category == "mcp":
-        resource = service_details(store, pid)
+        resource = service_details(store, pid, tool)
     elif category == "plugin":
         resource = plugin_details(store, pid)
     else:
@@ -100,8 +114,16 @@ def inspect(store, owner, category, pid):
                 hits = []
                 for node in nodes:
                     data = node["data"]
-                    if links := matches(resource, data, typed):
-                        hits.append({"id": node["id"], "label": data.get("label") or node["id"], "uses": links})
+                    if tool:
+                        refs = workflow_dependencies.references(data, typed)
+                        links = [tool] if ("mcp", f"{pid}:{tool}") in refs else []
+                    else:
+                        links = matches(resource, data, typed)
+                    if links:
+                        hit = {"id": node["id"], "label": data.get("label") or node["id"], "uses": links}
+                        if tool:
+                            hit["reference"] = "agent" if data.get("type") == "analysis" else "direct"
+                        hits.append(hit)
                 if hits:
                     flows.append({"id": fid, "name": name, "revision": rev, "origins": origins.split(","), "draft": bool(draft), "nodes": hits})
     return {"resource": resource, "flows": flows, "checked_at": utcnow().isoformat()}

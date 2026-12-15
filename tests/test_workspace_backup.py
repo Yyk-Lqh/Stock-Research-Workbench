@@ -6,12 +6,17 @@ import socket
 import sqlite3
 import stat
 import tempfile
+import threading
+import time
 import unittest
+import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 from cryptography.fernet import Fernet
 
 from mcp_server.jobs import JobStore
@@ -21,6 +26,7 @@ from stock_predict_mailer.agent_service.config import load
 from stock_predict_mailer.agent_service.contracts import ServiceError
 from stock_predict_mailer.cli import main
 from stock_predict_mailer.control.memory import Memory
+from stock_predict_mailer.control.server import make_server
 from stock_predict_mailer.control.store import Store
 from stock_predict_mailer.core import Config, connect
 from stock_predict_mailer.delivery import outbox_schema, process_lock
@@ -120,6 +126,104 @@ class BackupTests(unittest.TestCase):
         bad = self.base / "modified.spmbak"
         bad.write_bytes(Fernet(self.key).encrypt(buffer.getvalue()))
         return bad
+
+    def test_concurrent_predictions_history_and_quiesced_backup(self):
+        server = make_server(self.app, 0)
+        self.port = server.server_port
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        release = threading.Event()
+        execute = server.engine.execute
+        mode = {"X-Analysis-Mode": "professional"}
+        base = "/api/workflows/definitions/stock-prediction-analysis"
+
+        async def held(*args, **kwargs):
+            # Each task has its own worker thread. Keep the accepted tasks in flight.
+            if not release.wait(30):
+                raise TimeoutError("backup check")
+            return await execute(*args, **kwargs)
+
+        def submit(flow):
+            payload = {"revision": flow["revision"], "key": uuid.uuid4().hex, "message": "预测复核",
+                       "parameters": {"prediction": MockPredictionAdapter().fetch(), "notify": False}}
+            response = client.post("/api/workflows/definitions/" + flow["id"] + "/runs", headers=mode, json=payload)
+            self.assertEqual(response.status_code, 202, response.text)
+            return response.json()["id"]
+
+        def history(headers):
+            response = client.get("/api/memory/tools/history?source=report", headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            return [row["task"] for row in response.json()["items"] if row["status"] == "completed"]
+
+        try:
+            model = server.store.put("models", {"name": "Mock", "api_key": "synthetic"})
+            server.store.save_settings({**server.store.settings(), "default_model_id": model["id"]})
+            with (httpx.Client(base_url=f"http://127.0.0.1:{self.port}", trust_env=False, timeout=30) as client,
+                  patch.object(server.engine, "execute", held), ThreadPoolExecutor(max_workers=8) as pool):
+                client.get("/")
+                client.headers["X-CSRF-Token"] = client.get("/api/session").json()["csrf_token"]
+                client.headers["X-Memory-Key"] = client.post("/api/memory/access").json()["key"]
+                template = client.get(base, headers=mode).json()
+                # A conversation permits only one active task. Use four independent flows.
+                flows = [client.post("/api/workflows/definitions", headers=mode,
+                                     json={"name": f"并发复核 {i}", "graph": template["graph"],
+                                           "inputs": template["inputs"]}).raise_for_status().json() for i in range(4)]
+                submissions = [pool.submit(submit, flow) for flow in flows]
+                readers = [pool.submit(history, mode) for _ in range(4)]
+                ids = {job.result() for job in submissions}
+                self.assertEqual(len(ids), 4)
+                self.assertTrue(all(not job.result() for job in readers))
+                readers = [pool.submit(history, mode) for _ in range(4)]
+                plan = self.plan()
+                self.assertIn("BACKUP_PORT_UNAVAILABLE", {b["code"] for b in plan["blockers"]})
+                self.code("BACKUP_BLOCKED", backup.create, self.cfg, self.config, self.archive, plan["plan_id"],
+                          crawler_workspace=self.crawler, port=self.port, key_env="TEST_BACKUP_KEY")
+                self.assertFalse(self.archive.exists())
+                self.assertTrue(all(not job.result() for job in readers))
+                release.set()
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    visible = history(mode)
+                    self.assertEqual(len(visible), len(set(visible)))
+                    self.assertTrue(set(visible) <= ids)
+                    with server.engine.lock:
+                        if not server.engine.active:
+                            break
+                    time.sleep(.04)
+                else:
+                    self.fail("tasks did not finish")
+                for tid in ids:
+                    task = client.get("/api/tasks/" + tid, headers=mode).json()
+                    self.assertEqual(task["status"]["state"], "completed", task["status"])
+                self.assertCountEqual(history(mode), ids)
+                self.assertFalse(history({}))
+        finally:
+            release.set()
+            deadline = time.monotonic() + 30
+            while server.engine.close_admission() and time.monotonic() < deadline:
+                time.sleep(.05)
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
+        self.assertFalse(thread.is_alive())
+        # Closing the HTTP server does not guarantee immediate reuse of its
+        # port (TCP TIME_WAIT). Wait for the same bind probe used by backup.
+        deadline = time.monotonic() + 90
+        while inv.port_state(self.port) == "unavailable" and time.monotonic() < deadline:
+            time.sleep(.25)
+
+        made = self.create()
+        verified = backup.verify(self.archive, key_env="TEST_BACKUP_KEY")
+        self.assertEqual(verified["archive_sha256"], made["archive_sha256"])
+        self.assertEqual(self.restore()["services_started"], 0)
+        with database(self.target / "app" / "control-development.sqlite3") as con:
+            self.assertEqual(con.execute("PRAGMA integrity_check").fetchone(), ("ok",))
+            rows = con.execute("SELECT id FROM tasks WHERE json_extract(body,'$.status.state')='completed'")
+            self.assertCountEqual([row[0] for row in rows], ids)
+            reports = con.execute("""SELECT task_id FROM task_events WHERE json_extract(body,'$.transport')='report'
+                                  AND json_extract(body,'$.status')='completed'""")
+            self.assertCountEqual([row[0] for row in reports], ids)
 
     def test_plan_is_deterministic_readonly_and_never_constructs_services(self):
         self.populate()
@@ -329,6 +433,39 @@ class BackupTests(unittest.TestCase):
         self.code("BACKUP_TARGET", backup.restore, self.archive, self.app / "nested", key_env="TEST_BACKUP_KEY")
         self.assertFalse((self.app / "nested").exists())
 
+    def test_transient_restore_denial_retries_same_directory(self):
+        denied = PermissionError()
+        denied.winerror = 5
+        source = self.base / "staging"
+        with patch("os.rename", side_effect=[denied, None]) as rename, patch("time.sleep") as wait:
+            backup._publish_windows_directory(source, self.target)
+        self.assertEqual(rename.call_count, 2)
+        self.assertEqual(rename.call_args_list[0], rename.call_args_list[1])
+        wait.assert_called_once()
+
+    def test_restore_retry_stops_on_collision_or_persistent_denial(self):
+        denied = PermissionError()
+        denied.winerror = 32
+        source = self.base / "staging"
+        with patch("os.rename", side_effect=denied) as rename, patch("time.sleep") as wait:
+            with self.assertRaises(PermissionError):
+                backup._publish_windows_directory(source, self.target)
+            self.assertLessEqual(rename.call_count, 6)
+            self.assertLess(sum(call.args[0] for call in wait.call_args_list), 1)
+            rename.reset_mock()
+            wait.side_effect = lambda _: self.target.mkdir()
+            with self.assertRaises(FileExistsError):
+                backup._publish_windows_directory(source, self.target)
+            rename.assert_called_once()
+            self.assertTrue(self.target.is_dir())
+
+    def test_restore_unrelated_denial_is_not_retried(self):
+        with patch("os.rename", side_effect=PermissionError()) as rename, patch("time.sleep") as wait:
+            with self.assertRaises(PermissionError):
+                backup._publish_windows_directory(self.base / "staging", self.target)
+            rename.assert_called_once()
+            wait.assert_not_called()
+
     def test_restore_publish_race_preserves_existing_target(self):
         self.create()
         original = backup._publish_directory
@@ -515,7 +652,8 @@ class BackupTests(unittest.TestCase):
         code, made = invoke("create", "--crawler-workspace", str(self.crawler), "--port", str(self.port), "--output", str(self.archive), "--expected-plan", planned["plan_id"], "--key-env", "TEST_BACKUP_KEY")
         self.assertEqual(code, 0, made)
         self.assertEqual(invoke("verify", "--archive", str(self.archive), "--key-env", "TEST_BACKUP_KEY")[0], 0)
-        self.assertEqual(invoke("restore", "--archive", str(self.archive), "--target", str(self.target), "--key-env", "TEST_BACKUP_KEY")[0], 0)
+        code, restored = invoke("restore", "--archive", str(self.archive), "--target", str(self.target), "--key-env", "TEST_BACKUP_KEY")
+        self.assertEqual(code, 0, restored.get("error"))
         with patch.dict(os.environ, {"TEST_BACKUP_KEY": "invalid-secret"}):
             code, error = invoke("verify", "--archive", str(self.archive), "--key-env", "TEST_BACKUP_KEY")
         self.assertEqual(code, 2)

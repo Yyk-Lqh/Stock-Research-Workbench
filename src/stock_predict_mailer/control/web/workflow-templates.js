@@ -3,7 +3,7 @@ window.WorkflowTemplates = (() => {
   const groups = new Map([
     ['行情分析', ['stock-market-snapshot']],
     ['协同研究', ['stock-research', 'stock-qa', 'stock-filing-review']],
-    ['预测报告', ['stock-forecast-review', 'system']],
+    ['预测报告', ['stock-prediction-analysis', 'stock-forecast-review', 'system']],
     ['人工复核', ['stock-market-recovery', 'stock-research-approval']]
   ]);
   const capabilities = {analysis:'模型', llm:'模型', knowledge:'知识库', 'knowledge-retrieval-v2':'知识库', document:'文档', human:'人工确认', delivery:'投递'};

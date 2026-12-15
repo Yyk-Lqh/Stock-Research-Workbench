@@ -97,6 +97,14 @@
     assert(state().definition.id===flow.id,'wrong flow opened');
     press(issues(),'服务详情');
     await wait(target,'return from canvas to service');
+    const link=await wait(()=>modal()?.querySelector('[data-call]'),'disabled service historical call');
+    link.click();
+    const location=await wait(()=>document.querySelector('dialog.workflow-call-location[open] .revision-node')
+      ?.closest('dialog'),'historical call in disabled service');
+    assert(location.textContent.includes('获取行情背景 (lookup)') && location.textContent.includes(task.id.slice(0,8)) &&
+      !location.textContent.includes('FIXTURE.SZ'),'Wrong call or exposed parameters');
+    press(location,'关闭');
+    assert(modal() && target() && state().definition.id===flow.id,'Lost service details or editor');
     press(modal(),'关闭');
     press(issues(),'替换工具');
     const choice=()=>issues()?.querySelector('.wl-choice select');
@@ -151,6 +159,9 @@
     await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'revalidated dependency');
     assert(issues().textContent.includes('备用资料') && issues().textContent.includes('校验通过'),'unexpected validation');
     assert((await latest()).revision===flow.revision,'implicit save');
+    const diff = issues().querySelector('.binding-preview');
+    assert(diff?.querySelector('[data-change="解除"] code')?.textContent===profile.id+':get_context' &&
+      diff.querySelector('[data-change="新增"] code')?.textContent===alternative,'incorrect saved binding delta');
     await stage('revalidated');
     press(issues(),'关闭');
     assert(lookup(state()).binding===alternative && lookup(state()).source==='start.args','lost parameters');
@@ -176,6 +187,61 @@
     const history=await api('memory/tools/history?source=mcp','GET',undefined,undefined,AnalysisMode.capture());
     assert(history.items.some(row=>row.task===rerun.id && row.binding===alternative && row.status==='completed') &&
       history.items.some(row=>row.task===task.id && row.binding===profile.id+':get_context'),'execution history mismatch');
+    const stale=structuredClone(saved.graph);
+    lookup({graph:stale}).contracts={[alternative]:'a'.repeat(64)};
+    const draft=await submit('',{name:'旧版契约校验',graph:stale,draft:true});
+    assert(draft.draft && DesktopWorkbench.useDefinition(draft),'open outdated draft');
+    WorkflowChat.showCanvas();
+    await DesktopWorkbench.checkWorkflow({show:true});
+    const mismatch=issues()?.querySelector('[data-change="契约失配"]');
+    assert(mismatch?.textContent.includes('工作区') && mismatch.textContent.includes('aaaaaaaaaaaa') &&
+      !mismatch.textContent.includes('a'.repeat(64)),'missing contract change or exposed raw fingerprint');
+    await stage('contract-drift');
+    press(mismatch,'定位节点');
+    await wait(()=>!issues(),'locate mismatched binding');
+    const oldPin='a'.repeat(64);
+    const currentPin=()=>lookup(state()).contracts[alternative];
+    assert(currentPin()===oldPin,'locating changed the pin');
+    await DesktopWorkbench.checkWorkflow({show:true});
+    const rebind=async()=>{
+      press(issues(),'重新绑定');
+      await wait(reviewed,'review current contract');
+      assert(issues().querySelector('.wl-check').textContent.includes('旧版指纹'),'missing schema history warning');
+    };
+    await rebind();
+    press(issues().querySelector('.wl-choice'),'取消');
+    assert(currentPin()===oldPin,'cancel changed the pin');
+    await rebind();
+    window.fetch=async(url,options)=>{
+      const response=await raw(url,options);
+      return previewURL(url)?Response.json({...await response.json(),revision:'changed'}):response;
+    };
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.querySelector('.wl-error')?.textContent.includes('已变化'),'rebind race');
+    window.fetch=raw;
+    assert(currentPin()===oldPin,'stale contract applied during rebind');
+    await rebind();
+    await stage('contract-rebind');
+    press(issues(),'应用并重新校验');
+    await wait(()=>issues()?.querySelector('[data-dependency="ready"]'),'rebind validation');
+    const newPin=currentPin();
+    assert(newPin!==oldPin && /^[0-9a-f]{64}$/.test(newPin) && lookup(state()).binding===alternative &&
+      lookup(state()).source==='start.args' && state().graph.edges.length===2 &&
+      issues().querySelector('[data-change="契约变更"]'),'rebind lost parameters or pin');
+    press(issues(),'关闭');
+    const draftRead=()=>api('workflows/definitions/'+draft.id,'GET',undefined,undefined,AnalysisMode.capture());
+    assert((await draftRead()).revision===draft.revision,'rebind saved without permission');
+    $('desktop-workflow-undo').click();
+    assert(currentPin()===oldPin,'rebind undo');
+    $('desktop-workflow-redo').click();
+    assert(currentPin()===newPin,'rebind redo');
+    $('desktop-workflow-save').click();
+    const repaired=await wait(async()=>{const item=await draftRead();return item.revision!==draft.revision && item;},'save rebind');
+    assert(!repaired.draft && lookup(repaired).contracts[alternative]===newPin,'old contract persisted');
+    const retry=await submit('/'+draft.id+'/runs',{revision:repaired.revision,key:crypto.randomUUID(),
+      parameters:{args:{subject:'FIXTURE.SZ'}},message:'重新绑定后验证'});
+    await wait(async()=> (await api('tasks/'+retry.id,'GET',undefined,undefined,AnalysisMode.capture())).status.state==='completed','rebound execution');
+    const reboundTask=retry.id;
     ConsoleNavigation.navigate('tools');
     await wait(()=>service() && !modal(),'return to tools');
     tab('mcp');
@@ -189,10 +255,28 @@
     label.value='待提交的节点标题';
     label.dispatchEvent(new Event('input',{bubbles:true}));
     await DesktopWorkbench.checkWorkflow({show:true});
+    assert(issues().querySelector('[data-change="依赖受阻"] code')?.textContent===profile.id+':get_context',
+      'revoked authorization shown as unchanged');
     press(issues(),'替换工具');
     assert(!choice() && issues().textContent.includes('请先提交节点参数'),'pending node not protected');
     press(issues(),'关闭');
     assert(label.value==='待提交的节点标题','pending field lost');
+    const pending = $('desktop-node-config').querySelector('[data-config-key="binding"]');
+    await wait(()=>[...pending.options].some(opt=>opt.value===alternative),'alternative binding available');
+    pending.value=alternative;
+    pending.dispatchEvent(new Event('input',{bubbles:true}));
+    const snapshot=JSON.stringify(state().edits);
+    await DesktopWorkbench.checkWorkflow({show:true});
+    const preview=issues().querySelector('.binding-preview');
+    assert(preview?.querySelector('[data-change="新增"] code')?.textContent===alternative &&
+      preview.querySelector('[data-change="解除"] code')?.textContent===profile.id+':get_context','unsaved binding delta');
+    assert(!preview.textContent.includes('start.args') && !preview.textContent.includes('待提交的节点标题'),'raw fields leaked');
+    await stage('draft-bindings');
+    press(preview.querySelector('[data-change="新增"]'),'定位节点');
+    await wait(()=>!issues(),'return to pending node');
+    assert(snapshot===JSON.stringify(state().edits) &&
+      $('desktop-node-config').querySelector('[data-config-key="binding"]').value===alternative &&
+      lookup(state()).binding===profile.id+':get_context','preview wrote pending fields');
     ConsoleNavigation.navigate('tools');
     await wait(service,'back to service directory');
     tab('mcp');
@@ -266,6 +350,6 @@
     assert(!reviewed() && lookup(state()).binding===before,'invalid draft applied');
     await stage('contract-blocked');
     press(issues(),'关闭');
-    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),contracts:true,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
+    window.pluginDetailQA={stage:'passed',history:AnalysisMode.active(),callLocation:true,contracts:true,reboundTask,agentReplacement:true,replacementRun:true,undo:true,pendingProtected:true};
   })().catch(error=>{window.pluginDetailQA={stage:'failed',error:error.stack};}).finally(()=>{window.fetch=raw;});
 })()

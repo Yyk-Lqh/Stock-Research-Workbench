@@ -1,5 +1,6 @@
 """Local delivery must inspect new files without including ignored private workspaces."""
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,9 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_repo_hygiene.p
 @unittest.skipUnless(shutil.which("git"), "git required")
 class LocalHygieneTests(unittest.TestCase):
     def check_repo(self, root, *args):
-        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=root, capture_output=True, text=True, check=False)
+        # A developer can place TEMP under the checkout. Keep Git discovery inside this fixture.
+        env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(root).resolve().parent)}
+        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=root, env=env, capture_output=True, text=True, check=False)
 
     def test_new_secret_is_rejected_but_ignored_private_files_are_excluded(self):
         with tempfile.TemporaryDirectory() as folder:

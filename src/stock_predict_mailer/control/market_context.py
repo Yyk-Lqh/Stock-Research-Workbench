@@ -73,7 +73,7 @@ async def prefetch(engine, request, facts, series, budget, notes, receipts):
         symbol = authorized_symbol(request)
         if series and series["unit"].upper() not in CURRENCIES:
             raise ServiceError("MARKET_UNIT_MISMATCH", "本轮价格序列的单位与人民币行情不兼容")
-        with budget.progress.tool("tools", LABEL, tool=TOOL, transport="market"):
+        with budget.progress.tool("tools", LABEL, tool=TOOL, transport="market") as counts:
             with engine.store.lock:
                 require_current(engine.store, request, TOOL)
                 if not enabled(engine.store):
@@ -100,11 +100,13 @@ async def prefetch(engine, request, facts, series, budget, notes, receipts):
                 incoming, = result["facts"]
                 if incoming["id"] in {fact["id"] for fact in facts}:
                     raise ServiceError("INVALID_TOOL_DATA", "收盘行情事实标识与本轮既有事实重复")
+                counts.update(fact_count=1, point_count=len(points))
                 facts.append(incoming)
                 synthetic = bool(raw.get("synthetic", False))
                 request["_market_context_synthetic"] = synthetic
                 finish("returned", source=source, as_of=last["at"], synthetic=synthetic, evidence_ids=[incoming["id"]])
                 return merged
+            counts.update(fact_count=0, point_count=0)
     except ServiceError as exc:
         if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
             raise

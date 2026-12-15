@@ -72,5 +72,9 @@
   margin-bottom: 10px; border-radius: 9px; font-size: 13px; overflow-wrap: anywhere;
 }
 .wl-check p { margin: 3px 0; }
+.wl-check details { margin:8px 0; padding:8px 0; border-block:1px solid var(--rule); }
+.wl-check summary { cursor:pointer; font-weight:600; }
+.wl-check details p { display:flex; flex-wrap:wrap; gap:0 12px; justify-content:space-between; }
+.wl-check details p span { color:var(--ink-2); }
 .wl-check .wl-error { color: var(--danger); font-weight: 600; }
 .wl-choice .pd-warning { color: var(--danger); }

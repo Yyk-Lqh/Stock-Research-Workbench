@@ -67,11 +67,15 @@ CONSOLE_ASSETS = {
     "/tool-mapping.css": ("tool-mapping.css", "text/css; charset=utf-8"),
     "/workflow-links.js": ("workflow-links.js", "text/javascript; charset=utf-8"),
     "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
+    "/workflow-revisions.css": ("workflow-revisions.css", "text/css; charset=utf-8"),
     "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
     "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
+    "/openapi-mock.js": ("openapi-mock.js", "text/javascript; charset=utf-8"),
+    "/tool-activity.js": ("tool-activity.js", "text/javascript; charset=utf-8"),
     "/tool-history.js": ("tool-history.js", "text/javascript; charset=utf-8"),
     "/prediction-review.js": ("prediction-review.js", "text/javascript; charset=utf-8"),
     "/workflow-tool-fields.js": ("workflow-tool-fields.js", "text/javascript; charset=utf-8"),
+    "/prediction-basis.css": ("prediction-basis.css", "text/css; charset=utf-8"),
     "/workflow-tools.css": ("workflow-tools.css", "text/css; charset=utf-8"),
     "/tools-center.js": ("modules/tools-center.js", "text/javascript; charset=utf-8"),
     "/tool-history.css": ("tool-history.css", "text/css; charset=utf-8"),
@@ -83,6 +87,8 @@ CONSOLE_ASSETS = {
     "/model-directory.js": ("modules/model-directory.js", "text/javascript; charset=utf-8"),
     "/experts.css": ("experts.css", "text/css; charset=utf-8"),
     "/404.css": ("404.css", "text/css; charset=utf-8"),
+    **{f"/theme-{name}.webp": (f"theme-{name}.webp", "image/webp")
+       for name in ("pool-drift", "pool-water", "flame-wave")},
     **{f"/theme-{name}.png": (f"theme-{name}.png", "image/png")
        for name in ("blue-gradient", "lavender-grid", "yellow-glow", "purple-grid", "candy-stripes", "mist-type",
                     "ocean-glow", "rose-glow", "lime-mint", "pastel-cloud", "blue-sky", "pool-drift")},
@@ -385,6 +391,19 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
 
+                    if parts[2:] == ["predictions", "validate"] and method == "POST":
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        from ..agent_service.contracts import keys as check_keys
+
+                        body = self.body()
+                        check_keys(body, ("prediction",), ("evaluation_definition",))
+                        prediction_catalog.prepare_basis(store, owner, body["prediction"], body.get("evaluation_definition"))
+                        self.output({"valid": True})
+                        return
+                    if parts[2:] == ["predictions"] and method == "GET":
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output({"items": prediction_catalog.reusable(store, owner)})
+                        return
                     if len(parts) >= 3 and parts[2] == "definitions":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                         route = parts[3:]
@@ -414,6 +433,17 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 except ValueError:
                                     raise ServiceError("INVALID_INPUT", "版本历史游标无效") from None
                                 self.output(workflow_chat.revisions(owner, route[0], before=before))
+                            elif len(route) in (4, 5) and route[3] == "runs" and method == "GET":
+                                from . import workflow_revision_runs
+
+                                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                                self.output(workflow_revision_runs.read(workflow_chat, owner, route[0], route[2], query,
+                                                                        route[4] if len(route) == 5 else None))
+                            elif len(route) == 3 and route[2] == "compare-tools" and method == "GET":
+                                from . import workflow_contract_history
+
+                                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                                self.output(workflow_contract_history.compare_versions(workflow_chat, owner, route[0], query))
                             elif len(route) == 3 and method == "GET":
                                 self.output(workflow_chat.get(owner, route[0], route[2]))
                             elif len(route) == 4 and route[3] == "restore" and method == "POST":
@@ -464,7 +494,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
 
                         require_mode(self.request_mode(), PROFESSIONAL)
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
-                        self.output(plugin_impact.inspect(store, owner, parts[3], parts[4]))
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        self.output(plugin_impact.inspect(store, owner, parts[3], parts[4], query))
                     elif method == "GET" and parts[2:] == ["catalog"]:
                         self.output(catalog())
                     elif method == "POST" and parts[2:] == ["tools", "arguments"]:
@@ -475,8 +506,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     elif method == "POST" and parts[2:] == ["tools", "replacement"]:
                         from . import workflow_contracts
 
-                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
-                        self.output(workflow_contracts.preview(store, self.body()))
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(workflow_contracts.preview(store, self.body(), owner=owner))
                     elif method == "GET" and parts[2:] == ["tools", "mcp"]:
                         from .workflow_tools import mcp_catalog
 
@@ -1012,6 +1043,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(check(store.root))
                     elif method == "POST" and parts[2:] == ["github"]:
                         self.output(github.install(store.root, self.body().get("url")), 201)
+                    elif method == "POST" and len(parts) == 4 and parts[2] == "declarations" and parts[3] in ("preview", "apply"):
+                        self.output(github.change(store.root, self.body(), apply=parts[3] == "apply"))
                     elif method == "DELETE" and len(parts) == 4 and parts[2] == "github":
                         github.remove(store.root, parts[3])
                         self.output({"status": "deleted"})
@@ -1078,6 +1111,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if kind == "mcp" and pid == "presets" and action == "local-finance":
                         profile, created = mcp_presets.create_local_finance(store, self.body())
                         self.output({"profile": profile, "created": created}, 201 if created else 200)
+                    elif kind == "mcp" and pid == "presets" and action == "openapi-mock":
+                        self.output(mcp_presets.open_api_mock(store, self.body()))
                     elif kind == "models" and action == "test":
                         profile = store.get("models", pid)
                         revision = profile.get("config_revision")
@@ -1132,6 +1167,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 self.output({"error": {"code": "INTERNAL_ERROR", "message": "本地操作失败，请检查配置或工作区", "retryable": False}}, 500)
 
     class ConsoleServer(ThreadingHTTPServer):
+        # A cold browser opens several connections before the first asset is served.
+        # Leave room for parallel tabs and the first round of session requests.
+        request_queue_size = 64
+
         def server_close(self):
             schedules.close()
             super().server_close()

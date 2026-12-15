@@ -11,7 +11,9 @@
 <link rel="stylesheet" href="/workflow-templates.css">
 <link rel="stylesheet" href="/tool-history.css">
 <link rel="stylesheet" href="/workflow-tools.css">
+<link rel="stylesheet" href="/prediction-basis.css">
 <link rel="stylesheet" href="/plugin-details.css">
+<link rel="stylesheet" href="/workflow-revisions.css">
 <link rel="stylesheet" href="/tool-trace.css">
 <link rel="stylesheet" href="/tool-mapping.css">
 </head>
@@ -1330,6 +1332,17 @@
           <select name="status" aria-label="执行结果"><option value="">全部结果</option></select>
           <button type="submit">查询</button>
           <button type="reset">重置</button>
+          <details class="history-more">
+            <summary>按时间、任务、流程、节点或错误码筛选</summary>
+            <div>
+              <label>开始日期（北京时间）<input type="date" name="start"></label>
+              <label>结束日期（含当天）<input type="date" name="end"></label>
+              <label>任务标识<input type="search" name="task" maxlength="128" autocomplete="off"></label>
+              <label>流程标识<input type="search" name="workflow" maxlength="128" autocomplete="off"></label>
+              <label>节点标识<input type="search" name="step" maxlength="128" autocomplete="off"></label>
+              <label>错误码<input type="search" name="code" maxlength="64" autocomplete="off"></label>
+            </div>
+          </details>
         </form>
         <div class="history-columns" aria-hidden="true">
           <span>工具或操作</span><span>来源</span><span>执行结果</span><span>耗时</span><span>执行时间</span><span>关联任务</span>
@@ -1369,6 +1382,10 @@
           <option value="">全部模式</option><option>普通分析</option><option>通用流程</option><option>预测流程</option>
         </select>
         <select data-directory="node" aria-label="适用节点"></select>
+        <select data-tools-sort aria-label="工具排序">
+          <option value="">默认排序</option><option value="name">名称排序</option>
+          <option value="recent">最近调用</option><option value="count">调用次数</option>
+        </select>
         <button class="tools-card-button" type="button" data-directory-reset>清空筛选</button>
       </div>
       <section class="tools-actions-grid" aria-label="添加工具">
@@ -1387,15 +1404,29 @@
           <span><strong>创建自定义工具</strong><small>解析并保存浏览器本地 OpenAPI 摘要</small></span>
           <span class="tools-action-arrow" aria-hidden="true">→</span>
         </button>
+        <button type="button" id="openapi-mock" class="tools-action-card">
+          <span class="tools-action-icon tools-action-icon-custom" aria-hidden="true">◇</span>
+          <span><strong>接入 OpenAPI 模拟服务</strong><small>用 JSON 或 YAML 中的 GET 示例测试，不联网</small></span>
+          <span class="tools-action-arrow" aria-hidden="true">→</span>
+        </button>
         <button type="button" class="tools-action-card" data-tools-action="plugin">
           <span class="tools-action-icon tools-action-icon-plugin" aria-hidden="true">▣</span>
-          <span><strong>添加插件</strong><small>从 GitHub 导入声明式导出插件</small></span>
+          <span><strong>添加插件</strong><small>从本地或 GitHub 导入导出声明</small></span>
           <span class="tools-action-arrow" aria-hidden="true">→</span>
         </button>
       </section>
 
       <section class="tools-resource-section" aria-labelledby="tools-resource-title">
-        <div class="tools-section-head"><h2 id="tools-resource-title">工具目录</h2><span id="tools-filter-status" class="tools-filter-status" role="status"></span></div>
+        <div class="tools-section-head"><h2 id="tools-resource-title" tabindex="-1">工具目录</h2><span id="tools-filter-status" class="tools-filter-status" role="status"></span></div>
+        <nav id="tools-pages" aria-label="工具目录分页" hidden>
+          <div class="actions">
+            <button type="button" class="tools-card-button">首页</button>
+            <button type="button" class="tools-card-button">上一页</button>
+            <span role="status" class="hint"></span>
+            <button type="button" class="tools-card-button">下一页</button>
+            <button type="button" class="tools-card-button">末页</button>
+          </div>
+        </nav>
         <div id="tools-resource-grid" class="tools-resource-grid" role="tabpanel" aria-labelledby="tools-resource-title"></div>
         <div id="tools-empty" class="tools-empty" hidden><strong></strong></div>
       </section>
@@ -1416,6 +1447,7 @@
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>
 <script src="/workflow-diagnostics.js" defer></script>
+<script src="/tool-activity.js" defer></script>
 <script src="/tool-history.js" defer></script>
 <script src="/workflow-links.js" defer></script>
 <script src="/workflow-templates.js" defer></script>
@@ -1425,6 +1457,7 @@
 <script src="/tool-mapping.js" defer></script>
 <script src="/plugin-details.js" defer></script>
 <script src="/tools-center.js" defer></script>
+<script src="/openapi-mock.js" defer></script>
 <script src="/memory.js?v=company-labels" defer></script>
 <script src="/model-directory.js" defer></script>
 </body>

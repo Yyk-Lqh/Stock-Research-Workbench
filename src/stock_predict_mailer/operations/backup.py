@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import tempfile
+import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -232,10 +233,26 @@ def verify(archive, *, key_env=None):
     return {"valid": True, "archive_sha256": archive_hash, "plan_id": manifest["plan_id"], "files": len(payloads), "vaults": manifest["vaults"], "sends_mail": False}
 
 
+def _publish_windows_directory(source, target):
+    # Short-lived handles can deny rename even after our own files have closed.
+    # Windows rename remains the atomic no-overwrite check on every attempt.
+    delays = iter((.02, .05, .1, .2, .4))
+    while True:
+        if os.path.lexists(target):
+            raise FileExistsError(target)
+        try:
+            os.rename(source, target)
+            return
+        except PermissionError as exc:
+            delay = next(delays, None)
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33) or os.path.lexists(target):
+                raise
+            time.sleep(delay)
+
+
 def _publish_directory(source, target):
     if os.name == "nt":
-        os.rename(source, target)  # Windows refuses an existing destination.
-        return
+        return _publish_windows_directory(source, target)
     libc = ctypes.CDLL(None, use_errno=True)
     rename = getattr(libc, "renameat2", None)
     if rename is None:

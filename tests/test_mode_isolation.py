@@ -84,6 +84,45 @@ class ModeIsolationTests(unittest.TestCase):
         self.assertEqual(conversation["messages"][0]["message"], "标准上下文")
         self.assertNotIn("task", conversation["messages"][0])
 
+    def test_two_live_workspaces_scope_models_knowledge_tasks_and_history(self):
+        import base64
+
+        from test_private_knowledge import META
+
+        peer = ModeIsolationTests()
+        peer.setUp()
+        self.addCleanup(peer.tearDown)
+        self.servers = {item.server.server_port: item.server for item in (self, peer)}
+        self.assertNotEqual(peer.server.store.root, self.server.store.root)
+        self.owner()
+        peer.owner()
+        model = self.client.post("/api/models", json={"name": "甲区模拟", "provider": "mock"}).json()
+        self.assertIn(model["id"], self.client.get("/api/models").text)
+        self.assertNotIn(model["id"], peer.client.get("/api/models").text)
+        profile = self.f.mcp()
+        self.assertIn(profile["id"], self.client.get("/api/mcp").text)
+        self.assertNotIn(profile["id"], peer.client.get("/api/mcp").text)
+        body = {"filename": "local.txt", "data": base64.b64encode("甲公司供应链风险。".encode()).decode(), "metadata": META}
+        uploaded = self.client.post("/api/knowledge/documents", json=body)
+        self.assertEqual(uploaded.status_code, 202, uploaded.text)
+        doc = uploaded.json()["id"]
+        self.assertIn(doc, self.client.get("/api/knowledge/documents").text)
+        self.assertNotIn(doc, peer.client.get("/api/knowledge/documents").text)
+        self.assertEqual(peer.client.get("/api/knowledge/documents/" + doc).status_code, 404)
+        for mode in (STANDARD, PROFESSIONAL):
+            first = self.run_task(self.new(mode), mode, prediction=MockPredictionAdapter().fetch())
+            second = peer.run_task(peer.new(mode), mode, prediction={**MockPredictionAdapter().fetch(), "subject": "PEER.SZ"})
+            for item, own, other in ((self, first, second), (peer, second, first)):
+                item.terminal(own, mode)
+                report = item.client.get(f"/api/tasks/{own}/report", headers=mode)
+                self.assertEqual(report.status_code, 200)
+                self.assertEqual("PEER.SZ" in report.text, item is peer)
+                self.assertEqual(item.client.get(f"/api/tasks/{other}/report", headers=mode).status_code, 404)
+                self.assertNotIn(other, item.client.get("/api/tasks", headers=mode).text)
+                self.assertNotIn(other, item.client.get("/api/memory/tools/history", headers=mode).text)
+        foreign = {"X-Memory-Key": self.client.headers["X-Memory-Key"], **PROFESSIONAL}
+        self.assertEqual(peer.client.get("/api/workflows/predictions", headers=foreign).status_code, 403)
+
     def test_automatic_memory_and_dedup_are_mode_local(self):
         self.owner()
         normal, pro = self.new(STANDARD), self.new(PROFESSIONAL)

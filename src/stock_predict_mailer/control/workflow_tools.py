@@ -1,8 +1,9 @@
 """Read-only prediction checks and contract pins for professional workflow tools."""
 import re
 
-from ..agent_service.contracts import ServiceError
-from . import analysis_tools, market_context, workflow_stock
+from ..agent_service.charts import backtest_pairs
+from ..agent_service.contracts import ServiceError, instant
+from . import analysis_tools, finance_tools, market_context, workflow_stock
 from .mcp_layer import public_schema
 from .workflow_database import DEFAULTS, query
 
@@ -38,6 +39,31 @@ def _history(engine, state):
     return result, bool(result["rows"])
 
 
+def _performance(engine, state):
+    request = state["request"]
+    stamp = request["prediction"]["generated_at"]
+    views = finance_tools.archive_views(engine.store, request, instant(stamp))
+    metrics, as_of, source = finance_tools.numeric_errors(views, request, "工作区预测归档")
+    series = (state["series"] or {}).get("series", {})
+    pairs, error = backtest_pairs(series)
+    facts = []
+
+    def fact(key, name, value, unit, origin):
+        facts.append({"id": "forecast_performance:" + key, "name": name, "value": value, "unit": unit,
+                      "source": origin, "observed_at": stamp, "available_at": stamp})
+
+    for key, name, value, unit in metrics:
+        fact(key, name, value, unit, f"{source} · 评价截至 {as_of}")
+    if pairs:
+        origin = f"历史预测 {series['backtest']['source'][:200]} · 实际观测 {series['observed']['source'][:200]}"
+        fact("pairs", "输入序列同一时点配对数", len(pairs), "组", origin)
+        fact("paired_mae", "输入序列平均绝对误差", float(f"{error:.6g}"), state["series"]["unit"], origin)
+    return {"archive_count": len(views), "paired_count": len(pairs), "as_of": stamp, "facts": facts,
+            "archives": [{"forecast_id": view["record"]["forecast_id"],
+                          "evaluation_id": view["evaluations"][-1]["evaluation_id"] if view["evaluations"] else None}
+                         for view in views]}, bool(facts)
+
+
 def _mail(engine, state):
     request = state["request"]
     policy = engine.store.settings()["mail"]
@@ -54,6 +80,8 @@ TOOLS = {
     "facts_audit": ("事实来源盘点", "统计已校验事实并列出来源和最近观测时间", "没有已校验事实", _facts),
     "series_audit": ("时间序列盘点", "检查已校验序列的来源、点数和覆盖时间", "没有已校验的时间序列", _series),
     "forecast_history": ("历史归档查询", "查询当前标的最近五条可访问的已归档分析", "当前标的没有可访问的归档分析", _history),
+    "forecast_performance": ("历史表现分析", "核对本人同标的可比数值归档与本轮配对误差，将汇总事实提供给下游分析",
+                             "没有可比的历史数值评价或同时间点的历史预测与实际观测", _performance),
     "mail_check": ("邮件交付检查", "预检通知开关、当前收件人授权及合成数据策略", "当前任务不具备邮件交付条件", _mail),
 }
 
@@ -120,6 +148,12 @@ def _definition(profile, name, discovery, reviews):
         "contract": analysis_tools.signature([profile["id"], name, revision, item.get("contract")]),
         "reviewed": bool(item and not reason), "context": item.get("compatible"),
     }
+
+
+def local_definition(store, profile, name):
+    """Read the cached definition after the caller has checked the binding grant."""
+    with store.db() as con:
+        return _definition(profile, name, *_discovery(con, profile["id"]))
 
 
 def stock_definition(store):

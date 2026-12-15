@@ -27,6 +27,14 @@ def envelope(level, limits):
             "max_subagents": min(children, limits["max_subagents"])}
 
 
+def tool_counts(values):
+    """Only expose bounded counts. Missing measurements are distinct from zero."""
+    if not isinstance(values, dict):
+        return {}
+    return {key: values[key] for key in ("argument_count", "fact_count", "point_count")
+            if type(values.get(key)) is int and 0 <= values[key] <= 2**31 - 1}
+
+
 class Progress:
     def __init__(self, store, tid, budget):
         self.store, self.tid, self.budget = store, tid, budget
@@ -52,8 +60,9 @@ class Progress:
             self.tool_attempt()
         started = time.monotonic()
         self.emit(kind, step=step, label=label, status="running", **details)
+        counts = {}
         try:
-            yield
+            yield counts
         except BaseException as exc:
             code = exc.code if isinstance(exc, ServiceError) else type(exc).__name__
             status = "canceled" if isinstance(exc, asyncio.CancelledError) or code == "CANCELLED" else "failed"
@@ -61,6 +70,8 @@ class Progress:
                       duration_ms=round((time.monotonic() - started) * 1000), **details)
             raise
         else:
+            if counts and kind == "tool":
+                details["tool_counts"] = tool_counts(counts)
             self.emit(kind, step=step, label=label, status="completed",
                       duration_ms=round((time.monotonic() - started) * 1000), **details)
 

@@ -1,4 +1,3 @@
-/* Only keep the visible page. Responses from previous scopes must never repaint it. */
 window.ToolHistory = (() => {
   const panel = $('tool-history');
   const toggle = $('history-toggle'), catalog = $('tools-catalog'), shortcut = $('history-shortcut');
@@ -10,9 +9,6 @@ window.ToolHistory = (() => {
     chart:'图表渲染',report:'报告渲染',mail:'邮件交付'};
   const states = {completed:'已完成',failed:'失败',canceled:'已取消',simulated:'模拟投递',submitted:'已提交',
     partial:'部分完成',uncertain:'结果待确认',retry:'等待重试',not_due:'等待到期'};
-  const names = {mail:'邮件交付结果',http:'已授权请求',prediction_check:'预测有效性',facts_audit:'事实来源',
-    forecast_history:'历史归档',series_audit:'时间序列',mail_check:'交付预检',chart_line:'折线图',
-    report_evidence:'来源核对报告',report_html:'网页报告'};
   let generation = 0, next = null, pages = [null];
   for (const [key, label] of Object.entries(sources)) fields.source.add(new Option(label,key));
   for (const [key, label] of Object.entries(states)) fields.status.add(new Option(label,key));
@@ -25,6 +21,7 @@ window.ToolHistory = (() => {
     pages = [null];
     next = null;
     form.reset();
+    ToolActivity.checkScope();
     more.disabled = back.disabled = true;
   }
 
@@ -43,18 +40,18 @@ window.ToolHistory = (() => {
       return el;
     }
     const binding = item.binding;
-    const title = Object.hasOwn(names,binding) ? names[binding] : binding.split(':').pop();
+    const title = ToolActivity.title(binding);
     cell(title,item.step && '步骤 ' + item.step).title = binding;
     cell(sources[item.source],item.source === 'mcp' && binding.split(':')[0].slice(0,8));
     cell(states[item.status], item.code || (item.attempt && '第 ' + item.attempt + ' 次'));
     cell(item.duration_ms == null ? '—' : item.duration_ms + ' ms');
-    cell(new Date(item.timestamp).toLocaleString());
+    cell(ToolActivity.time(item.timestamp));
     const jump = document.createElement('button');
     jump.type = 'button';
     jump.textContent = '查看任务';
     jump.setAttribute('aria-label', '查看任务 ' + item.task.slice(0,8) + ' · ' + title);
     jump.onclick = () => { if (AnalysisMode.current(scope)) ConsoleNavigation.recordChanged(item.task); };
-    row.append(jump);
+    row.append(jump, ToolActivity.details(item,scope));
     return row;
   }
 
@@ -117,7 +114,7 @@ window.ToolHistory = (() => {
   };
   form.onsubmit = event => { event.preventDefault(); read(); };
   fields.source.onchange = fields.status.onchange = () => read();
-  fields.q.oninput = () => {
+  for (const input of form.querySelectorAll('input')) input.oninput = () => {
     ++generation;
     rows.replaceChildren();
     note.textContent = '按回车或点击查询。';

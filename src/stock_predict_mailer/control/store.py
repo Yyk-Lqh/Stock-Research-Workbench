@@ -6,7 +6,7 @@ import re
 import sqlite3
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import ValidationError
@@ -68,6 +68,11 @@ class Store:
             except InvalidToken:
                 raise ServiceError("SECRET_CONFIG", "主密钥无法解密已有工作区，请恢复原主密钥") from None
             con.execute(HISTORY_INDEX)
+
+    def history_reader(self):
+        """One read-only SELECT with its own SQLite snapshot, independent of other readers."""
+        uri = self.db_path.absolute().as_uri() + "?mode=ro"
+        return closing(sqlite3.connect(uri, uri=True, timeout=10))
 
     @contextmanager
     def db(self):
@@ -140,6 +145,9 @@ class Store:
             if kind == "models":
                 body["config_revision"] = uuid.uuid4().hex
             if kind == "mcp":
+                if body["transport"] == "stdio" and "mcp_server.openapi_mock" in body["args"]:
+                    if secrets or "email" in body["effects"].values() or body["allowed_resources"]:
+                        raise ServiceError("PERMISSION_DENIED", "OpenAPI 本地模拟服务仅可授权只读工具，不接受凭据、资源或邮件权限")
                 endpoint_fields = ("transport", "url", "command", "args")
                 endpoint_changed = previous_secrets != secrets or any(previous.get(key) != body[key] for key in endpoint_fields)
                 body["analysis_revision"] = uuid.uuid4().hex if endpoint_changed else previous.get("analysis_revision", "")

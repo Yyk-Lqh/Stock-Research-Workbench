@@ -42,11 +42,16 @@
 |---|---|
 |`limit`|每页 1 至 50 条，默认 20|
 |`before`|上一页返回的 `next_before` 字符串，首次不传。游标对应不包含在下一页内的事件序号，不提供访问授权|
+|`binding`|区分大小写的完整工具标识，最多 193 字符，在分页前匹配，如 `demo:price`|
 |`q`|按工具或插件标识查找字面子串，最多 128 字符，ASCII 忽略大小写|
 |`source`|`mcp`、`local`、`market`、`http`、`check`、`chart`、`report` 或 `mail`|
 |`status`|`completed`、`failed`、`canceled`、`simulated`、`submitted`、`partial`、`uncertain`、`retry` 或 `not_due`|
 
 例如 `GET /api/memory/tools/history?limit=10&source=mcp&q=price`。筛选可以组合，修改条件后从第一页开始。重复、未知参数及越界游标返回 400。响应含 `items` 及 `next_before`，后者为 `null` 时到达末页。每条记录含 `task`、`timestamp`、`step`、`source`、`binding`、`status`、`duration_ms`、`attempt` 和 `code`。无耗时、尝试序号或错误码时相应字段为 `null`。HTTP 及邮件仅显示通用标识。记录表示执行层的结果，业务结果和分收件人状态仍需打开原任务核对。
+
+专业模式下，包含可识别流程、保存版本、任务及节点标识的记录可附带字符串 `event_id`。它对应单条已结束的调用事件，同一节点重试的编号不同。编号仅供本工作区的这条任务使用。没有编号时仍可查看原任务，不能据工具名称推断节点。读取时还要重新校验保存版本和任务是否可见。
+
+完成的工具事件可能额外返回 `argument_count`、`fact_count`、`point_count`，分别表示参数项、有效事实和序列点的数量。只返回该次调用实际采集的计数。未记录时省略字段，零值表示已采集且数量为零。Agent 回执的 `input_count` 和 `output_count` 仍按回执字段计算。
 
 [统一记录的范围和兼容性](tool-history-20261213.md)列出了事件来源与验收步骤。
 
@@ -65,11 +70,85 @@
 
 自定义流程卡片的「版本记录」使用 `GET /api/workflows/definitions/{id}/revisions`，按保存顺序倒序返回，使用 `next_before` 继续分页。追加 `/{revision}` 可读取该版本的定义。向 `/{revision}/restore` 提交当前的 `base_revision`，可将旧定义按现行校验规则保存为同一流程的新版本。新版本的 `restored_from` 指向来源版本，保留原版本和独立的运行记录。
 
+在「对比两个版本」中，客户端并行读取两份已有的版本定义和 `GET /api/workflows/definitions/{id}/revisions/compare-tools?from={基准版本}&to={目标版本}`。流程结构沿用版本预览的比较逻辑。接口返回工具引用变化、获准查看的字段差异和目标版本下游影响。只接受两个不同的 64 位小写十六进制版本号，各出现一次。需要专业模式、有效记忆身份及同一未删除流程的两个可见版本。缺失、跨身份或跨流程的版本返回 `NOT_FOUND`。
+
+响应含 `from`、`to`、`tools` 和 `impact`。`tools` 每条记录含节点 ID 列表 `nodes`、工具 `binding`、引用变化 `change` 和字段状态 `status`。同一绑定与同一组指纹的同类变化合并展示。只比较明确启用的绑定。
+
+| 字段 | 取值 | 含义 |
+|---|---|---|
+| `change` | `added`、`removed`、`changed`、`retained` | 新增、解除、指纹变化或保留 |
+| `status` | `compared`、`partial` | 可对比或部分可对比，附带 `field_diff` |
+| `status` | `denied`、`unreviewed` | 当前授权或服务不可用、当前发现结果未复核，隐藏字段 |
+| `status` | `missing`、`single`、`builtin` | 记录不足、仅一侧有绑定、内置行情，不提供字段差异 |
+
+`impact.targets` 按目标版本的节点顺序列出待复核的启用节点，即使 `tools` 为空也会分析。每项含 `node`、入线变化标记 `rewired`、存在条件路径标记 `conditional` 和 `causes`。仅入线发生变化时，原因列表可能为空。每条原因含变化节点 ID `source` 和关系 `relation`。
+
+| 关系 | 含义 |
+|---|---|
+| `reference` | 变量或有效输入端口直接引用，允许跨越中间节点 |
+| `route` | 变量流程有直接连线，未识别出直接引用 |
+| `state` | 预测流程直接传递上游状态 |
+| `indirect` | 经过中间节点可达，未识别出直接引用 |
+
+当历史摘要可见且工具既有输出发生变化，直接引用可附带 `fields` 列表，含顶层字段名 `name` 和 `change`（`removed` 或 `changed`）。`whole: true` 表示引用整个结果，不能据此认定读取了某个字段。未返回字段提示也不能证明兼容。检测到环、断线或引用解析失败等情况会标记 `impact.incomplete`。此标记不替代流程校验。详见[下游影响](workbench-32.md)。
+
+有待复核节点时，`impact.links` 是与目标版本 `graph.edges` 等长、同顺序的数组。按数组下标关联，不能按端点去重，也不能与当前画布或另一版本的连线混用。缺少此字段的旧响应仍能展示下游摘要。
+
+| `links` 中的值 | 对应连线 |
+|---|---|
+| `plain` | 普通连线 |
+| `condition` | 预测流程条件 |
+| `branch`、`classifier` | 条件分支、分类出口 |
+| `human`、`error` | 人工操作分流、错误处理分流 |
+| `unknown` | 可追踪但入口条件无法解析，同时标记 `incomplete` |
+| `null` | 端点无效或不可通过，跳过该连线并保留数组位置 |
+
+服务端不返回路径组合、条件表达式或节点参数。客户端从对应版本的已授权定义读取节点和分支显示名称，按需计算可选出口。详见[只读路径与节点定位](workbench-33.md)。
+
+比较不触发远端发现、执行、保存或恢复。字段来自两个指定版本，不用当前声明补齐缺失字段。详见[版本对比验收](workbench-31.md)。
+
+**对照目标版本的运行记录**
+
+- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs` 返回 `revision`、`items` 和 `next_before`。每次按任务插入顺序从新到旧读取至多 20 条，下一页传 `?before={next_before}`。每条只含任务 `id`、`state` 和状态时间 `timestamp`。
+- `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 默认返回 `revision`、`run` 和以节点 ID 为键的 `nodes`。可选参数 `call` 用于下文的单次调用定位。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
+- 需要专业模式、当前记忆身份、未删除的自定义流程及可见的保存版本。任务必须由该身份持有，记录中包含相同流程 ID 与版本号，且为非调试的独立任务。无显式归属或仅图指纹相同的旧任务不纳入。目标不存在或无权访问则返回 `NOT_FOUND`。
+- 不带 `call` 的详情在同一个只读快照中读取任务和事件。无节点事件时返回空对象。每个节点的字段都可能缺失，不能将缺失解释为跳过。
+
+| 字段 | 证据来源 | 含义 |
+|---|---|---|
+| `state` | `step`、`node_result` | 最近可辨认的节点状态。已终止任务只有启动或等待记录时不推断最终结果 |
+| `selected` | 条件分支或分类的 `branch` | 被选出口对应的目标图连线下标数组，索引从 0 开始。该出口下游是否执行需单独看节点事件 |
+| `inputs` | 工具节点 `node_result.tool_trace` | 按上游节点 ID `source` 与解析结果 `state` 去重。只提供可识别的显式来源，不含字段路径、参数值或错误正文 |
+
+`inputs` 的 `resolved` 表示读取并解析了上游参数。`omitted`、`fallback_null`、`missing`、`wrong_type`、`unavailable` 分别表示省略、填空值、缺失、类型不符或未能解析。参数解析成功无法证明外部工具收到了数据或业务执行成功。详见[历史运行与路径对照](workbench-34.md)。
+
+**定位单次调用**
+
+`GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}?call={event_id}` 只接受一个正整数事件编号，范围为 1 至 9223372036854775807。响应包含 `revision`、`run`、`call`、`location` 和 `timeline`。其中 `call` 使用与调用记录相同的字段投影。此参数仅适用于单项任务详情，不能用于运行列表。
+
+`location.name` 是历史流程名称。`location.node` 含节点 `id`、`label` 和任务内节点状态 `state`。缺少状态时为 `null`。`upstream`、`downstream` 按保存版节点顺序列出直接邻接或有明确参数解析证据的节点，另含 `linked` 布尔值和 `inputs` 状态列表。上游用来核对当前节点读取了什么来源，下游用来核对其他节点是否读取当前节点的输出。空列表表示没有可用的读取证据。
+
+`timeline.items` 按事件编号升序返回同一任务和节点的终态调用。以 `call.event_id` 为中心，两边各取最多 20 条。`more_before` 和 `more_after` 标记窗口外是否还有记录。每项包含字符串 `event_id`、`source`、`binding`、`timestamp`、`status`、`attempt`、`duration_ms` 和 `code`，沿用历史记录的 Agent 回执字段和 HTTP 目标隐藏规则。
+
+- 工具或 HTTP 节点的相邻尝试编号连续且来源与绑定相同，才用 `retry_of` 关联上一次事件。缺少对应前序记录时标记 `gap: true`，窗口起点外的记录不作判断。Agent 轮次和调用序号独立显示。
+- 工具节点匹配到紧随调用的恢复或调整回执时，可附带 `decision`，取值为 `retry`、`value`、`empty`、`error` 或 `stop`。`interval_ms` 表示配置的重试间隔。重试决定本身不能证明下一次调用已经发生。详见[时间线验收](workbench-36.md)。
+
+`call.status` 对应一次尝试，节点状态和输入证据属于该次任务，可能覆盖多次尝试。服务停用或执行授权撤回不影响有权查看的本人历史，也不会触发重新发现、执行或授权。无关任务的事件、进行中的调用、缺失或重复的节点、已删除流程均不可定位。详见[历史调用节点验收](workbench-35.md)。
+
 `DELETE /api/workflows/definitions/{id}` 接收当前的 `base_revision`。流程所有者确认删除后，目录移除该自定义流程，自动触发停止，运行记录保留。内置流程受保护。
 
 「与当前版本对比」读取打开版本记录时确认的当前版本和所选版本。对比方向是当前版本到所选版本，节点以 ID 匹配，连线按端口、字段和条件匹配。对比读取已保存的定义，恢复时仍以服务端校验为准。
 
 `POST /api/workflows/validate` 接收 `workflow`，可附带本轮 `model_id` 和 `tools`，返回 `runnable` 和 `issues`。自定义图提供 `workflow.debug` 时，按实际调试范围校验目标节点及其上游。问题包含严重级别、原因，以及适用的节点、连线和端口定位信息。错误阻止创建任务，提醒可在运行前核对。
+
+请求附带布尔值 `include_dependencies=true` 时，`dependencies` 返回当前校验范围内的依赖。已有合法锁定指纹且可核对的工具可返回 `current_contract`（64 位小写十六进制）。仅使用本地定义。MCP 须已获只读授权，并在指定本轮工具时入选。工作区契约与画布不一致时依赖标记为 `blocked`。未返回指纹不能推断契约相同。详见[契约预览与定位](workbench-28.md)。
+
+`POST /api/workflows/tools/replacement` 只读预检接收 `graph`、`node`、原工具 `before` 和候选工具 `after`。默认要求两个不同的 MCP 工具。若明确传入 `rebind: true`，则要求前后为同一工具、旧指纹有效且已失配、服务可用并已复核当前只读契约。此时额外返回 `current_contract`。应用前重新请求预检，并核对 `revision`、`current_contract` 和 `errors`。此接口不会更新草稿或保存版本。详见[原工具重新绑定](workbench-29.md)。
+
+同名重绑可选传入 `baseline`，仅含保存版流程的 `id` 和 `revision`。仅当该版本属于当前身份、未删除且节点、工具、旧指纹均匹配时读取历史摘要。未找到本人版本返回 `NOT_FOUND`。基准缺失、节点或指纹不匹配、没有可用摘要时省略 `field_diff` 并保留旧版指纹提示。
+
+- `field_diff.changes[]` 含 `side`（input 或 output）、`name`、`before`、`after`。两侧记录含 `types` 数组与 `required` 布尔值。新增项的 `before` 为 null，移除项的 `after` 为 null。
+- `field_diff.partial` 列出记录不完整的方向。空变化列表只代表没有可确认的顶层字段变化，不能据此跳过复核。摘要及权限边界见[字段版本对照](workbench-30.md)。
 
 流程定义可带 `image: {mime, data}`。服务端只接受不超过 512 KiB 且文件头匹配的 PNG、JPEG 或 WebP，图像随流程版本持久化。省略图像会保留原图像，传入 `null` 会恢复默认图标。
 
@@ -236,3 +315,16 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 - `PUT /api/memory/{id}` 保留原始来源。更正命中另一条目的去重键时返回 409/`MEMORY_CONFLICT`，保留两条数据及原待写队列。历史兼容模式沿用现有只读规则。
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
+
+## 2026-12-14 增量接口
+
+| 方法与路径 | 用途 | 范围 |
+|---|---|---|
+| POST `/api/workflows/predictions/validate` | [预测与评价定义只读校验](workbench-27.md) | 专业模式、有效记忆身份，仅传 prediction 和可选 evaluation_definition，失败时可返回 error.field |
+| GET `/api/workflows/predictions` | [选择有效预测](prediction-1214.md) | 当前身份的专业模式 |
+| GET `/api/workflows/impact/mcp/{sid}?tool={name}` | [单工具的工作流引用与版本](workbench-26.md) | 使用专业模式和当前身份，只查询本地保存的明确绑定 |
+| GET `/api/memory/tools/history` | [时间、任务、流程、节点、错误码与使用统计](tools-1214.md) | 当前身份与模式，游标分页 |
+| POST `/api/plugins/declarations/preview`、`/api/plugins/declarations/apply` | [清单预检和确认](plugin-development.md) | 工作区声明式导出插件 |
+| POST `/api/mcp/presets/openapi-mock` | [规范预检、按指纹保存模拟服务](openapi-1214.md) | 本机只读示例，首次保存默认无工具授权 |
+
+预测复核在原恢复入口增加 `revise` 和 `reject`，保留 `send` 与 `skip`。所有写入沿用既有会话和防跨站请求检查。历史权限不授予新执行。

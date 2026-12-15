@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
-from . import prediction_review, workflow_entry, workflow_research, workflow_stock, workflow_templates
+from . import prediction_review, workflow_contract_history, workflow_entry, workflow_research, workflow_stock, workflow_templates
 from .execution import PRESETS
 from .images import IMAGE_LIMIT, IMAGE_TYPES, image_value
 from .memory import LOCAL_KNOWLEDGE_OWNER
@@ -280,6 +280,8 @@ class WorkflowChat:
             with self.store.db() as con:
                 con.execute("INSERT OR REPLACE INTO workflow_definitions VALUES (?,?,?,?,?)",
                             (owner, value["id"], value["revision"], value["graph_version"], json.dumps(value, ensure_ascii=False)))
+                source_revision = restored_from or (current and current["revision"])
+                workflow_contract_history.save(con, self.store, owner, value, source_revision)
             return value
 
     def current(self, owner, flow_id, revision):

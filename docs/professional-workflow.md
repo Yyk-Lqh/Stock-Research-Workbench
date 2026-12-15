@@ -519,3 +519,7 @@ python scripts/run_workflow_browser.py
 gstack 浏览器脚本位于 `tests/browser_workflow_start.js`、`tests/browser_workflow_validation.js` 和 `tests/browser_workflow_lifecycle.js`。前两项验证节点配置、文件选择、分支与多对多连线、草稿错误定位、保存刷新、双模式隔离和两个运行入口。第三项验证循环上限、取消、刷新恢复人工介入和旧版预测运行快照。
 
 使用测试工作区、Mock 模型、本机 stdio MCP 和文件邮件。服务端测试为 tests/test_workflow.py，桌面测试为 tests/browser_workflow_execution.js，通过 gstack browse 在端口 18768 的一次性控制台上执行。行为参考为 [RAGFlow 的可追溯引文](https://github.com/infiniflow/ragflow)、[Dify 的单节点调试](https://docs.dify.ai/en/use-dify/debug/step-run)和 [Coze Studio 的可视化执行与调试](https://github.com/coze-dev/coze-studio)。运行证据以任务 ID、节点事件和版本为准。
+
+## 预测分析、工具追踪与复核
+
+模板库新增[完整预测分析与报告](prediction-1214.md)。在变量流程中，逐字段 `arguments` 和旧版 `bindings` 沿用各自的配置结构，校验和预览都使用实际映射。逐字段历史只显示参数名称、来源类别、引用、取值深度、解析状态和类型。重试序号从 1 开始。查看旧执行不会重新请求工具，调试或重跑必须重新核实契约和权限。参阅[调用记录](tools-1214.md)和[本地模拟接口](openapi-1214.md)。

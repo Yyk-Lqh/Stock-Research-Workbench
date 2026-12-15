@@ -1,46 +1,26 @@
 """Bundle console feature modules and check their asset budgets."""
 import json
-from base64 import b64encode
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
-MODULES = ("navigation", "magic-calendar-dates", "magic-calendar-effects", "magic-calendar", "account-pages", "memory", "tools-fallback", "workspace", "knowledge", "pony-door", "pony-model", "pony-screen-games", "pony-screen-market", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-chat", "console-guide", "relative-picker")
+MODULES = ("navigation", "magic-calendar-dates", "magic-calendar-effects", "magic-calendar", "account-pages", "memory", "tools-fallback", "workspace", "knowledge", "pony-door", "pony-model", "pony-screen-games", "pony-screen-market", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "mail-recipients", "composer-controls", "observation-preview", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-canvas-ui", "workflow-binding-preview", "prediction-calendar", "prediction-basis", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-revision-paths", "workflow-revision-runs", "workflow-call-location", "workflow-revision-compare", "workflow-chat", "console-guide", "relative-picker")
 records = MODULES.index("desktop-records")
 MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personalization-globe", "expert-settings")
-# Includes the personal calendar, embedded theme artwork and the offline globe.
+# Includes the personal calendar, the offline globe.
 # Account memory, tool availability and chapter navigation for the usage guide.
 # The task record contribution chart shares a canvas for both views.
 # The composer includes priority processing, model pricing and effort feedback.
 # The analysis inspector adapts prediction and fact fields to the panel width.
 # Knowledge recall includes cited answers, index readiness and external Embedding setup.
 # Includes the workflow template picker and linked task and document views.
-BUDGETS = {"workflow-templates.js": 9_000, "workflow-templates.css": 2_000, "tool-recovery.js": 7_000, "tool-trace.js": 11_000, "tool-trace.css": 2_800, "tool-paths.js": 6_000, "tool-mapping.js": 13_000, "tool-mapping.css": 2_800, "workflow-links.js": 12_000, "plugin-details.js": 14_000, "plugin-details.css": 4_500, "workflow-diagnostics.js": 10_000, "tool-history.js": 6_000, "tool-history.css": 4_000, "prediction-review.js": 5_000, "modules/tool-directory.js": 12_000, "workflow-tool-fields.js": 32_000, "workflow-tools.css": 3_000,
+BUDGETS = {"workflow-revisions.css": 2_600, "prediction-basis.css": 2_200, "openapi-mock.js": 6_000, "tool-activity.js": 6_000, "workflow-templates.js": 9_000, "workflow-templates.css": 2_000, "tool-recovery.js": 7_000, "tool-trace.js": 11_000, "tool-trace.css": 2_800, "tool-paths.js": 6_000, "tool-mapping.js": 13_000, "tool-mapping.css": 2_800, "workflow-links.js": 12_000, "plugin-details.js": 14_000, "plugin-details.css": 4_500, "workflow-diagnostics.js": 10_000, "tool-history.js": 6_000, "tool-history.css": 4_000, "prediction-review.js": 5_000, "modules/tool-directory.js": 12_000, "workflow-tool-fields.js": 32_000, "workflow-tools.css": 3_000,
            "memory.js": 3_265_000, "app.js": 109_500, "style.css": 332_000,
            "experts.css": 3_600, "models.css": 7_000, "modules/model-directory.js": 14_500, "modules/tools-center.js": 49_500, "tools.css": 3_200, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
 
 
-def webp_data(name):
-    payload = b64encode((WEB / f"theme-{name}.webp").read_bytes()).decode("ascii")
-    return f"data:image/webp;base64,{payload}"
-
-
 def build():
-    # Running consoles may serve updated files before their static asset allowlist is refreshed.
-    setup = (
-        "(() => {\n"
-        f"  const artwork = '{webp_data('pool-drift')}';\n"
-        "  const style = document.documentElement.style;\n"
-        "  style.setProperty('--pool-art-fallback', `url(\"${artwork}\")`);\n"
-        f"  style.setProperty('--flame-art', 'url(\"{webp_data('flame-wave')}\")');\n"
-        "  const characters = document.getElementById('pool-character-art');\n"
-        "  if (characters) {\n"
-        "    characters.setAttribute('href', artwork);\n"
-        f"    style.setProperty('--pool-water', 'url(\"{webp_data('pool-water')}\")');\n"
-        "  }\n"
-        "})();\n"
-    )
     globe = (WEB / "vendor" / "cobe-2.1.0.js").read_text(encoding="utf-8")
-    return "/* Generated by scripts/build_console.py; edit web/modules/*.js. */\n" + setup + globe + "\n" + "\n".join(
+    return "/* Generated by scripts/build_console.py; edit web/modules/*.js. */\n" + globe + "\n" + "\n".join(
         (WEB / "modules" / f"{name}.js").read_text(encoding="utf-8") for name in MODULES
     )
 

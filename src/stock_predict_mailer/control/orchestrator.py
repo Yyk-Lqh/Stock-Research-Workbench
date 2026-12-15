@@ -16,7 +16,6 @@ from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent,
 from ..agent_service.charts import build_charts, chart_data, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction, utcnow
 from ..agent_service.forecast_archive import ForecastArchive
-from ..agent_service.forecast_contracts import definition as forecast_definition
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import save_report
 from ..delivery import address
@@ -211,13 +210,12 @@ class Orchestrator:
             self.knowledge.library_owner(request["_knowledge_owner"], request["knowledge_library"])
         if request["prediction"] is None:
             raise ServiceError("INVALID_INPUT", "请先提供该会话的预测结果")
-        request["prediction"] = prediction(request["prediction"])
-        from .prediction_catalog import verify
+        from .prediction_catalog import prepare_basis
 
-        if receipt := verify(self.store, owner, request["prediction"]):
+        request["prediction"], request["evaluation_definition"], receipt = prepare_basis(
+            self.store, owner, request["prediction"], request["evaluation_definition"])
+        if receipt:
             request["_prediction_run"] = receipt
-        if request["evaluation_definition"] is not None:
-            request["evaluation_definition"] = forecast_definition(request["evaluation_definition"], request["prediction"], utcnow())
         if any(not item or len(item) > 240 for item in request["constraints"]):
             raise ServiceError("INVALID_INPUT", "每条约束须为 1 至 240 字符")
         request["context"] = context(request["context"], request["prediction"]["subject"])
@@ -815,6 +813,11 @@ class Orchestrator:
                     if synthetic is not None and type(synthetic) is not bool:
                         raise ServiceError("INVALID_TOOL_DATA", "工具合成标记无效")
                     incoming = analysis_tools.context_facts(raw, arguments)
+                    sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
+                    if any(source.lower().startswith("mock") for source in sources):
+                        synthetic = True
+                    if synthetic and not p["synthetic"]:
+                        raise ServiceError("TOOL_SYNTHETIC_MISMATCH", "合成工具资料不能用于非合成预测报告")
                     if {f["id"] for f in facts} & {f["id"] for f in incoming}:
                         raise ServiceError("INVALID_TOOL_DATA", "外部事实 ID 与已有事实冲突")
                 except ServiceError as exc:
@@ -839,9 +842,6 @@ class Orchestrator:
                 else:
                     series = series or extra
                 dates = sorted(point["at"] for s in (extra or {}).get("series", {}).values() for point in s["points"])
-                sources = {item["source"] for item in incoming} | {item["source"] for item in (extra or {}).get("series", {}).values()}
-                if synthetic is None and sources and all(source.lower().startswith("mock") for source in sources):
-                    synthetic = True
                 record(binding, "returned" if incoming or dates else "empty",
                        source="、".join(sorted(sources))[:240] or (selected[binding]["source"] if selected is not None else ""),
                        as_of=max([*dates, *(item["observed_at"] for item in incoming)], default=""),
@@ -851,6 +851,7 @@ class Orchestrator:
                     notes.append(f"{safe_name} 未返回当前标的的可用事实或序列，报告使用已有资料。")
                 detail = f"，覆盖 {dates[0][:10]} 至 {dates[-1][:10]} UTC" if dates else ""
                 progress.emit("tool", step=step, status="completed",
+                              tool_counts={"argument_count": len(arguments), "fact_count": len(incoming), "point_count": len(dates)},
                               attempt=attempt, duration_ms=round((time.monotonic() - started) * 1000), **details,
                               label=f"{safe_name} 返回 {len(incoming)} 条事实、{len(dates)} 个图表点{detail}")
                 if index + 1 < len(tools):

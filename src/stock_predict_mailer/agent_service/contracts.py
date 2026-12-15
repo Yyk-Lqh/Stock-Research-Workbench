@@ -15,6 +15,19 @@ class ServiceError(Exception):
         return {"error": {"code": self.code, "message": self.message, "retryable": self.retryable}}
 
 
+class FieldError(ServiceError):
+    """Expose a fixed contract path, never a submitted value or unknown key."""
+
+    def __init__(self, field, message):
+        super().__init__("INVALID_INPUT", message)
+        self.field = field
+
+    def as_dict(self):
+        result = super().as_dict()
+        result["error"]["field"] = self.field
+        return result
+
+
 def fail(message):
     raise ServiceError("INVALID_INPUT", message)
 
@@ -80,8 +93,10 @@ def prediction(raw, *, now=None, max_age=86400):
         p[field] = string(p[field])
     keys(p["horizon"], ("value", "unit"))
     h = p["horizon"]
-    if type(h["value"]) is not int or not 1 <= h["value"] <= 365 or h["unit"] not in ("trading_days", "calendar_days", "hours"):
-        fail("无效预测周期")
+    if type(h["value"]) is not int or not 1 <= h["value"] <= 365:
+        raise FieldError("prediction.horizon.value", "预测周期须为 1 至 365 的整数")
+    if h["unit"] not in ("trading_days", "calendar_days", "hours"):
+        raise FieldError("prediction.horizon.unit", "周期单位须为交易日、自然日或小时")
     if "direction" not in p and "value" not in p:
         fail("至少需要预测方向或数值")
     if "direction" in p and p["direction"] not in ("up", "down", "flat"):
