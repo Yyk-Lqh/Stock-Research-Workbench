@@ -10,7 +10,7 @@ window.WorkflowNodeUI = (() => {
     ['问题理解', '#21bf67', [['classifier','问题分类器','⋮']]],
     ['逻辑节点', '#327e92', [['branch','条件分支','⤴'], ['human','人工介入','◇'], ['iteration','迭代','↻'], ['loop','循环','∞']]],
     ['转换节点', '#7262ba', [['code','代码执行','⌘'], ['template','模板转换','¶'], ['aggregate','变量聚合器','⋈'],
-      ['document','文档提取器','▤'], ['industry','同业营收比较','≋'], ['assign','变量赋值','='], ['extract','参数提取器','⊞']]],
+      ['document','文档提取器','▤'], ['industry','同业营收比较','≋'], ['market_breadth','市场涨跌分布','▥'], ['assign','变量赋值','='], ['extract','参数提取器','⊞']]],
     ['工具节点', '#966738', [['http','HTTP 请求','↗'], ['list','列表操作','≡'], ['retrieval','MCP 上下文','⌁'],
       ['database','数据库','▦'], ['tool','内置工具','⚙']]],
   ];
@@ -30,7 +30,7 @@ window.WorkflowNodeUI = (() => {
   for (const [kind,label,glyph] of [['model','模型','◎'],['trained','模型版本','◷'],['review','风险复核','✓'],['custom','自定义','◇']]) {
     appearance.set(kind,{color:'#687990',label,glyph});
   }
-  const variableTypes = ['classifier','branch','template','aggregate','assign','extract','document','list','industry','llm','answer','output',
+  const variableTypes = ['classifier','branch','template','aggregate','assign','extract','document','list','industry','market_breadth','llm','answer','output',
     'human','iteration','loop','code','http','trained_prediction',multiKnowledge];
   const sourceTypes = {classifier:'text',branch:'any',assign:'any',extract:'text',knowledge:'text',[multiKnowledge]:'text',document:'text',list:'list',
     output:'any',iteration:'list',loop:'any',code:'any',http:'object',tool:'object',analysis:'object'};
@@ -162,6 +162,7 @@ window.WorkflowNodeUI = (() => {
       const result=cfg.mode==='exclusive'?cfg.value_type || 'any':cfg.mode==='object'?'object':'list';
       return {value:result,output:result};
     }
+    if (kind === 'market_breadth') return {value:'object',status:'text',valid_count:'number',missing_count:'number',excluded_count:'number'};
     if (kind === 'industry') return {value:'object'};
     if (kind === 'list') {
       if(cfg.operation==='item')return {value:'any'};
@@ -226,6 +227,7 @@ window.WorkflowNodeUI = (() => {
       tool:{binding:'',source:''},aggregate:{mode:'exclusive',value_type:'text',sources:[],empty:'omit'},
       assign:{assignments:[]},knowledge:{source:'',limit:4,libraries:[]},
       [multiKnowledge]:{source:'',limit:4,libraries:[]},
+      market_breadth:{universe:'',previous:'',session:'',basis:'',quotes:''},
       industry:{target:'',period:'',classification:'',samples:''},
       list:{source:'',pipeline:{item_type:'any'}},output:{format:'json',fields:[]},
       human:{prompt:'',fields:[],wait_seconds:259200,channel:'',actions:[]}, code:{program:codeExample,
@@ -256,6 +258,8 @@ window.WorkflowNodeUI = (() => {
     if(kind==='llm'||kind==='analysis') return [model(cfg.model),
       cfg.template ? (cfg.format==='json'?'输出 JSON 对象':'输出文本') : '待配置 · 提示词'];
     if(kind==='tool') return [WorkflowLinks.toolName(cfg.binding,historical)];
+    if(kind==='market_breadth') return [cfg.universe && cfg.previous && cfg.session && cfg.basis && cfg.quotes ?
+      '核对清单与收盘日期' : '待配置 · 清单与行情表','覆盖情况 · 涨跌分布'];
     if(kind==='industry') return [cfg.samples && cfg.target && cfg.classification && cfg.period ?
       '按行业与报表口径筛选' : '待配置 · 比较范围与样本表','营收同比 · 同业中位数'];
     if(kind==='extract') return [cfg.strategy==='model'?model(cfg.model):'JSON 解析',`${cfg.fields?.length || 0} 个输出字段`];
@@ -3025,16 +3029,20 @@ window.WorkflowNodeUI = (() => {
     if(kind==='tool')return WorkflowToolFields.settings(host,cfg,refs,
       graph.edges.some(edge=>edge.target===node.id && edge.input==='source'),{refField,templateField});
     if(kind==='http')return httpSettings(host,node,graph,cfg,refs,options);
-    if(kind==='industry'){
-      const fields = {};
-      for(const [name,title] of Object.entries({target:'目标证券',period:'报告期末',classification:'行业分类依据与版本',samples:'样本表'})){
+    if(kind==='industry' || kind==='market_breadth'){
+      const fields = {}, daily=kind==='market_breadth';
+      const labels=daily ? {universe:'预期证券清单',previous:'对照日',session:'复盘日',basis:'复权口径',quotes:'行情表'} :
+        {target:'目标证券',period:'报告期末',classification:'行业分类依据与版本',samples:'样本表'};
+      for(const [name,title] of Object.entries(labels)){
         const field = refField(host,title,refs,cfg[name],'text');
         field.dataset.configKey=name;
         markRequired(field);
         fields[name]=field;
       }
-      text(host,'p','样本表首行依次为代码、行业、报告期、口径、营收同比(%)、来源。用英文逗号或制表符分隔，最多 16 行。','hint');
-      text(host,'p','按目标所属行业和累计报表口径筛选。至少两家同业才计算中位数，目标不计入样本。','hint');
+      text(host,'p',daily ? '行情表首行依次为代码、对照日、对照收盘、复盘日、当日收盘、复权、来源。用英文逗号或制表符分隔，最多 16 行。' :
+        '样本表首行依次为代码、行业、报告期、口径、营收同比(%)、来源。用英文逗号或制表符分隔，最多 16 行。','hint');
+      text(host,'p',daily ? '仅统计两日、口径和来源均符合要求的证券。可用 status 区分 complete、partial、unavailable，按覆盖情况分支。' :
+        '按目标所属行业和累计报表口径筛选。至少两家同业才计算中位数，目标不计入样本。','hint');
       return ()=>Object.fromEntries(Object.entries(fields).map(([name,field])=>[name,field.value]));
     }
     if(kind==='list')return listSettings(host,node,graph,config,refs);

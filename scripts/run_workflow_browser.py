@@ -559,7 +559,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "ticker-entry",
+                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
                                "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
@@ -570,6 +570,15 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
                             const peer = window.libraryQA?.stage;
+                            if (peer?.startsWith('daily-')) {
+                                const input=peer==='daily-input';
+                                const info=layer.querySelector(input?'textarea[name=quotes]':'.breadth-bar');
+                                if (!info || info.scrollWidth>info.clientWidth+1) return false;
+                                info.scrollIntoView({block:'center',behavior:'instant'});
+                                const r=info.getBoundingClientRect();
+                                return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth+1 &&
+                                    info.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                            }
                             if (peer?.startsWith('industry-')) {
                                 const info = layer.querySelector(peer==='industry-input'?'textarea[name=samples]':'.wfchat-answer');
                                 if (!info) return false;

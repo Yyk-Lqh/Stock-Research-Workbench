@@ -49,6 +49,39 @@
     await wait(() => list.textContent.includes('配置校验通过'), '自选股依赖检查');
     list.scrollIntoView({block:'center'});
     await stage('watchlist');
+    const daily = option('stock-daily-review');
+    assert(daily?.textContent.includes('每日市场复盘'), 'Missing breadth template');
+    click(daily, '检查依赖');
+    await wait(()=>daily.textContent.includes('配置校验通过'), 'Daily validation');
+    click(daily, '创建并打开');
+    const dailyFlow = await wait(()=>!picker() && DesktopWorkbench.canvasSnapshot()?.definition, 'Daily copy');
+    assert(dailyFlow.name.includes('每日市场复盘 副本'), 'Wrong market template');
+    (await wait(()=>document.querySelector('[data-workflow-node="breadth"]'), 'Breadth node')).click();
+    $('workflow-node-config-tab').click();
+    await wait(()=>$('desktop-node-config').querySelector('[data-config-key="quotes"]')?.value==='request.quotes', 'Quotes binding');
+    click($('desktop-focus'), '运行流程');
+    const dailyForm = await wait(()=>document.querySelector('[data-workflow-run-form][open] form'), 'Daily form');
+    const quotes = dailyForm.elements.namedItem('quotes');
+    assert(quotes.value.includes('合成日线 A') && dailyForm.elements.namedItem('basis').value==='不复权','Missing defaults');
+    set(quotes,quotes.value.replace('10.50','10.70').replaceAll(',','\t'));
+    await stage('daily-input');
+    dailyForm.requestSubmit();
+    const dailyPanel = $('desktop-node-runtime');
+    await wait(()=>dailyPanel.textContent.includes('有效 3 / 5') && dailyPanel.textContent.includes('未提供行情'), 'Coverage');
+    click(dailyPanel, '查看流程输出');
+    const dailyReport = await wait(()=>document.querySelector('dialog[aria-label="流程输出"][open]'), 'Daily report');
+    const chart = dailyReport.querySelector('.breadth-bar');
+    assert(chart?.children.length===3 && dailyReport.querySelectorAll('.breadth-row').length===3 &&
+      dailyReport.textContent.includes('上涨 7%') && dailyReport.textContent.includes('复权口径不同或未知'), 'Wrong breadth output');
+    await stage('daily-report');
+    const rawData=chart.parentElement.querySelector('details');
+    rawData.querySelector('summary').click();
+    const breadth=JSON.parse(rawData.querySelector('pre').textContent).breadth;
+    assert(rawData.open && breadth.valid[0].source==='合成日线 A' && breadth.missing[0]==='000005.SZ' &&
+      breadth.excluded[0].rows[0].line===5,'Daily evidence missing');
+    click(dailyReport, '关闭');
+    $('workflow-canvas-nav').click();
+    await open();
     click(picker(), '协同研究');
     const research = option('stock-research');
     assert(research && !option('stock-forecast-review') && research.textContent.includes('知识库'), 'Research filtering');
@@ -148,6 +181,6 @@
     const result = receipt.task.artifacts[0].parts[0].data.workflow_outputs[0].value;
     assert(result.issue.code === 'INVALID_SYMBOL' && result.manual_note.includes('暂缓引用') && !result.quote, 'Incorrect manual receipt');
     await stage('library-resumed');
-    window.libraryQA = {stage:'passed', industry:{id:savedIndustry.id, comparison:peerData}, savedCopies:copies-1, runs, difference:output.actual_minus_forecast_pp, reason:result.issue.code};
+    window.libraryQA = {stage:'passed', daily:{id:dailyFlow.id,breadth}, industry:{id:savedIndustry.id, comparison:peerData}, savedCopies:copies-1, runs, difference:output.actual_minus_forecast_pp, reason:result.issue.code};
   })().catch(error => { window.libraryQA = {stage:'failed', error:error.stack}; }).finally(() => { window.fetch = original; });
 })();

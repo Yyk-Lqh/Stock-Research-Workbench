@@ -1051,6 +1051,41 @@ window.WorkflowChat = (() => {
     }
     return replies;
   }
+  function breadthSummary(host, data) {
+    if (data?.schema!=='market_breadth.v1' || !Array.isArray(data.valid) || !data.valid.length ||
+        data.valid.length>16 || data.valid.length!==data.valid_count || !data.counts) return false;
+    const groups=[['up','上涨','#ce4949'],['flat','持平','#8290a8'],['down','下跌','#17876b']];
+    if (!data.valid.every(row=>row && typeof row.symbol==='string' && typeof row.source==='string' &&
+        typeof row.before==='string' && typeof row.close==='string' && Number.isFinite(row.change_pct) &&
+        groups.some(([key])=>row.direction===key)) ||
+        !groups.every(([key])=>data.counts[key]===data.valid.filter(row=>row.direction===key).length)) return false;
+    const legend=mk('div','breadth-legend'), bar=mk('div','breadth-bar');
+    bar.setAttribute('aria-hidden','true');
+    for(const [key,label,color] of groups) {
+      const count=data.counts[key];
+      const cell=mk('div');
+      const dot=text(cell,'span','● ');
+      dot.style.color=color;
+      cell.append(label+' '+count+' 只');
+      legend.append(cell);
+      if(count) {
+        const segment=mk('span');
+        segment.style.flexGrow=String(count);
+        segment.style.backgroundColor=color;
+        bar.append(segment);
+      }
+    }
+    host.append(legend,bar);
+    for(const row of data.valid) {
+      const line=mk('div','breadth-row');
+      const direction=groups.find(([key])=>key===row.direction)[1];
+      const change=row.change_pct===0 && row.direction!=='flat' ? '不足 0.0001%' : Math.abs(row.change_pct)+'%';
+      text(line,'strong',row.symbol+' · '+direction+(row.direction==='flat'?'':' '+change));
+      text(line,'div',row.before+' → '+row.close+' · '+row.source,'hint');
+      host.append(line);
+    }
+    return true;
+  }
   function renderReply(entry, host, key, reply, readonly) {
     const result = mk('section', 'wfchat-output');
     text(result, 'strong', reply.label);
@@ -1065,7 +1100,12 @@ window.WorkflowChat = (() => {
     if (!body.firstChild) body.append(document.createTextNode(''));
     replyTargets.set(body, value);
     body.toggleAttribute('data-typing', animate && body.textContent !== value);
-    result.append(body);
+    if (!isText && breadthSummary(result,reply.value?.breadth)) {
+      const details=mk('details');
+      text(details,'summary','查看完整数据与排除记录');
+      details.append(body);
+      result.append(details);
+    } else result.append(body);
     host.append(result);
   }
   function showOutputs(data) {

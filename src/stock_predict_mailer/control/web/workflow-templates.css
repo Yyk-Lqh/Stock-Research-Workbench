@@ -21,3 +21,8 @@
   .wfcat-template-dialog .wfchat-choice { padding: 12px; }
   .wfcat-template-dialog .btn { min-height: 36px; }
 }
+.breadth-legend, .breadth-bar { display:flex; justify-content:space-between; gap:3px; }
+.breadth-legend { margin-top:12px; font-size:13px; flex-wrap:wrap; }
+.breadth-bar { height:9px; border-radius:5px; overflow:hidden; margin:5px 0 10px; }
+.breadth-row { padding:7px 0; border-bottom:1px solid var(--rule); overflow-wrap:anywhere; }
+.breadth-row + details { margin-top:10px; }

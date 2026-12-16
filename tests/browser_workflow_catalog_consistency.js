@@ -38,7 +38,15 @@ window.checkWorkflowCatalog = async ({stale=false}={}) => {
   assert(Object.keys(catalog.triggers).sort().join(',')==='integration,schedule,webhook','Unexpected automatic entry modes');
   const variableTypes=registered.filter(kind=>kind!=='input' && catalog.nodes[kind].variables);
   row('input').click();
+  let capacityChecks=0;
   for(const kind of variableTypes){
+    // Exercise every registered type while retaining the per-flow limit.
+    if(DesktopWorkbench.canvasSnapshot().graph.nodes.length===24){
+      assert(row(kind).disabled,'Node limit did not disable insertion');
+      $('desktop-workflow-undo').click();
+      assert(DesktopWorkbench.canvasSnapshot().graph.nodes.length===23,'Undo did not free a node slot');
+      capacityChecks++;
+    }
     if(library.hidden)$('workflow-library-toggle').click();
     const button=row(kind);
     assert(!button.hidden&&!button.disabled,`${kind} is not available`);
@@ -47,5 +55,5 @@ window.checkWorkflowCatalog = async ({stale=false}={}) => {
     assert(node&&document.querySelector(`[data-workflow-node="${node.id}"]`),`${kind} was not added to the canvas`);
   }
   assert(!library.textContent.includes('待接入')&&retry.hidden,'Unexpected disconnected catalog state');
-  return {nodesAdded:variableTypes.length,nodesRegistered:registered.length,registered:true};
+  return {nodesAdded:variableTypes.length,nodesRegistered:registered.length,capacityChecks,registered:true};
 };
