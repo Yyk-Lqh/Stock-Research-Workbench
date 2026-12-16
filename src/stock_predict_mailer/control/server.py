@@ -26,7 +26,7 @@ from ..plugins.errors import PluginError
 from ..private_knowledge.companies import preview_company_labels
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
-from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, prediction_catalog, tool_history
+from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, personal_watchlist, prediction_catalog, tool_history
 from .a2a import SESSION_COOKIE, A2AService, card
 from .analysis_experts import CATALOG as ANALYSIS_EXPERTS
 from .analysis_experts import installations as expert_installations
@@ -792,6 +792,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         return
                     if kind == "memory" and len(route) == 2 and route[0] == "tools" and method in ("PUT", "DELETE"):
                         self.output(analysis_tools.install(store, owner, unquote(route[1]), method == "PUT"))
+                        return
+                    if kind == "memory" and route == ["watchlist"]:
+                        if self.request_mode() != STANDARD:
+                            raise ServiceError("FORBIDDEN", "自选股仅在普通模式可用")
+                        if method not in ("GET", "PUT"):
+                            raise ServiceError("NOT_FOUND", "自选股操作不存在")
+                        self.output(personal_watchlist.change(engine.memory, owner, self.body() if method == "PUT" else None))
                         return
                     if kind == "memory" and route == ["profile"] and method in ("GET", "PUT"):
                         self.output(account_profile.profile(engine.memory, owner, self.body() if method == "PUT" else None))

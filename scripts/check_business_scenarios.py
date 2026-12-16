@@ -31,6 +31,7 @@ CASES = {
     "20-knowledge-cutoff": "test_forecast_tasks.TaskFlowTests.test_prediction_uses_only_the_document_available_at_issue",
     "21-industry": "test_workflow_library.TemplateLibraryTests.test_industry_template_copy_receipt_and_history",
     "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
+    "23-watchlist": "test_personal_watchlist.WatchlistTests.test_restart_conflict_and_isolation",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
@@ -60,13 +61,15 @@ def collect(case, folder):
     def capture(client, request, **options):
         response = original(client, request, **options)
         path = request.url.path
-        if request.url.host != "127.0.0.1" or not path.startswith(("/api/tasks", "/api/workflows/", "/api/mcp/")):
+        if request.url.host != "127.0.0.1" or not path.startswith(("/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist")):
             return response
         item = {"port": request.url.port, "path": path, "method": request.method, "status": response.status_code, "mode": request.headers.get("X-Analysis-Mode")}
         if request.method == "POST" and (path == "/api/tasks" or path.endswith(("/runs", "/continue"))):
             item["input"] = request.read().decode("utf8")
             item["input"] = json.loads(item["input"])
-        if request.method != "GET" or not response.is_success:
+        if path == "/api/memory/watchlist" and response.is_success:
+            item["watchlist"] = response.json()
+        if request.method != "GET" or not response.is_success or path == "/api/memory/watchlist":
             calls.append(item)
         if response.status_code == 202 and not path.endswith("/continue"):
             item["id"] = response.json().get("id")
