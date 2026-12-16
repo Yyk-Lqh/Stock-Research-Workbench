@@ -343,6 +343,16 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-16 每日市场复盘模板
+
+专业模式通过 `GET /api/workflows/definitions` 读取 `stock-daily-review`，沿用 `POST /api/workflows/definitions` 创建副本。用 `POST /api/workflows/definitions/{id}/runs` 运行，按 `GET /api/workflows/definitions/{id}/runs/{task_id}` 回看。沿用原身份和版本检查，无新增路由或数据库迁移。
+
+`market_breadth` 节点绑定五个上游文本变量，分别是清单 `universe`、对照日 `previous`、复盘日 `session`、复权口径 `basis` 和行情表 `quotes`。输入格式见[示例](professional-workflow.md)。清单重复、日期非法、口径选项无效或表格格式错误等触发 `WORKFLOW_VALUE`。
+
+- `value` 是 `market_breadth.v1` 对象。`expected` 等于 `valid_count`、`missing_count` 和 `excluded_count` 之和。`valid` 保存有效行、方向 `direction` 和涨跌幅 `change_pct`，以百分数表示。方向按原价比较，涨跌幅四舍五入至小数点后四位。`missing` 为未上报的代码列表。`excluded` 保存原因和该证券的全部原始记录。`outside` 及 `outside_count` 按清单外或无效代码的行数计算，不影响清单覆盖。
+- `status` 取 `complete`、`partial`、`unavailable`，分别表示清单全部、部分、没有有效数据。`counts` 包含 `up`、`flat` 和 `down` 三个家数，全部无效时为 `null`。无法统计仍可成功生成说明。
+- 节点另提供文本端口 `status` 及数字端口 `valid_count`、`missing_count`、`excluded_count`，供条件节点直接引用。默认模板的最终输出为 `breadth` 对象及 `summary` 文本。
+
 ## 2026-12-15 行业研究模板
 
 `GET /api/workflows/definitions` 的专业模式目录新增 `stock-industry-review`。沿用既有流程副本、运行与历史接口。`industry` 节点配置将 `target`、`period`、`classification`、`samples` 分别绑定到上游文本变量。默认值为合成示例，正式使用请传全四项。[样本表说明](professional-workflow.md)列出格式和示例。
