@@ -356,7 +356,10 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
     window.MailRecipients?.close();
   }
   window.DesktopPoll?.stop();
-  if (changing) window.MemoryManagement.reset(false);
+  if (changing) {
+    window.PersonalWatchlist?.reset();
+    window.MemoryManagement.reset(false);
+  }
   memoryKey = key;
   if (!await AnalysisMode.setIdentity(key, {owner, adoptLegacy})) return;
   sessionStorage.setItem('spm_memory_key', memoryKey);

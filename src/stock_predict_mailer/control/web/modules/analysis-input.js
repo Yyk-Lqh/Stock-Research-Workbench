@@ -15,7 +15,10 @@ window.AnalysisInput = (() => {
   const status = document.createElement('p'); status.id = 'analysis-data-status'; status.className = 'analysis-data-status'; status.setAttribute('role', 'status');
   const sampleAction = action('准备离线示例', () => $('try-sample').onclick());
   sampleAction.title = '填入示例资料并准备 Mock 模型';
-  toolbar.append(status, sampleAction); panes.input.append(toolbar);
+  const watch = action('自选股', () => window.PersonalWatchlist.open());
+  watch.id = 'watch-open';
+  watch.setAttribute('aria-haspopup', 'dialog');
+  toolbar.append(status, watch, sampleAction); panes.input.append(toolbar);
   const composer = document.querySelector('.composer'), bar = document.querySelector('#task-form .submit-bar');
   const message = $('conversation-message');
   // Move existing controls rather than clone them: IDs, event handlers and values survive.
@@ -98,6 +101,7 @@ window.AnalysisInput = (() => {
     return Object.keys(panes).filter(id => id !== 'input' || AnalysisMode.active() === 'standard');
   }
   function modeChanged() {
+    window.PersonalWatchlist?.reset();
     const allowsInput = availableTabs().includes('input');
     data.hidden = $('analysis-tab-input').hidden = !allowsInput;
     if (!allowsInput && mode === 'input') {

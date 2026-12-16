@@ -32,6 +32,7 @@
     delete payload.context;
     if (!supplied) delete payload.chart_data;
     $('task-data').value = JSON.stringify(payload);
+    syncForm(true); // Keep the visible fact editor aligned with the synthetic request.
     $('task-data').dispatchEvent(new Event('input', {bubbles:true}));
   }
   async function submit(question, expected = null) {
@@ -137,7 +138,29 @@
     symbol('600519.SH');
     await choose();
     await wait(() => !field(market)?.checked && $('composer-popover').textContent.includes('需要重新授权'),
+      'renewed consent after manual edits');
+    field(market).click();
+    assert(field(market).checked, 'renewed opt-in was not reflected');
+    ComposerControls.close();
+    AnalysisInput.open('input');
+    $('watch-open').click();
+    await wait(() => $('watch-dialog').open && !$('watch-add').disabled, 'watchlist');
+    for (const code of ['000001.SZ', '600519.SH']) {
+      $('watch-symbol').value = code;
+      $('watch-form').requestSubmit();
+      await wait(() => !$('watch-refresh').disabled && document.querySelector('[data-watch-symbol="'+code+'"]'), 'add symbol');
+    }
+    document.querySelector('[data-watch-symbol="000001.SZ"]').click();
+    assert(AnalysisInput.currentPrediction()?.subject === '000001.SZ', 'watchlist did not update ticker');
+    $('watch-open').click();
+    await wait(() => $('watch-dialog').open && !$('watch-add').disabled, 'watchlist reopen');
+    document.querySelector('[data-watch-symbol="600519.SH"]').click();
+    assert(AnalysisInput.currentPrediction()?.subject === '600519.SH', 'return to initial ticker');
+    Workbench.inspector(false);
+    await choose();
+    await wait(() => !field(market)?.checked && $('composer-popover').textContent.includes('需要重新授权'),
       'renewed consent after changing the ticker');
+    state.checks.push('Manual edits and watchlist selection each required a fresh opt-in after a round trip');
     field(market).click();
     await wait(() => $('notice').hidden, 'sample notification dismissal');
     await shot('market-consent');

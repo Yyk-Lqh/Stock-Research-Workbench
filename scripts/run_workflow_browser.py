@@ -133,6 +133,7 @@ GROUPS = {
         Scenario("openapi-summary", "browser_openapi_summary.js", 19540, "openApiQA", query="#tools"),
         Scenario("finance-tools", "browser_finance_tools.js", 19560, "financeToolsQA", query="#analysis",
                  options=("--expert-fixture",)),
+        Scenario("personal-watchlist", "browser_personal_watchlist.js", 19574, "personalWatchQA", query="#analysis"),
         Scenario("market-context", "browser_market_context.js", 19570, "marketContextQA", query="#analysis",
                  options=("--market-context-fixture", "--expert-fixture")),
         Scenario("finance-context-mcp", "browser_finance_context_mcp.js", 19580, "financeContextQA", query="#analysis",
@@ -559,7 +560,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
+                elif stage in ("personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
                                "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
@@ -569,6 +570,15 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         fits = browser("js", """(() => {
                             const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
+                            if (window.personalWatchQA) {
+                                const targets=window.personalWatchQA.stage==='personal-list' ?
+                                    [...layer.querySelectorAll('button,input')] : [document.getElementById('p-subject')];
+                                return targets.length>0 && targets.every(el=>{
+                                    const r=el.getBoundingClientRect();
+                                    return r.width>0 && r.left>=0 && r.right<=innerWidth+1 &&
+                                        el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                                });
+                            }
                             const peer = window.libraryQA?.stage;
                             if (peer?.startsWith('daily-')) {
                                 const input=peer==='daily-input';

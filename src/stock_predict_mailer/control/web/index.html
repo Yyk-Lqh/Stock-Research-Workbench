@@ -245,7 +245,7 @@
           </section>
           <p class="hint mt-14">准备示例时，普通模式会选用 Mock 模型。开始正式分析前，在「模型服务」确认模型已启用，再从工作台的模型选择器或「默认参数」选用实际模型。</p>
         </article>
-        <article class="card guide-article" data-guide-chapter="analysis" data-guide-keywords="草稿 追问 分析资料 小马 打招呼 停止任务 窄屏" aria-labelledby="guide-analysis-title" hidden>
+        <article class="card guide-article" data-guide-chapter="analysis" data-guide-keywords="自选股 证券代码 草稿 追问 分析资料 小马 打招呼 停止任务 窄屏" aria-labelledby="guide-analysis-title" hidden>
           <h2 id="guide-analysis-title" tabindex="-1">普通模式与分析会话</h2>
           <p>带着上游预测和具体问题开始单轮分析，或在原会话继续追问。</p>
           <dl class="guide-facts"><div><dt>入口</dt><dd>普通模式 → 左栏「新建分析」或「分析会话」。</dd></div><div><dt>准备</dt><dd>可用模型和有效预测。准备好标的、预测周期、模型版本和有效期；如有事实，核对出处、观测时间与可用时间。</dd></div></dl>
@@ -256,6 +256,7 @@
             <li>从「工作进度」查看任务的受理及执行状态。离开页面后任务继续运行；返回原会话或任务记录即可查看最新状态。</li>
             <li>在「分析会话」打开原会话后再追问。检查沿用的预测和约束，过期预测应更换为同标的的新预测。邮件需要逐轮确认。</li>
           </ol>
+          <p><strong>自选股</strong> 在「分析资料」打开「自选股」，输入如 600519.SH 的代码后添加。选择已保存的代码即可预填标的。已有其他证券的预测或图表时请先新建分析。查询行情需另行授权。</p>
           <p><strong>草稿与恢复</strong> 草稿按工作区、身份、模式和会话恢复。遇到会话读取失败，可从工作台重新读取；进度暂未更新时，到 <a href="#overview/records" data-guide-topic="records">任务记录</a> 核对原请求。</p>
           <p><strong>小马工作台</strong> 点击橙色分析助理可打开「分析资料」。窄屏用右上角的「打招呼」可找到助理。任务运行时可在对话栏点「停止任务」，到「工作进度」核对取消结果。</p>
           <div class="actions"><button type="button" class="btn" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button></div>
@@ -1441,6 +1442,26 @@
   <div class="inspector-head"><div><span class="eyebrow">分析产物</span><h2>报告与证据</h2></div><button id="report-expand" type="button" class="btn tiny" aria-pressed="false">展开</button><button id="report-close" type="button" class="btn tiny" aria-label="关闭报告面板">关闭</button></div>
   <div id="inspector-actions" class="actions"></div><div id="inspector-content"></div>
 </aside>
+
+<dialog id="watch-dialog" class="plugin-dialog account-dialog" aria-labelledby="watch-title">
+  <div class="plugin-dialog-head">
+    <h2 id="watch-title">我的自选股</h2>
+    <span id="watch-count" class="hint"></span>
+    <button class="btn tiny" type="button" id="watch-refresh">刷新</button>
+    <button class="btn tiny" type="button" id="watch-close">关闭</button>
+  </div>
+  <div class="stack">
+    <form id="watch-form" class="memory-filters">
+      <label class="field"><span>证券代码</span>
+        <input id="watch-symbol" required maxlength="20" autocomplete="off" placeholder="如 600519.SH" autofocus>
+      </label>
+      <button class="btn primary" type="submit" id="watch-add">添加</button>
+    </form>
+    <p id="watch-status" role="status" class="hint"></p>
+    <div id="watch-list" aria-label="已保存的证券" role="list"></div>
+    <p class="hint">选择代码仅填写分析标的。请核对预测资料，行情查询需单独授权。</p>
+  </div>
+</dialog>
 
 <script src="/prediction-review.js" defer></script>
 <script src="/workflow-tool-fields.js" defer></script>
