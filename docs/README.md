@@ -10,7 +10,7 @@
 
 [41 MCP 逐项授权与故障定位](workbench-41.md) · [42 插件升级和引用关系](workbench-42.md) · [兼容与确认恢复](workbench-42-compatibility.md) · [43 受限多角色并发](workbench-43.md) · [44 历史行情的来源和降级](workbench-44.md)
 
-[45 预测、历史评价与审批](workbench-45.md) · [46 知识库的历史可用日期](workbench-46.md) · [资料时点与引用复核](workbench-46-cutoff.md) · [47 收盘风险监测与自选股复盘](workbench-47.md) · [行业研究](workbench-47-industry.md) · [每日市场复盘](workbench-47-daily.md) · [48 普通模式行情填写与授权](workbench-48.md)
+[45 预测、历史评价与审批](workbench-45.md) · [46 知识库的历史可用日期](workbench-46.md) · [资料时点与引用复核](workbench-46-cutoff.md) · [47 收盘风险监测与自选股复盘](workbench-47.md) · [行业研究](workbench-47-industry.md) · [每日市场复盘](workbench-47-daily.md) · [48 普通模式行情填写与授权](workbench-48.md) · [个人自选股](workbench-48-watchlist.md)
 
 [49 界面与移动端回归](workbench-49.md) · [50 历史读取和资源开销](workbench-50.md) · [51 联合业务演练](workbench-51.md) · [52 发布准备与已知限制](workbench-52.md)
 

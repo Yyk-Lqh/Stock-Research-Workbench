@@ -26,7 +26,7 @@ test_workflow_library 10 项、test_workflow_research 14 项通过。浏览器�
 |多股对比|速览附加对照证券或 watchlist 并列三只|任意长度篮子|
 |行业研究|[同业营收比较](workbench-47-industry.md)按所给分类、期间和口径计算中位数|自动获取并核验成分、扩展财务指标|
 |每日市场复盘|[清单覆盖与涨跌分布](workbench-47-daily.md)，核对两日行情并逐行保留来源|自动获取成分、交易日历和行情|
-|自选跟踪|三只代码单次复盘|持久列表及变更历史|
+|自选跟踪|三只代码单次复盘，另有[普通模式个人清单](workbench-48-watchlist.md)|跨模式显式导入与变更历史|
 |风险监测|相邻收盘阈值|长期回测与持续监测|
 |完整预测|stock-prediction-analysis 复核及模拟投递|真实数据环境|
 |财务报告|stock-filing-review 研读合成材料|多期报表比对|

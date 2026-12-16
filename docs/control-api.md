@@ -343,6 +343,20 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-16 普通模式个人自选股
+
+`GET /api/memory/watchlist` 和 `PUT /api/memory/watchlist` 仅接受有效控制台身份和显式的 `X-Analysis-Mode: standard`。密钥沿用 `X-Memory-Key`，写操作须带 CSRF 令牌。未指定模式、其他模式或无有效身份时拒绝访问。清单按工作区与身份分开加密保存，独立于会话及长期记忆策略。
+
+读取返回 `{"revision":0,"symbols":[],"limit":100}` 形式的快照。按添加顺序返回代码。更新时带上刚读到的版本，每次增删一只证券，例如
+
+```json
+{"revision":0,"action":"add","symbol":"sh600519"}
+```
+
+成功返回整个清单，例中代码保存为 `600519.SH`。`action` 可取 `add` 或 `remove`。沪、深、北市场代码接受六位数字加后缀或市场前缀加六位数字。版本必须是非负整数。字段、格式或容量错误返回 HTTP 400。旧版本写入返回 HTTP 409 `MEMORY_CONFLICT`，需重新读取后由用户决定是否重试。相同版本重复添加已有代码或移除不存在的代码不会递增版本。最后一只移除后保留版本号。
+
+清单接口只做格式校验，不调用行情、模型或投递服务。[使用与验收记录](workbench-48-watchlist.md)列出了预填限制和重启回执。
+
 ## 2026-12-16 每日市场复盘模板
 
 专业模式通过 `GET /api/workflows/definitions` 读取 `stock-daily-review`，沿用 `POST /api/workflows/definitions` 创建副本。用 `POST /api/workflows/definitions/{id}/runs` 运行，按 `GET /api/workflows/definitions/{id}/runs/{task_id}` 回看。沿用原身份和版本检查，无新增路由或数据库迁移。
