@@ -1,21 +1,17 @@
 """Compare a supplied peer sample without requesting data or inferring membership."""
-import csv
 import re
 from collections import Counter
 from decimal import Decimal
-from io import StringIO
 from statistics import median
 
 from ..agent_service.contracts import ServiceError
+from .workflow_samples import MISSING, SYMBOL, sample_rows
 
 KIND = "industry"
 INPUTS = ("target", "period", "classification", "samples")
 HEADER = "代码,行业,报告期,口径,营收同比(%),来源"
-SYMBOL = re.compile(r"[0-9]{6}[.](?:SH|SZ|BJ)")
 PERIOD = re.compile(r"[1-9][0-9]{3}-(?:03-31|06-30|09-30|12-31)")
 PERCENT = re.compile(r"[+-]?[0-9]{1,7}(?:[.][0-9]{1,4})?%?")
-MISSING = {"", "-", "--", "—", "NA", "N/A", "NULL", "未知", "缺失"}
-MAX_ROWS = 16
 
 
 def _number(value):
@@ -23,33 +19,11 @@ def _number(value):
 
 
 def _rows(samples, invalid):
-    text = samples.strip().lstrip("\ufeff")
-    if not text or len(text) > 4000:
-        invalid("请粘贴不超过 4000 字的样本表")
-    separator = "\t" if "\t" in text.split("\n", 1)[0] else ","
-    reader = csv.reader(StringIO(text, newline=""), delimiter=separator, strict=True)
     rows = []
-    try:
-        if [v.strip() for v in next(reader, [])] != HEADER.split(","):
-            invalid("请保留六列表头「" + HEADER + "」，使用英文逗号或制表符分隔")
-        for fields in reader:
-            if not fields:
-                continue
-            if len(rows) >= MAX_ROWS:
-                invalid(f"最多比较 {MAX_ROWS} 行资料，请先缩小样本范围")
-            if len(fields) != 6:
-                invalid(f"第 {reader.line_num} 行需要六列，含逗号的来源请用双引号包住")
-            values = [value.strip() for value in fields]
-            if any(len(value) > limit or not value.isprintable()
-                   for value, limit in zip(values, (16, 32, 16, 12, 20, 80), strict=True)):
-                invalid(f"第 {reader.line_num} 行含控制字符或字段过长，请核对代码、行业和来源")
-            symbol, industry, period, basis, growth, source = values
-            rows.append({"line": reader.line_num, "symbol": symbol.upper(), "industry": industry, "period": period,
-                         "basis": basis, "growth": growth, "source": source})
-    except csv.Error:
-        invalid(f"第 {reader.line_num} 行引号或分隔格式无效")
-    if not rows:
-        invalid("表头下方缺少样本资料")
+    for line, fields in sample_rows(samples, HEADER, (16, 32, 16, 12, 20, 80), invalid):
+        symbol, industry, period, basis, growth, source = fields
+        rows.append({"line": line, "symbol": symbol.upper(), "industry": industry, "period": period,
+                     "basis": basis, "growth": growth, "source": source})
     return rows
 
 

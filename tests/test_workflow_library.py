@@ -50,6 +50,63 @@ class TemplateLibraryTests(unittest.TestCase):
         self.access()
         self.assertTrue(set(copies).isdisjoint(self.catalog()))
 
+    def test_daily_review_copy_coverage_and_replay(self):
+        self.access()
+        flow = self.catalog()["stock-daily-review"]
+        response = self.client.post(BASE, headers=MODE, json={"name": "复盘样本", "graph": flow["graph"]})
+        self.assertEqual(response.status_code, 201, response.text)
+        saved = response.json()
+        task = self.terminal(self.start(saved))
+        result = self.result(task)
+        data = result["breadth"]
+        self.assertEqual(data["status"], "partial")
+        self.assertEqual(data["counts"], {"up": 1, "flat": 1, "down": 1})
+        self.assertEqual(data["missing"], ["000005.SZ"])
+        self.assertEqual(data["excluded"][0]["reason"], "复权口径不同或未知")
+        self.assertIn("有效 3 / 5", research.ResearchWorkflowTests.reply(task))
+        self.assertFalse(any(e["kind"] in ("tool", "model", "mail") for e in self.events(task)))
+        complete = self.result(self.terminal(self.start(saved, universe="600001.SH,000002.SZ,000003.SZ")))
+        self.assertEqual(complete["breadth"]["status"], "complete")
+        self.assertEqual(complete["breadth"]["outside_count"], 1)
+        empty = self.result(self.terminal(self.start(saved, session="2025-11-27")))
+        self.assertEqual(empty["breadth"]["status"], "unavailable")
+        self.assertIsNone(empty["breadth"]["counts"])
+        self.assertNotIn("上涨 0", empty["summary"])
+        graph = saved["graph"]
+        output = next(node for node in graph["nodes"] if node["id"] == "receipt")
+        output["data"]["config"]["fields"].extend([
+            {"name": port, "type": kind, "required": True, "source": "breadth." + port}
+            for port, kind in (("status", "text"), ("valid_count", "number"), ("missing_count", "number"), ("excluded_count", "number"))
+        ])
+        edited = self.client.put(f"{BASE}/{saved['id']}", headers=MODE,
+                                 json={"name": saved["name"], "base_revision": saved["revision"], "graph": graph})
+        self.assertEqual(edited.status_code, 200, edited.text)
+        revised = self.result(self.terminal(self.start(edited.json())))
+        self.assertEqual([revised[k] for k in ("status", "valid_count", "missing_count", "excluded_count")],
+                         ["partial", 3, 1, 1])
+        url = f"{BASE}/{saved['id']}/runs/{task['id']}"
+        with patch.object(self.server.engine, "submit", side_effect=AssertionError):
+            self.assertEqual(self.result(self.client.get(url, headers=MODE).json()["task"]), result)
+        self.assertEqual(self.catalog()[flow["id"]]["revision"], flow["revision"])
+        self.access()
+        self.assertNotEqual(self.client.get(url, headers=MODE).status_code, 200)
+
+    def test_daily_review_rejects_invalid_sheet_and_keeps_largest_sample(self):
+        self.access()
+        flow = self.catalog()["stock-daily-review"]
+        broken = self.terminal(self.start(flow, quotes="证券代码,历史收盘"))
+        self.assertEqual(broken["status"]["state"], "failed")
+        self.assertIn("表头", str(broken["metadata"]))
+        config = next(node for node in flow["graph"]["nodes"] if node["id"] == "request")["data"]["config"]
+        header = next(field["default"] for field in config["fields"] if field["name"] == "quotes").splitlines()[0]
+        members = [f"{600001+i}.SH" for i in range(16)]
+        rows = [f"{code},2025-11-25,1,2025-11-26,1.01,不复权," + "甲" * 64 for code in members]
+        task = self.terminal(self.start(flow, universe=",".join(members), quotes="\n".join([header, *rows])))
+        data = self.result(task)["breadth"]
+        self.assertEqual(data["valid_count"], 16)
+        self.assertEqual(data["counts"], {"up": 16, "flat": 0, "down": 0})
+        self.assertEqual(data["valid"][-1]["line"], 17)
+
     def test_industry_template_copy_receipt_and_history(self):
         self.access()
         flow = self.catalog()["stock-industry-review"]

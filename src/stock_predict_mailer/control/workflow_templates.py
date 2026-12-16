@@ -1,7 +1,7 @@
 """Focused, editable stock research templates for the professional workflow directory."""
 
 from ..agent_service.analysis import identity
-from . import workflow_industry
+from . import workflow_breadth, workflow_industry
 from .workflow_stock import TOOL
 
 
@@ -327,6 +327,45 @@ def forecast_review():
                        nodes, [_edge("sample", "measure"), _edge("measure", "report"), _edge("report", "receipt")])
 
 
+def daily_review():
+    sample = workflow_breadth.HEADER + """
+600001.SH,2025-11-25,10,2025-11-26,10.50,不复权,合成日线 A
+000002.SZ,2025-11-25,8,2025-11-26,8,不复权,合成日线 B
+000003.SZ,2025-11-25,20,2025-11-26,19.60,不复权,合成日线 C
+600004.SH,2025-11-25,12,2025-11-26,13,前复权,合成日线 D"""
+    nodes = [
+        _node("request", "input", "复盘范围与收盘数据", 0, fields=[
+            _field("universe", "text", "预期证券清单", widget="long",
+                   default="600001.SH,000002.SZ,000003.SZ,600004.SH,000005.SZ",
+                   description="预置合成样本，实际使用请替换全部示例。最多 16 只，代码用逗号或换行分隔。"),
+            _field("previous", "text", "对照日", widget="short", default="2025-11-25",
+                   description="请按交易日历填写上一交易日。系统不推断节假日或停牌。"),
+            _field("session", "text", "复盘日", widget="short", default="2025-11-26"),
+            _field("basis", "text", "统一复权口径", widget="select", options=list(workflow_breadth.BASES), default="不复权"),
+            _field("quotes", "text", "行情表（保留表头）", widget="long", default=sample,
+                   description="粘贴 CSV 或表格，每只一行。两日均为相同口径的收盘价，缺值留空。来源请填可核对的记录名。"),
+        ]),
+        _node("breadth", workflow_breadth.KIND, "核对覆盖并统计涨跌", 1,
+              **{name: f"request.{name}" for name in workflow_breadth.INPUTS}),
+        _node("summary", "template", "说明样本范围与数据缺口", 2, mode="jinja2",
+              bindings=_bindings(data="breadth.value"), template="""每日市场复盘 · {{ data.session }}
+对照 {{ data.previous }} · {{ data.basis }} · 有效 {{ data.valid_count }} / {{ data.expected }} 只
+{% if data.counts %}上涨 {{ data.counts.up }} 只 · 持平 {{ data.counts.flat }} 只 · 下跌 {{ data.counts.down }} 只
+{% else %}没有可比收盘价，无法统计涨跌。
+{% endif %}缺报 {{ data.missing_count }} 只 · 排除 {{ data.excluded_count }} 只 · 清单外或无效代码 {{ data.outside_count }} 行
+{% for code in data.missing %}{{ code }} · 未提供行情
+{% endfor %}{% for row in data.excluded %}{{ row.symbol }} · {{ row.reason }}
+{% endfor %}{% for row in data.outside %}第 {{ row.line }} 行 · {{ row.symbol }} · {{ row.reason }}
+{% endfor %}仅统计清单内有效样本，未核实全市场覆盖。"""),
+        _node("answer", "answer", "查看每日复盘", 3, template="{{summary.output}}"),
+        _node("receipt", "output", "收盘明细与来源", 4, format="json", fields=[
+            _field("breadth", "object", source="breadth.value"), _field("summary", "text", source="summary.output")]),
+    ]
+    return _definition("stock-daily-review", "每日市场复盘",
+                       "核对清单覆盖，按指定两日收盘和复权口径统计样本涨跌。含合成示例，无需模型或联网。",
+                       nodes, [_edge(left["id"], right["id"]) for left, right in zip(nodes[:-1], nodes[1:], strict=True)])
+
+
 def industry_review():
     sample = workflow_industry.HEADER + """
 600001.SH,设备,2025-12-31,合并累计,10,合成公告 A
@@ -530,6 +569,7 @@ DEFINITIONS = {
     "stock-forecast-review": forecast_review,
     "stock-close-alert": close_alert,
     "stock-watchlist": watchlist,
+    "stock-daily-review": daily_review,
     "stock-industry-review": industry_review,
     "stock-market-recovery": market_recovery,
     "stock-market-snapshot": market_snapshot,

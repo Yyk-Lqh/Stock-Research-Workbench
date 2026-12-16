@@ -30,6 +30,7 @@ CASES = {
     "19-contract-approval": "test_workflow_dependencies.DependencyTests.test_changed_contract_preserves_pending_approval_until_restored",
     "20-knowledge-cutoff": "test_forecast_tasks.TaskFlowTests.test_prediction_uses_only_the_document_available_at_issue",
     "21-industry": "test_workflow_library.TemplateLibraryTests.test_industry_template_copy_receipt_and_history",
+    "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
