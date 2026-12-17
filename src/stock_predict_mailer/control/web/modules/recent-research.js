@@ -31,7 +31,10 @@ window.RecentResearch = (() => {
     busy(s, true);
     status.textContent = '正在核对原会话…';
     try {
-      await Workbench.resumeResearch(item, () => current(s), reset);
+      await Workbench.resumeResearch(item, () => current(s), () => {
+        reset();
+        if (s.fromWatchlist) PersonalWatchlist.reset();
+      });
     } catch (error) {
       if (!current(s)) return;
       status.textContent = error.status === 404 ? '原会话已删除，仍可回看报告。请刷新列表。' : error.message;
@@ -81,7 +84,7 @@ window.RecentResearch = (() => {
       dialog.scrollTop = 0;
     }
     $('recent-title').textContent = s.subject ? '历史报告' : '最近研究';
-    back.hidden = !s.subject;
+    back.hidden = !s.saved;
     busy(s, true);
     status.textContent = '正在读取报告列表…';
     try {
@@ -91,7 +94,8 @@ window.RecentResearch = (() => {
       for (const item of page.items) if (!seen.has(s.subject ? item.id : item.subject)) append(s, item);
       s.cursor = page.next_before;
       more.hidden = !s.cursor;
-      status.textContent = s.subject ? s.subject + ' · 已显示 ' + list.childElementCount + ' 份报告' :
+      status.textContent = s.subject ? s.subject + (list.childElementCount ?
+        ' · 已显示 ' + list.childElementCount + ' 份报告' : ' · 暂无已完成的个人研究，关闭后可返回自选股或列表。') :
         list.childElementCount ? '按标的显示最近一次已完成的分析。查看报告会保留当前草稿。' :
           '还没有已完成的个人研究。完成一次普通分析后，报告会出现在这里。';
     } catch (error) {
@@ -118,10 +122,10 @@ window.RecentResearch = (() => {
   refresh.onclick = () => load(session);
   $('recent-close').onclick = reset;
   dialog.onclose = () => { if (!dialog.open) reset(); };
-  function open() {
+  function open(subject = null) {
     const scope = AnalysisMode.capture();
     if (scope.mode !== 'standard' || dialog.open) return;
-    session = {scope, controller:new AbortController()};
+    session = {scope, subject, fromWatchlist:Boolean(subject), controller:new AbortController()};
     dialog.showModal();
     return load(session);
   }

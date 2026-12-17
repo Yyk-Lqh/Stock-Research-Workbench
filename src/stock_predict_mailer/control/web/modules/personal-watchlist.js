@@ -75,7 +75,11 @@ window.PersonalWatchlist = (() => {
       remove.setAttribute('aria-label', '移除 ' + symbol);
       row.append(select);
       text(row, 'span', market, 'hint');
-      row.append(remove);
+      const history = button('历史报告', () => {
+        if (current(s) && !s.busy) RecentResearch.open(symbol);
+      });
+      history.setAttribute('aria-label', '查看历史报告 ' + symbol);
+      row.append(history, remove);
     }
   }
   async function request(s, action, symbol) {

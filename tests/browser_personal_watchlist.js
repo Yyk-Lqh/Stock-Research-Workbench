@@ -21,6 +21,7 @@
     state.stage = stage;
     await wait(() => window.personalWatchContinue === stage, stage);
   };
+  const listHistory = symbol => document.querySelector('[aria-label="查看历史报告 '+symbol+'"]').click();
   const items = () => [...document.querySelectorAll('[data-watch-symbol]')];
   const symbols = () => items().map(el=>el.dataset.watchSymbol).join(',');
   const dialog = $('watch-dialog'), code = $('watch-symbol');
@@ -60,6 +61,11 @@
       assert(code.value==='600000.SH', 'lost input after conflict');
       code.value='';
       await shot('personal-list');
+      listHistory('000001.SZ');
+      await wait(() => $('recent-dialog').open && $('recent-status').textContent.includes('暂无已完成'), 'empty history');
+      assert($('recent-status').textContent.includes('000001.SZ') && $('recent-back').hidden, 'empty subject mismatch');
+      $('recent-close').click();
+      assert(dialog.open && items().length===3, 'watchlist lost after empty history');
       assert(state.tasks===0, 'saving a watchlist started a task');
       sessionStorage.setItem('watch-reload', JSON.stringify({writes:state.writes}));
       state.stage='reload';

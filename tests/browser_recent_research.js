@@ -73,6 +73,16 @@
     const second=await seed('600519.SH', cid);
     $('conversation-message').value='保留这份草稿';
     $('conversation-message').dispatchEvent(new Event('input',{bubbles:true}));
+    await request('memory/watchlist','PUT',{revision:0,action:'add',symbol:'600519.SH'});
+    $('watch-open').click();
+    const shortcut=await wait(()=>document.querySelector('[aria-label="查看历史报告 600519.SH"]'),'watchlist history');
+    shortcut.click();
+    await wait(()=>dialog.open && !list.inert && rows().length===2,'watchlist subject results');
+    assert(get(first,'查看报告') && get(second,'查看报告') && $('recent-back').hidden,'history mixed subjects');
+    $('recent-close').click();
+    assert($('watch-dialog').open,'closing history lost the watchlist');
+    $('watch-close').click();
+    state.checks.push('watchlist opens only its own reports and retains the draft');
     await open();
     assert(rows().length===6 && get(second,'全部报告') && !$('recent-more').hidden, 'grouped first page');
     const source = await request('tasks/'+second+'/analysis');
@@ -104,10 +114,15 @@
     await wait(()=>$('recent-status').textContent.includes('原会话已有变更'),'outdated continuation rejected');
     $('recent-refresh').click();
     await wait(()=>!list.inert && get(newest,'继续分析'),'refreshed latest');
+    $('recent-close').click();
+    $('watch-open').click();
+    const again=await wait(()=>document.querySelector('[aria-label="查看历史报告 600519.SH"]'),'return to watchlist');
+    again.click();
+    await wait(()=>dialog.open && !list.inert && get(newest,'继续分析'),'latest from watchlist');
     get(newest,'继续分析').click();
     await wait(()=>!dialog.open && $('conversation-id').value===cid && Workbench.result()?.id===newest &&
       document.activeElement===$('conversation-message'),'original conversation resumed');
-    assert(state.posts===9 && !$('task-notify').checked,'unexpected submission or email');
+    assert(!$('watch-dialog').open && state.posts===9 && !$('task-notify').checked,'unexpected submission or email');
     state.checks.push('stale continuation blocked, latest conversation resumed without submission');
     await open();
     hold=true;
