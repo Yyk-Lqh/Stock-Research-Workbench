@@ -17,10 +17,15 @@
     await wait(() => window.reportsContinue === stage, stage);
   };
   const original = window.fetch;
-  let fail = false, hold, release;
+  let fail = false, hold, release, savedHtml;
   window.fetch = async (path, options) => {
     if (path==='/api/tasks' && options?.method==='POST') state.posts++;
-    if (String(path).endsWith('/report')) state.reports.push(path);
+    if (String(path).endsWith('/report')) {
+      state.reports.push(path);
+      const response=await original(path,options);
+      savedHtml=response.clone().text();
+      return response;
+    }
     if (String(path).startsWith('/api/tasks/reports?')) {
       if (fail) {
         fail = false;
@@ -81,7 +86,27 @@
       get('查看报告').click();
       const frame=await wait(()=>document.querySelector('.wfchat-report'),'report frame');
       assert(frame.srcdoc.includes('000001') && frame.hasAttribute('sandbox'),'preview saved report');
-      frame.closest('dialog').close();
+      const preview=frame.closest('dialog');
+      const download=[...preview.querySelectorAll('button')].find(b=>b.textContent==='下载原报告');
+      const click=HTMLAnchorElement.prototype.click;
+      const createURL=URL.createObjectURL;
+      let content, objectURL;
+      try {
+        URL.createObjectURL=blob=>{
+          content=blob.text();
+          objectURL=createURL.call(URL,blob);
+          return objectURL;
+        };
+        HTMLAnchorElement.prototype.click=function() {
+          assert(this.download==='analysis-'+state.latest+'.html' && this.href.startsWith('blob:'),'download name');
+          assert(this.href===objectURL,'unexpected download URL');
+        };
+        download.click();
+      } finally { HTMLAnchorElement.prototype.click=click; URL.createObjectURL=createURL; }
+      const html=await content;
+      assert(html && html===await savedHtml,'download differs from saved report');
+      state.checks.push('download filename and HTML verified before filesystem handoff');
+      preview.close();
       $('reports-clear').click();
       await wait(()=>ready(10) && !$('reports-q').value,'clear');
       $('reports-q').value='6000';
