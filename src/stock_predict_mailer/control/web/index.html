@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/experts.css">
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/workflow-templates.css">
+<link rel="stylesheet" href="/report-center.css">
 <link rel="stylesheet" href="/tool-history.css">
 <link rel="stylesheet" href="/workflow-tools.css">
 <link rel="stylesheet" href="/prediction-basis.css">
@@ -71,6 +72,9 @@
       </button>
       <button type="button" class="rail-button" data-view="records" aria-label="任务记录">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>
+      </button>
+      <button type="button" class="rail-button" data-view="reports" aria-label="报告中心">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v5h5M8.5 17v-3m3.5 3v-6m3.5 6v-4"/></svg>
       </button>
       <details class="sidebar-history" id="session-menu">
         <summary class="rail-button" aria-label="分析会话">
@@ -281,6 +285,7 @@
         </article>
         <article class="card guide-article" data-guide-chapter="records" aria-labelledby="guide-records-title" hidden>
           <h2 id="guide-records-title" tabindex="-1">任务记录与报告</h2>
+          <p><strong>报告中心</strong> 从左栏进入普通模式个人报告列表。按标的、上海日期和分析状态筛选，点「查看报告」可预览或下载。只有原会话最新一轮可继续分析。当前标签页会保留已应用的筛选和页码。</p>
           <p>按模式、日期和状态找到原任务，核对执行过程、报告和投递结果。</p>
           <dl class="guide-facts"><div><dt>入口</dt><dd>左栏「任务记录」。通过导航切换普通或专业模式，也可用下方对应入口直达。早期未归类的记录可在「历史任务」中查找。</dd></div><div><dt>查找线索</dt><dd>标的、流程名称、任务 ID 或错误码。可配合状态和日期筛选。</dd></div></dl>
           <ol>
@@ -291,6 +296,7 @@
           <p><strong>预测归档</strong> 在同页切到「预测归档」查看主动归档的预测，按待到期、已到期待观测或已评估筛选。到期后可按提示预览观测并核对标的、单位和目标时点，再按该记录提供的入口登记。</p>
           <p><strong>活动范围</strong> 个人资料的「任务活动」只统计当前身份和模式下近 28 个 UTC 日的个人主任务。查资料页的某日活动时，使用该页的日期选择和当日任务列表。</p>
           <div class="actions">
+            <button type="button" class="btn" data-guide-route="reports" data-guide-mode="standard">打开报告中心</button>
             <button type="button" class="btn" data-guide-route="records" data-guide-mode="standard">普通模式任务记录</button>
             <button type="button" class="btn" data-guide-route="records" data-guide-mode="professional">专业模式任务记录</button>
             <button type="button" class="btn" data-guide-route="records" data-guide-panel="forecasts">查看预测归档</button>
@@ -633,6 +639,42 @@
         <pre id="task-output">尚无任务</pre>
       </details>
     </div>
+  </section>
+
+  <section class="view report-center" data-view-pane="reports" aria-labelledby="reports-heading" hidden>
+    <header class="page-head">
+      <div>
+        <h1 id="reports-heading" tabindex="-1">报告中心</h1>
+        <p class="hint">普通模式 · 仅显示本人的已完成报告，按更新时间倒序排列。</p>
+      </div>
+      <button id="reports-refresh" class="btn" type="button">刷新</button>
+    </header>
+    <form id="reports-form" role="search" aria-label="筛选个人报告">
+      <label class="field"><span>标的</span><input type="search" id="reports-q" name="q" maxlength="200" placeholder="证券代码或标的关键词" autocomplete="off"></label>
+      <label class="field"><span>开始日期（上海）</span><input type="date" id="reports-start" name="start"></label>
+      <label class="field"><span>结束日期（上海）</span><input type="date" id="reports-end" name="end"></label>
+      <label class="field"><span>分析状态</span><select name="status" id="reports-filter">
+        <option value="all">全部状态</option><option value="ok">分析正常</option>
+        <option value="degraded">分析降级</option><option value="unknown">状态未知</option>
+      </select></label>
+      <div class="actions">
+        <button class="btn primary" type="submit">筛选</button>
+        <button class="btn" type="button" id="reports-clear">重置</button>
+      </div>
+    </form>
+    <div class="reports-bar">
+      <p class="hint" id="reports-status" role="status"></p>
+      <button class="btn tiny" type="button" hidden id="reports-retry">重试</button>
+    </div>
+    <div id="reports-results">
+      <div class="reports-columns" aria-hidden="true"><span>标的与来源</span><span>上游模型</span><span>更新时间（上海）</span><span>分析状态</span><span>操作</span></div>
+      <div id="reports-list" aria-label="个人报告" role="list"></div>
+    </div>
+    <nav class="reports-pagination" aria-label="报告翻页">
+      <button class="btn" type="button" id="reports-prev">上一页</button>
+      <span id="reports-page"></span>
+      <button class="btn" type="button" id="reports-next">下一页</button>
+    </nav>
   </section>
 
   <section class="view" data-view-pane="records" hidden>

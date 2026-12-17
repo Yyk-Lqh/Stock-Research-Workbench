@@ -133,6 +133,7 @@ GROUPS = {
         Scenario("openapi-summary", "browser_openapi_summary.js", 19540, "openApiQA", query="#tools"),
         Scenario("finance-tools", "browser_finance_tools.js", 19560, "financeToolsQA", query="#analysis",
                  options=("--expert-fixture",)),
+        Scenario("report-center", "browser_report_center.js", 19576, "reportsQA", query="#reports"),
         Scenario("recent-research", "browser_recent_research.js", 19575, "recentQA", query="#analysis"),
         Scenario("personal-watchlist", "browser_personal_watchlist.js", 19574, "personalWatchQA", query="#analysis"),
         Scenario("market-context", "browser_market_context.js", 19570, "marketContextQA", query="#analysis",
@@ -561,7 +562,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
+                elif stage in ("reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
                                "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage == "call-chain":
@@ -571,6 +572,14 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         fits = browser("js", """(() => {
                             const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
+                            if (window.reportsQA) {
+                                const targets = document.querySelectorAll('#reports-refresh, #reports-form button, .report-entry:first-child button');
+                                return targets.length >= 4 && [...targets].every(el => {
+                                    const r=el.getBoundingClientRect();
+                                    return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth+1 &&
+                                        el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                                });
+                            }
                             if (window.recentQA) {
                                 const target = layer.querySelector('iframe.wfchat-report, [data-research-id] button');
                                 if (!target) return false;

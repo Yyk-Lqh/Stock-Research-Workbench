@@ -451,6 +451,7 @@ function showView(name) {
   AccountMenu.close();
   const previous = document.body.dataset.view;
   if (previous === 'overview' && name !== previous) window.ConsoleGuide?.remember();
+  if (previous === 'reports') window.ReportCenter?.leave();
   if (previous === 'records' && name !== previous) window.DesktopRecords?.remember();
   if (previous === 'settings' && name !== previous) window.SettingsNavigation?.clearSearch();
   document.querySelectorAll('[data-view-pane]').forEach(el => { el.hidden = el.dataset.viewPane !== name; });
@@ -458,6 +459,7 @@ function showView(name) {
   window.Workbench?.view(name);
   window.ConsoleNavigation?.viewChanged(name);
   if (name === 'overview') window.ConsoleGuide?.load();
+  if (name === 'reports') window.ReportCenter?.open();
   if (name === 'records') window.DesktopRecords?.view(previous !== name);
   window.ProfilePage?.view(name === 'profile');
   window.ToolsCenter?.view(name);

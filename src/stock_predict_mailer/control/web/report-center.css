@@ -1,0 +1,52 @@
+.report-center { max-width: 1280px; margin: auto; container-type: inline-size; }
+.report-center .page-head, .reports-bar, .reports-pagination {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.report-center .page-head { margin-bottom: 24px; }
+#reports-refresh { flex: none; white-space: nowrap; }
+.report-center h1 { margin: 0 0 6px; }
+.report-center .hint { font-size: 13px; }
+#reports-form {
+  display: grid; grid-template-columns: minmax(170px, 2fr) repeat(2,minmax(150px,1.2fr)) minmax(115px,1fr) auto;
+  gap: 14px; padding: 18px; align-items: end; background: var(--surface); border-radius: 12px;
+  border: 1px solid var(--rule);
+}
+#reports-form :is(input, select, label) { width: 100%; min-width: 0; margin: 0; }
+#reports-form :is(input, select, button) { height: 38px; }
+.reports-bar { min-height: 52px; }
+#reports-status { overflow-wrap: anywhere; }
+#reports-results { border: 1px solid var(--rule); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.reports-columns, .report-entry {
+  display: grid; align-items: center; gap: 12px; padding: 14px 20px;
+  grid-template-columns: minmax(105px,1.25fr) minmax(94px,1fr) 154px 94px 206px;
+}
+.reports-columns { background: var(--surface-2); font-size: 12px; color: var(--ink-3); }
+.report-entry { border-top: 1px solid var(--rule); font-size: 13px; overflow-wrap: anywhere; }
+.report-entry:hover { background: var(--accent-wash); }
+.report-entry strong { display: block; font-size: 15px; margin-bottom: 3px; }
+.report-entry time, .reports-pagination { font-variant-numeric: tabular-nums; }
+.report-entry .actions { align-items: center; }
+.report-entry .btn { padding: 7px 12px; }
+.report-state { justify-self: start; padding: 4px 9px; border-radius: 6px; font-size: 12px; background: var(--surface-3); }
+.report-state[data-state="ok"] { color: var(--accent); background: var(--accent-soft); }
+.report-state[data-state="degraded"] { color: var(--warn); background: var(--warn-soft); }
+.reports-pagination { margin-top: 18px; justify-content: center; font-size: 13px; }
+@container (max-width: 910px) {
+  #reports-form { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #reports-form label:first-child { grid-column: 1/-1; }
+  .reports-columns { display: none; }
+  .report-entry { grid-template-columns: minmax(0,1fr) auto; padding: 16px; gap: 8px; }
+  .report-state { grid-area: 1/2; justify-self: end; }
+  .report-entry time, .report-entry .actions, .report-model { grid-column: 1/-1; }
+  .report-model::before { content: "上游模型 · "; color: var(--ink-3); }
+  .report-entry time::before { content: "上海时间 · "; color: var(--ink-3); }
+}
+@container (max-width: 440px) {
+  .report-entry .btn, #reports-form :is(input, select, button) { min-height: 42px; }
+  #reports-form { padding: 12px; gap: 10px; }
+  #reports-form :is(input,select) { padding-inline: 6px; font-size: 13px; }
+  #reports-form .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  #reports-form button { padding-inline: 3px; }
+  .report-center .page-head { margin-bottom: 16px; }
+  .report-center .hint { font-size: 12px; }
+}

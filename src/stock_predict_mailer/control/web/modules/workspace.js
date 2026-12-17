@@ -459,7 +459,7 @@ window.Workbench = (() => {
     else if (previous !== 'analysis' && AnalysisMode.read('ui')) restoreUI(AnalysisMode.read('ui'));
     else if (displayed && !document.body.classList.contains('report-dismissed') && !$('report-open').disabled) inspector(true);
     if (name === 'knowledge') window.KnowledgeUI?.load();
-    const titles = {records: '任务记录', settings: '设置', profile: '个人资料', personalization: '个性化',
+    const titles = {records: '任务记录', reports: '报告中心', settings: '设置', profile: '个人资料', personalization: '个性化',
       memory: '记忆', knowledge: '知识库', overview: '使用指引', tools: '工具中心'};
     $('workspace-title').textContent = titles[name] || $('analysis-title').textContent;
   }

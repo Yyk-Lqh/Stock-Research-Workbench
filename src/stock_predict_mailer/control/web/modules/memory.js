@@ -359,6 +359,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   if (changing) {
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
+    window.ReportCenter?.leave();
     window.MemoryManagement.reset(false);
   }
   memoryKey = key;
