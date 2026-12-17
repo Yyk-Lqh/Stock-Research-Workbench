@@ -15,7 +15,7 @@ from cryptography.fernet import Fernet
 from stock_predict_mailer.control.memory import Memory
 from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.recent_research import archive
-from stock_predict_mailer.control.store import Store
+from stock_predict_mailer.control.store import REPORT_INDEX, Store
 
 BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -32,7 +32,7 @@ def populate(store, owner, start, end):
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, ""))
 
 
-def measure(memory, owner, query):
+def measure(memory, owner, query, expected):
     store = memory.store
     reader = store.history_reader
     indexed = True
@@ -60,7 +60,8 @@ def measure(memory, owner, query):
                 elapsed = (time.perf_counter_ns()-begin)/1e6
                 if run >= 2:
                     timings["indexed" if indexed else "scan"].append(elapsed)
-            assert pages[0] == pages[1] and pages[0]["items"]
+            assert pages[0] == pages[1]
+            assert len(pages[0]["items"]) == expected
     return {key: {"median_ms": round(statistics.median(v), 3), "p95_ms": round(sorted(v)[18], 3)}
             for key, v in timings.items()}
 
@@ -75,11 +76,20 @@ def main():
         for size in (1000, 5000, 20000):
             populate(store, owner, start, size)
             start = size
+            # Rehearse the one-time upgrade on this disposable database only.
+            with store.db() as con:
+                con.execute("DROP INDEX personal_report_time")
+            begin = time.perf_counter_ns()
+            with store.db() as con:
+                con.execute(REPORT_INDEX)
+            build_ms = round((time.perf_counter_ns()-begin)/1e6, 3)
             # Leave the oldest 100 reports behind the deep cursor.
             stamp = (BASE + timedelta(minutes=100)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-            cases = {"first": {}, "deep": {"before": [stamp+"|101"]},
+            cases = {"first": {}, "miss": {"q": ["no-match"]}, "deep": {"before": [stamp+"|101"]},
                      "day": {"start": ["2026-01-01"], "end": ["2026-01-01"], "status": ["degraded"]}}
-            report[size] = {k: measure(memory, owner, {"limit": ["10"], **v}) for k, v in cases.items()}
+            report[size] = {k: measure(memory, owner, {"limit": ["10"], **v}, 0 if k == "miss" else 10)
+                            for k, v in cases.items()}
+            report[size]["rebuild_ms"] = build_ms
     print(json.dumps(report, indent=2))
 
 

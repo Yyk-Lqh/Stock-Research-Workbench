@@ -15,6 +15,22 @@ from ..agent_service.contracts import ServiceError
 from ..naming import env, env_key
 from .schemas import AgentEndpoint, MCPProfile, ModelProfile, Settings
 
+# Frozen DDL for the offline schema catalogue. archive() uses INDEXED BY to verify
+# SQLite can still match its eligibility predicates against this partial index.
+REPORT_INDEX = """CREATE INDEX IF NOT EXISTS personal_report_time ON tasks(coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',
+    CASE WHEN json_extract(body,'$.status.timestamp') GLOB '????-??-??*' THEN json_extract(body,'$.status.timestamp') END), ''))
+    WHERE CASE WHEN json_valid(body) THEN
+    CASE
+    WHEN json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy')
+        THEN json_extract(body,'$.metadata.mode')
+    WHEN json_type(body,'$.metadata.workflow')='object' THEN 'professional'
+    WHEN json_type(body,'$.metadata.request')='object' THEN 'standard'
+    ELSE 'legacy' END='standard' AND
+    json_extract(body,'$.metadata.workflow.debug') IS NULL
+    AND coalesce(nullif(json_extract(body,'$.contextId'), ''), id)=id
+ AND json_extract(body,'$.status.state')='completed'
+    AND json_type(body,'$.artifacts[0].parts[0].data.analysis.prediction.subject')='text' ELSE 0 END"""
+
 HISTORY_INDEX = """CREATE INDEX IF NOT EXISTS task_execution_history ON task_events(seq) WHERE CASE WHEN json_valid(body) THEN
                   json_extract(body,'$.kind') IN ('tool','plugin','mail')
                   AND json_extract(body,'$.status') != 'running'
@@ -68,6 +84,7 @@ class Store:
             except InvalidToken:
                 raise ServiceError("SECRET_CONFIG", "主密钥无法解密已有工作区，请恢复原主密钥") from None
             con.execute(HISTORY_INDEX)
+            con.execute(REPORT_INDEX)
 
     def history_reader(self):
         """One read-only SELECT with its own SQLite snapshot, independent of other readers."""

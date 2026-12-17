@@ -75,12 +75,14 @@ def build():
     group("mail.bindings", "stock_predict_mailer/mail_core/service.py", objects={"mail_binding", "mail_alias", "mail_control"}, initialize=True)
     group("mail.archive", "stock_predict_mailer/mail_core/migration.py")
     control_module = "stock_predict_mailer/control/store.py"
-    history_index = "task_execution_history"
-    history_sql = next(sql for sql in ddl(control_module) if object_name(sql) == history_index)
-    group("control.base", control_module, exclude_objects={history_index}, additions=[
-        {"id": "control.task_execution_history", "object": "index:" + history_index, "sql": history_sql,
-         "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True},
+    indexes = ("task_execution_history", "personal_report_time")
+    base_sql = {object_name(sql): sql for sql in ddl(control_module)}
+    group("control.base", control_module, exclude_objects=indexes, additions=[
+        {"id": "control." + name, "object": "index:" + name, "sql": base_sql[name],
+         "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True}
+        for name in indexes
     ])
+    groups["control.base"]["target_revision"] = "3"
     memory_module = "stock_predict_mailer/control/memory.py"
     workflow_objects = {"workflow_conversations", "workflow_conversation_id"}
     memory_mode_index = "memory_owner_mode"

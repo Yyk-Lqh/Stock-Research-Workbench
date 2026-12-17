@@ -304,6 +304,19 @@ class SchemaTests(unittest.TestCase):
         feature = next(f for f in value["databases"][0]["features"] if f["name"] == "control.memory")
         self.assertEqual(feature["state"], "not_initialized")
 
+    def test_previous_control_revision_only_needs_report_index(self):
+        self.create("control", "control.base", additions=("control.task_execution_history",))
+        with database(self.path("control")) as con:
+            con.execute("INSERT INTO tasks VALUES ('old','{broken')")
+            con.execute(f"PRAGMA application_id={APPLICATION_ID}")
+            con.execute(f"PRAGMA user_version={DATABASE_VERSION}")
+        before = self.files()
+        plan = self.plan("control")
+        self.assertEqual(plan["state"], "upgrade_available", plan)
+        self.assertEqual([op["id"] for op in plan["databases"][0]["operations"]], ["control.personal_report_time"])
+        self.assertTrue(self.rehearse("control")["rehearsal"][0]["target_verified"])
+        self.assertEqual(before, self.files())
+
     def test_history_index_can_be_rehearsed_without_changing_existing_events(self):
         self.create("control", "control.base", additions=())
         with database(self.path("control")) as con:
@@ -311,7 +324,8 @@ class SchemaTests(unittest.TestCase):
         before = self.files()
         plan = self.plan("control")
         self.assertEqual(plan["state"], "upgrade_available", plan)
-        self.assertEqual([op["id"] for op in plan["databases"][0]["operations"]], ["control.task_execution_history"])
+        self.assertEqual([op["id"] for op in plan["databases"][0]["operations"]],
+                         ["control.task_execution_history", "control.personal_report_time"])
         self.assertTrue(self.rehearse("control")["rehearsal"][0]["target_verified"])
         self.assertEqual(before, self.files())
 

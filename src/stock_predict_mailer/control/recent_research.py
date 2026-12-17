@@ -16,8 +16,6 @@ REPORT_TIME = f"""coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',
 ELIGIBLE = f"""CASE WHEN json_valid(t.body) THEN
     {TASK_MODE_SQL}='standard' AND {MAIN_RUN} AND {STATE}='completed'
     AND json_type(t.body,'{PREDICTION}.subject')='text' ELSE 0 END"""
-REPORT_INDEX = f"""CREATE INDEX IF NOT EXISTS personal_report_time ON tasks({REPORT_TIME})
-    WHERE {ELIGIBLE}""".replace("t.body", "body").replace("t.id", "id")
 
 
 def _subject(value):

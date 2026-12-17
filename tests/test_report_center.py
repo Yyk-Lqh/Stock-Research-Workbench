@@ -6,6 +6,7 @@ import test_mode_isolation as modes
 import test_recent_research as recent
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
 from stock_predict_mailer.control.memory import Memory
+from stock_predict_mailer.control.store import Store
 
 PATH = "/api/tasks/reports"
 
@@ -84,7 +85,7 @@ class ReportCenterTests(unittest.TestCase):
             con.execute("DROP INDEX IF EXISTS personal_report_time")
             con.execute("INSERT INTO tasks VALUES ('invalid','not-json')")
         self.seed(owner, "old", "600519.SH")
-        Memory(self.server.store)
+        Memory(Store(self.f.root, self.f.key))
         with self.server.store.db() as con:
             self.assertIn("personal_report_time", {row[1] for row in con.execute("PRAGMA index_list(tasks)")})
         self.assertEqual(self.read()["items"][0]["id"], "old")

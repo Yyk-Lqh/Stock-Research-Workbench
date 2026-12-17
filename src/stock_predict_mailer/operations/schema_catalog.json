@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "0165e082a5746ebbd0e7a4779ab2c3781c205296e7f0cc76f7cc61bc9eb2285f",
+      "source_id": "3cd2f59f3eef53d502fa462682d305b9df72a526728d1f0948adf1c5898e9461",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -59,10 +59,18 @@
           "data_sql": [],
           "data_effect": "creates_index",
           "registered_upgrade": true
+        },
+        {
+          "id": "control.personal_report_time",
+          "object": "index:personal_report_time",
+          "sql": "CREATE INDEX IF NOT EXISTS personal_report_time ON tasks(coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',\n    CASE WHEN json_extract(body,'$.status.timestamp') GLOB '????-??-??*' THEN json_extract(body,'$.status.timestamp') END), ''))\n    WHERE CASE WHEN json_valid(body) THEN\n    CASE\n    WHEN json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy')\n        THEN json_extract(body,'$.metadata.mode')\n    WHEN json_type(body,'$.metadata.workflow')='object' THEN 'professional'\n    WHEN json_type(body,'$.metadata.request')='object' THEN 'standard'\n    ELSE 'legacy' END='standard' AND\n    json_extract(body,'$.metadata.workflow.debug') IS NULL\n    AND coalesce(nullif(json_extract(body,'$.contextId'), ''), id)=id\n AND json_extract(body,'$.status.state')='completed'\n    AND json_type(body,'$.artifacts[0].parts[0].data.analysis.prediction.subject')='text' ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
         }
       ],
       "initialize_when_absent": false,
-      "target_revision": "2"
+      "target_revision": "3"
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",
