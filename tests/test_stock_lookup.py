@@ -5,6 +5,7 @@ from unittest.mock import patch
 import test_mode_isolation as modes
 import test_recent_research as recent
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
+from stock_predict_mailer.control.recent_research import stock_lookup
 
 PATH = "/api/tasks/stock"
 
@@ -39,6 +40,13 @@ class StockLookupTests(unittest.TestCase):
         self.assertEqual(result["latest"]["count"], 2)
         self.assertNotIn("private", str(result))
         self.assertEqual(self.lookup("bj830001"), {"symbol": "830001.BJ", "revision": 0, "watched": False, "latest": None})
+
+    def test_lookup_uses_only_read_only_connections(self):
+        owner = self.owner()
+        self.seed(owner, "example", "000001.SZ")
+        with patch.object(self.server.store, "db", side_effect=AssertionError("writer connection requested")):
+            result = stock_lookup(self.server.engine.memory, owner, {"symbol": ["sz000001"]})
+        self.assertEqual(result["latest"]["id"], "example")
 
     def test_validation_and_permissions(self):
         self.owner()

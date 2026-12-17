@@ -62,7 +62,7 @@ def listing(memory, owner, query):
 
     params = {"owner": owner, "mode": STANDARD, "subject": subject, "limit": limit+1,
               "updated": updated, "rowid": rowid}
-    with memory.store.db() as con:
+    with memory.store.history_reader() as con:
         con.create_function("research_subject", 1, _subject, deterministic=True)
         rows = con.execute(f"""
             WITH reports AS (

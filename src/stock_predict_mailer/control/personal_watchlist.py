@@ -27,7 +27,8 @@ def change(memory, owner, update=None):
         if not symbol:
             raise ServiceError("INVALID_INPUT", "请填写六位证券代码和市场，例如 600519.SH、000001.SZ 或 830001.BJ")
 
-    with memory.store.db() as con:
+    connection = memory.store.db if update is not None else memory.store.history_reader
+    with connection() as con:
         if update is not None:
             con.execute("BEGIN IMMEDIATE")
         row = con.execute("SELECT body FROM state WHERE id=?", (key,)).fetchone()
