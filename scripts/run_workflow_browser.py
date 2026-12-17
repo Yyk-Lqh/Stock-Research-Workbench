@@ -563,10 +563,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("lookup-empty", "lookup-found", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
+                elif stage in ("lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
                                "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
-                    if stage == "call-chain":
+                    if stage in ("call-chain", "lookup-empty", "lookup-found", "lookup-dark"):
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
                     for size in sizes:
                         browser("viewport", size)

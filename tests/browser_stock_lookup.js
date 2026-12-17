@@ -3,7 +3,7 @@
   if (location.origin !== 'http://127.0.0.1:19577') throw Error('Use the disposable stock lookup fixture');
   const state = window.lookupQA = {stage:'running', checks:[], seeded:[], posts:0, reports:[]};
   const wait = async (fn, label) => {
-    const end = Date.now()+25000;
+    const end = Date.now()+45000;
     do {
       const value = await fn();
       if (value) return value;
@@ -58,6 +58,7 @@
     }
     $('lookup-open').click();
     await wait(()=>dialog.open && !$('main-content').inert,'open quick lookup');
+    assert(document.activeElement===code,'missing initial focus');
   };
   (async () => {
     await wait(()=>memoryKey && consoleConfigState==='ready','initialize');
@@ -91,7 +92,7 @@
     query('ABC');
     assert(status().includes('格式有误'),'invalid symbol');
     query('000001');
-    assert(status().includes('请选择') && result.hidden,'market was guessed');
+    assert(status().includes('请选择') && result.hidden && document.activeElement===$('lookup-market'),'market was guessed');
     query('000001','SZ');
     await found('000001.SZ');
     assert($('lookup-preview').hidden && $('lookup-history').hidden,'no reports');
@@ -108,6 +109,10 @@
     $('lookup-watch').click();
     await wait(()=>status().includes('已加入自选'),'explicit save');
     await shot('lookup-found');
+    applyTheme('dark',{animate:false});
+    assert(document.documentElement.dataset.theme==='dark','dark theme');
+    await shot('lookup-dark');
+    applyTheme('light',{animate:false});
     $('lookup-preview').click();
     const frame=await wait(()=>document.querySelector('iframe.wfchat-report'),'latest preview');
     assert(state.reports.at(-1).includes(latest) && frame.hasAttribute('sandbox'),'wrong latest');
