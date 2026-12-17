@@ -34,6 +34,7 @@ window.RecentResearch = (() => {
       await Workbench.resumeResearch(item, () => current(s), () => {
         reset();
         if (s.fromWatchlist) PersonalWatchlist.reset();
+        s.onResume?.();
       });
     } catch (error) {
       if (!current(s)) return;
@@ -122,10 +123,10 @@ window.RecentResearch = (() => {
   refresh.onclick = () => load(session);
   $('recent-close').onclick = reset;
   dialog.onclose = () => { if (!dialog.open) reset(); };
-  function open(subject = null) {
+  function open(subject = null, onResume) {
     const scope = AnalysisMode.capture();
     if (scope.mode !== 'standard' || dialog.open) return;
-    session = {scope, subject, fromWatchlist:Boolean(subject), controller:new AbortController()};
+    session = {scope, subject, onResume, fromWatchlist:$('watch-dialog').open, controller:new AbortController()};
     dialog.showModal();
     return load(session);
   }

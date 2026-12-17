@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/workflow-templates.css">
 <link rel="stylesheet" href="/report-center.css">
+<link rel="stylesheet" href="/stock-lookup.css">
 <link rel="stylesheet" href="/tool-history.css">
 <link rel="stylesheet" href="/workflow-tools.css">
 <link rel="stylesheet" href="/prediction-basis.css">
@@ -66,6 +67,9 @@
       </button>
       <button type="button" class="rail-button" data-view="analysis" aria-label="分析工作台">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20h-6v-6H9v6H3z"/></svg>
+      </button>
+      <button type="button" id="lookup-open" class="rail-button" aria-label="快速股票查询" aria-haspopup="dialog" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M6 12l3-3 2 2 3-4"/></svg>
       </button>
       <button type="button" class="rail-button" data-view="knowledge" aria-label="知识库">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v13m0-13C9 4 6 4 3 5v13c3-1 6-1 9 1m0-13c3-2 6-2 9-1v13c-3-1-6-1-9 1"/></svg>
@@ -249,7 +253,7 @@
           </section>
           <p class="hint mt-14">准备示例时，普通模式会选用 Mock 模型。开始正式分析前，在「模型服务」确认模型已启用，再从工作台的模型选择器或「默认参数」选用实际模型。</p>
         </article>
-        <article class="card guide-article" data-guide-chapter="analysis" data-guide-keywords="最近研究 历史报告 自选股 证券代码 草稿 追问 分析资料 小马 打招呼 停止任务 窄屏" aria-labelledby="guide-analysis-title" hidden>
+        <article class="card guide-article" data-guide-chapter="analysis" data-guide-keywords="快速股票查询 最近研究 历史报告 自选股 证券代码 草稿 追问 分析资料 小马 打招呼 停止任务 窄屏" aria-labelledby="guide-analysis-title" hidden>
           <h2 id="guide-analysis-title" tabindex="-1">普通模式与分析会话</h2>
           <p>带着上游预测和具体问题开始单轮分析，或在原会话继续追问。</p>
           <dl class="guide-facts"><div><dt>入口</dt><dd>普通模式 → 左栏「新建分析」或「分析会话」。</dd></div><div><dt>准备</dt><dd>可用模型和有效预测。准备好标的、预测周期、模型版本和有效期；如有事实，核对出处、观测时间与可用时间。</dd></div></dl>
@@ -261,6 +265,7 @@
             <li>在「分析会话」打开原会话后再追问。检查沿用的预测和约束，过期预测应更换为同标的的新预测。邮件需要逐轮确认。</li>
           </ol>
           <p><strong>最近研究</strong> 打开「分析资料」→「最近研究」，按标的查看本人的已完成报告。「全部报告」可回看早期结果。「继续分析」打开原会话的最新一轮，请核对草稿和预测有效期后再发送。</p>
+          <p><strong>快速股票查询</strong> 普通模式点击侧栏放大镜，输入 SH600519 或 600519.SH。只填六位数字时请选择市场。可回看个人报告、加入自选或新建分析。这里不核验证券是否上市，也不自动获取行情。</p>
           <p><strong>自选股</strong> 在「分析资料」打开「自选股」，输入如 600519.SH 的代码后添加。选择已保存的代码即可预填标的。点击「历史报告」可直接回看该证券的研究。已有其他证券的预测或图表时请先新建分析。查询行情需另行授权。</p>
           <p><strong>草稿与恢复</strong> 草稿按工作区、身份、模式和会话恢复。遇到会话读取失败，可从工作台重新读取；进度暂未更新时，到 <a href="#overview/records" data-guide-topic="records">任务记录</a> 核对原请求。</p>
           <p><strong>小马工作台</strong> 点击橙色分析助理可打开「分析资料」。窄屏用右上角的「打招呼」可找到助理。任务运行时可在对话栏点「停止任务」，到「工作进度」核对取消结果。</p>
@@ -1498,6 +1503,37 @@
   <p id="recent-status" class="hint memory-content" role="status"></p>
   <div id="recent-list" aria-label="研究报告"></div>
   <button class="btn mt-16" type="button" id="recent-more" hidden>加载更多</button>
+</dialog>
+
+<dialog id="lookup-dialog" class="plugin-dialog account-dialog" aria-labelledby="lookup-title">
+  <div class="plugin-dialog-head">
+    <h2 id="lookup-title">快速股票查询</h2>
+    <button class="btn tiny" type="button" id="lookup-close">关闭</button>
+  </div>
+  <form id="lookup-form" role="search" aria-label="按证券代码查询">
+    <label class="field"><span>证券代码</span>
+      <input id="lookup-code" required maxlength="20" autocomplete="off" placeholder="如 600519.SH 或 SH600519" autofocus>
+    </label>
+    <label class="field" id="lookup-market-field" hidden><span>市场</span>
+      <select id="lookup-market"><option value="">请选择</option><option value="SH">上海</option><option value="SZ">深圳</option><option value="BJ">北京</option></select>
+    </label>
+    <button class="btn primary" type="submit" id="lookup-submit">查询</button>
+  </form>
+  <p id="lookup-status" class="hint" role="status"></p>
+  <section id="lookup-result" hidden aria-labelledby="lookup-symbol">
+    <div class="plugin-dialog-head">
+      <div><strong id="lookup-symbol"></strong><span id="lookup-exchange" class="hint"></span></div>
+      <button id="lookup-watch" class="btn" type="button">加入自选</button>
+    </div>
+    <p id="lookup-summary"></p>
+    <p id="lookup-detail" class="hint"></p>
+    <div class="actions">
+      <button id="lookup-new" class="btn primary" type="button">新建分析</button>
+      <button id="lookup-preview" class="btn" type="button">最新报告</button>
+      <button id="lookup-history" class="btn" type="button">历史报告</button>
+    </div>
+  </section>
+  <p class="hint">仅查本人研究记录，不核验上市信息。新建分析只预填代码，行情需另行授权。</p>
 </dialog>
 
 <dialog id="watch-dialog" class="plugin-dialog account-dialog" aria-labelledby="watch-title">

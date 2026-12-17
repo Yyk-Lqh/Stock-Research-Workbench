@@ -357,6 +357,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   }
   window.DesktopPoll?.stop();
   if (changing) {
+    window.StockLookup?.reset();
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
     window.ReportCenter?.leave();

@@ -104,10 +104,11 @@ window.AnalysisInput = (() => {
     return Object.keys(panes).filter(id => id !== 'input' || AnalysisMode.active() === 'standard');
   }
   function modeChanged() {
+    window.StockLookup?.reset();
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
     const allowsInput = availableTabs().includes('input');
-    data.hidden = $('analysis-tab-input').hidden = !allowsInput;
+    $('lookup-open').hidden = data.hidden = $('analysis-tab-input').hidden = !allowsInput;
     if (!allowsInput && mode === 'input') {
       open('progress', false);
       window.Workbench.inspector(false);

@@ -90,7 +90,16 @@ window.Workbench = (() => {
   }
   function saveDraft() {
     clearTimeout(draftTimer);
-    if (ready && AnalysisMode.active() !== 'legacy' && !$('task-form').inert && !window.DesktopInteractions?.draftBlocked()) draftWrite(draftSnapshot());
+    if (ready && AnalysisMode.active() !== 'legacy' && !$('task-form').inert && !window.DesktopInteractions?.draftBlocked()) {
+      return draftWrite(draftSnapshot());
+    }
+    return false;
+  }
+  function preserveDraft() {
+    if (pendingSubmissions.has(AnalysisMode.active()) || $('task-form').inert || window.DesktopInteractions?.draftBlocked()) {
+      throw Error('当前会话正在处理，请稍后再试。');
+    }
+    if (!saveDraft()) throw Error('无法保存原草稿，请检查浏览器存储空间。');
   }
   function heading(title) {
     $('analysis-title').textContent = title;
@@ -233,21 +242,20 @@ window.Workbench = (() => {
     if (state.task !== item.id || state.messages.at(-1)?.task !== item.id) {
       throw Error('原会话已有变更，请刷新列表后选择最新一轮。');
     }
-    if ($('task-form').inert || pendingSubmissions.has(scope.mode) || window.DesktopInteractions?.draftBlocked()) {
-      throw Error('当前会话正在处理，请稍后再试。');
-    }
+    preserveDraft();
     close();
-    await select(cid, {prefetched:state});
+    await select(cid, {save:false, prefetched:state});
     if (!AnalysisMode.current(scope) || selected !== cid || displayed?.id !== item.id) return;
     inspector(false);
     $('conversation-message').focus();
   }
-  async function newAnalysis({expertId, useExample = false, current = () => true, signal} = {}) {
+  async function newAnalysis({expertId, useExample = false, keepDraft = false, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
       else await switchMode('standard');
     }
-    saveDraft();
+    if (keepDraft) preserveDraft();
+    else saveDraft();
     const start = AnalysisMode.capture();
     await ensureBrowserMemory();
     if (!AnalysisMode.current({...start, key: memoryKey}) || !current()) return;

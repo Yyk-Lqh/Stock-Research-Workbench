@@ -242,6 +242,10 @@ window.ConsoleNavigation = (() => {
     personalPanels.get(panel)?.querySelector('[tabindex="-1"]')?.focus();
   });
   rail.querySelectorAll('[data-view]').forEach(item => { item.onclick = () => navigate(item.dataset.view); });
+  $('lookup-open').onclick = () => {
+    setDrawer(false, true);
+    window.StockLookup.open();
+  };
   $('workflow-chat-nav').onclick = () => navigate('workflow-chat');
   $('workflow-canvas-nav').onclick = () => navigate('workflow-catalog');
   for (const control of $('rail-modes').querySelectorAll('[data-desktop-mode]')) {

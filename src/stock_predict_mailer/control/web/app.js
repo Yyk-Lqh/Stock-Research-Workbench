@@ -150,7 +150,8 @@ const AnalysisMode = (() => {
     try {
       if (value == null) localStorage.removeItem(item);
       else localStorage.setItem(item, JSON.stringify(value));
-    } catch (_) { /* Local storage is optional. */ }
+      return true;
+    } catch (_) { return false; }
   }
   function importLegacy(name, scope, oldKeys, parse = JSON.parse) {
     if (!legacy || read('imported.' + name, scope)) return;

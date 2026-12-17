@@ -298,6 +298,10 @@ window.ConsoleNavigation = (() => {
     personalPanels.get(panel)?.querySelector('[tabindex="-1"]')?.focus();
   });
   rail.querySelectorAll('[data-view]').forEach(item => { item.onclick = () => navigate(item.dataset.view); });
+  $('lookup-open').onclick = () => {
+    setDrawer(false, true);
+    window.StockLookup.open();
+  };
   $('workflow-chat-nav').onclick = () => navigate('workflow-chat');
   $('workflow-canvas-nav').onclick = () => navigate('workflow-catalog');
   for (const control of $('rail-modes').querySelectorAll('[data-desktop-mode]')) {
@@ -1930,6 +1934,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   }
   window.DesktopPoll?.stop();
   if (changing) {
+    window.StockLookup?.reset();
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
     window.ReportCenter?.leave();
@@ -2156,7 +2161,16 @@ window.Workbench = (() => {
   }
   function saveDraft() {
     clearTimeout(draftTimer);
-    if (ready && AnalysisMode.active() !== 'legacy' && !$('task-form').inert && !window.DesktopInteractions?.draftBlocked()) draftWrite(draftSnapshot());
+    if (ready && AnalysisMode.active() !== 'legacy' && !$('task-form').inert && !window.DesktopInteractions?.draftBlocked()) {
+      return draftWrite(draftSnapshot());
+    }
+    return false;
+  }
+  function preserveDraft() {
+    if (pendingSubmissions.has(AnalysisMode.active()) || $('task-form').inert || window.DesktopInteractions?.draftBlocked()) {
+      throw Error('当前会话正在处理，请稍后再试。');
+    }
+    if (!saveDraft()) throw Error('无法保存原草稿，请检查浏览器存储空间。');
   }
   function heading(title) {
     $('analysis-title').textContent = title;
@@ -2299,21 +2313,20 @@ window.Workbench = (() => {
     if (state.task !== item.id || state.messages.at(-1)?.task !== item.id) {
       throw Error('原会话已有变更，请刷新列表后选择最新一轮。');
     }
-    if ($('task-form').inert || pendingSubmissions.has(scope.mode) || window.DesktopInteractions?.draftBlocked()) {
-      throw Error('当前会话正在处理，请稍后再试。');
-    }
+    preserveDraft();
     close();
-    await select(cid, {prefetched:state});
+    await select(cid, {save:false, prefetched:state});
     if (!AnalysisMode.current(scope) || selected !== cid || displayed?.id !== item.id) return;
     inspector(false);
     $('conversation-message').focus();
   }
-  async function newAnalysis({expertId, useExample = false, current = () => true, signal} = {}) {
+  async function newAnalysis({expertId, useExample = false, keepDraft = false, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
       else await switchMode('standard');
     }
-    saveDraft();
+    if (keepDraft) preserveDraft();
+    else saveDraft();
     const start = AnalysisMode.capture();
     await ensureBrowserMemory();
     if (!AnalysisMode.current({...start, key: memoryKey}) || !current()) return;
@@ -6728,10 +6741,11 @@ window.AnalysisInput = (() => {
     return Object.keys(panes).filter(id => id !== 'input' || AnalysisMode.active() === 'standard');
   }
   function modeChanged() {
+    window.StockLookup?.reset();
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
     const allowsInput = availableTabs().includes('input');
-    data.hidden = $('analysis-tab-input').hidden = !allowsInput;
+    $('lookup-open').hidden = data.hidden = $('analysis-tab-input').hidden = !allowsInput;
     if (!allowsInput && mode === 'input') {
       open('progress', false);
       window.Workbench.inspector(false);
@@ -6975,6 +6989,7 @@ window.RecentResearch = (() => {
       await Workbench.resumeResearch(item, () => current(s), () => {
         reset();
         if (s.fromWatchlist) PersonalWatchlist.reset();
+        s.onResume?.();
       });
     } catch (error) {
       if (!current(s)) return;
@@ -7063,10 +7078,10 @@ window.RecentResearch = (() => {
   refresh.onclick = () => load(session);
   $('recent-close').onclick = reset;
   dialog.onclose = () => { if (!dialog.open) reset(); };
-  function open(subject = null) {
+  function open(subject = null, onResume) {
     const scope = AnalysisMode.capture();
     if (scope.mode !== 'standard' || dialog.open) return;
-    session = {scope, subject, fromWatchlist:Boolean(subject), controller:new AbortController()};
+    session = {scope, subject, onResume, fromWatchlist:$('watch-dialog').open, controller:new AbortController()};
     dialog.showModal();
     return load(session);
   }
@@ -7202,6 +7217,157 @@ window.ReportCenter = (() => {
     return load(session, initial);
   }
   return {open, leave};
+})();
+
+/* Look up personal records without invoking market tools or starting analysis. */
+window.StockLookup = (() => {
+  const dialog = $('lookup-dialog'), form = $('lookup-form'), code = $('lookup-code'), market = $('lookup-market');
+  const status = $('lookup-status'), result = $('lookup-result'), watch = $('lookup-watch');
+  const exchange = {SH:'上海', SZ:'深圳', BJ:'北京'};
+  let session;
+  const current = s => s && session === s && dialog.open && AnalysisMode.current(s.scope);
+  function clearResult() {
+    result.hidden = true;
+    for (const id of ['symbol','exchange','summary','detail']) $('lookup-'+id).textContent = '';
+    watch.textContent = '加入自选';
+    watch.disabled = false;
+    if (session) session.data = null;
+  }
+  function reset() {
+    session?.controller.abort();
+    session = null;
+    dialog.close();
+    form.reset();
+    form.inert = result.inert = $('lookup-submit').disabled = false;
+    $('lookup-market-field').hidden = true;
+    status.textContent = '';
+    clearResult();
+  }
+  function open() {
+    const scope = AnalysisMode.capture();
+    if (dialog.open || scope.mode !== 'standard' || !scope.owner) return;
+    session = {scope, controller:new AbortController()};
+    status.textContent = '输入带市场的代码，或填写六位数字后选择市场。';
+    dialog.showModal();
+    code.focus();
+  }
+  function edit() {
+    const s = session;
+    if (!current(s) || s.saving) return;
+    s.controller.abort();
+    s.controller = new AbortController();
+    clearResult();
+    $('lookup-submit').disabled = false;
+    const bare = /^[0-9]{6}$/.test(code.value.trim());
+    $('lookup-market-field').hidden = !bare;
+    status.textContent = bare && !market.value ? '请选择代码对应的市场。' : '';
+  }
+  code.oninput = () => { market.value = ''; edit(); };
+  market.onchange = edit;
+  function render(data) {
+    const {symbol, latest, watched} = data;
+    $('lookup-symbol').textContent = symbol;
+    $('lookup-exchange').textContent = exchange[symbol.slice(-2)];
+    watch.disabled = watched;
+    watch.textContent = watched ? '已在自选' : '加入自选';
+    $('lookup-summary').textContent = latest ? '本人报告 · ' + latest.count + ' 份' : '还没有这只证券的个人报告';
+    $('lookup-detail').textContent = latest ? [
+      latest.updated ? fmt(latest.updated) : '时间未知',
+      latest.synthetic === true ? '合成数据' : latest.synthetic === false ? '上游声明数据' : '来源未标记',
+      latest.analysis_status === 'ok' ? '分析正常' : latest.analysis_status === 'degraded' ? '分析降级' : '状态未知',
+      latest.model_version
+    ].filter(Boolean).join(' · ') : '可先加入自选，或新建分析填写预测资料。';
+    $('lookup-preview').hidden = !latest;
+    $('lookup-history').hidden = !latest || (latest.count < 2 && !latest.conversation_id);
+    $('lookup-history').textContent = latest?.count === 1 ? '原会话' : '历史报告';
+    result.hidden = false;
+    status.textContent = symbol + ' · 查询完成';
+  }
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const s = session;
+    if (!current(s) || s.saving || $('lookup-submit').disabled) return;
+    clearResult();
+    let symbol = code.value.trim();
+    if (/^[0-9]{6}$/.test(symbol)) {
+      if (!market.value) {
+        status.textContent = '请选择代码对应的市场。';
+        market.focus();
+        return;
+      }
+      symbol += '.' + market.value;
+    }
+    if (!/^(?:(SH|SZ|BJ)[0-9]{6}|[0-9]{6}\.(SH|SZ|BJ))$/i.test(symbol)) {
+      status.textContent = '代码格式有误。请填写六位数字及市场，如 000001.SZ。';
+      code.focus();
+      return;
+    }
+    const signal = s.controller.signal;
+    $('lookup-submit').disabled = true;
+    status.textContent = '正在查询个人研究记录…';
+    try {
+      const data = await api('tasks/stock?' + new URLSearchParams({symbol}), 'GET', undefined,
+        AbortSignal.any([signal, AbortSignal.timeout(12000)]), s.scope);
+      if (current(s) && !signal.aborted) {
+        s.data = data;
+        render(data);
+      }
+    } catch (error) {
+      if (current(s) && !signal.aborted) status.textContent = '查询失败，请重试。' + error.message;
+    } finally {
+      if (current(s) && !signal.aborted) $('lookup-submit').disabled = false;
+    }
+  };
+  async function change(start) {
+    const s = session;
+    if (!current(s) || s.saving || !s.data) return;
+    const {symbol, revision} = s.data;
+    s.saving = form.inert = result.inert = true;
+    status.textContent = start ? '正在保存原草稿并新建分析…' : '正在加入自选…';
+    const signal = AbortSignal.any([s.controller.signal, AbortSignal.timeout(12000)]);
+    try {
+      if (!start) {
+        await api('memory/watchlist', 'PUT', {symbol, revision, action:'add'}, signal, s.scope);
+        if (current(s)) {
+          s.data.watched = true;
+          render(s.data);
+          status.textContent = symbol + ' 已加入自选。';
+        }
+        return;
+      }
+      const cid = await Workbench.newAnalysis({keepDraft:true, current:() => current(s), signal});
+      if (!current(s)) return;
+      if (!cid || cid !== $('conversation-id').value) throw Error('会话已切换，未填写标的。');
+      reset();
+      const subject = $('p-subject');
+      subject.value = symbol;
+      subject.dispatchEvent(new Event('input', {bubbles:true}));
+      AnalysisInput.open('input');
+      subject.focus();
+      subject.scrollIntoView({block:'nearest'});
+      notice('已填写 ' + symbol + '，请核对预测资料。');
+    } catch (error) {
+      if (!current(s)) return;
+      if (!start && error.status === 409) {
+        clearResult();
+        status.textContent = '自选股已在其他窗口更新，请重新查询后再添加。';
+      } else status.textContent = error.message;
+    } finally {
+      if (current(s)) s.saving = form.inert = result.inert = false;
+    }
+  }
+  $('lookup-preview').onclick = () => {
+    const s = session;
+    if (current(s) && s.data?.latest) WorkflowChat.showTaskReport(s.data.latest.id, s.scope, () => current(s), s.controller.signal);
+  };
+  $('lookup-history').onclick = () => {
+    if (current(session) && session.data) RecentResearch.open(session.data.symbol, reset);
+  };
+  $('lookup-new').onclick = () => change(true);
+  watch.onclick = () => change(false);
+  $('lookup-close').onclick = reset;
+  dialog.onclose = () => { if (!dialog.open) reset(); };
+  return {open, reset};
 })();
 
 /* Desktop mail-seat editor. Saving preferences never sends a message. */
