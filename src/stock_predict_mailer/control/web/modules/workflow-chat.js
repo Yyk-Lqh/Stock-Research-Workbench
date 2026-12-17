@@ -1138,10 +1138,15 @@ window.WorkflowChat = (() => {
     const html = await reportHtml(id, context);
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
   }
-  async function showTaskReport(id, context, current) {
+  async function showTaskReport(id, context, current, signal) {
     const view = AnalysisMode.capture();
     if (!AnalysisMode.sameOwner(context) || !current()) return;
     const {layer, body} = dialog('分析报告');
+    if (signal) {
+      const close = () => layer.close();
+      signal.addEventListener('abort', close, {once:true});
+      layer.addEventListener('close', () => signal.removeEventListener('abort', close), {once:true});
+    }
     text(body, 'p', '正在读取报告…', 'hint');
     try {
       const html = await reportHtml(id, context);

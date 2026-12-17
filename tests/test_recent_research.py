@@ -25,7 +25,7 @@ class RecentResearchTests(unittest.TestCase):
     def seed(self, owner, name, symbol, *, mode="standard", state="completed", context=None, workflow=None):
         prediction = {"subject": symbol, "synthetic": True}
         task = a2a_task(name, state, mode=mode, context_id=context, workflow=workflow,
-                        result={"analysis": {"prediction": prediction}}, brief={"subject": "ignore", "recipient": "private"})
+                        result={"analysis": {"prediction": prediction, "status": "degraded"}}, brief={"subject": "ignore", "recipient": "private"})
         task["status"]["timestamp"] = "2026-01-02T12:00:00+08:00"
         if owner:
             self.server.engine.memory.bind_child(owner, "", name, task=task)
@@ -51,6 +51,7 @@ class RecentResearchTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in page["items"]], ["mine"])
         self.assertEqual(page["items"][0]["subject"], "600519.SH")
         self.assertIsNone(page["items"][0]["conversation_id"])
+        self.assertEqual(page["items"][0]["analysis_status"], "degraded")
         self.assertNotIn("private", str(page))
         for headers in ({}, modes.PROFESSIONAL, modes.LEGACY):
             self.assertEqual(self.client.get(PATH, headers=headers).status_code, 403)
@@ -86,7 +87,11 @@ class RecentResearchTests(unittest.TestCase):
         p = {**MockPredictionAdapter().fetch(), "subject": "600519.SH"}
         first = self.run_task(cid, modes.STANDARD, prediction=p, message="首次研究")
         self.terminal(first, modes.STANDARD)
-        self.assertEqual(self.read()["items"][0]["conversation_id"], cid)
+        initial = self.read()["items"][0]
+        self.assertEqual(initial["conversation_id"], cid)
+        self.assertEqual(initial["model_version"], p["model_version"])
+        self.assertTrue(initial["synthetic"])
+        self.assertEqual(initial["analysis_status"], "ok")
         second = self.run_task(cid, modes.STANDARD, prediction=p, message="二次研究")
         self.terminal(second, modes.STANDARD)
         with patch.object(self.server.engine, "submit", side_effect=AssertionError):

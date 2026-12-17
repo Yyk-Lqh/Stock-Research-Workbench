@@ -224,6 +224,24 @@ window.Workbench = (() => {
       }
     }
   }
+  async function resumeResearch(item, current, close) {
+    const scope = AnalysisMode.capture(), epoch = selectionEpoch;
+    const cid = item.conversation_id;
+    if (!cid || scope.mode !== 'standard' || !current()) return;
+    const state = await api('conversations/' + encodeURIComponent(cid), 'GET', undefined, AbortSignal.timeout(10000), scope);
+    if (!AnalysisMode.current(scope) || !current() || epoch !== selectionEpoch) return;
+    if (state.task !== item.id || state.messages.at(-1)?.task !== item.id) {
+      throw Error('原会话已有变更，请刷新列表后选择最新一轮。');
+    }
+    if ($('task-form').inert || pendingSubmissions.has(scope.mode) || window.DesktopInteractions?.draftBlocked()) {
+      throw Error('当前会话正在处理，请稍后再试。');
+    }
+    close();
+    await select(cid, {prefetched:state});
+    if (!AnalysisMode.current(scope) || selected !== cid || displayed?.id !== item.id) return;
+    inspector(false);
+    $('conversation-message').focus();
+  }
   async function newAnalysis({expertId, useExample = false, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
       if (window.DesktopWorkbench) await window.DesktopWorkbench.setMode('hall');
@@ -693,6 +711,6 @@ window.Workbench = (() => {
   });
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
-  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode, draftExpertFollowup,
+  return {init, view, task, submitted: safe(submitted), newAnalysis, resumeResearch, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode, draftExpertFollowup,
     revision, receiveLateTask, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();

@@ -1930,6 +1930,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   window.DesktopPoll?.stop();
   if (changing) {
     window.PersonalWatchlist?.reset();
+    window.RecentResearch?.reset();
     window.MemoryManagement.reset(false);
   }
   memoryKey = key;
@@ -2286,6 +2287,24 @@ window.Workbench = (() => {
         finish?.();
       }
     }
+  }
+  async function resumeResearch(item, current, close) {
+    const scope = AnalysisMode.capture(), epoch = selectionEpoch;
+    const cid = item.conversation_id;
+    if (!cid || scope.mode !== 'standard' || !current()) return;
+    const state = await api('conversations/' + encodeURIComponent(cid), 'GET', undefined, AbortSignal.timeout(10000), scope);
+    if (!AnalysisMode.current(scope) || !current() || epoch !== selectionEpoch) return;
+    if (state.task !== item.id || state.messages.at(-1)?.task !== item.id) {
+      throw Error('原会话已有变更，请刷新列表后选择最新一轮。');
+    }
+    if ($('task-form').inert || pendingSubmissions.has(scope.mode) || window.DesktopInteractions?.draftBlocked()) {
+      throw Error('当前会话正在处理，请稍后再试。');
+    }
+    close();
+    await select(cid, {prefetched:state});
+    if (!AnalysisMode.current(scope) || selected !== cid || displayed?.id !== item.id) return;
+    inspector(false);
+    $('conversation-message').focus();
   }
   async function newAnalysis({expertId, useExample = false, current = () => true, signal} = {}) {
     if (AnalysisMode.active() === 'legacy') {
@@ -2756,7 +2775,7 @@ window.Workbench = (() => {
   });
   deleteTask.id = 'task-delete'; deleteTask.hidden = true;
   $('report-expand').before(deleteTask);
-  return {init, view, task, submitted: safe(submitted), newAnalysis, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode, draftExpertFollowup,
+  return {init, view, task, submitted: safe(submitted), newAnalysis, resumeResearch, attachConversation, record, removedTask, sessions, identityChanged, saveIdentityState:persist, inspector, switchMode, draftExpertFollowup,
     revision, receiveLateTask, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();
 
@@ -6621,7 +6640,10 @@ window.AnalysisInput = (() => {
   const watch = action('自选股', () => window.PersonalWatchlist.open());
   watch.id = 'watch-open';
   watch.setAttribute('aria-haspopup', 'dialog');
-  toolbar.append(status, watch, sampleAction); panes.input.append(toolbar);
+  const recent = action('最近研究', () => window.RecentResearch.open());
+  recent.id = 'recent-open';
+  recent.setAttribute('aria-haspopup', 'dialog');
+  toolbar.append(status, watch, recent, sampleAction); panes.input.append(toolbar);
   const composer = document.querySelector('.composer'), bar = document.querySelector('#task-form .submit-bar');
   const message = $('conversation-message');
   // Move existing controls rather than clone them: IDs, event handlers and values survive.
@@ -6705,6 +6727,7 @@ window.AnalysisInput = (() => {
   }
   function modeChanged() {
     window.PersonalWatchlist?.reset();
+    window.RecentResearch?.reset();
     const allowsInput = availableTabs().includes('input');
     data.hidden = $('analysis-tab-input').hidden = !allowsInput;
     if (!allowsInput && mode === 'input') {
@@ -6907,6 +6930,136 @@ window.PersonalWatchlist = (() => {
     event.preventDefault();
     request(session, 'add', input.value);
   };
+  return {open, reset};
+})();
+
+/* Personal report summaries. Opening a saved report never selects its conversation. */
+window.RecentResearch = (() => {
+  const dialog = $('recent-dialog'), list = $('recent-list'), status = $('recent-status');
+  const back = $('recent-back'), refresh = $('recent-refresh'), more = $('recent-more');
+  let session;
+  const current = s => s && session === s && dialog.open && AnalysisMode.current(s.scope);
+  function reset() {
+    session?.controller.abort();
+    session = null;
+    dialog.close();
+    list.replaceChildren();
+    status.textContent = '';
+    $('recent-title').textContent = '最近研究';
+    more.hidden = back.hidden = true;
+  }
+  function busy(s, value) {
+    s.busy = value;
+    list.inert = back.disabled = refresh.disabled = more.disabled = value;
+    list.setAttribute('aria-busy', String(value));
+  }
+  function command(label, callback) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'btn tiny';
+    el.textContent = label;
+    el.onclick = callback;
+    return el;
+  }
+  async function resume(s, item) {
+    if (!current(s) || s.busy) return;
+    busy(s, true);
+    status.textContent = '正在核对原会话…';
+    try {
+      await Workbench.resumeResearch(item, () => current(s), reset);
+    } catch (error) {
+      if (!current(s)) return;
+      status.textContent = error.status === 404 ? '原会话已删除，仍可回看报告。请刷新列表。' : error.message;
+    } finally {
+      if (current(s)) busy(s, false);
+    }
+  }
+  function append(s, item) {
+    const card = text(list, 'article', '', 'execution-panel memory-entry');
+    card.dataset.researchId = item.id;
+    card.dataset.subject = item.subject;
+    const line = text(card, 'div', '', 'plugin-dialog-head');
+    text(line, 'strong', item.subject);
+    const label = item.synthetic === true ? '合成数据' : item.synthetic === false ? '上游声明数据' : '来源未标记';
+    const degraded = item.analysis_status === 'degraded';
+    const summary = degraded ? '分析降级' : item.analysis_status === 'ok' ? '分析正常' : '状态未知';
+    text(line, 'span', label + ' · ' + summary, degraded ? 'hint warn' : 'hint');
+    if (item.model_version) text(card, 'div', '上游模型 ' + item.model_version, 'hint');
+    const updated = item.updated ? fmt(item.updated) : '时间未知';
+    text(card, 'p', s.subject ? updated + ' · 任务 ' + item.id.slice(0, 8) :
+      '最近更新 ' + updated + ' · ' + item.count + ' 份报告', 'hint');
+    const controls = text(card, 'div', '', 'actions');
+    const preview = command('查看报告', () => {
+      if (current(s) && !s.busy) WorkflowChat.showTaskReport(item.id, s.scope, () => current(s), s.controller.signal);
+    });
+    preview.className = 'btn primary';
+    controls.append(preview);
+    if (!s.subject && item.count > 1) controls.append(command('全部报告', event => {
+      if (!current(s) || s.busy) return;
+      s.saved = {nodes:[...list.children], cursor:s.cursor, message:status.textContent, top:dialog.scrollTop,
+        focus:event.currentTarget};
+      s.subject = item.subject;
+      load(s);
+    }));
+    if (item.conversation_id) controls.append(command('继续分析', () => resume(s, item)));
+    else text(controls, 'span', '仅回看', 'hint');
+  }
+  async function load(s, appendPage = false) {
+    if (!current(s) || s.busy) return;
+    const query = new URLSearchParams({limit:6});
+    if (s.subject) query.set('subject', s.subject);
+    if (appendPage) query.set('before', s.cursor);
+    else {
+      s.cursor = null;
+      list.replaceChildren();
+      more.hidden = true;
+      dialog.scrollTop = 0;
+    }
+    $('recent-title').textContent = s.subject ? '历史报告' : '最近研究';
+    back.hidden = !s.subject;
+    busy(s, true);
+    status.textContent = '正在读取报告列表…';
+    try {
+      const page = await api('tasks/research?' + query, 'GET', undefined, AbortSignal.timeout(10000), s.scope);
+      if (!current(s)) return;
+      const seen = new Set([...list.children].map(row => s.subject ? row.dataset.researchId : row.dataset.subject));
+      for (const item of page.items) if (!seen.has(s.subject ? item.id : item.subject)) append(s, item);
+      s.cursor = page.next_before;
+      more.hidden = !s.cursor;
+      status.textContent = s.subject ? s.subject + ' · 已显示 ' + list.childElementCount + ' 份报告' :
+        list.childElementCount ? '按标的显示最近一次已完成的分析。查看报告会保留当前草稿。' :
+          '还没有已完成的个人研究。完成一次普通分析后，报告会出现在这里。';
+    } catch (error) {
+      if (current(s)) status.textContent = '读取失败，请' + (appendPage ? '再次加载更多。' : '刷新重试。') + error.message;
+    } finally {
+      if (current(s)) busy(s, false);
+    }
+  }
+  back.onclick = () => {
+    const s = session;
+    if (!s?.saved || !current(s) || s.busy) return;
+    const saved = s.saved;
+    s.subject = s.saved = null;
+    s.cursor = saved.cursor;
+    list.replaceChildren(...saved.nodes);
+    back.hidden = true;
+    more.hidden = !s.cursor;
+    $('recent-title').textContent = '最近研究';
+    status.textContent = saved.message;
+    dialog.scrollTop = saved.top;
+    saved.focus?.focus({preventScroll:true});
+  };
+  more.onclick = () => load(session, true);
+  refresh.onclick = () => load(session);
+  $('recent-close').onclick = reset;
+  dialog.onclose = () => { if (!dialog.open) reset(); };
+  function open() {
+    const scope = AnalysisMode.capture();
+    if (scope.mode !== 'standard' || dialog.open) return;
+    session = {scope, controller:new AbortController()};
+    dialog.showModal();
+    return load(session);
+  }
   return {open, reset};
 })();
 
@@ -20529,10 +20682,15 @@ window.WorkflowChat = (() => {
     const html = await reportHtml(id, context);
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
   }
-  async function showTaskReport(id, context, current) {
+  async function showTaskReport(id, context, current, signal) {
     const view = AnalysisMode.capture();
     if (!AnalysisMode.sameOwner(context) || !current()) return;
     const {layer, body} = dialog('分析报告');
+    if (signal) {
+      const close = () => layer.close();
+      signal.addEventListener('abort', close, {once:true});
+      layer.addEventListener('close', () => signal.removeEventListener('abort', close), {once:true});
+    }
     text(body, 'p', '正在读取报告…', 'hint');
     try {
       const html = await reportHtml(id, context);

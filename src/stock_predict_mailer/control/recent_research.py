@@ -41,7 +41,9 @@ def listing(memory, owner, query):
             WITH reports AS (
                 SELECT t.id, t.rowid AS pos, m.conversation, {UPDATED} AS updated,
                        research_subject(json_extract(t.body,'{PREDICTION}.subject')) AS subject,
-                       json_type(t.body,'{PREDICTION}.synthetic') AS synthetic
+                       json_type(t.body,'{PREDICTION}.synthetic') AS synthetic,
+                       json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.status') AS result_status,
+                       json_extract(t.body,'{PREDICTION}.model_version') AS model_version
                 FROM memory_tasks m JOIN tasks t ON t.id=m.task
                 WHERE m.owner=:owner AND json_valid(t.body) AND {TASK_MODE_SQL}=:mode
                   AND {MAIN_RUN} AND {STATE}='completed'
@@ -55,16 +57,18 @@ def listing(memory, owner, query):
                     AND (:updated IS NULL OR (updated,pos)<(:updated,:rowid))
                 ORDER BY updated DESC,pos DESC LIMIT :limit
             )
-            SELECT p.pos,p.updated,p.id,p.subject,p.total,p.synthetic,c.id,
+            SELECT p.pos,p.updated,p.id,p.subject,p.total,p.synthetic,p.result_status,p.model_version,c.id,
                    (SELECT body FROM conversation_turns WHERE conversation=c.id ORDER BY seq DESC LIMIT 1)
             FROM page p LEFT JOIN conversations c
               ON c.id=p.conversation AND c.owner=:owner AND c.mode=:mode
             ORDER BY p.updated DESC,p.pos DESC
         """, params).fetchall()
     items = []
-    for _, timestamp, tid, name, total, synthetic, cid, last in rows[:limit]:
+    for _, timestamp, tid, name, total, synthetic, status, model, cid, last in rows[:limit]:
         live = cid if last and memory.open(last).get("task") == tid else None
         items.append({"id": tid, "subject": name, "count": total, "updated": timestamp,
+                      "analysis_status": status if status in ("ok", "degraded") else None,
+                      "model_version": model[:100] if isinstance(model, str) else None,
                       "synthetic": {"true": True, "false": False}.get(synthetic), "conversation_id": live})
     before = f"{rows[limit-1][1]}|{rows[limit-1][0]}" if len(rows) > limit else None
     return {"items": items, "next_before": before}

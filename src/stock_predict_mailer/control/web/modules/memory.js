@@ -358,6 +358,7 @@ async function useMemoryKey(key, {owner, adoptLegacy = false} = {}) {
   window.DesktopPoll?.stop();
   if (changing) {
     window.PersonalWatchlist?.reset();
+    window.RecentResearch?.reset();
     window.MemoryManagement.reset(false);
   }
   memoryKey = key;

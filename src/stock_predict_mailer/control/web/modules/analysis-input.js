@@ -18,7 +18,10 @@ window.AnalysisInput = (() => {
   const watch = action('自选股', () => window.PersonalWatchlist.open());
   watch.id = 'watch-open';
   watch.setAttribute('aria-haspopup', 'dialog');
-  toolbar.append(status, watch, sampleAction); panes.input.append(toolbar);
+  const recent = action('最近研究', () => window.RecentResearch.open());
+  recent.id = 'recent-open';
+  recent.setAttribute('aria-haspopup', 'dialog');
+  toolbar.append(status, watch, recent, sampleAction); panes.input.append(toolbar);
   const composer = document.querySelector('.composer'), bar = document.querySelector('#task-form .submit-bar');
   const message = $('conversation-message');
   // Move existing controls rather than clone them: IDs, event handlers and values survive.
@@ -102,6 +105,7 @@ window.AnalysisInput = (() => {
   }
   function modeChanged() {
     window.PersonalWatchlist?.reset();
+    window.RecentResearch?.reset();
     const allowsInput = availableTabs().includes('input');
     data.hidden = $('analysis-tab-input').hidden = !allowsInput;
     if (!allowsInput && mode === 'input') {
