@@ -68,7 +68,7 @@ def migrate(con, open_memory):
     con.execute("""
         INSERT OR IGNORE INTO memory_tasks(task, owner, conversation)
         SELECT t.id, m.owner, m.conversation
-        FROM tasks t JOIN memory_tasks m ON m.task=json_extract(t.body,'$.contextId')
+        FROM tasks t JOIN memory_tasks m ON m.task=CASE WHEN json_valid(t.body) THEN json_extract(t.body,'$.contextId') END
         WHERE t.id<>m.task
     """)
     for (cid,) in con.execute("SELECT id FROM conversations WHERE mode IS NULL").fetchall():

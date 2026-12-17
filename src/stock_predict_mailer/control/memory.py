@@ -16,6 +16,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from ..agent_service.contracts import ServiceError, instant, utcnow
 from .modes import PROFESSIONAL, STANDARD, migrate, require_mode
+from .recent_research import REPORT_INDEX
 from .schemas import Closed
 
 Kind = Literal["user_statement", "preference", "watchlist", "constraint", "prediction", "inference"]
@@ -138,6 +139,7 @@ class Memory:
                 CREATE INDEX IF NOT EXISTS memory_filter ON memory_vectors(owner,kind,expires);
             """)
             migrate(con, self.open)
+            con.execute(REPORT_INDEX)
             con.execute("CREATE INDEX IF NOT EXISTS memory_owner_mode ON memory_vectors(owner,mode)")
 
     def seal(self, value):
