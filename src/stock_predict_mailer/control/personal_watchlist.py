@@ -6,14 +6,14 @@ from ..agent_service.contracts import ServiceError
 LIMIT = 100
 
 
-def _symbol(value):
+def canonical_symbol(value):
     if isinstance(value, str) and value.isascii():
         code = value.strip().upper()
         if match := re.fullmatch(r"(SH|SZ|BJ)([0-9]{6})", code):
             return f"{match[2]}.{match[1]}"
         if re.fullmatch(r"[0-9]{6}[.](SH|SZ|BJ)", code):
             return code
-    raise ServiceError("INVALID_INPUT", "请填写六位证券代码和市场，例如 600519.SH、000001.SZ 或 830001.BJ")
+    return None
 
 
 def change(memory, owner, update=None):
@@ -23,7 +23,9 @@ def change(memory, owner, update=None):
             raise ServiceError("INVALID_INPUT", "请选择添加或移除一只自选股，并提供清单版本")
         if type(update["revision"]) is not int or update["revision"] < 0:
             raise ServiceError("INVALID_INPUT", "自选股清单版本无效")
-        symbol = _symbol(update["symbol"])
+        symbol = canonical_symbol(update["symbol"])
+        if not symbol:
+            raise ServiceError("INVALID_INPUT", "请填写六位证券代码和市场，例如 600519.SH、000001.SZ 或 830001.BJ")
 
     with memory.store.db() as con:
         if update is not None:

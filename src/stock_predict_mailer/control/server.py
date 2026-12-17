@@ -39,6 +39,7 @@ from .market_feed import MarketFeed
 from .memory import MEMORY_KINDS
 from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, require_mode, task_mode, with_task_mode
 from .orchestrator import Orchestrator
+from .recent_research import listing as recent_research
 from .store import Store
 from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
@@ -878,6 +879,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         raise ServiceError("NOT_FOUND", "设置接口不存在")
                     return
                 if kind == "tasks":
+                    if method == "GET" and parts[2:] == ["research"]:
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        if self.request_mode() != STANDARD:
+                            raise ServiceError("FORBIDDEN", "个人最近研究仅在普通模式可用")
+                        self.output(recent_research(engine.memory, owner, parse_qs(
+                            urlsplit(self.path).query, keep_blank_values=True)))
+                        return
                     if method == "GET" and parts[2:] == ["records"]:
                         owner = engine.memory.owner(self.headers["X-Memory-Key"]) if self.headers.get("X-Memory-Key") else None
                         self.output(task_records(store, owner, self.request_mode(), parse_qs(

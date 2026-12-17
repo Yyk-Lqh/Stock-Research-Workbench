@@ -32,6 +32,7 @@ CASES = {
     "21-industry": "test_workflow_library.TemplateLibraryTests.test_industry_template_copy_receipt_and_history",
     "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
     "23-watchlist": "test_personal_watchlist.WatchlistTests.test_restart_conflict_and_isolation",
+    "24-research": "test_recent_research.RecentResearchTests.test_report_replay_conversation_removal_and_fallback",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
@@ -69,7 +70,9 @@ def collect(case, folder):
             item["input"] = json.loads(item["input"])
         if path == "/api/memory/watchlist" and response.is_success:
             item["watchlist"] = response.json()
-        if request.method != "GET" or not response.is_success or path == "/api/memory/watchlist":
+        if path == "/api/tasks/research" and response.is_success:
+            item["research"] = response.json()
+        if request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", "/api/tasks/research") or path.endswith("/report"):
             calls.append(item)
         if response.status_code == 202 and not path.endswith("/continue"):
             item["id"] = response.json().get("id")
