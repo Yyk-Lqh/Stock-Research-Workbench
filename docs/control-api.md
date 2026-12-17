@@ -343,6 +343,21 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-17 普通模式报告中心
+
+`GET /api/tasks/reports` 逐份返回本工作区当前身份的普通模式已完成主报告。需要有效控制台身份、`X-Memory-Key` 及显式 `X-Analysis-Mode: standard`。缺少个人身份或模式不符返回 403。排除专业、旧模式、子任务、调试、无归属以及缺少有效标的的记录。
+
+|查询参数|规则|
+|---|---|
+|`q`|最长 200 个可打印字符，忽略大小写，按标的字面子串匹配。沪深北完整证券代码支持前后缀归一，`%` 和 `_` 按普通字符处理|
+|`start`、`end`|可单独指定。`YYYY-MM-DD`，上海日期按 UTC+08:00 换算，含首尾两天|
+|`status`|`all` 为默认值，`ok` 正常，`degraded` 降级，`unknown` 状态缺失或未识别。这里筛选的是分析结果，任务本身均已完成|
+|`limit`、`before`|每页 1 至 50 份，默认 10。保持原筛选条件，将上页 `next_before` 原样传回。错误或重复参数返回 400|
+
+先组合筛选，再按 UTC 更新时间和记录行号倒序取页。每次读取独立快照。响应含 `items` 和 `next_before`，末页游标为 `null`。每项含 `id`、`subject`、`updated`、`analysis_status`、`model_version`、`synthetic` 和 `conversation_id`。时间不可解析时为空字符串，模型版本最多 100 字，分析状态或合成标记缺失时为 `null`。只有原会话的最后一轮会带可续接的会话 ID。预览仍使用 `GET /api/tasks/{id}/report` 并重新校验归属。
+
+示例请求为 `GET /api/tasks/reports?q=SH600519&start=2026-01-01&end=2026-01-31&status=ok&limit=10`。完整操作与测试见[个人报告中心](workbench-48-reports.md)。
+
 ## 2026-12-17 普通模式最近研究
 
 `GET /api/tasks/research` 需要有效控制台身份、`X-Memory-Key` 和显式 `X-Analysis-Mode: standard`。只返回当前工作区该身份的普通模式已完成主任务，排除子任务、调试、无归属任务及缺少有效报告标的的记录。分析降级的报告仍可查询。无新增数据表。
