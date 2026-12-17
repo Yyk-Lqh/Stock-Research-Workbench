@@ -33,6 +33,7 @@ CASES = {
     "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
     "23-watchlist": "test_personal_watchlist.WatchlistTests.test_restart_conflict_and_isolation",
     "24-research": "test_recent_research.RecentResearchTests.test_report_replay_conversation_removal_and_fallback",
+    "26-stock": "test_stock_lookup.StockLookupTests.test_lookup_receipts",
     "25-reports": "test_report_center.ReportCenterTests.test_report_archive_receipts",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
@@ -71,9 +72,10 @@ def collect(case, folder):
             item["input"] = json.loads(item["input"])
         if path == "/api/memory/watchlist" and response.is_success:
             item["watchlist"] = response.json()
-        if path in ("/api/tasks/research", "/api/tasks/reports") and response.is_success:
+        summaries = ("/api/tasks/research", "/api/tasks/reports", "/api/tasks/stock")
+        if path in summaries and response.is_success:
             item[path.rsplit("/", 1)[-1]] = response.json()
-        if request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", "/api/tasks/research", "/api/tasks/reports") or path.endswith("/report"):
+        if request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", *summaries) or path.endswith("/report"):
             calls.append(item)
         if response.status_code == 202 and not path.endswith("/continue"):
             item["id"] = response.json().get("id")

@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta
 from ..agent_service.contracts import ServiceError
 from .modes import STANDARD, TASK_MODE_SQL
 from .personal_watchlist import canonical_symbol
+from .personal_watchlist import change as watchlist
 from .task_records import CURSOR, MAIN_RUN, STATE, TIMESTAMP, UPDATED
 
 PREDICTION = "$.artifacts[0].parts[0].data.analysis.prediction"
@@ -42,6 +43,15 @@ def _pagination(query, fields):
     except ValueError:
         raise ServiceError("INVALID_INPUT", "报告页大小或游标无效") from None
     return limit, updated, rowid
+
+
+def stock_lookup(memory, owner, query):
+    if set(query) != {"symbol"} or len(query["symbol"]) != 1 or not (symbol := canonical_symbol(query["symbol"][0])):
+        raise ServiceError("INVALID_INPUT", "请填写带市场的六位证券代码，例如 600519.SH 或 SZ000001")
+    reports = listing(memory, owner, {"subject": [symbol], "limit": ["1"]})["items"]
+    saved = watchlist(memory, owner)
+    return {"symbol": symbol, "watched": symbol in saved["symbols"], "revision": saved["revision"],
+            "latest": reports[0] if reports else None}
 
 
 def listing(memory, owner, query):
