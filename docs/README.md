@@ -1,8 +1,12 @@
 # Documentation / 文档索引
 
+## 2026-12-17 本机开发与验证
+
+[最新验收 · 快速股票查询](workbench-48-lookup.md) · [个人报告中心](workbench-48-reports.md) · [开发交接](development-handoff.md)
+
 ## 2026-12-15 本机开发与验证
 
-[最新验收 · 角色独立时限、调用上限和并发取消](workbench-43-role-limits.md)
+[阶段验收 · 角色独立时限、调用上限和并发取消](workbench-43-role-limits.md)
 
 [追加验收 · 43 角色补查、51 主备报告及 52 双版本复测](workbench-43-role-tools.md)
 

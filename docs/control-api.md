@@ -343,6 +343,14 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-17 普通模式快速股票查询
+
+`GET /api/tasks/stock?symbol=SH600519` 需要有效控制台身份、`X-Memory-Key` 与显式 `X-Analysis-Mode: standard`。只接受一个 `symbol`，使用六位数字加市场前缀或点分后缀，支持 SH、SZ、BJ，忽略大小写及首尾空格。裸数字、重复参数和附加参数返回 400。无身份或模式不符返回 403。
+
+响应包含标准代码 `symbol`、是否已在自选 `watched`、个人清单版本 `revision` 和 `latest`。无匹配时 `latest` 为 `null`，有匹配时结构同最近研究的单条摘要，含精确匹配份数 `count`。仅匹配本人普通模式已完成主报告。清单与摘要分别只读查询，不返回其他自选代码，不访问行情或校验证券是否实际上市。
+
+加入自选时向 `PUT /api/memory/watchlist` 提交 `action=add`、`symbol` 和当前 `revision`。版本冲突返回 409，应重新查询后再由用户决定是否加入。历史回看和新建分析操作见[快速股票查询](workbench-48-lookup.md)。
+
 ## 2026-12-17 普通模式报告中心
 
 `GET /api/tasks/reports` 逐份返回本工作区当前身份的普通模式已完成主报告。需要有效控制台身份、`X-Memory-Key` 及显式 `X-Analysis-Mode: standard`。缺少个人身份或模式不符返回 403。排除专业、旧模式、子任务、调试、无归属以及缺少有效标的的记录。
