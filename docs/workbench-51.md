@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 359ebb7 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+第 24 组[最近研究与历史报告](workbench-48-research.md)验证原会话删除后的报告回看、任务删除后的回退和其他身份访问被拒绝。
+
 第 23 组[个人自选股](workbench-48-watchlist.md)验证身份切换、重启读取和版本冲突。清单操作不启动分析任务。
 
 [每日市场复盘](workbench-47-daily.md)和[行业研究](workbench-47-industry.md)补足第 22、21 组演练。此前进展见[资料时点、预测与引用复核](workbench-46-cutoff.md)。20 组业务演练通过。下文保留上一轮实现与当时的限制。

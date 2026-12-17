@@ -343,6 +343,17 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-17 普通模式最近研究
+
+`GET /api/tasks/research` 需要有效控制台身份、`X-Memory-Key` 和显式 `X-Analysis-Mode: standard`。只返回当前工作区该身份的普通模式已完成主任务，排除子任务、调试、无归属任务及缺少有效报告标的的记录。分析降级的报告仍可查询。无新增数据表。
+
+- 默认按报告中的预测标的归并，每个标的只返回最近一份。`subject` 可指定完整标的，此时逐份返回同一标的的历史。沪深北六位代码统一市场前后缀和大小写，其他可打印文本去掉首尾空格后精确匹配，最长 200 字。
+- `limit` 默认为 10，范围 1 至 50。按任务更新时间和记录行号倒序。下一页保持原筛选条件并传回 `before`。分组在翻页前完成。过滤条件或游标格式错误返回 HTTP 400。各次查询独立，期间发生增删时可刷新查看最新状态。
+- 响应含 `items` 和 `next_before`，末页游标为 `null`。每项含任务 `id`、`subject`、该标的报告总数 `count`、UTC 更新时间 `updated`、合成标志 `synthetic`、`analysis_status`、上游 `model_version` 与 `conversation_id`。模型版本显示前 100 字。分析状态为 `ok`、`degraded` 或未知时的 `null`。
+- 只有该任务仍对应本人的普通会话最后一轮时才给出会话 ID。前端继续前还会核对原会话的当前任务和最后一轮。删除会话后原报告保留私有归属，仍可用 `GET /api/tasks/{id}/report` 回看。删除最新任务后刷新会回退到同标的上一份可读报告。
+
+[使用说明和验证记录](workbench-48-research.md)包含复测命令与开销。
+
 ## 2026-12-16 普通模式个人自选股
 
 `GET /api/memory/watchlist` 和 `PUT /api/memory/watchlist` 仅接受有效控制台身份和显式的 `X-Analysis-Mode: standard`。密钥沿用 `X-Memory-Key`，写操作须带 CSRF 令牌。未指定模式、其他模式或无有效身份时拒绝访问。清单按工作区与身份分开加密保存，独立于会话及长期记忆策略。
