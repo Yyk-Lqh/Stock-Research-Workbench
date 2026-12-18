@@ -343,6 +343,16 @@ GET `/api/memory/pending?limit=100` 返回 `{items:[待写条目],next_before:�
 
 HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新增后刷新、跨owner隔离、读取不消费和非法参数。超16KiB知识检索的预算回归与正式HTML/analysis JSON/本地模拟EML引用链路已补验。真实外部模型与邮箱收件仍不在本轮验证范围。
 
+## 2026-12-18 普通模式历史报告对比
+
+`GET /api/tasks/compare?left=<任务一>&right=<任务二>` 要求有效个人身份、`X-Memory-Key` 和显式 `X-Analysis-Mode: standard`。参数各一次，ID 为 1 至 64 位英文字母、数字、下划线或短横线，须互不相同。证券代码从已保存的预测读取，支持沪深北的前缀及点分后缀形式。
+
+- 参数错误、同一任务、非标准证券代码或不同市场及标的返回 400。身份或模式无效返回 403。只要有一份不属于本人的普通模式已完成主报告，统一返回 404，包括已删除、调试与子任务。
+- 返回 `symbol`、按左右顺序的 `items` 和 `issues`。每项含 `id`、`updated`、`analysis_status`、`analysis_model`、`generated_at`、`valid_until`、`horizon`、`model_version`、`synthetic`、`direction`、`value` 和 `value_unit`。时间使用带时区的 UTC 表示。字段缺失或无法识别时为 `null`。不返回会话内容、投递地址或模型配置。
+- `incomplete` 表示缺少关键字段或有效期异常，`degraded` 表示存在降级分析。`source` 对应合成标记不同，`output` 对应预测类型不同。`horizon`、`generated_at`、`valid_until` 和 `value_unit` 分别表示预测周期、生成时间、有效期和数值单位不同。空数组仅表示未发现这些问题。
+
+操作与复测见[历史报告对比](workbench-48-comparison.md)。
+
 ## 2026-12-17 普通模式快速股票查询
 
 `GET /api/tasks/stock?symbol=SH600519` 需要有效控制台身份、`X-Memory-Key` 与显式 `X-Analysis-Mode: standard`。只接受一个 `symbol`，使用六位数字加市场前缀或点分后缀，支持 SH、SZ、BJ，忽略大小写及首尾空格。裸数字、重复参数和附加参数返回 400。无身份或模式不符返回 403。

@@ -1,8 +1,8 @@
 # Documentation / 文档索引
 
-## 2026-12-17 本机开发与验证
+## 2026-12-18 本机开发与验证
 
-[最新验收 · 快速股票查询](workbench-48-lookup.md) · [个人报告中心](workbench-48-reports.md) · [开发交接](development-handoff.md)
+[最新验收 · 历史报告对比](workbench-48-comparison.md) · [快速股票查询](workbench-48-lookup.md) · [个人报告中心](workbench-48-reports.md) · [开发交接](development-handoff.md)
 
 ## 2026-12-15 本机开发与验证
 

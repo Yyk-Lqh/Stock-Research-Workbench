@@ -16,4 +16,4 @@ composer-controls.js 在可用的已安装行情工具旁提供代码填写操�
 
 ## 限制和下一步
 
-[个人自选股](workbench-48-watchlist.md)已支持普通模式手动增删和标的预填。[最近研究与历史报告](workbench-48-research.md)已支持按标的归并、从自选股回看和原会话续接。[个人报告中心](workbench-48-reports.md)可按标的、上海日期和分析状态逐份查询，保留本标签页的翻页位置。[快速股票查询](workbench-48-lookup.md)把个人历史、自选和新会话预填接到同一个入口。当前行情用于补充已有预测上下文。
+[个人自选股](workbench-48-watchlist.md)已支持普通模式手动增删和标的预填。[最近研究与历史报告](workbench-48-research.md)已支持按标的归并、从自选股回看和原会话续接。[个人报告中心](workbench-48-reports.md)可按标的、上海日期和分析状态逐份查询，保留本标签页的翻页位置。[快速股票查询](workbench-48-lookup.md)把个人历史、自选和新会话预填接到同一个入口。[历史报告对比](workbench-48-comparison.md)可从任一历史入口跨页选择两份同一证券的报告。当前行情用于补充已有预测上下文。

@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 359ebb7 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+第 27 组[历史报告对比](workbench-48-comparison.md)验证预测方向、模型版本、原报告预览和跨身份拒绝，查询期间不允许提交新任务。
+
 第 26 组[快速股票查询](workbench-48-lookup.md)核对标的精确匹配、加入自选、原报告回看和身份隔离。
 
 第 25 组[个人报告中心](workbench-48-reports.md)覆盖同一标的多份报告、筛选翻页、旧轮回看与跨身份拒绝。
