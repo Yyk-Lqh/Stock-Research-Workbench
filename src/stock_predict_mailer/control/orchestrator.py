@@ -54,6 +54,7 @@ class TaskRequest(Closed):
     expert_id: str | None = None
     expert_market: bool = False
     market_subject: str | None = Field(default=None, max_length=12)
+    market_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     tools: list[str] | None = None
     tool_selection: Literal["installed"] | None = None
     role_tools: dict[Literal["prediction", "risk", "advice"], str] = Field(default_factory=dict, max_length=3)
@@ -291,7 +292,7 @@ class Orchestrator:
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
         if mode != STANDARD and ({"expert_id", "expert_market", "tool_selection", "role_tools"} & raw.keys()):
             raise ServiceError("INVALID_INPUT", "专家选择仅用于普通分析")
-        if mode != STANDARD and "market_subject" in raw:
+        if mode != STANDARD and {"market_subject", "market_revision"} & raw.keys():
             raise ServiceError("INVALID_INPUT", "本轮行情授权仅用于通用分析")
         if type(raw.get("expert_market", False)) is not bool:
             raise ServiceError("INVALID_INPUT", "行情授权必须为布尔值")
@@ -393,6 +394,8 @@ class Orchestrator:
                 if settings["agents"]["main"]["endpoint_id"]:
                     raise ServiceError("EXPERT_MODEL_REQUIRED", "当前外部主 Agent 不支持专家视角，请在角色协作中配置本机主 Agent，或使用通用分析")
                 settings = _expert_model_settings(settings, request["_expert"])
+            if request.get("market_revision") is not None and not installed_selection:
+                raise ServiceError("INVALID_INPUT", "行情版本需要显式选择已安装工具")
             if installed_selection:
                 selection = request["_installed_tools"] = analysis_tools.freeze(self.store, owner, raw.get("tools"), request)
                 settings["agents"]["main"]["tools"] = [key for key in selection if key not in analysis_tools.BUILTINS]

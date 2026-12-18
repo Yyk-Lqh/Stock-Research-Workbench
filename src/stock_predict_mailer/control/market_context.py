@@ -7,9 +7,11 @@ from time import monotonic
 
 from ..agent_service.charts import chart_data
 from ..agent_service.contracts import ServiceError, context, instant
+from ..plugins import registry
+from ..plugins.errors import PluginError
 from . import workflow_stock
 from .finance_tools import price_points
-from .market_feed import TIMEOUT_SECONDS, _settings
+from .market_feed import TIMEOUT_SECONDS, _settings, _sources
 
 TOOL = "stock:market_context"
 LABEL = "沪深收盘行情"
@@ -41,6 +43,27 @@ def authorized_symbol(request):
 
 def enabled(store):
     return _settings(store.root)[2]
+
+
+def configuration(root):
+    """Report declared capabilities without fetching quotes or disclosing arbitrary config values."""
+    _, refresh, active, raw = _settings(root)
+    sources = []
+    try:
+        chain = _sources(raw) or registry.DEFAULT_MARKET_SOURCES
+    except ValueError:
+        chain = ()
+    for key in chain:
+        try:
+            manifest = registry.resolve(key, "market_source").manifest
+        except PluginError:
+            sources.append({"label": "来源不可用", "quotes": False, "bars": False})
+        else:
+            sources.append({"label": manifest.label, "quotes": "quotes" in manifest.capabilities,
+                            "bars": "bars" in manifest.capabilities})
+    reason = ("工作区行情已停用" if not active else "行情来源配置无效" if not sources else
+              "当前来源不支持历史收盘价" if not any(s["bars"] for s in sources) else "")
+    return {"enabled": active, "refresh_seconds": refresh, "sources": sources, "reason": reason}, chain
 
 
 def _observed(request, raw, series, cutoff):
@@ -75,17 +98,17 @@ async def prefetch(engine, request, facts, series, budget, notes, receipts):
             raise ServiceError("MARKET_UNIT_MISMATCH", "本轮价格序列的单位与人民币行情不兼容")
         with budget.progress.tool("tools", LABEL, tool=TOOL, transport="market") as counts:
             with engine.store.lock:
-                require_current(engine.store, request, TOOL)
-                if not enabled(engine.store):
-                    raise ServiceError("MARKET_DISABLED", "工作区已停用行情")
+                approved = require_current(engine.store, request, TOOL)
                 budget.check()
                 record_dispatch(budget.progress, request, TOOL, "tools")
             timeout = min(TIMEOUT_SECONDS, max(0, budget.deadline - monotonic()))
             try:
-                raw = await asyncio.to_thread(workflow_stock.daily_bars, engine.store.root, symbol, timeout, as_of=cutoff)
+                raw = await asyncio.to_thread(workflow_stock.daily_bars, engine.store.root, symbol, timeout,
+                                              as_of=cutoff, approved_sources=approved)
             except ValueError:
                 raise ServiceError("MARKET_CONFIG", "工作区行情源配置无效") from None
             budget.check()
+            require_current(engine.store, request, TOOL)
             observed = _observed(request, raw, series, cutoff) if raw["status"] == "ok" else None
             if observed:
                 merged, points = observed

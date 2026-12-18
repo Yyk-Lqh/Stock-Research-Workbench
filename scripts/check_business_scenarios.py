@@ -33,6 +33,7 @@ CASES = {
     "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
     "23-watchlist": "test_personal_watchlist.WatchlistTests.test_restart_conflict_and_isolation",
     "24-research": "test_recent_research.RecentResearchTests.test_report_replay_conversation_removal_and_fallback",
+    "29-sources": "test_market_sources.MarketSourceTests.test_source_receipts",
     "28-home": "test_report_center.ReportCenterTests.test_research_home_receipts",
     "27-compare": "test_report_comparison.ComparisonTests.test_comparison_receipts",
     "26-stock": "test_stock_lookup.StockLookupTests.test_lookup_receipts",

@@ -361,6 +361,23 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(receipt["status"], "empty" if name == "empty" else "failed")
                 self.assertEqual(mcp.await_count, int(name in ("empty", "timeout")))
 
+    async def test_market_revoked_before_expert_receives_result(self):
+        binding = analysis_tools.MARKET
+        analysis_tools.install(self.f.store, self.owner, binding, True)
+        self.prediction["subject"] = "600519.SH"
+        self.action = "daily_bars"
+
+        def withdraw(*args, **kwargs):
+            analysis_tools.install(self.f.store, self.owner, binding, False)
+            return {"status": "ok", "source": "revoked-data", "closes": [("2025-01-02", 120)]}
+
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=withdraw) as lookup:
+            result = await self.run_case("expert-revoked", "technical", expert_market=True, installed=[binding])
+        lookup.assert_called_once()
+        self.assertEqual(result["expert_tools"][0]["code"], "PERMISSION_DENIED")
+        self.assertNotIn("revoked-data", str(result))
+        self.assertFalse(any(e["kind"] == "market_observation" for e in self.f.store.events("expert-revoked")))
+
     async def test_stock_requires_explicit_permission_and_matching_ticker(self):
         analysis_tools.install(self.f.store, self.owner, analysis_tools.MARKET, True)
         self.prediction["subject"] = "600519.SH"

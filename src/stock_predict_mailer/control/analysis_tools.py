@@ -250,15 +250,27 @@ def _reason(profile, name, discovery, tool, review_sig, granted):
     return None
 
 
-def _entries(store, con, owner):
+MARKET_BINDINGS = (MARKET, market_context.TOOL)
+
+
+def _market_revision(binding, saved, chain):
+    # Older installations have no generation. A fresh install always creates a new one.
+    data = [binding, saved.get("installation"), chain]
+    return hashlib.sha256(json.dumps(data).encode()).hexdigest()
+
+
+def _entries(store, con, owner, market=None):
     installed = _installed(con, owner)
     granted = set(store.settings()["agents"]["main"]["tools"])
     sources = {item["id"]: item for item in store.list("mcp")}
     entries = {key: {**item, "installed": key in installed, "available": key in installed, "reason": None}
                for key, item in BUILTINS.items()}
-    if not market_context.enabled(store):
-        for binding in (MARKET, market_context.TOOL):
-            entries[binding].update(available=False, reason="工作区行情已停用")
+    config, chain = market or market_context.configuration(store.root)
+    for binding in MARKET_BINDINGS:
+        if binding in installed:
+            entries[binding]["market_revision"] = _market_revision(binding, installed[binding], chain)
+        if config["reason"]:
+            entries[binding].update(available=False, reason=config["reason"])
     for sid in sources.keys() | {key.split(":", 1)[0] for key in installed if key not in BUILTINS}:
         profile = sources.get(sid)
         discovery = _state(con, "analysis-tool-discovery:" + sid, {}) if profile else {}
@@ -287,8 +299,10 @@ def public(entry):
 
 def catalog(store, owner):
     with store.db() as con:
-        entries = _entries(store, con, owner)
-        return {"tools": [public(entry) for entry in sorted(entries.values(), key=lambda entry: (entry["kind"], entry["source"], entry["name"]))]}
+        market = market_context.configuration(store.root)
+        entries = _entries(store, con, owner, market)
+        ordered = sorted(entries.values(), key=lambda entry: (entry["kind"], entry["source"], entry["name"]))
+        return {"tools": [public(entry) for entry in ordered], "market": market[0]}
 
 
 def preview(store, owner, raw):
@@ -320,7 +334,10 @@ def install(store, owner, binding, enabled):
                 entry = _entries(store, con, owner).get(binding)
                 if not entry or entry.get("state") in {"service_removed", "service_disabled", "discover", "offline", "tool_removed"}:
                     raise ServiceError("TOOL_NOT_FOUND", "请先连接来源并重新测试与发现此工具")
-                con.execute("INSERT OR IGNORE INTO state VALUES (?,?)", (key, json.dumps(public(entry), ensure_ascii=False)))
+                saved = public(entry)
+                if binding in MARKET_BINDINGS:
+                    saved["installation"] = uuid.uuid4().hex
+                con.execute("INSERT OR IGNORE INTO state VALUES (?,?)", (key, json.dumps(saved, ensure_ascii=False)))
         else:
             con.execute("DELETE FROM state WHERE id=?", (key,))
     return catalog(store, owner)
@@ -332,6 +349,9 @@ def freeze(store, owner, selected, request):
     if (not isinstance(selected, list) or len(selected) > MAX_SELECTION
             or any(not isinstance(binding, str) or not binding or len(binding) > 161 for binding in selected)):
         raise ServiceError("INVALID_INPUT", "请显式提交本轮 tools 数组，最多选择 12 项")
+    revision = request.get("market_revision")
+    if revision is not None and not any(binding in selected for binding in MARKET_BINDINGS):
+        raise ServiceError("INVALID_INPUT", "行情版本需要选择本轮行情工具")
     if not selected:
         return {}
     subject = request["prediction"]["subject"]
@@ -344,6 +364,10 @@ def freeze(store, owner, selected, request):
                 detail = entry.get("reason") if entry and entry["installed"] else REASONS["not_installed"]
                 raise ServiceError("TOOL_UNAVAILABLE", f"{entry['name'] if entry else binding}：{detail}，请重新选择本轮工具")
             snapshot = {key: entry.get(key) for key in ("name", "source", "revision", "contract")}
+            if binding in MARKET_BINDINGS:
+                snapshot["market_revision"] = entry["market_revision"]
+                if revision is not None and revision != entry["market_revision"]:
+                    raise ServiceError("TOOL_UNAVAILABLE", "行情工具或来源已变更，请重新授权")
             if binding == MARKET:
                 pattern = workflow_stock.DEFINITION["parameters"]["properties"]["symbol"]["pattern"]
                 if not (request.get("expert_market") and request.get("_expert", {}).get("id") in MARKET_EXPERTS
@@ -375,10 +399,16 @@ def require_current(store, request, binding, tool=...):
     if snapshot is None:
         raise ServiceError("PERMISSION_DENIED", "工具未在本轮选择中")
     with store.db() as con:
-        if not con.execute("SELECT 1 FROM state WHERE id=?", (f"analysis-tool:{request['_owner']}:{binding}",)).fetchone():
+        row = con.execute("SELECT body FROM state WHERE id=?", (f"analysis-tool:{request['_owner']}:{binding}",)).fetchone()
+        if not row:
             raise ServiceError("PERMISSION_DENIED", REASONS["not_installed"])
-        if binding == MARKET and not market_context.enabled(store):
-            raise ServiceError("MARKET_DISABLED", "工作区已停用行情")
+        if binding in MARKET_BINDINGS:
+            config, chain = market_context.configuration(store.root)
+            if config["reason"]:
+                raise ServiceError("MARKET_DISABLED" if not config["enabled"] else "MARKET_CONFIG", config["reason"])
+            if snapshot.get("market_revision") != _market_revision(binding, json.loads(row[0]), chain):
+                raise ServiceError("PERMISSION_DENIED", "行情工具或来源已变更，请重新授权")
+            return chain
         if binding in BUILTINS:
             return
         sid, name = binding.split(":", 1)

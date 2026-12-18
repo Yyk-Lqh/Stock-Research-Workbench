@@ -91,6 +91,31 @@ class MarketContextTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((activity["status"], activity["attempts"], activity["code"]),
                                  ("before_dispatch_failed", 0, reason))
 
+    async def test_reinstalled_market_cannot_resume_or_deliver_old_request(self):
+        binding = market_context.TOOL
+        for stage in ("queued", "inflight"):
+            with self.subTest(stage=stage):
+                analysis_tools.install(self.store, self.owner, binding, True)
+                request = self.prepare()
+                request["_owner"] = self.owner
+                request["_installed_tools"] = analysis_tools.freeze(self.store, self.owner, [binding], request)
+
+                def replace(*args, **kwargs):
+                    analysis_tools.install(self.store, self.owner, binding, False)
+                    analysis_tools.install(self.store, self.owner, binding, True)
+                    return {"status": "ok", "source": "revoked-data", "synthetic": True,
+                            "closes": [("2025-01-02", 11), ("2025-01-03", 14)]}
+
+                if stage == "queued":
+                    replace()
+                with patch.object(workflow_stock, "daily_bars", side_effect=replace) as provider:
+                    record = await self.engine.execute(stage, request)
+                self.assertEqual(provider.call_count, int(stage == "inflight"))
+                self.assertEqual(record["status"]["state"], "completed")
+                receipt, = record["artifacts"][0]["parts"][0]["data"]["analysis"]["tool_receipts"]
+                self.assertEqual(receipt["code"], "PERMISSION_DENIED")
+                self.assertNotIn("revoked-data", str(record))
+
     async def test_no_available_prices_degrades_and_preserves_the_input(self):
         analysis_tools.install(self.store, self.owner, market_context.TOOL, True)
         request = self.prepare()

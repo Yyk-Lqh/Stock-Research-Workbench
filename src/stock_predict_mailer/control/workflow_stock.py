@@ -60,7 +60,7 @@ def close_points(closes):
     return [{"at": instant(day + "T15:00:00+08:00").isoformat(), "value": value} for day, value in closes]
 
 
-def daily_bars(root, symbol, timeout, *, as_of=None):
+def daily_bars(root, symbol, timeout, *, as_of=None, approved_sources=None):
     _, _, enabled, raw = _settings(root)
     if not enabled:
         return {"status": "unavailable", "reason": "工作区已停用行情"}
@@ -70,7 +70,10 @@ def daily_bars(root, symbol, timeout, *, as_of=None):
         now = min(now, as_of.astimezone(SHANGHAI))
     capability = "bars" if as_of is not None else "candles"
     last_closed = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
-    for index, plugin_id in enumerate(_sources(raw) or registry.DEFAULT_MARKET_SOURCES):
+    sources = _sources(raw) or registry.DEFAULT_MARKET_SOURCES
+    if approved_sources is not None and sources != approved_sources:
+        raise ServiceError("PERMISSION_DENIED", "行情来源已变更，请重新授权")
+    for index, plugin_id in enumerate(sources):
         remaining = deadline - monotonic()
         if remaining <= 0:
             break
@@ -109,7 +112,7 @@ def daily_bars(root, symbol, timeout, *, as_of=None):
     return {"status": "unavailable", "reason": "所配置的行情源未返回足够的日线"}
 
 
-async def execute(root, arguments, budget, key, *, on_dispatch=None, as_of=None):
+async def execute(root, arguments, budget, key, *, on_dispatch=None, on_return=None, as_of=None):
     with budget.progress.tool(key, TOOL_NAME, tool=TOOL, transport="market") as counts:
         try:
             validate_data(DEFINITION["parameters"], arguments)
@@ -120,14 +123,16 @@ async def execute(root, arguments, budget, key, *, on_dispatch=None, as_of=None)
         ticker = arguments["symbol"].lower()
         symbol = re.sub(r"^([0-9]{6})\.(sh|sz)$", r"\2\1", ticker)
         timeout = min(TIMEOUT_SECONDS, max(0, budget.deadline - monotonic()))
+        clock = {"as_of": as_of} if as_of is not None else {}
         if on_dispatch is not None:
-            on_dispatch()
+            clock["approved_sources"] = on_dispatch()
         try:
-            clock = {"as_of": as_of} if as_of is not None else {}
             result = await asyncio.to_thread(daily_bars, root, symbol, timeout, **clock)
         except ValueError:
             result = {"status": "unavailable", "reason": "工作区行情源配置无效"}
         budget.check()
+        if on_return is not None:
+            on_return()
         counts.update(argument_count=len(arguments), point_count=len(result.get("closes", ())))
         observation = {field: result[field] for field in ("status", "source", "as_of", "reason", "basis", "data_kind", "fallback") if field in result}
         observation["symbol"] = result.get("symbol") or f"{symbol[2:]}.{symbol[:2].upper()}"

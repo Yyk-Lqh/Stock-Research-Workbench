@@ -107,10 +107,12 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
     if binding == workflow_stock.TOOL:
         def market_dispatch():
             with engine.store.lock:
-                analysis_tools.require_current(engine.store, request, binding)
+                approved = analysis_tools.require_current(engine.store, request, binding)
                 analysis_tools.record_dispatch(budget.progress, request, binding, "main")
+                return approved
 
-        tracking = {"on_dispatch": market_dispatch} if selected is not None else {}
+        tracking = {"on_dispatch": market_dispatch,
+                    "on_return": lambda: analysis_tools.require_current(engine.store, request, binding)} if selected is not None else {}
         cutoff = instant(request["prediction"]["generated_at"])
         value = await workflow_stock.execute(engine.store.root, {"symbol": subject, "chart": False}, budget, "main", as_of=cutoff, **tracking)
         usable = value["status"] == "ok" and value.get("closes")
