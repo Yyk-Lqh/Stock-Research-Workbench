@@ -27,10 +27,7 @@ window.ResearchHome = (() => {
     $('home-model-name').textContent = consoleConfigState !== 'ready' ? '配置未就绪' :
       !model ? '选择模型' : reason ? model.name + ' · ' + reason :
         model.provider === 'mock' ? model.name + ' · 离线示例' : model.name;
-    $('home-consent').textContent = ComposerControls.marketConsent() ? '已按标的授权' : '未授权';
-    const feed = window.PonyMarketFeed?.current();
-    $('home-feed').textContent = feed?.snapshot ? '行情大厅保留上次快照，请进入工作台核对时点。' :
-      '首页不读取行情。请在工作台的工具中按标的授权。';
+    MarketSettings.summary();
     $('home-return').textContent = hasWork() ? '返回分析工作台' : '分析工作台';
   }
   function link(parent, label, handler) {
@@ -114,6 +111,7 @@ window.ResearchHome = (() => {
     if (!session) return;
     session.controller.abort();
     session = null;
+    MarketSettings.reset();
     StockLookup.leaveHome();
     RecentResearch.reset();
     PersonalWatchlist.reset();

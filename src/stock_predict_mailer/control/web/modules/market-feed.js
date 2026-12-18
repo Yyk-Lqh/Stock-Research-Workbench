@@ -3,7 +3,10 @@
 globalThis.PonyMarketFeed=(()=>{
   const subscribers=new Set();let latest=null,timer=null,request=null,failures=0,interval=10000,state='idle',enabled=true;
   const emit=(kind,value)=>{for(const handler of [...subscribers]){const fn=handler[kind];if(typeof fn!=='function')continue;try{fn(value);}catch{}};};
-  const visible=()=>!document.hidden&&document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard';
+  const preference='hall-auto-refresh';
+  const autoRefresh=()=>AnalysisMode.read(preference,'standard')!==false;
+  let offline=false;
+  const visible=()=>!offline&&autoRefresh()&&!document.hidden&&document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard';
   const schedule=()=>{if(!enabled||!visible())return;clearTimeout(timer);timer=setTimeout(pull,interval);};
   async function pull(){
     if(request||!enabled||!visible())return;
@@ -15,6 +18,7 @@ globalThis.PonyMarketFeed=(()=>{
       if(response.status===404||response.status===403){enabled=false;clearTimeout(timer);return;}
       if(!response.ok)throw new Error(String(response.status));
       const body=await response.json();
+      if(request!==control||!visible())return;
       if(request!==control||!visible())return;
       if(Number.isFinite(body.refresh_seconds))interval=Math.min(60000,Math.max(5000,body.refresh_seconds*1000));
       failures=0;
@@ -33,13 +37,25 @@ globalThis.PonyMarketFeed=(()=>{
     else if(state==='down'||state==='unavailable'){try{handler.down?.();}catch{}}
     return()=>subscribers.delete(handler);
   }
-  window.addEventListener('offline',()=>{state='down';emit('down');});
+  window.addEventListener('offline',()=>{offline=true;view();state='down';emit('down');});
+  window.addEventListener('online',()=>{offline=false;view();});
+  window.addEventListener('storage',event=>{
+    if(!event.key||event.key.endsWith('.standard.'+preference))view();
+  });
+  function setAutoRefresh(value,scope){
+    if(typeof value!=='boolean'||!AnalysisMode.current(scope)||scope.mode!=='standard'||
+        !AnalysisMode.write(preference,value,scope))return false;
+    view();
+    return true;
+  }
   function view(){
     if(visible()) { if(!timer)pull(); return; }
     clearTimeout(timer);timer=null;
     const previous=request;request=null;previous?.abort();
+    if(!autoRefresh()&&state!=='paused'){state='paused';emit('down');}
+    else if(autoRefresh()&&state==='paused')state=latest?'stale':'idle';
   }
   document.addEventListener('visibilitychange',view);
   view();
-  return{attach,pull,view,current:()=>({snapshot:latest,status:state,interval})};
+  return{attach,pull,view,autoRefresh,setAutoRefresh,current:()=>({snapshot:latest,status:state,interval})};
 })();

@@ -53,10 +53,17 @@ window.ComposerControls = (() => {
     return typeof subject === 'string' && /^(?:(?:sh|sz)[0-9]{6}|[0-9]{6}\.(?:sh|sz))$/i.test(subject)
       ? subject.toUpperCase() : '';
   };
+  const marketTool = id => window.ToolsCenter?.installedCatalog()?.find(item => item.id === id);
+  function marketRevision(id) {
+    const item = marketTool(id);
+    return item?.installed && item.available ? item.market_revision : null;
+  }
   const marketSelected = () => Boolean(marketSelection && AnalysisMode.current(marketSelection) &&
+    marketSelection.revision && marketSelection.revision === marketRevision(marketId) &&
     marketSelection.cid === $('conversation-id').value && marketSelection.expert === currentExpert().id &&
     marketSelection.ticker === marketTicker());
   const marketContextSelected = () => Boolean(marketContextSelection && AnalysisMode.current(marketContextSelection) &&
+    marketContextSelection.revision && marketContextSelection.revision === marketRevision(marketContextId) &&
     marketContextSelection.cid === $('conversation-id').value && currentExpert().id === 'general' &&
     marketContextSelection.ticker === marketTicker());
   const toolConsent = id => id === marketId ? marketSelected() : id === marketContextId ? marketContextSelected() : true;
@@ -180,7 +187,7 @@ window.ComposerControls = (() => {
       field.onchange = () => {
         const ticker = marketTicker();
         marketSelection = field.checked && ticker && expertRuntime().model ?
-          {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker} : null;
+          {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker, revision:marketRevision(marketId)} : null;
         writeTools(marketSelection ? [...selectedTools, marketId] : selectedTools.filter(id => id !== marketId));
       };
     }
@@ -203,11 +210,11 @@ window.ComposerControls = (() => {
         ? '已勾选允许将本轮获准检索的资料送入模型。' : '已设置检索问题，尚未允许将资料送入模型。';
       if (market) {
         const ticker = marketTicker();
-        const installed = ToolsCenter.installedCatalog()?.some(item => item.id === marketId && item.installed);
-        field.disabled = !ticker || !state.model || !installed;
+        const item = marketTool(marketId);
+        field.disabled = !ticker || !state.model || !marketRevision(marketId);
         field.checked = !field.disabled && marketSelected();
-        caption.textContent = !installed ? '先在工具中心安装沪深日线' : ticker ?
-          `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询';
+        caption.textContent = !item?.installed ? '先在工具中心安装沪深日线' : item.reason || (ticker ?
+          `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询');
       }
     };
     refreshExpertPreparation();
@@ -316,7 +323,8 @@ window.ComposerControls = (() => {
   }
   function toolReason(item) {
     if (!item?.installed) return '已卸载或未安装';
-    if (!item.available) return item.reason;
+    if (!item.available) return item.reason || '此工具暂不可用';
+    if ([marketId, marketContextId].includes(item.id) && !item.market_revision) return '请刷新行情工具配置';
     if (item.id === marketId && (!currentExpert().market || !marketTicker() || !expertRuntime().model)) {
       return '需要适用专家、沪深标的和支持工具调用的模型';
     }
@@ -402,9 +410,9 @@ window.ComposerControls = (() => {
         }
         field.onchange = () => {
           if (item.id === marketId) marketSelection = field.checked && !reason ?
-            {...scope, cid, expert:currentExpert().id, ticker:marketTicker()} : null;
+            {...scope, cid, expert:currentExpert().id, ticker:marketTicker(), revision:item.market_revision} : null;
           if (item.id === marketContextId) marketContextSelection = field.checked && !reason ?
-            {...scope, cid, ticker:marketTicker()} : null;
+            {...scope, cid, ticker:marketTicker(), revision:item.market_revision} : null;
           writeTools(field.checked && !reason ? [...selectedTools, item.id] : selectedTools.filter(id => id !== item.id));
           paint();
           ([...list.querySelectorAll('input')].find(input => input.dataset.analysisTool === item.id && !input.disabled) || search).focus();
@@ -705,7 +713,7 @@ window.ComposerControls = (() => {
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
     RoleTools.prune(selectedTools, currentExpert().id);
-    if (marketSelection && !marketSelected()) marketSelection = null;
+    if (marketSelection && (!marketSelected() || !expertRuntime().model)) marketSelection = null;
     if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
     refreshToolPreview?.();
@@ -758,7 +766,19 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    marketConsent: () => [marketId, marketContextId].some(id => selectedTools.includes(id) && toolConsent(id)),
+    marketState() {
+      const expert = currentExpert();
+      const id = expert.id === 'general' ? marketContextId : expert.market ? marketId : null;
+      const selected = selectedTools.some(key => key === marketId || key === marketContextId);
+      const reason = id ? toolReason(marketTool(id)) : '当前专家不使用行情补查';
+      const granted = Boolean(id && !reason && selectedTools.includes(id) && toolConsent(id));
+      return {id, expert:expert.name, ticker:marketTicker(), selected, granted, reason};
+    },
+    removeMarket() {
+      if (AnalysisMode.active() !== 'standard' || $('task-form').inert || window.DesktopInteractions?.draftBlocked()) return false;
+      writeTools(selectedTools.filter(id => id !== marketId && id !== marketContextId));
+      return true;
+    },
     toolSnapshot: () => [...selectedTools],
     restoreTools(values, legacy = false) {
       RoleTools.clear();
@@ -771,6 +791,7 @@ window.ComposerControls = (() => {
     },
     applyTools(request) {
       delete request.market_subject;
+      delete request.market_revision;
       const catalog = ToolsCenter.installedCatalog();
       if (catalog && selectedTools.some(id => toolReason(catalog.find(item => item.id === id)))) {
         throw Error('草稿中有工具暂不可用，请打开「工具」重新选择。');
@@ -780,6 +801,8 @@ window.ComposerControls = (() => {
         if (!marketContextSelected()) throw Error('请在工具面板重新确认本轮沪深收盘行情授权。');
         request.market_subject = marketContextSelection.ticker;
       }
+      if (selectedTools.includes(marketId)) request.market_revision = marketSelection.revision;
+      if (selectedTools.includes(marketContextId)) request.market_revision = marketContextSelection.revision;
       RoleTools.apply(request, selectedTools, currentExpert().id, effective());
       request.tools = [...selectedTools];
       request.tool_selection = 'installed';

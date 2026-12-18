@@ -16,9 +16,9 @@ function harness(module, globals) {
 async function checkMarket() {
   const snapshot = {source: '测试行情', as_of: '2026-12-03T01:00:00Z'};
   const calls = [];
-  let mode = 'standard';
+  let mode = 'standard', automatic = true;
   const {context, document, visibility} = harness('market-feed', {
-    AnalysisMode: {active: () => mode},
+    AnalysisMode: {active: () => mode, read:()=>automatic, current:s=>s.mode===mode, write:(_,v)=>{automatic=v;return true;}},
     fetch: (_url, {signal}) => new Promise(resolve => calls.push({signal, resolve})),
   });
   const feed = context.PonyMarketFeed;
@@ -46,6 +46,21 @@ async function checkMarket() {
   visibility.get('visibilitychange')();
   await feed.pull();
   assert.equal(calls.length, 2, 'Hidden tabs do not fetch quotes');
+  document.hidden=false;
+  feed.view();
+  let finishBody;
+  calls[2].resolve({ok:true,json:()=>new Promise(resolve=>{finishBody=resolve;})});
+  await new Promise(setImmediate);
+  assert.equal(feed.setAutoRefresh(false,{mode}),true);
+  assert.equal(calls[2].signal.aborted,true);
+  finishBody({status:'live',snapshot:{source:'late'}});
+  await new Promise(setImmediate);
+  assert.equal(feed.current().snapshot,snapshot,'Ignore a body received after pause');
+  await feed.pull();
+  assert.equal(calls.length,3);
+  assert.equal(feed.setAutoRefresh(true,{mode:'professional'}),false);
+  assert.equal(feed.setAutoRefresh(true,{mode}),true);
+  assert.equal(calls.length,4);
 }
 
 async function checkPoller() {

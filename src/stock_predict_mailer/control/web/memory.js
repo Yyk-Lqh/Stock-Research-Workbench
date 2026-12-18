@@ -5642,7 +5642,7 @@ globalThis.PonyHall=(()=>{
     function renderMarket(){
       const snapshot=data.market,status=data.status();
       const mode=snapshot.demo?'演示行情':status==='connected'?(snapshot.session==='live'?'实时行情':'最近快照'):status==='stale'?'行情暂未更新':'行情连接中断';
-      find('.market-mode').textContent=mode;
+      find('.market-mode').textContent=globalThis.PonyMarketFeed?.autoRefresh()===false?'自动刷新已暂停':mode;
       wall.dataset.marketState=status;
       const stamp=snapshot.as_of?new Date(snapshot.as_of).toLocaleString('zh-CN',{hour12:false,timeZone:snapshot.timezone}):'未获取实时快照 · 不显示模拟行情';
       find('.market-provenance').textContent=`${snapshot.source} · ${stamp}${snapshot.timezone?' · '+snapshot.timezone:''}${snapshot.omitted?' · '+snapshot.omitted+' 个标的未返回':''}`;
@@ -5716,7 +5716,10 @@ globalThis.PonyHall=(()=>{
 globalThis.PonyMarketFeed=(()=>{
   const subscribers=new Set();let latest=null,timer=null,request=null,failures=0,interval=10000,state='idle',enabled=true;
   const emit=(kind,value)=>{for(const handler of [...subscribers]){const fn=handler[kind];if(typeof fn!=='function')continue;try{fn(value);}catch{}};};
-  const visible=()=>!document.hidden&&document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard';
+  const preference='hall-auto-refresh';
+  const autoRefresh=()=>AnalysisMode.read(preference,'standard')!==false;
+  let offline=false;
+  const visible=()=>!offline&&autoRefresh()&&!document.hidden&&document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard';
   const schedule=()=>{if(!enabled||!visible())return;clearTimeout(timer);timer=setTimeout(pull,interval);};
   async function pull(){
     if(request||!enabled||!visible())return;
@@ -5728,6 +5731,7 @@ globalThis.PonyMarketFeed=(()=>{
       if(response.status===404||response.status===403){enabled=false;clearTimeout(timer);return;}
       if(!response.ok)throw new Error(String(response.status));
       const body=await response.json();
+      if(request!==control||!visible())return;
       if(request!==control||!visible())return;
       if(Number.isFinite(body.refresh_seconds))interval=Math.min(60000,Math.max(5000,body.refresh_seconds*1000));
       failures=0;
@@ -5746,15 +5750,27 @@ globalThis.PonyMarketFeed=(()=>{
     else if(state==='down'||state==='unavailable'){try{handler.down?.();}catch{}}
     return()=>subscribers.delete(handler);
   }
-  window.addEventListener('offline',()=>{state='down';emit('down');});
+  window.addEventListener('offline',()=>{offline=true;view();state='down';emit('down');});
+  window.addEventListener('online',()=>{offline=false;view();});
+  window.addEventListener('storage',event=>{
+    if(!event.key||event.key.endsWith('.standard.'+preference))view();
+  });
+  function setAutoRefresh(value,scope){
+    if(typeof value!=='boolean'||!AnalysisMode.current(scope)||scope.mode!=='standard'||
+        !AnalysisMode.write(preference,value,scope))return false;
+    view();
+    return true;
+  }
   function view(){
     if(visible()) { if(!timer)pull(); return; }
     clearTimeout(timer);timer=null;
     const previous=request;request=null;previous?.abort();
+    if(!autoRefresh()&&state!=='paused'){state='paused';emit('down');}
+    else if(autoRefresh()&&state==='paused')state=latest?'stale':'idle';
   }
   document.addEventListener('visibilitychange',view);
   view();
-  return{attach,pull,view,current:()=>({snapshot:latest,status:state,interval})};
+  return{attach,pull,view,autoRefresh,setAutoRefresh,current:()=>({snapshot:latest,status:state,interval})};
 })();
 
 /* Plugin cards and workspace-local GitHub imports for both console views. */
@@ -7412,10 +7428,7 @@ window.ResearchHome = (() => {
     $('home-model-name').textContent = consoleConfigState !== 'ready' ? '配置未就绪' :
       !model ? '选择模型' : reason ? model.name + ' · ' + reason :
         model.provider === 'mock' ? model.name + ' · 离线示例' : model.name;
-    $('home-consent').textContent = ComposerControls.marketConsent() ? '已按标的授权' : '未授权';
-    const feed = window.PonyMarketFeed?.current();
-    $('home-feed').textContent = feed?.snapshot ? '行情大厅保留上次快照，请进入工作台核对时点。' :
-      '首页不读取行情。请在工作台的工具中按标的授权。';
+    MarketSettings.summary();
     $('home-return').textContent = hasWork() ? '返回分析工作台' : '分析工作台';
   }
   function link(parent, label, handler) {
@@ -7499,6 +7512,7 @@ window.ResearchHome = (() => {
     if (!session) return;
     session.controller.abort();
     session = null;
+    MarketSettings.reset();
     StockLookup.leaveHome();
     RecentResearch.reset();
     PersonalWatchlist.reset();
@@ -7552,6 +7566,124 @@ window.ResearchHome = (() => {
     if ($('composer-popover').hidden) $('composer-tools').click();
   };
   return {open,leave,hasWork,watchChanged};
+})();
+
+/* The catalog describes local configuration. Opening this dialog never pulls a quote. */
+window.MarketSettings = (() => {
+  const dialog = $('sources-dialog'), list = $('sources-list'), status = $('sources-status');
+  const toggle = $('sources-auto'), feedback = $('sources-feedback');
+  const stamp = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai', dateStyle:'short', timeStyle:'short', hour12:false});
+  let session;
+  const current = s => s && session === s && dialog.open && AnalysisMode.current(s.scope);
+  const grantLabel = state => state.granted ? '已按标的授权' : state.selected ? '需重新授权' : '未授权';
+
+  function summary() {
+    if (document.body.dataset.view !== 'home' || AnalysisMode.active() !== 'standard') return;
+    $('home-feed').textContent = ToolsCenter.marketConfig()?.enabled === false ? '工作区已停用' :
+      PonyMarketFeed.autoRefresh() ? '大厅自动刷新' : '大厅已暂停';
+    $('home-consent').textContent = grantLabel(ComposerControls.marketState());
+  }
+  function render() {
+    if (!current(session)) return;
+    const config = ToolsCenter.marketConfig();
+    const state = ComposerControls.marketState();
+    const feed = PonyMarketFeed.current();
+    const time = Date.parse(feed.snapshot?.as_of);
+    toggle.checked = PonyMarketFeed.autoRefresh();
+    $('sources-mode').textContent = toggle.checked ? '已开启' : '已暂停';
+    const snapshot = Number.isFinite(time) ? '上次快照 · ' + feed.snapshot.source + ' · ' + stamp.format(time) + ' 上海时间' : '本页尚未收到行情快照';
+    $('sources-snapshot').textContent = snapshot + (['down','unavailable','stale'].includes(feed.status) ? ' · 暂未更新' : '');
+    $('sources-model-name').textContent = $('home-model-name').textContent;
+    $('sources-clear').hidden = !state.selected;
+    $('sources-grant').textContent = session.loading ? '核对中' : grantLabel(state);
+    $('sources-grant').dataset.active = String(!session.loading && state.granted);
+    $('sources-refresh').disabled = session.loading;
+    list.replaceChildren();
+    const trusted = !session.loading && !session.failed && config;
+    status.dataset.failed = String(!session.loading && (!trusted || !!config.reason));
+    if (!trusted) {
+      status.textContent = session.loading ? '正在读取本机配置…' : '暂时无法核对配置。请刷新配置后重试。';
+      $('sources-detail').textContent = '请在发送前确认当前标的、工具和授权。';
+      return;
+    }
+    status.textContent = config.reason || '按以下顺序选用，刷新间隔 ' + config.refresh_seconds + ' 秒。未测试外部连接。';
+    for (const [index,item] of config.sources.entries()) {
+      const row = text(list,'li','');
+      text(row,'span',(index+1)+' · '+item.label);
+      text(row,'span',[item.quotes && '大厅报价',item.bars && '历史收盘价'].filter(Boolean).join('、') || '请检查配置');
+    }
+    const prefix = [state.expert,state.ticker].filter(Boolean).join(' · ');
+    const detail = state.reason === '已卸载或未安装' ?
+      '请在「管理金融工具」中安装' + (state.id === 'stock:market_context' ? '沪深收盘行情' : '沪深日线') + '，再按标的授权。' :
+      state.reason || (state.id === 'stock:market_context' ?
+      '价格不足时可补充截至预测时点的历史收盘价。' : '专家可按需补查截至预测时点的沪深日线。');
+    $('sources-detail').textContent = prefix + ' · ' + detail;
+  }
+  async function load() {
+    const s = session;
+    if (!current(s) || s.loading) return;
+    s.loading = true;
+    feedback.textContent = '';
+    render();
+    try {
+      await ToolsCenter.loadInstalled(true);
+      s.failed = false;
+    } catch (_) { s.failed = true; }
+    finally {
+      s.loading = false;
+      if (current(s)) render();
+    }
+  }
+  function reset() {
+    session = null;
+    dialog.close();
+    list.replaceChildren();
+    toggle.checked = false;
+    for (const id of ['status','detail','mode','snapshot','grant','model-name','feedback']) $('sources-'+id).textContent = '';
+  }
+  $('home-sources').onclick = () => {
+    const scope = AnalysisMode.capture();
+    if (!scope.owner || scope.mode !== 'standard' || document.body.dataset.view !== 'home' || dialog.open) return;
+    session = {scope};
+    dialog.showModal();
+    load();
+  };
+  $('sources-close').onclick = reset;
+  dialog.onclose = () => { if (!dialog.open && session) reset(); };
+  $('sources-refresh').onclick = load;
+  toggle.onchange = () => {
+    if (!current(session)) return;
+    const saved = PonyMarketFeed.setAutoRefresh(toggle.checked,session.scope);
+    feedback.textContent = !saved ? '无法保存，请检查浏览器存储权限。' :
+      toggle.checked ? '下次进入分析工作台时自动刷新。' : '已暂停大厅刷新，本轮分析授权保持不变。';
+    summary();
+    render();
+  };
+  $('sources-clear').onclick = () => {
+    if (!current(session)) return;
+    const removed = ComposerControls.removeMarket();
+    feedback.textContent = removed ? '已从草稿移除行情工具。已提交的任务不受影响。' : '草稿正在切换，请稍后重试。';
+    summary();
+    render();
+    if (removed) $('sources-review').focus();
+  };
+  function openPage(action) {
+    if (!current(session)) return;
+    reset();
+    action();
+  }
+  $('sources-review').onclick = () => openPage(() => $('home-market').click());
+  $('sources-model').onclick = () => openPage(() => $('home-model').click());
+  $('sources-tools').onclick = () => openPage(() => {
+    ConsoleNavigation.navigate('tools',{analysisMode:'standard',focus:true});
+    document.querySelector('[data-tools-tab="finance"]')?.click();
+  });
+  const refresh = () => { summary(); render(); };
+  document.addEventListener('analysis-tools-updated',refresh);
+  window.addEventListener('storage',event => {
+    if (!event.key || event.key.endsWith('.standard.hall-auto-refresh')) refresh();
+  });
+  return {summary,reset};
 })();
 
 /* Look up personal records without invoking market tools or starting analysis. */
@@ -7979,10 +8111,17 @@ window.ComposerControls = (() => {
     return typeof subject === 'string' && /^(?:(?:sh|sz)[0-9]{6}|[0-9]{6}\.(?:sh|sz))$/i.test(subject)
       ? subject.toUpperCase() : '';
   };
+  const marketTool = id => window.ToolsCenter?.installedCatalog()?.find(item => item.id === id);
+  function marketRevision(id) {
+    const item = marketTool(id);
+    return item?.installed && item.available ? item.market_revision : null;
+  }
   const marketSelected = () => Boolean(marketSelection && AnalysisMode.current(marketSelection) &&
+    marketSelection.revision && marketSelection.revision === marketRevision(marketId) &&
     marketSelection.cid === $('conversation-id').value && marketSelection.expert === currentExpert().id &&
     marketSelection.ticker === marketTicker());
   const marketContextSelected = () => Boolean(marketContextSelection && AnalysisMode.current(marketContextSelection) &&
+    marketContextSelection.revision && marketContextSelection.revision === marketRevision(marketContextId) &&
     marketContextSelection.cid === $('conversation-id').value && currentExpert().id === 'general' &&
     marketContextSelection.ticker === marketTicker());
   const toolConsent = id => id === marketId ? marketSelected() : id === marketContextId ? marketContextSelected() : true;
@@ -8106,7 +8245,7 @@ window.ComposerControls = (() => {
       field.onchange = () => {
         const ticker = marketTicker();
         marketSelection = field.checked && ticker && expertRuntime().model ?
-          {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker} : null;
+          {...AnalysisMode.capture(), cid:$('conversation-id').value, expert:expert.id, ticker, revision:marketRevision(marketId)} : null;
         writeTools(marketSelection ? [...selectedTools, marketId] : selectedTools.filter(id => id !== marketId));
       };
     }
@@ -8129,11 +8268,11 @@ window.ComposerControls = (() => {
         ? '已勾选允许将本轮获准检索的资料送入模型。' : '已设置检索问题，尚未允许将资料送入模型。';
       if (market) {
         const ticker = marketTicker();
-        const installed = ToolsCenter.installedCatalog()?.some(item => item.id === marketId && item.installed);
-        field.disabled = !ticker || !state.model || !installed;
+        const item = marketTool(marketId);
+        field.disabled = !ticker || !state.model || !marketRevision(marketId);
         field.checked = !field.disabled && marketSelected();
-        caption.textContent = !installed ? '先在工具中心安装沪深日线' : ticker ?
-          `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询';
+        caption.textContent = !item?.installed ? '先在工具中心安装沪深日线' : item.reason || (ticker ?
+          `允许本轮按需查询 ${ticker} 的沪深日线` : '填写受支持的沪深代码后可授权日线查询');
       }
     };
     refreshExpertPreparation();
@@ -8242,7 +8381,8 @@ window.ComposerControls = (() => {
   }
   function toolReason(item) {
     if (!item?.installed) return '已卸载或未安装';
-    if (!item.available) return item.reason;
+    if (!item.available) return item.reason || '此工具暂不可用';
+    if ([marketId, marketContextId].includes(item.id) && !item.market_revision) return '请刷新行情工具配置';
     if (item.id === marketId && (!currentExpert().market || !marketTicker() || !expertRuntime().model)) {
       return '需要适用专家、沪深标的和支持工具调用的模型';
     }
@@ -8328,9 +8468,9 @@ window.ComposerControls = (() => {
         }
         field.onchange = () => {
           if (item.id === marketId) marketSelection = field.checked && !reason ?
-            {...scope, cid, expert:currentExpert().id, ticker:marketTicker()} : null;
+            {...scope, cid, expert:currentExpert().id, ticker:marketTicker(), revision:item.market_revision} : null;
           if (item.id === marketContextId) marketContextSelection = field.checked && !reason ?
-            {...scope, cid, ticker:marketTicker()} : null;
+            {...scope, cid, ticker:marketTicker(), revision:item.market_revision} : null;
           writeTools(field.checked && !reason ? [...selectedTools, item.id] : selectedTools.filter(id => id !== item.id));
           paint();
           ([...list.querySelectorAll('input')].find(input => input.dataset.analysisTool === item.id && !input.disabled) || search).focus();
@@ -8631,7 +8771,7 @@ window.ComposerControls = (() => {
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
     RoleTools.prune(selectedTools, currentExpert().id);
-    if (marketSelection && !marketSelected()) marketSelection = null;
+    if (marketSelection && (!marketSelected() || !expertRuntime().model)) marketSelection = null;
     if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
     refreshToolPreview?.();
@@ -8684,7 +8824,19 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    marketConsent: () => [marketId, marketContextId].some(id => selectedTools.includes(id) && toolConsent(id)),
+    marketState() {
+      const expert = currentExpert();
+      const id = expert.id === 'general' ? marketContextId : expert.market ? marketId : null;
+      const selected = selectedTools.some(key => key === marketId || key === marketContextId);
+      const reason = id ? toolReason(marketTool(id)) : '当前专家不使用行情补查';
+      const granted = Boolean(id && !reason && selectedTools.includes(id) && toolConsent(id));
+      return {id, expert:expert.name, ticker:marketTicker(), selected, granted, reason};
+    },
+    removeMarket() {
+      if (AnalysisMode.active() !== 'standard' || $('task-form').inert || window.DesktopInteractions?.draftBlocked()) return false;
+      writeTools(selectedTools.filter(id => id !== marketId && id !== marketContextId));
+      return true;
+    },
     toolSnapshot: () => [...selectedTools],
     restoreTools(values, legacy = false) {
       RoleTools.clear();
@@ -8697,6 +8849,7 @@ window.ComposerControls = (() => {
     },
     applyTools(request) {
       delete request.market_subject;
+      delete request.market_revision;
       const catalog = ToolsCenter.installedCatalog();
       if (catalog && selectedTools.some(id => toolReason(catalog.find(item => item.id === id)))) {
         throw Error('草稿中有工具暂不可用，请打开「工具」重新选择。');
@@ -8706,6 +8859,8 @@ window.ComposerControls = (() => {
         if (!marketContextSelected()) throw Error('请在工具面板重新确认本轮沪深收盘行情授权。');
         request.market_subject = marketContextSelection.ticker;
       }
+      if (selectedTools.includes(marketId)) request.market_revision = marketSelection.revision;
+      if (selectedTools.includes(marketContextId)) request.market_revision = marketContextSelection.revision;
       RoleTools.apply(request, selectedTools, currentExpert().id, effective());
       request.tools = [...selectedTools];
       request.tool_selection = 'installed';

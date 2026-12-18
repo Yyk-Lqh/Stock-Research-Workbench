@@ -49,7 +49,7 @@ globalThis.ToolsCenter = (() => {
     catalogRead = read;
     read.promise = api('memory/tools', 'GET', undefined, AbortSignal.timeout(10000), scope).then(response => {
       if (catalogRead === read && AnalysisMode.sameOwner(scope)) {
-        personal = {scope, tools: response.tools}; delete state.errors.installed; publishCatalog();
+        personal = {scope, tools: response.tools, market:response.market}; delete state.errors.installed; publishCatalog();
       }
       return response.tools;
     }).catch(error => {
@@ -827,5 +827,6 @@ globalThis.ToolsCenter = (() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', safeInstall, {once: true}); else safeInstall();
   return {install, view, service, refresh: body => load(true,body?.plugins?body:null), openAction: kind => open(kind),
     activeTools, toolAccess, loadMcpChoices, loadWorkflowCatalog, loadInstalled, installedCatalog: scopeCatalog,
+    marketConfig: () => scopeCatalog() && personal.market,
     identityChanged() { window.PluginDetails?.close(); window.ToolHistory?.reset(); personal = null; catalogRead = null; expanded.clear(); render(); if (document.body.dataset.view === 'tools') load(true); }};
 })();
