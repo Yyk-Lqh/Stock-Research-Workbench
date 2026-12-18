@@ -42,6 +42,7 @@ from .orchestrator import Orchestrator
 from .recent_research import archive as report_archive
 from .recent_research import listing as recent_research
 from .recent_research import stock_lookup
+from .report_comparison import compare as compare_reports
 from .store import Store
 from .task_records import listing as task_records
 from .workflow_chat import WorkflowChat
@@ -883,11 +884,12 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         raise ServiceError("NOT_FOUND", "设置接口不存在")
                     return
                 if kind == "tasks":
-                    if method == "GET" and parts[2:] in (["research"], ["reports"], ["stock"]):
+                    if method == "GET" and parts[2:] in (["research"], ["reports"], ["stock"], ["compare"]):
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
                         if self.request_mode() != STANDARD:
                             raise ServiceError("FORBIDDEN", "个人研究报告仅在普通模式可用")
-                        read_reports = {"research": recent_research, "reports": report_archive, "stock": stock_lookup}[parts[2]]
+                        read_reports = {"research": recent_research, "reports": report_archive,
+                                        "stock": stock_lookup, "compare": compare_reports}[parts[2]]
                         self.output(read_reports(engine.memory, owner, parse_qs(
                             urlsplit(self.path).query, keep_blank_values=True)))
                         return
