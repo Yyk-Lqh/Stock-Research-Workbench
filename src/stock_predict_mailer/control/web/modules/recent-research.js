@@ -5,6 +5,7 @@ window.RecentResearch = (() => {
   let session;
   const current = s => s && session === s && dialog.open && AnalysisMode.current(s.scope);
   function reset() {
+    window.ReportComparison?.close();
     session?.controller.abort();
     session = null;
     dialog.close();
@@ -43,6 +44,25 @@ window.RecentResearch = (() => {
       if (current(s)) busy(s, false);
     }
   }
+  function updateSelection(s) {
+    for (const button of list.querySelectorAll('[data-compare]')) {
+      const selected = s.base === button.dataset.compare;
+      button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-description', '任务 ' + button.dataset.compare.slice(0,8));
+      button.textContent = selected ? '取消对比' : s.base ? '与此对比' : '选作对比';
+    }
+    if (s.base) status.textContent = '已选任务 ' + s.base.slice(0,8) + '，请再选一份报告。';
+  }
+  function choose(s, id) {
+    if (!current(s) || s.busy) return;
+    if (s.base && s.base !== id) {
+      ReportComparison.open(s.scope, s.base, id, () => current(s));
+      return;
+    }
+    s.base = s.base ? null : id;
+    if (!s.base) status.textContent = '已取消选择。';
+    updateSelection(s);
+  }
   function append(s, item) {
     const card = text(list, 'article', '', 'execution-panel memory-entry');
     card.dataset.researchId = item.id;
@@ -63,6 +83,11 @@ window.RecentResearch = (() => {
     });
     preview.className = 'btn primary';
     controls.append(preview);
+    if (s.subject && item.count > 1 && ReportComparison.supports(item.subject)) {
+      const pick = command('选作对比', () => choose(s, item.id));
+      pick.dataset.compare = item.id;
+      controls.append(pick);
+    }
     if (!s.subject && item.count > 1) controls.append(command('全部报告', event => {
       if (!current(s) || s.busy) return;
       s.saved = {nodes:[...list.children], cursor:s.cursor, message:status.textContent, top:dialog.scrollTop,
@@ -79,6 +104,7 @@ window.RecentResearch = (() => {
     if (s.subject) query.set('subject', s.subject);
     if (appendPage) query.set('before', s.cursor);
     else {
+      s.base = null;
       s.cursor = null;
       list.replaceChildren();
       more.hidden = true;
@@ -99,6 +125,7 @@ window.RecentResearch = (() => {
         ' · 已显示 ' + list.childElementCount + ' 份报告' : ' · 暂无已完成的个人研究，关闭后可返回自选股或列表。') :
         list.childElementCount ? '按标的显示最近一次已完成的分析。查看报告会保留当前草稿。' :
           '还没有已完成的个人研究。完成一次普通分析后，报告会出现在这里。';
+      updateSelection(s);
     } catch (error) {
       if (current(s)) status.textContent = '读取失败，请' + (appendPage ? '再次加载更多。' : '刷新重试。') + error.message;
     } finally {
@@ -109,7 +136,7 @@ window.RecentResearch = (() => {
     const s = session;
     if (!s?.saved || !current(s) || s.busy) return;
     const saved = s.saved;
-    s.subject = s.saved = null;
+    s.subject = s.saved = s.base = null;
     s.cursor = saved.cursor;
     list.replaceChildren(...saved.nodes);
     back.hidden = true;

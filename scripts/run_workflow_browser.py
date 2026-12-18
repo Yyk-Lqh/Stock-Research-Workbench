@@ -134,6 +134,7 @@ GROUPS = {
         Scenario("finance-tools", "browser_finance_tools.js", 19560, "financeToolsQA", query="#analysis",
                  options=("--expert-fixture",)),
         Scenario("stock-lookup", "browser_stock_lookup.js", 19577, "lookupQA", query="#analysis", viewport="375x812"),
+        Scenario("report-comparison", "browser_report_comparison.js", 19578, "comparisonQA", query="#reports"),
         Scenario("report-center", "browser_report_center.js", 19576, "reportsQA", query="#reports"),
         Scenario("recent-research", "browser_recent_research.js", 19575, "recentQA", query="#analysis"),
         Scenario("personal-watchlist", "browser_personal_watchlist.js", 19574, "personalWatchQA", query="#analysis"),
@@ -563,16 +564,27 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
+                elif stage in ("comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
                                "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
-                    if stage in ("call-chain", "lookup-empty", "lookup-found", "lookup-dark"):
+                    if stage in ("call-chain", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark"):
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
                     for size in sizes:
                         browser("viewport", size)
                         fits = browser("js", """(() => {
-                            const layer=[...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
+                            const layer=document.querySelector('#comparison-dialog[open]') ||
+                                [...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
+                            if (window.comparisonQA) {
+                                const table = document.getElementById('comparison-table');
+                                const controls = layer.querySelectorAll('button:not([hidden])');
+                                return layer.id==='comparison-dialog' && table.scrollWidth<=table.clientWidth+1 &&
+                                    controls.length===4 && [...controls].every(el=>{
+                                        const r=el.getBoundingClientRect();
+                                        return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth+1 &&
+                                            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                                    });
+                            }
                             if (window.lookupQA) {
                                 const targets = [...layer.querySelectorAll('button, input, select')].filter(el => el.checkVisibility());
                                 return layer.id==='lookup-dialog' && targets.length>=5 && targets.every(el=>{

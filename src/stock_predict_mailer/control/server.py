@@ -63,6 +63,7 @@ CONSOLE_ASSETS = {
     "/tool-directory.js": ("modules/tool-directory.js", "text/javascript; charset=utf-8"),
     "/workflow-templates.js": ("workflow-templates.js", "text/javascript; charset=utf-8"),
     "/stock-lookup.css": ("stock-lookup.css", "text/css; charset=utf-8"),
+    "/report-comparison.css": ("report-comparison.css", "text/css; charset=utf-8"),
     "/report-center.css": ("report-center.css", "text/css; charset=utf-8"),
     "/workflow-templates.css": ("workflow-templates.css", "text/css; charset=utf-8"),
     "/tool-recovery.js": ("tool-recovery.js", "text/javascript; charset=utf-8"),

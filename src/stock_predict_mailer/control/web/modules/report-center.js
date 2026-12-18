@@ -17,6 +17,7 @@ window.ReportCenter = (() => {
   window.addEventListener('pagehide', remember);
   function leave() {
     remember();
+    if (session) window.RecentResearch?.reset();
     session?.controller.abort();
     session = retry.onclick = null;
     form.reset();
@@ -47,7 +48,13 @@ window.ReportCenter = (() => {
     entry.setAttribute('role', 'listitem');
     entry.dataset.reportId = item.id;
     const subject = text(entry, 'div', '');
-    text(subject, 'strong', item.subject);
+    if (ReportComparison.supports(item.subject)) {
+      const link = text(subject, 'button', item.subject, 'report-history-link');
+      link.type = 'button';
+      link.title = '历史报告与对比';
+      link.setAttribute('aria-label', '历史报告与对比 ' + item.subject);
+      link.onclick = () => { if (current(s) && !s.busy) RecentResearch.open(item.subject); };
+    } else text(subject, 'strong', item.subject);
     text(subject, 'span', item.synthetic === true ? '合成数据' :
       item.synthetic === false ? '上游声明数据' : '来源未标记', 'hint');
     text(entry, 'span', item.model_version || '未标记', 'report-model');

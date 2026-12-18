@@ -1,0 +1,47 @@
+.report-history-link {
+  border: 0; background: none; color: var(--accent); cursor: pointer;
+  display: block; width: fit-content; margin-bottom: 3px; padding: 0;
+  font: inherit; font-weight: 650; font-size: 15px; text-align: left;
+}
+.report-history-link:hover { text-decoration: underline; }
+#recent-list [data-compare][aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+#recent-list .actions { flex-wrap: wrap; }
+#comparison-dialog {
+  width: min(800px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
+  max-height: 92dvh; overflow: auto; padding: 0 22px 16px;
+}
+.comparison-head, .comparison-tools {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.comparison-head { position: sticky; top: 0; padding: 16px 0 12px; background: var(--surface); z-index: 2; }
+#comparison-title { margin: 0; font-size: 20px; }
+#comparison-status {
+  padding: 10px 14px; margin: 0 0 10px; border-radius: 8px; line-height: 1.6;
+  font-size: 14px; background: var(--surface-2); overflow-wrap: anywhere;
+}
+#comparison-status.warn { color: var(--warn); background: var(--warn-soft); }
+#comparison-table {
+  margin: 10px 0 14px; width: 100%; table-layout: fixed; border-collapse: collapse;
+  font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums;
+}
+#comparison-table :is(th,td) {
+  padding: 9px 12px; text-align: left; overflow-wrap: anywhere;
+  white-space: normal; border-bottom: 1px solid var(--rule);
+}
+#comparison-table th { font-weight: 600; }
+#comparison-table th:first-child { width: 22%; }
+#comparison-table thead { background: var(--surface-2); }
+#comparison-table thead span { display: block; font-size: 13px; }
+#comparison-table .btn { margin-top: 6px; color: var(--accent); background: var(--surface); }
+#comparison-table .different { background: var(--accent-wash); }
+#comparison-table .different th { color: var(--accent); border-left: 3px solid var(--accent); }
+@media (max-width:560px) {
+  #comparison-dialog { padding-inline: 10px; }
+  #comparison-title { font-size: 16px; }
+  #comparison-table, #comparison-status { font-size: 13px; }
+  #comparison-table :is(th,td) { padding: 8px 4px; }
+  #comparison-table th:first-child { width: 24%; }
+  #comparison-table thead span { font-size: 11px; }
+  #comparison-dialog .btn { min-height: 38px; padding-inline: 7px; }
+  #comparison-status { padding: 8px; }
+}

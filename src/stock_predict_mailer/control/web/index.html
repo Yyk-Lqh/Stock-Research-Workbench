@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/workflow-templates.css">
 <link rel="stylesheet" href="/report-center.css">
+<link rel="stylesheet" href="/report-comparison.css">
 <link rel="stylesheet" href="/stock-lookup.css">
 <link rel="stylesheet" href="/tool-history.css">
 <link rel="stylesheet" href="/workflow-tools.css">
@@ -290,6 +291,7 @@
         </article>
         <article class="card guide-article" data-guide-chapter="records" aria-labelledby="guide-records-title" hidden>
           <h2 id="guide-records-title" tabindex="-1">任务记录与报告</h2>
+          <p><strong>报告对比</strong> 在报告中心点击证券代码，或从最近研究、快速股票查询、自选股打开历史报告。先点「选作对比」，再选另一份的「与此对比」。可加载更多、交换左右列或查看原报告。请留意不同的周期、时间、单位和来源。</p>
           <p><strong>报告中心</strong> 从左栏进入普通模式个人报告列表。按标的、上海日期和分析状态筛选，点「查看报告」可预览或下载。只有原会话最新一轮可继续分析。当前标签页会保留已应用的筛选和页码。</p>
           <p>按模式、日期和状态找到原任务，核对执行过程、报告和投递结果。</p>
           <dl class="guide-facts"><div><dt>入口</dt><dd>左栏「任务记录」。通过导航切换普通或专业模式，也可用下方对应入口直达。早期未归类的记录可在「历史任务」中查找。</dd></div><div><dt>查找线索</dt><dd>标的、流程名称、任务 ID 或错误码。可配合状态和日期筛选。</dd></div></dl>
@@ -1490,6 +1492,26 @@
   <div class="inspector-head"><div><span class="eyebrow">分析产物</span><h2>报告与证据</h2></div><button id="report-expand" type="button" class="btn tiny" aria-pressed="false">展开</button><button id="report-close" type="button" class="btn tiny" aria-label="关闭报告面板">关闭</button></div>
   <div id="inspector-actions" class="actions"></div><div id="inspector-content"></div>
 </aside>
+
+<dialog id="comparison-dialog" class="plugin-dialog" aria-labelledby="comparison-title">
+  <header class="comparison-head">
+    <h2 id="comparison-title">报告对比</h2>
+    <button id="comparison-close" class="btn" type="button" autofocus>关闭</button>
+  </header>
+  <p role="status" id="comparison-status"></p>
+  <button id="comparison-retry" class="btn" type="button" hidden>重试</button>
+  <div id="comparison-data" hidden>
+    <div class="comparison-tools">
+      <span class="hint">时间均为上海时间</span>
+      <button id="comparison-swap" class="btn tiny" type="button">交换左右</button>
+    </div>
+    <table id="comparison-table" aria-labelledby="comparison-title">
+      <thead></thead>
+      <tbody></tbody>
+    </table>
+    <p class="hint">高亮行表示字段不同。这里展示原报告记录，不能据此判断哪次预测更准确。</p>
+  </div>
+</dialog>
 
 <dialog id="recent-dialog" class="plugin-dialog" aria-labelledby="recent-title">
   <header class="wfchat-dialog-head">

@@ -6960,6 +6960,7 @@ window.RecentResearch = (() => {
   let session;
   const current = s => s && session === s && dialog.open && AnalysisMode.current(s.scope);
   function reset() {
+    window.ReportComparison?.close();
     session?.controller.abort();
     session = null;
     dialog.close();
@@ -6998,6 +6999,25 @@ window.RecentResearch = (() => {
       if (current(s)) busy(s, false);
     }
   }
+  function updateSelection(s) {
+    for (const button of list.querySelectorAll('[data-compare]')) {
+      const selected = s.base === button.dataset.compare;
+      button.setAttribute('aria-pressed', String(selected));
+      button.setAttribute('aria-description', '任务 ' + button.dataset.compare.slice(0,8));
+      button.textContent = selected ? '取消对比' : s.base ? '与此对比' : '选作对比';
+    }
+    if (s.base) status.textContent = '已选任务 ' + s.base.slice(0,8) + '，请再选一份报告。';
+  }
+  function choose(s, id) {
+    if (!current(s) || s.busy) return;
+    if (s.base && s.base !== id) {
+      ReportComparison.open(s.scope, s.base, id, () => current(s));
+      return;
+    }
+    s.base = s.base ? null : id;
+    if (!s.base) status.textContent = '已取消选择。';
+    updateSelection(s);
+  }
   function append(s, item) {
     const card = text(list, 'article', '', 'execution-panel memory-entry');
     card.dataset.researchId = item.id;
@@ -7018,6 +7038,11 @@ window.RecentResearch = (() => {
     });
     preview.className = 'btn primary';
     controls.append(preview);
+    if (s.subject && item.count > 1 && ReportComparison.supports(item.subject)) {
+      const pick = command('选作对比', () => choose(s, item.id));
+      pick.dataset.compare = item.id;
+      controls.append(pick);
+    }
     if (!s.subject && item.count > 1) controls.append(command('全部报告', event => {
       if (!current(s) || s.busy) return;
       s.saved = {nodes:[...list.children], cursor:s.cursor, message:status.textContent, top:dialog.scrollTop,
@@ -7034,6 +7059,7 @@ window.RecentResearch = (() => {
     if (s.subject) query.set('subject', s.subject);
     if (appendPage) query.set('before', s.cursor);
     else {
+      s.base = null;
       s.cursor = null;
       list.replaceChildren();
       more.hidden = true;
@@ -7054,6 +7080,7 @@ window.RecentResearch = (() => {
         ' · 已显示 ' + list.childElementCount + ' 份报告' : ' · 暂无已完成的个人研究，关闭后可返回自选股或列表。') :
         list.childElementCount ? '按标的显示最近一次已完成的分析。查看报告会保留当前草稿。' :
           '还没有已完成的个人研究。完成一次普通分析后，报告会出现在这里。';
+      updateSelection(s);
     } catch (error) {
       if (current(s)) status.textContent = '读取失败，请' + (appendPage ? '再次加载更多。' : '刷新重试。') + error.message;
     } finally {
@@ -7064,7 +7091,7 @@ window.RecentResearch = (() => {
     const s = session;
     if (!s?.saved || !current(s) || s.busy) return;
     const saved = s.saved;
-    s.subject = s.saved = null;
+    s.subject = s.saved = s.base = null;
     s.cursor = saved.cursor;
     list.replaceChildren(...saved.nodes);
     back.hidden = true;
@@ -7088,6 +7115,121 @@ window.RecentResearch = (() => {
   return {open, reset};
 })();
 
+/* A comparison belongs to the history dialog and never changes the active analysis. */
+window.ReportComparison = (() => {
+  const dialog = $('comparison-dialog'), status = $('comparison-status'), data = $('comparison-data');
+  const table = $('comparison-table'), retry = $('comparison-retry');
+  const supports = subject => /^[0-9]{6}\.(SH|SZ|BJ)$/.test(subject);
+  const issues = {
+    incomplete:'部分资料不完整或有效期异常', degraded:'存在降级分析', horizon:'预测周期不同',
+    source:'合成标记不同', generated_at:'预测起点不同', valid_until:'有效期不同',
+    value_unit:'数值单位不同', output:'预测类型不同'
+  };
+  const units = {hours:'小时', trading_days:'个交易日', calendar_days:'个自然日'};
+  const directions = {up:'上涨', flat:'持平', down:'下跌'};
+  const clock = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit',
+    day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+  const time = value => {
+    if (!value) return null;
+    const fraction = value.match(/\.(\d+)/)?.[1]?.replace(/0+$/, '');
+    return clock.format(new Date(value)) + (fraction ? '.' + fraction : '');
+  };
+  const fields = [
+    ['预测方向', r => directions[r.direction]],
+    ['预测数值', r => r.value == null ? null : r.value + ' ' + (r.value_unit || '单位未知')],
+    ['预测周期', r => r.horizon && r.horizon.value + ' ' + units[r.horizon.unit]],
+    ['上游模型', r => r.model_version],
+    ['预测生成', r => time(r.generated_at)],
+    ['有效期至', r => time(r.valid_until)],
+    ['来源标记', r => r.synthetic == null ? null : r.synthetic ? '合成数据' : '上游声明数据'],
+    ['分析模型', r => r.analysis_model],
+    ['分析状态', r => ({ok:'正常', degraded:'降级'})[r.analysis_status]],
+    ['报告更新', r => time(r.updated)]
+  ];
+  let session;
+  const current = s => s && s === session && dialog.open && s.active() && AnalysisMode.current(s.scope);
+  function clear() {
+    session?.controller.abort();
+    session = null;
+    data.hidden = retry.hidden = true;
+    table.tHead.replaceChildren();
+    table.tBodies[0].replaceChildren();
+    status.textContent = '';
+    $('comparison-title').textContent = '报告对比';
+  }
+  function close() {
+    clear();
+    dialog.close();
+  }
+  function render(s) {
+    const {symbol, items, issues:flags} = s.pair;
+    $('comparison-title').textContent = symbol + ' · 报告对比';
+    status.classList.toggle('warn', Boolean(flags.length));
+    status.textContent = flags.length ? '不宜直接比较 · ' + flags.map(key => issues[key]).join('、') :
+      '未发现周期、时间、来源标记或单位差异。';
+    const [left, right] = items;
+    const head = document.createElement('tr');
+    text(head, 'th', '对比项').scope = 'col';
+    for (const item of items) {
+      const cell = text(head, 'th', '');
+      cell.scope = 'col';
+      text(cell, 'span', '任务 ' + item.id.slice(0,8)).title = item.id;
+      const button = action('查看原报告', () => {
+        if (current(s)) return WorkflowChat.showTaskReport(item.id, s.scope, () => current(s), s.controller.signal);
+      });
+      button.setAttribute('aria-label', '查看原报告 ' + item.id.slice(0,8));
+      cell.append(button);
+    }
+    table.tHead.replaceChildren(head);
+    const body = table.tBodies[0];
+    body.replaceChildren();
+    for (const [label, read] of fields) {
+      const a = read(left), b = read(right);
+      if (label === '预测数值' && a == null && b == null) continue;
+      const row = body.insertRow();
+      row.classList.toggle('different', a !== b);
+      text(row,'th',label).scope = 'row';
+      for (const value of [a,b]) text(row,'td',value ?? '未记录');
+    }
+    data.hidden = false;
+  }
+  async function load(s) {
+    if (!current(s) || s.loading) return;
+    s.loading = true;
+    retry.hidden = true;
+    status.classList.remove('warn');
+    status.textContent = '正在核对两份报告…';
+    try {
+      const signal = AbortSignal.any([s.controller.signal, AbortSignal.timeout(10000)]);
+      const pair = await api('tasks/compare?' + s.query, 'GET', undefined, signal, s.scope);
+      if (!current(s)) return;
+      s.pair = pair;
+      render(s);
+    } catch (error) {
+      if (!current(s)) return;
+      const missing = error.status === 404 || error.status === 403;
+      status.textContent = missing ? '报告已删除或不可用。请关闭并刷新历史列表。' : '对比失败。' + error.message;
+      retry.hidden = missing || error.status === 400;
+    } finally { s.loading = false; }
+  }
+  function open(scope, left, right, active) {
+    if (dialog.open || scope.mode !== 'standard' || !active() || !AnalysisMode.current(scope)) return;
+    session = {scope, active, query:new URLSearchParams({left,right}), controller:new AbortController()};
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    return load(session);
+  }
+  $('comparison-close').onclick = close;
+  dialog.onclose = () => { if (!dialog.open) clear(); };
+  retry.onclick = () => load(session);
+  $('comparison-swap').onclick = () => {
+    if (!current(session) || !session.pair) return;
+    session.pair.items.reverse();
+    render(session);
+  };
+  return {open, close, supports};
+})();
+
 /* Cursor history belongs to one standard-mode owner in this tab. */
 window.ReportCenter = (() => {
   const form = $('reports-form'), list = $('reports-list'), status = $('reports-status');
@@ -7107,6 +7249,7 @@ window.ReportCenter = (() => {
   window.addEventListener('pagehide', remember);
   function leave() {
     remember();
+    if (session) window.RecentResearch?.reset();
     session?.controller.abort();
     session = retry.onclick = null;
     form.reset();
@@ -7137,7 +7280,13 @@ window.ReportCenter = (() => {
     entry.setAttribute('role', 'listitem');
     entry.dataset.reportId = item.id;
     const subject = text(entry, 'div', '');
-    text(subject, 'strong', item.subject);
+    if (ReportComparison.supports(item.subject)) {
+      const link = text(subject, 'button', item.subject, 'report-history-link');
+      link.type = 'button';
+      link.title = '历史报告与对比';
+      link.setAttribute('aria-label', '历史报告与对比 ' + item.subject);
+      link.onclick = () => { if (current(s) && !s.busy) RecentResearch.open(item.subject); };
+    } else text(subject, 'strong', item.subject);
     text(subject, 'span', item.synthetic === true ? '合成数据' :
       item.synthetic === false ? '上游声明数据' : '来源未标记', 'hint');
     text(entry, 'span', item.model_version || '未标记', 'report-model');
