@@ -92,6 +92,28 @@ class ReportCenterTests(unittest.TestCase):
         self.seed_at(owner, "new", "600519.SH", "2026-01-05T16:00:00.000Z", "ok")
         self.assertEqual(self.read(limit=1)["items"][0]["id"], "new")
 
+    def test_research_home_receipts(self):
+        self.owner()
+        cid = self.new(modes.STANDARD)
+        prediction = {**MockPredictionAdapter().fetch(), "subject": "600519.SH"}
+        tid = self.run_task(cid, modes.STANDARD, prediction=prediction, message="首页合成研究")
+        self.terminal(tid, modes.STANDARD)
+        watch = "/api/memory/watchlist"
+        self.client.put(watch, headers=modes.STANDARD,
+                        json={"action": "add", "revision": 0, "symbol": "SH600519"}).raise_for_status()
+
+        def load():
+            reports = self.read(limit=5)["items"]
+            saved = self.client.get(watch, headers=modes.STANDARD).raise_for_status().json()
+            return [r["id"] for r in reports], saved["symbols"]
+
+        with patch.object(self.server.engine, "submit", side_effect=AssertionError):
+            self.assertEqual(load(), ([tid], ["600519.SH"]))
+            self.assertIn("600519.SH", self.client.get(f"/api/tasks/{tid}/report", headers=modes.STANDARD).text)
+            self.owner()
+            self.assertEqual(load(), ([], []))
+            self.assertEqual(self.client.get(f"/api/tasks/{tid}/report", headers=modes.STANDARD).status_code, 403)
+
     def test_report_archive_receipts(self):
         self.owner()
         cid = self.new(modes.STANDARD)
