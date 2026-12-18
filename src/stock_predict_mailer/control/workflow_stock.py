@@ -61,7 +61,7 @@ def close_points(closes):
 
 
 def daily_bars(root, symbol, timeout, *, as_of=None, approved_sources=None):
-    _, _, enabled, raw = _settings(root)
+    _, _, enabled, raw = _settings(root, strict=approved_sources is not None)
     if not enabled:
         return {"status": "unavailable", "reason": "工作区已停用行情"}
     deadline = monotonic() + timeout

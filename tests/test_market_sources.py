@@ -45,6 +45,20 @@ class MarketSourceTests(unittest.TestCase):
         self.configure(enabled=False)
         self.assertFalse(self.catalog()[0]["enabled"])
 
+    def test_malformed_settings_cannot_authorize_default_analysis_sources(self):
+        self.owner()
+        self.catalog("PUT")
+        for invalid in ('{', '[]', '{"enabled": "false"}', '{"sources": null}'):
+            with self.subTest(raw=invalid):
+                (self.server.store.root / "market.json").write_text(invalid, encoding="utf8")
+                info, item = self.catalog()
+                self.assertEqual(info["sources"], [])
+                self.assertFalse(item["available"])
+                with patch.object(workflow_stock.registry, "resolve", side_effect=AssertionError):
+                    with self.assertRaises(ValueError):
+                        workflow_stock.daily_bars(self.server.store.root, "sh600519", 1,
+                                                  approved_sources=workflow_stock.registry.DEFAULT_MARKET_SOURCES)
+
     def test_source_receipts(self):
         self.owner()
         initial = self.catalog("PUT")[1]["market_revision"]

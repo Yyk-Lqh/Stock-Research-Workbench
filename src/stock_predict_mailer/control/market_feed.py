@@ -167,21 +167,27 @@ def tencent_candles(symbol, timeout, count=KLINE_COUNT):
     return parse_candles(_http(TENCENT_KLINE.format(symbol=symbol, count=count), timeout, "utf-8"), symbol)
 
 
-def _settings(root):
+def _settings(root, *, strict=False):
     """Read ``market.json``; display knobs fall back, the source list does not.
 
-    Instruments, refresh and the on/off switch only change what is drawn, so a bad
-    value reverts to the four indices. ``sources`` decides which external endpoints
-    the process contacts, so it is returned raw and validated strictly by
-    :func:`_sources` — silently substituting a provider would be a surprise.
+    Analysis requests opt into strict reads. Missing configuration uses the
+    default providers, but an unreadable file or invalid switch cannot silently
+    authorize them. Display settings keep their existing fallback behavior.
     """
     fallback = (DEFAULT_INSTRUMENTS, 10, True, None)
     if not root:
         return fallback
     try:
         raw = json.loads((Path(root) / "market.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return fallback
+    except (OSError, ValueError):
+        if strict:
+            raise ValueError("无法读取工作区行情配置") from None
+        return fallback
+    if strict and (not isinstance(raw, dict) or not isinstance(raw.get("enabled", True), bool)
+                   or "sources" in raw and raw["sources"] is None):
+        raise ValueError("工作区行情配置无效")
     if not isinstance(raw, dict):
         return fallback
     enabled = raw.get("enabled", True)

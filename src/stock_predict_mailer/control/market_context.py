@@ -47,12 +47,12 @@ def enabled(store):
 
 def configuration(root):
     """Report declared capabilities without fetching quotes or disclosing arbitrary config values."""
-    _, refresh, active, raw = _settings(root)
     sources = []
     try:
+        _, refresh, active, raw = _settings(root, strict=True)
         chain = _sources(raw) or registry.DEFAULT_MARKET_SOURCES
     except ValueError:
-        chain = ()
+        return {"enabled": None, "refresh_seconds": None, "sources": [], "reason": "行情来源配置无效"}, ()
     for key in chain:
         try:
             manifest = registry.resolve(key, "market_source").manifest
@@ -61,7 +61,7 @@ def configuration(root):
         else:
             sources.append({"label": manifest.label, "quotes": "quotes" in manifest.capabilities,
                             "bars": "bars" in manifest.capabilities})
-    reason = ("工作区行情已停用" if not active else "行情来源配置无效" if not sources else
+    reason = ("工作区行情已停用" if not active else
               "当前来源不支持历史收盘价" if not any(s["bars"] for s in sources) else "")
     return {"enabled": active, "refresh_seconds": refresh, "sources": sources, "reason": reason}, chain
 

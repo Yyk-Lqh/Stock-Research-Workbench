@@ -405,7 +405,7 @@ def require_current(store, request, binding, tool=...):
         if binding in MARKET_BINDINGS:
             config, chain = market_context.configuration(store.root)
             if config["reason"]:
-                raise ServiceError("MARKET_DISABLED" if not config["enabled"] else "MARKET_CONFIG", config["reason"])
+                raise ServiceError("MARKET_DISABLED" if config["enabled"] is False else "MARKET_CONFIG", config["reason"])
             if snapshot.get("market_revision") != _market_revision(binding, json.loads(row[0]), chain):
                 raise ServiceError("PERMISSION_DENIED", "行情工具或来源已变更，请重新授权")
             return chain
