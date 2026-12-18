@@ -226,11 +226,13 @@ enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effe
 普通控制台提交 `tool_selection: "installed"` 和显式 `tools` 数组。此路径需要有效的 `X-Memory-Key`，每轮最多 12 项，服务端去重。MCP 使用 `<server_id>:<tool_name>`。内置沪深日线使用 `stock:daily_bars`，并要求适用的已安装专家、本轮沪深标的及 `expert_market: true`。任务接收时校验安装、服务启用、只读白名单、当前契约复核、主 Agent 读取权限及本轮标的。调用前重新校验，并与实际服务发现的工具契约对照。旧请求保留原来的沪深日线授权入口。
 
 - `GET /api/memory/tools` 返回普通分析工具目录及当前身份的 `installed`、`available`、`state` 和 `reason`。内置行情还需确认专家、模型和标的。
+- 工具目录额外返回 `market`，包括 `enabled`、`refresh_seconds`、按配置顺序的 `sources` 和普通分析不可用时的 `reason`。配置无法解析时前两项为 `null` 且列表为空。各来源只显示 `label`、`quotes` 和 `bars`。这些字段反映本机声明及依赖状态，读取目录不会联系行情服务。大厅快照仍由原有展示接口独立维护。
+- `stock:market_context` 和 `stock:daily_bars` 安装后，目录项包含 `market_revision`。普通控制台授权时记录此值，在 `POST /api/tasks` 中随工具选择发送。此可选字段为 64 位小写十六进制字符串，绑定本次安装和行情来源顺序。随其他工具单独提交、来源变更或卸载重装后沿用旧值都会被拒绝。旧客户端省略该字段时按请求接收时的版本校验。版本无法取代标的、身份、专家及本轮授权。见[数据源设置](workbench-48-sources.md)。
 - `POST /api/memory/tools/preview` 接收 `subject` 和可选的 `generated_at`，返回 `checks`，每项含 `binding`、`reason` 及失败时的 `code`。仅检查当前身份已安装且获准读取的 MCP 工具，兼容项的 `reason` 为 `null`。预检读取本地发现契约并复用任务提交的参数校验，不连接 MCP 服务或修改授权。该接口适用于普通模式。
 - `PUT /api/memory/tools/{binding}` 安装指定绑定，`DELETE` 卸载。操作幂等，都返回更新后的目录。安装状态按工作区与身份持久化。
 - 行情计算工具 `stock:price_performance`、`stock:price_averages` 和 `stock:price_volatility` 读取最多 20 个已校验的观测点。`stock:price_volatility` 返回相邻观测区间样本数、下跌占比，以及至少三个价格时的对数收益样本标准差。普通分析获得本地计算事实，适用专家可按需提取结果作为工具证据。
 - 预测复盘工具 `stock:forecast_history`、`stock:forecast_evaluations` 和 `stock:forecast_errors` 读取当前身份、同标的、同合成标记、普通模式下已完成的关联归档，最多使用 10 个去重预测。数据和评价均以本轮预测生成时间为截止点。`stock:forecast_errors` 限同一模型版本和周期，有本轮评价定义时使用其指标和单位，否则采用最近可比评价的指标和单位。结果包括样本数、平均绝对误差和实际值减预测值的平均偏差。
-- 通用分析选择已安装的 `stock:market_context` 时，须同轮提交 `market_subject`，并与本轮预测的沪深代码匹配。工具先检查本轮是否已有至少两个可用的观测价格。已有时记录 `not_called`，其余价格工具继续使用原序列。需要补齐时，使用工作区 `market.json` 支持未复权日线的行情源，从最近 60 个自然日取最多 20 个截至预测生成时点的未复权收盘价，再执行选中的本地价格计算工具。安装状态及行情启用状态在发起查询前重新校验。
+- 通用分析选择已安装的 `stock:market_context` 时，须同轮提交 `market_subject`，并与本轮预测的沪深代码匹配。工具先检查本轮是否已有至少两个可用的观测价格。已有时记录 `not_called`，其余价格工具继续使用原序列。需要补齐时，使用工作区 `market.json` 支持未复权日线的行情源，从最近 60 个自然日取最多 20 个截至预测生成时点的未复权收盘价，再执行选中的本地价格计算工具。已安装行情工具在发起查询前和结果返回时重新校验安装、来源和行情启用状态。
 - `POST /api/mcp/{id}/test` 记录发现结果并返回 `discovery_token`。`POST /api/mcp/{id}/tool-review` 接受 `{"discovery_token":"…","tools":["get_context"]}`。复核仅适用于本次发现且已在服务中配置为只读的工具。端点、凭据或工具契约改变时须重新发现并复核。服务授权及主 Agent 设置仍由原接口管理。
 - 使用 `tool_selection: "installed"` 时，若已复核的 MCP 入参 Schema 将 `as_of` 声明为必填的 `string`（`format: "date-time"`），主 Agent 执行适配器会传入本轮 `prediction.generated_at`。专家模型的工具声明仍只提供受限的 `subject`。服务端拒绝任何 `available_at` 晚于截止时间的事实，回执代码为 `TOOL_FUTURE_DATA`。通用上下文的 24 小时事实时效规则仍适用。仅接收 `subject` 的工具、旧请求和专业节点沿用各自的参数契约。可运行示例见 [本地金融资料 MCP](console-workbench.md#安装本地金融资料-mcp)。
 - 新式普通任务的 `metadata.request.tools` 保存提交时的绑定、工具名和来源。报告的 `analysis.tool_receipts` 区分 `returned`、`empty`、`failed` 和 `not_called`。证据回执记录来源、数据截止时间及合成标记。专家的 `expert_tools` 保留可引用的证据 ID。卸载后仍可按任务原有权限读取历史。
