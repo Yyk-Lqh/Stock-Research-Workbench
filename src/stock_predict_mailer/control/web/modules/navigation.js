@@ -3,7 +3,7 @@ window.ConsoleNavigation = (() => {
   const rail = $('sidebar'), drawer = $('sidebar-toggle'), main = $('main-content');
   const sessions = $('session-menu'), summary = sessions.querySelector('summary');
   const tooltip = $('rail-tooltip'), narrow = matchMedia('(max-width: 640px)');
-  const pages = new Set(['analysis', 'knowledge', 'records', 'reports', 'tools', 'settings', 'profile', 'personalization', 'overview']);
+  const pages = new Set(['home', 'analysis', 'knowledge', 'records', 'reports', 'tools', 'settings', 'profile', 'personalization', 'overview']);
   const accountPages = {settings: 'account-settings', profile: 'account-personal',
     personalization: 'account-personalization', overview: 'account-guide'};
   const personalLinks = [...$('personalization-nav').querySelectorAll('[data-personalization-link]')];
@@ -142,6 +142,7 @@ window.ConsoleNavigation = (() => {
     const target = {
       'workflow-chat': $('workflow-chat-thread'),
       'workflow-catalog': document.querySelector('.workflow-catalog'),
+      home: $('home-title'),
       reports: $('reports-heading'),
       settings: $('settings-heading'),
       profile: $('profile-heading'),
@@ -163,7 +164,7 @@ window.ConsoleNavigation = (() => {
     if (!pages.has(value) && !Object.hasOwn(surfaces, value)) return;
     const task = value === 'records' && taskPath.test(resource);
     const source = value === 'knowledge' && documentPath.exec(resource);
-    const surface = surfaces[value], nextMode = value === 'reports' ? 'standard' : surface ? 'professional' : task || source ? undefined : analysisMode;
+    const surface = surfaces[value], nextMode = ['home','reports'].includes(value) ? 'standard' : surface ? 'professional' : task || source ? undefined : analysisMode;
     let activePanel = null;
     if (value === 'settings') activePanel = window.SettingsNavigation.resolve(panel);
     if (value === 'personalization') activePanel = personalPanels.has(panel) ? panel : defaultPersonalPanel;
@@ -218,7 +219,9 @@ window.ConsoleNavigation = (() => {
     const saved = history.state;
     const {workspace, owner} = AnalysisMode.capture();
     const state = !saved?.workspace || saved.workspace === workspace && saved.owner === owner ? saved : null;
-    const initial = !hash && AnalysisMode.active() === 'professional' ? workflowRoutes[window.WorkflowChat?.surface()] : null;
+    let initial = null;
+    if (!hash && AnalysisMode.active() === 'professional') initial = workflowRoutes[window.WorkflowChat?.surface()];
+    if (!hash && AnalysisMode.active() === 'standard' && !ResearchHome.hasWork()) initial = 'home';
     const value = linked ? base : personal ? 'personalization' : guide ? 'overview' : settingsSections.has(section) ? 'settings' :
       Object.hasOwn(alias, hash) ? alias[hash] : hash === 'memory' ? 'memory' :
       pages.has(hash) || Object.hasOwn(surfaces, hash) ? hash : initial;
@@ -251,7 +254,7 @@ window.ConsoleNavigation = (() => {
   for (const control of $('rail-modes').querySelectorAll('[data-desktop-mode]')) {
     control.onclick = () => {
       const mode = control.dataset.desktopMode === 'focus' ? 'professional' : 'standard';
-      const onAnalysis = ['analysis', 'reports'].includes(document.body.dataset.view);
+      const onAnalysis = ['analysis', 'home', 'reports'].includes(document.body.dataset.view);
       if (mode === AnalysisMode.active()) { if (drawerOpen()) setDrawer(false, true); return; }
       const value = onAnalysis && mode === 'professional' ? workflowRoutes[window.WorkflowChat.surface()] :
         onAnalysis ? 'analysis' : route || 'analysis';

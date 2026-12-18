@@ -455,6 +455,7 @@ window.Workbench = (() => {
   }
   function view(name) {
     const previous = document.body.dataset.view;
+    if (previous === 'home') window.ResearchHome?.leave();
     if (previous === 'analysis' && name !== 'analysis') saveUI();
     if (name !== 'analysis') document.body.classList.remove('analysis-composer-visible');
     else document.body.classList.add('analysis-composer-visible');
@@ -467,7 +468,8 @@ window.Workbench = (() => {
     else if (previous !== 'analysis' && AnalysisMode.read('ui')) restoreUI(AnalysisMode.read('ui'));
     else if (displayed && !document.body.classList.contains('report-dismissed') && !$('report-open').disabled) inspector(true);
     if (name === 'knowledge') window.KnowledgeUI?.load();
-    const titles = {records: '任务记录', reports: '报告中心', settings: '设置', profile: '个人资料', personalization: '个性化',
+    if (name === 'home') window.ResearchHome?.open();
+    const titles = {home:'研究首页', records: '任务记录', reports: '报告中心', settings: '设置', profile: '个人资料', personalization: '个性化',
       memory: '记忆', knowledge: '知识库', overview: '使用指引', tools: '工具中心'};
     $('workspace-title').textContent = titles[name] || $('analysis-title').textContent;
   }

@@ -22,13 +22,18 @@ window.StockLookup = (() => {
     status.textContent = '';
     clearResult();
   }
-  function open() {
+  function open(symbol = '') {
     const scope = AnalysisMode.capture();
     if (dialog.open || scope.mode !== 'standard' || !scope.owner) return;
     session = {scope, controller:new AbortController()};
     status.textContent = '输入带市场的代码，或填写六位数字后选择市场。';
     dialog.showModal();
     code.focus();
+    if (symbol) {
+      code.value = symbol;
+      code.dispatchEvent(new Event('input'));
+      form.requestSubmit();
+    }
   }
   function edit() {
     const s = session;
@@ -106,14 +111,16 @@ window.StockLookup = (() => {
     const signal = AbortSignal.any([s.controller.signal, AbortSignal.timeout(12000)]);
     try {
       if (!start) {
-        await api('memory/watchlist', 'PUT', {symbol, revision, action:'add'}, signal, s.scope);
+        const updated = await api('memory/watchlist', 'PUT', {symbol, revision, action:'add'}, signal, s.scope);
         if (current(s)) {
+          window.ResearchHome?.watchChanged(updated, s.scope);
           s.data.watched = true;
           render(s.data);
           status.textContent = symbol + ' 已加入自选。';
         }
         return;
       }
+      s.starting = true;
       const cid = await Workbench.newAnalysis({keepDraft:true, current:() => current(s), signal});
       if (!current(s)) return;
       if (!cid || cid !== $('conversation-id').value) throw Error('会话已切换，未填写标的。');
@@ -132,7 +139,7 @@ window.StockLookup = (() => {
         status.textContent = '自选股已在其他窗口更新，请重新查询后再添加。';
       } else status.textContent = error.message;
     } finally {
-      if (current(s)) s.saving = form.inert = result.inert = false;
+      if (current(s)) s.starting = s.saving = form.inert = result.inert = false;
     }
   }
   $('lookup-preview').onclick = () => {
@@ -146,5 +153,9 @@ window.StockLookup = (() => {
   watch.onclick = () => change(false);
   $('lookup-close').onclick = reset;
   dialog.onclose = () => { if (!dialog.open) reset(); };
-  return {open, reset};
+  function leaveHome() {
+    // Selecting a newly created conversation switches views before the code is filled.
+    if (session && !session.starting) reset();
+  }
+  return {open, reset, leaveHome};
 })();

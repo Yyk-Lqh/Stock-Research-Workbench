@@ -1,0 +1,88 @@
+body[data-view="home"] .workspace-bar { display: none; }
+.research-home {
+  max-width: 1180px; margin: 0 auto; container-type: inline-size;
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+}
+.home-head, .home-card header, .home-bottom {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.home-head { margin: 4px 0 24px; }
+.home-head h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; }
+.home-head .btn { min-height: 40px; }
+#home-error { color: var(--danger); }
+.home-search, .home-columns {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 20px;
+}
+.home-search, .home-card {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 16px;
+}
+.home-search { background: linear-gradient(110deg,var(--accent-soft),transparent 80%),var(--surface); }
+#home-search { padding: 26px; align-self: center; }
+#home-search label, .home-card h2 { margin: 0; font-size: 18px; font-weight: 650; }
+.research-home .hint { color: var(--ink-3); font-size: 13px; line-height: 1.6; }
+.home-input {
+  display: flex; align-items: center; gap: 10px; margin: 14px 0 10px;
+  background: var(--surface); border: 1px solid var(--rule-strong);
+  border-radius: 12px; padding: 5px 5px 5px 15px;
+}
+.home-input:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.home-input svg { flex: none; width: 20px; height: 20px; stroke: var(--ink-3); stroke-width: 1.8; fill: none; }
+#home-code { flex: 1; min-width: 0; border: 0; padding: 0; background: none; box-shadow: none; outline: none; font-size: 15px; }
+.home-input .btn { min-height: 40px; min-width: 84px; }
+.home-search .hint { margin: 0; }
+.home-config { padding: 20px 24px 20px 0; align-self: center; }
+.home-config-link, .home-link {
+  border: none; padding: 0; background: transparent; font: inherit; color: var(--accent); cursor: pointer;
+}
+.home-config-link {
+  display: grid; width: 100%; grid-template-columns: auto 1fr auto; gap: 12px;
+  align-items: center; min-height: 42px; font-size: 14px;
+}
+.home-config-link span:first-child { color: var(--ink-3); }
+.home-config-link strong { text-align: right; color: var(--ink); font-weight: 550; }
+.home-config-link:hover strong, .home-link:hover { color: var(--accent-hover); text-decoration: underline; }
+.home-config .hint { margin-top: 8px; }
+.home-columns { margin-top: 20px; align-items: start; }
+.home-card { padding: 20px 24px 14px; }
+.home-card > p { margin: 4px 0 14px; }
+.home-card > .btn { margin: 6px 0 14px; }
+.home-link { font-size: 14px; min-height: 36px; }
+#home-total { margin-left: 4px; font-size: 14px; color: var(--ink-3); font-weight: 500; }
+.home-report, .home-symbol { border-top: 1px solid var(--rule); }
+.home-report {
+  display: grid; grid-template-columns: minmax(0, 1fr) 146px 76px auto;
+  gap: 16px; align-items: center; padding: 14px 0;
+}
+.home-report strong { display: block; font-size: 15px; margin-bottom: 4px; }
+.home-report time { font-size: 13px; color: var(--ink-2); }
+.home-symbol button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between;
+  min-height: 61px; gap: 10px; font-weight: 600; font-size: 15px; color: var(--ink);
+}
+.home-symbol .hint { margin-left: auto; font-weight: 400; }
+.home-symbol button span:last-child { color: var(--ink-3); font-size: 20px; }
+.home-bottom { margin-top: 10px; }
+@container (max-width: 930px) {
+  .home-search,.home-columns { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .home-config { padding: 0 24px 18px; }
+  #home-search { padding-bottom: 0; }
+  .home-columns { margin-top: 14px; }
+  .home-symbol button { min-height: 50px; }
+}
+@container (max-width: 590px) {
+  .home-head { flex-wrap: wrap; margin: 0 0 16px; }
+  .home-head h1 { font-size: 22px; }
+  .home-head .actions { width: 100%; }
+  .home-head .btn { flex: 1; padding-inline: 5px; }
+  #home-search { padding: 16px 14px 0; }
+  .home-input { gap: 6px; padding-left: 9px; }
+  .home-input .btn { min-width: 56px; padding-inline: 10px; }
+  #home-code { font-size: 14px; }
+  .home-config { padding: 0 14px 14px; }
+  .home-card { padding: 14px; }
+  .home-card h2, #home-search label { font-size: 16px; }
+  .home-report { grid-template-columns: minmax(0,1fr) auto; gap: 5px 8px; }
+  .home-report .report-state { grid-area: 1/2; justify-self: end; }
+  .home-report .home-link { text-align: right; }
+  .home-link { min-height: 40px; }
+}

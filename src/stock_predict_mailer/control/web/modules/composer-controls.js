@@ -758,6 +758,7 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
+    marketConsent: () => [marketId, marketContextId].some(id => selectedTools.includes(id) && toolConsent(id)),
     toolSnapshot: () => [...selectedTools],
     restoreTools(values, legacy = false) {
       RoleTools.clear();

@@ -286,7 +286,7 @@ window.ConsoleGuide = (() => {
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}
   };
-  return {load, render, resolve, showChapter, remember, saveReadingContext, restoreReadingContext, task(value) {
+  return {draftReady, load, render, resolve, showChapter, remember, saveReadingContext, restoreReadingContext, task(value) {
     if (!AnalysisMode.sameOwner(scope) || !topLevel(value) || taskMode(value) !== 'standard') return;
     recent = {status: 'ready', data: value};
     render();

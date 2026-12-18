@@ -12,6 +12,11 @@ window.PersonalWatchlist = (() => {
   }
   function choose(s, symbol) {
     if (!current(s) || s.busy || $('task-form').inert) return;
+    if (document.body.dataset.view === 'home') {
+      reset();
+      StockLookup.open(symbol);
+      return;
+    }
     let payload;
     try { payload = JSON.parse($('task-data').value); } catch (_) { /* keep the raw draft intact */ }
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
@@ -62,7 +67,7 @@ window.PersonalWatchlist = (() => {
       row.setAttribute('role', 'listitem');
       const select = button(symbol, () => choose(s, symbol));
       select.dataset.watchSymbol = symbol;
-      select.setAttribute('aria-label', '填写标的 ' + symbol);
+      select.setAttribute('aria-label', (document.body.dataset.view === 'home' ? '查询标的 ' : '填写标的 ') + symbol);
       const market = {SH:'上海', SZ:'深圳', BJ:'北京'}[symbol.slice(-2)];
       const remove = button('移除', () => {
         if (!current(s) || s.busy) return;
@@ -94,6 +99,7 @@ window.PersonalWatchlist = (() => {
       if (!current(s)) return;
       const same = next.revision === s.data?.revision;
       s.data = next;
+      window.ResearchHome?.watchChanged(next, s.scope);
       render(s);
       if (action === 'add') input.value = '';
       status.textContent = !action ? '支持沪、深、北市场代码。' : action === 'remove' ?
@@ -122,7 +128,10 @@ window.PersonalWatchlist = (() => {
     const scope = AnalysisMode.capture();
     if (scope.mode !== 'standard' || dialog.open || $('task-form').inert) return;
     session = {scope};
-    input.value = subject.value.trim();
+    const home = document.body.dataset.view === 'home';
+    input.value = home ? '' : subject.value.trim();
+    $('watch-help').textContent = home ? '选择代码可查询本人研究记录。行情查询需单独授权。' :
+      '选择代码仅填写分析标的。请核对预测资料，行情查询需单独授权。';
     dialog.showModal();
     input.select();
     return request(session);
