@@ -1,13 +1,21 @@
-"""在一次性测试工作区重放业务链路，保留合成任务及脱敏回执。"""
+"""在一次性测试工作区重放业务链路，仅保留固定字段的合成验收回执。"""
+import argparse
 import json
-import re
+import os
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from functools import wraps
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+
+if __package__:
+    from .business_scenario_receipts import ScenarioReceipt, legacy_projection
+else:
+    from business_scenario_receipts import ScenarioReceipt, legacy_projection
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = {
@@ -47,133 +55,144 @@ CASES = {
     "35-forecast-stats": "test_forecast_journey.ForecastJourneyTests.test_paired_statistics",
     "36-market-observation": "test_market_observation.MarketObservationTests.test_approved_day_only_preview_confirm_and_replay",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
+    "37-watchlist-schedule": "test_workflow_trigger_business.TriggerBusinessTests.test_copied_watchlist_runs_once_at_grace_boundary_then_skips_an_expired_day",
+    "38-watchlist-basis": "test_workflow_template_integrity.ComparableTemplatesTests.test_watchlist_accepts_aligned_backward_adjustment_only_when_all_three_match",
+    "39-joint-review": "test_workflow_joint_review.JointReviewTests.test_two_independent_perspectives_require_owner_and_survive_restart_without_new_calls",
+    "40-joint-rejection": "test_workflow_joint_review.JointReviewTests.test_no_consensus_is_published_if_returned_unchecked_or_timed_out",
+    "41-joint-failure": "test_workflow_joint_review.JointReviewTests.test_second_model_failure_never_reaches_approval_or_delivers_the_first_opinion",
+    "42-trigger-revocation": "test_workflow_trigger_business.TriggerBusinessTests.test_revoking_tool_permission_blocks_both_a_scheduled_slot_and_a_reserved_event",
+    "43-subgraph-replay": "test_workflow_replay_integrity.WorkflowIntegrityTests.test_replay_counts_parallel_subgraph_retries_and_recoveries_without_outputs",
+    "44-replay-lost-binding": "test_workflow_replay_integrity.WorkflowIntegrityTests.test_matching_import_id_cannot_claim_a_task_after_its_owner_binding_is_lost",
+    "45-replay-reassignment": "test_workflow_replay_integrity.WorkflowIntegrityTests.test_matching_revision_cannot_claim_a_task_after_reassignment",
+    "46-knowledge-versions": "test_knowledge_point_in_time.KnowledgePointInTimeTests.test_same_day_versions_selected_by_availability_even_if_imported_backwards",
+    "47-knowledge-row-time": "test_knowledge_point_in_time.KnowledgePointInTimeTests.test_row_time_excludes_late_and_invalid_values_in_both_retrieval_modes",
+    "48-knowledge-deletion": "test_knowledge_point_in_time.KnowledgePointInTimeTests.test_pending_delete_blocks_citation_and_deleting_current_does_not_restore_older_hits",
+    "49-knowledge-revalidation": "test_knowledge_point_in_time.KnowledgePointInTimeTests.test_rag_rechecks_before_and_after_generation_and_clears_stale_response",
+    "50-retired-attachments": "test_workflow_replay_integrity.WorkflowIntegrityTests.test_retired_file_is_rejected_on_admission_extraction_and_property_lookup",
+    "51-task-reassignment": "test_task_submission_integrity.AdmissionTests.test_reassigned_binding_is_hidden_from_reports_and_tools",
+    "52-task-no-relaunch": "test_task_submission_integrity.AdmissionTests.test_deleted_or_corrupt_receipt_never_relaunches",
+    "53-submission-rollback": "test_task_submission_integrity.AdmissionTests.test_duplicate_claim_rolls_back_task_turn_and_conversation",
+    "54-plugin-lifecycle": "test_workbench_plugin_lifecycle.WorkbenchPluginLifecycleTests.test_versioned_openapi_install_review_change_rollback_revoke_and_replay",
 }
 
 
-PRIVATE = ("secret", "token", "password", "key", "cookie", "authorization", "reasoning_content",
-           "recipient", "preview_id", "candidate_id", "_path", "__rendered_content", "owner")
-ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+")
-
-
 def clean(obj):
-    if isinstance(obj, (list, tuple)):
-        return [clean(item) for item in obj]
-    if isinstance(obj, dict):
-        return {key: clean(value) for key, value in obj.items()
-                if not any(part in key.lower() for part in PRIVATE)}
-    if isinstance(obj, str) and "@" in obj:
-        return ADDRESS.sub("[地址已隐藏]", obj)
-    return obj
+    """Read-only compatibility projection for the original receipt tests."""
+    return legacy_projection(obj)
 
 
 def forecast_receipt(request, response):
-    """Retain the matched IDs and scores without logging observation input or credentials."""
-    if not response.is_success:
-        return {"error": response.json()["error"]["code"]}
-    body = response.json()
-    if request.url.path == "/api/forecasts":
-        return {"filter": dict(request.url.params), "result": body}
-    fields = ("state", "persisted", "forecast_id", "forecast_record_id", "observation_id", "as_of", "metrics",
-              "quality", "collected_at", "fallback")
-    receipt = {key: body[key] for key in fields if key in body}
-    if "record" in body:
-        receipt["forecast_id"] = body["record"]["forecast_id"]
-        receipt["evaluation_ids"] = [row["evaluation_id"] for row in body["evaluations"]]
-    if "evaluation" in body:
-        receipt.update({key: body["evaluation"][key] for key in ("evaluation_id", "evaluated_at", "metrics")})
-    return receipt
+    """Project one response. A full exercise shares one correlation key across its requests."""
+    receipt = ScenarioReceipt()
+    receipt.request(request, response)
+    return receipt.requests[0].get("forecast", {}) if receipt.requests else {}
+
+
+class _Result(unittest.TestResult):
+    def __init__(self):
+        super().__init__()
+        self.subtests = 0
+
+    def addSubTest(self, test, subtest, err):
+        self.subtests += 1
+        super().addSubTest(test, subtest, err)
+
+
+def _observe(receipt, cls, method, name):
+    original = getattr(cls, method)
+
+    @wraps(original)
+    def observed(*args, **kwargs):
+        try:
+            value = original(*args, **kwargs)
+        except Exception as exc:
+            receipt.operation(name, error=exc)
+            raise
+        receipt.operation(name, value)
+        return value
+
+    return patch.object(cls, method, observed)
 
 
 def collect(case, folder):
+    from stock_predict_mailer.control.orchestrator import Orchestrator
     from stock_predict_mailer.control.store import Store
+    from stock_predict_mailer.control.workflow_schedule import WorkflowSchedule
+    from stock_predict_mailer.private_knowledge.service import Knowledge
 
-    calls, runs, stores = [], {}, {}
-    store_task = Store.task
+    name = case.id()
+    if name not in CASES.values():
+        raise ValueError("只允许运行已登记的本地演练")
+    if folder.exists():
+        raise FileExistsError("演练回执已存在")
+    receipt = ScenarioReceipt()
+    store_task, store_event, send = Store.task, Store.append_event, httpx.Client.send
 
     def record_store(store, tid, value=None, **options):
         task = store_task(store, tid, value, **options)
         if value is not None:
-            stores[tid] = store
+            receipt.task(task)
         return task
-    original = httpx.Client.send
+
+    def record_event(store, tid, value):
+        result = store_event(store, tid, value)
+        receipt.event(tid, value)
+        return result
 
     def capture(client, request, **options):
-        response = original(client, request, **options)
-        path = request.url.path
-        tool_read = path == "/api/memory/tools/history" and request.method == "GET"
-        preview = path == "/api/memory/tools/preview" and request.method == "POST"
-        forecast = path == "/api/forecasts" or path.startswith("/api/tasks/") and path.endswith((
-            "/forecast", "/forecast/preview", "/forecast/evaluate", "/forecast/market-observation"))
-        if request.url.host != "127.0.0.1" or not (forecast or preview or tool_read or path.startswith((
-                "/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist"))):
-            return response
-        item = {"port": request.url.port, "path": path, "method": request.method, "status": response.status_code, "mode": request.headers.get("X-Analysis-Mode")}
-        if request.method == "POST" and (path == "/api/tasks" or path.endswith(("/runs", "/continue"))):
-            item["input"] = request.read().decode("utf8")
-            item["input"] = json.loads(item["input"])
-        if preview and response.is_success:
-            item["checks"] = response.json()["checks"]
-        if tool_read and response.is_success:
-            item["filter"] = dict(request.url.params)
-            item["history"] = response.json()
-        if path == "/api/memory/watchlist" and response.is_success:
-            item["watchlist"] = response.json()
-        summaries = ("/api/tasks/research", "/api/tasks/reports", "/api/tasks/stock", "/api/tasks/compare")
-        if path in summaries and response.is_success:
-            item[path.rsplit("/", 1)[-1]] = response.json()
-        if forecast:
-            item["forecast"] = forecast_receipt(request, response)
-        if forecast or tool_read or request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", *summaries) or path.endswith("/report"):
-            calls.append(item)
-        if response.status_code == 202 and not path.endswith("/continue"):
-            item["id"] = response.json().get("id")
-        if path.startswith("/api/tasks/") and path.count("/") == 3 and request.method == "GET" and response.is_success:
-            task = response.json()
-            if task.get("status", {}).get("state") in ("completed", "failed", "canceled"):
-                tid = task["id"]
-                if tid not in runs:
-                    events = []
-                    server = getattr(case, "servers", {}).get(request.url.port, getattr(case, "server", None))
-                    store = stores.get(tid) or server.store
-                    while chunk := store.events(tid, events[-1]["seq"] if events else 0):
-                        events.extend(chunk)
-                    runs[tid] = {"state": task["status"]["state"], "events": events, "result": task.get("artifacts"),
-                                 "nodes": [event for event in events if event["kind"] == "node_result"]}
+        if request.url.host not in ("127.0.0.1", "::1", "localhost") or request.url.port == 8767:
+            raise RuntimeError("仅允许临时回环服务")
+        response = send(client, request, **options)
+        receipt.request(request, response)
         return response
 
-    def collect_stored_tasks():
-        for tid, store in list(stores.items()):
-            task = store_task(store, tid)
-            events = store.events(tid)
-            runs[tid] = {"state": task["status"]["state"], "events": events, "result": task.get("artifacts"),
-                         "nodes": [event for event in events if event["kind"] == "step"]}
-
-    if case.id().startswith(("test_control.OrchestrationTests.", "test_role_tools.RoleToolTests.", "test_forecast_tasks.TaskFlowTests.")):
-        setup = case.setUp
-
-        def prepare():
-            setup()
-            case.addCleanup(collect_stored_tasks)
-
-        case.setUp = prepare
-    with patch.object(httpx.Client, "send", capture), patch.object(Store, "task", record_store):
-        result = unittest.TextTestRunner(verbosity=2).run(case)
-    ok = result.wasSuccessful() and not result.skipped
-    evidence = {"synthetic": True, "test": case.id(), "passed": ok, "requests": calls, "runs": runs}
-    folder.write_text(json.dumps(clean(evidence), ensure_ascii=False, indent=2), encoding="utf8")
+    result = _Result()
+    # The unittest traceback, fixture prints and subtest parameters may include
+    # request bodies, headers and local paths. Only fixed counters leave this scope.
+    with ExitStack() as stack:
+        sink = stack.enter_context(open(os.devnull, "w", encoding="utf8"))
+        stack.enter_context(redirect_stdout(sink))
+        stack.enter_context(redirect_stderr(sink))
+        stack.enter_context(patch.object(httpx.Client, "send", capture))
+        stack.enter_context(patch.object(Store, "task", record_store))
+        stack.enter_context(patch.object(Store, "append_event", record_event))
+        stack.enter_context(_observe(receipt, Orchestrator, "submit", "submit"))
+        stack.enter_context(_observe(receipt, WorkflowSchedule, "status", "schedule"))
+        for method in ("search", "citation", "retire", "delete", "check_hits"):
+            stack.enter_context(_observe(receipt, Knowledge, method, method))
+        case.run(result)
+    counters = {"tests": result.testsRun, "subtests": result.subtests, "errors": len(result.errors),
+                "failures": len(result.failures), "skipped": len(result.skipped)}
+    provider_requests = getattr(getattr(case, "provider", None), "requests", None)
+    if type(provider_requests) is list:
+        counters["model_requests"] = len(provider_requests)
+    ok = (result.testsRun == 1 and result.wasSuccessful() and not result.skipped and not result.expectedFailures
+          and bool(receipt.requests or receipt.runs or receipt.operations))
+    evidence = {"schema_version": 2, "synthetic": True, "test": name, "passed": ok, "checks": counters,
+                "requests": receipt.requests, "runs": receipt.runs, "operations": receipt.operations}
+    payload = json.dumps(evidence, allow_nan=False, ensure_ascii=False, indent=2)
+    with folder.open("x", encoding="utf8") as stream:
+        stream.write(payload)
     return ok
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--case", action="append", choices=CASES, help="仅复测指定场景，可重复指定。默认运行全部场景")
+    selected = parser.parse_args(argv).case or list(CASES)
     sys.path.insert(0, str(ROOT / "tests"))
     (ROOT / ".tmp").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=ROOT / ".tmp", prefix="scenarios-"))
-    print("合成数据验收记录", folder, flush=True)
+    print("合成数据验收记录", folder.relative_to(ROOT).as_posix(), flush=True)
     results = []
-    for label, name in CASES.items():
+    for label in dict.fromkeys(selected):
+        name = CASES[label]
         suite = unittest.defaultTestLoader.loadTestsFromName(name)
         case, = suite
-        results.append(collect(case, folder / (label + ".json")))
+        ok = case.id() == name and collect(case, folder / (label + ".json"))
+        results.append(ok)
+        print(label, "通过" if ok else "未通过", flush=True)
+    print(f"合成业务演练 {sum(results)} / {len(results)} 组通过", flush=True)
     return int(not all(results))
 
 
