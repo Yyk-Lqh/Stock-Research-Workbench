@@ -333,11 +333,12 @@ window.ComposerControls = (() => {
     }
     return '';
   }
-  function toolChoices(host) {
+  function toolChoices(host, target) {
     const scope = AnalysisMode.capture(), cid = $('conversation-id').value;
     const owns = () => host.contains(search) && active === 'tools' && AnalysisMode.current(scope) && cid === $('conversation-id').value;
     const search = text(host, 'input', '');
     search.type = 'search'; search.placeholder = '搜索已安装工具';
+    if (target) search.value = target.name;
     search.setAttribute('aria-label', search.placeholder);
     const status = text(host, 'p', '正在读取已安装工具…', 'hint');
     status.role = 'status';
@@ -375,7 +376,8 @@ window.ComposerControls = (() => {
       for (const item of [
         ...available, ...selectedTools.filter(id => !available.some(item => item.id === id)).map(id => ({id, name:id}))
       ]) {
-        if (![item.name, item.source, item.description].join(' ').normalize('NFKC').toLowerCase().includes(query)) continue;
+        if (target ? item.id !== target.id :
+          ![item.name, item.source, item.description].join(' ').normalize('NFKC').toLowerCase().includes(query)) continue;
         const reason = reasonFor(item);
         const label = text(list, 'label', '', 'check');
         const field = document.createElement('input'); field.type = 'checkbox';
@@ -418,7 +420,8 @@ window.ComposerControls = (() => {
           ([...list.querySelectorAll('input')].find(input => input.dataset.analysisTool === item.id && !input.disabled) || search).focus();
         };
       }
-      if (query && !list.childElementCount && !loading) text(list, 'p', '没有匹配的工具。', 'hint');
+      if (query && !list.childElementCount && !loading) text(list, 'p',
+        target ? '此工具已不在安装列表中。请打开工具中心核对。' : '没有匹配的工具。', 'hint');
       list.scrollTop = offset;
       if (focusKey) ([...list.querySelectorAll('[data-analysis-tool]:not(:disabled),[data-remove-analysis-tool],[data-edit-ticker]')].find(node =>
         (node.dataset.analysisTool || node.dataset.removeAnalysisTool || node.dataset.editTicker) === focusKey) || search).focus({preventScroll:true});
@@ -462,7 +465,7 @@ window.ComposerControls = (() => {
       loading = true; error = ''; paint();
       ToolsCenter.loadInstalled().catch(failure => { error = failure.message; }).finally(() => {loading = false; paint(); refreshToolPreview?.();});
     }
-    search.oninput = paint;
+    search.oninput = () => { target = null; paint(); };
     read();
   }
   function categories() {
@@ -620,7 +623,7 @@ window.ComposerControls = (() => {
     flushEffort=effortPicker(panel,{model:modelName.textContent,effective,select,resetEffort:()=>select(''),openModels});
     positionOptions();
   }
-  function show(kind,source){
+  function show(kind,source,target){
     if(active===kind){close();return;}
     if(kind==='expert'&&!desktop.matches&&!$('report-inspector').hidden) {
       window.Workbench?.inspector(false);
@@ -641,7 +644,7 @@ window.ComposerControls = (() => {
       title('专家');expertChoices(panel);
       if (!ToolsCenter.installedCatalog()) ToolsCenter.loadInstalled().catch(() => {});
     }else if(kind==='tools'){
-      title('本轮工具');toolChoices(panel);
+      title('本轮工具');toolChoices(panel,target);
     }else if(kind==='permission'){
       title('操作权限');
       row('仅分析与生成报告',()=>{$('task-notify').checked=false;changed($('task-notify'));showPermission();},!$('task-notify').checked);
@@ -765,6 +768,12 @@ window.ComposerControls = (() => {
       if(AnalysisMode.active()!=='standard'||!id||id==='general')return;
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
+    },
+    toolReason,
+    locateTool(item) {
+      if (document.body.dataset.view !== 'analysis' || AnalysisMode.active() !== 'standard') return;
+      close();
+      show('tools',toolButton,item);
     },
     marketState() {
       const expert = currentExpert();

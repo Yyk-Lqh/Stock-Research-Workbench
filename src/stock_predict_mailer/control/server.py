@@ -64,6 +64,7 @@ CONSOLE_ASSETS = {
     "/workflow-templates.js": ("workflow-templates.js", "text/javascript; charset=utf-8"),
     "/stock-lookup.css": ("stock-lookup.css", "text/css; charset=utf-8"),
     "/report-comparison.css": ("report-comparison.css", "text/css; charset=utf-8"),
+    "/common-tools.css": ("common-tools.css", "text/css; charset=utf-8"),
     "/market-settings.css": ("market-settings.css", "text/css; charset=utf-8"),
     "/research-home.css": ("research-home.css", "text/css; charset=utf-8"),
     "/report-center.css": ("report-center.css", "text/css; charset=utf-8"),

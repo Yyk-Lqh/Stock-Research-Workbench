@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/workflow-templates.css">
 <link rel="stylesheet" href="/research-home.css">
 <link rel="stylesheet" href="/market-settings.css">
+<link rel="stylesheet" href="/common-tools.css">
 <link rel="stylesheet" href="/report-center.css">
 <link rel="stylesheet" href="/report-comparison.css">
 <link rel="stylesheet" href="/stock-lookup.css">
@@ -191,6 +192,7 @@
     <header class="home-head">
       <h1 id="home-title" tabindex="-1">研究首页</h1>
       <div class="actions">
+        <button id="home-tools" class="btn" type="button" aria-haspopup="dialog">常用工具</button>
         <button id="home-return" type="button" class="btn">分析工作台</button>
         <button id="home-new" type="button" class="btn primary">新建分析</button>
       </div>
@@ -323,6 +325,7 @@
           </ol>
           <p><strong>最近研究</strong> 打开「分析资料」→「最近研究」，按标的查看本人的已完成报告。「全部报告」可回看早期结果。「继续分析」打开原会话的最新一轮，请核对草稿和预测有效期后再发送。</p>
           <p><strong>研究首页</strong> 点击侧栏房屋图标，可查询证券、回看最近报告或管理自选股。继续工作时点击右上角的工作台按钮。新建分析会另开会话。打开「数据源设置」可查看行情源、暂停大厅自动刷新或移除草稿中的行情工具。本轮查询需在工作台按标的授权。</p>
+          <p><strong>常用工具</strong> 从研究首页查看本人普通分析中的最近调用、使用次数和已安装工具。展开后可核对使用条件和最近三条记录。进入工作台只定位工具，仍需自行勾选。</p>
           <p><strong>快速股票查询</strong> 普通模式点击侧栏放大镜，输入 SH600519 或 600519.SH。只填六位数字时请选择市场。可回看个人报告、加入自选或新建分析。这里不核验证券是否上市，也不自动获取行情。</p>
           <p><strong>自选股</strong> 在「分析资料」打开「自选股」，输入如 600519.SH 的代码后添加。选择已保存的代码即可预填标的。点击「历史报告」可直接回看该证券的研究。已有其他证券的预测或图表时请先新建分析。查询行情需另行授权。</p>
           <p><strong>草稿与恢复</strong> 草稿按工作区、身份、模式和会话恢复。遇到会话读取失败，可从工作台重新读取；进度暂未更新时，到 <a href="#overview/records" data-guide-topic="records">任务记录</a> 核对原请求。</p>
@@ -1582,6 +1585,30 @@
   <p id="recent-status" class="hint memory-content" role="status"></p>
   <div id="recent-list" aria-label="研究报告"></div>
   <button class="btn mt-16" type="button" id="recent-more" hidden>加载更多</button>
+</dialog>
+
+<dialog id="common-dialog" class="plugin-dialog account-dialog" aria-labelledby="common-title">
+  <header class="plugin-dialog-head">
+    <h2 id="common-title">常用工具</h2>
+    <div class="actions">
+      <button type="button" class="home-link" id="common-refresh">刷新</button>
+      <button type="button" class="btn tiny" id="common-close" autofocus>关闭</button>
+    </div>
+  </header>
+  <div class="common-filters" role="group" aria-label="工具列表">
+    <button type="button" data-common-order="recent" aria-pressed="true">最近使用</button>
+    <button type="button" data-common-order="count" aria-pressed="false">使用次数</button>
+    <button type="button" data-common-order="installed" aria-pressed="false">已安装</button>
+  </div>
+  <input id="common-search" type="search" placeholder="搜索工具名称或来源" aria-label="搜索工具名称或来源" maxlength="120" autocomplete="off">
+  <p id="common-status" class="hint" role="status"></p>
+  <div id="common-errors"></div>
+  <div id="common-list"></div>
+  <button type="button" class="home-link" id="common-more" hidden>加载更多</button>
+  <footer>
+    <button type="button" class="home-link" id="common-manage">管理工具</button>
+    <button type="button" class="btn" id="common-return">返回分析工作台</button>
+  </footer>
 </dialog>
 
 <dialog id="sources-dialog" class="plugin-dialog account-dialog" aria-labelledby="sources-title">

@@ -111,6 +111,7 @@ window.ResearchHome = (() => {
     if (!session) return;
     session.controller.abort();
     session = null;
+    CommonTools.reset();
     MarketSettings.reset();
     StockLookup.leaveHome();
     RecentResearch.reset();

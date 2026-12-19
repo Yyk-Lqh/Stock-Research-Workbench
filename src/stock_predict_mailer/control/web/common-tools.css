@@ -1,0 +1,59 @@
+#common-dialog {
+  width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
+  overflow: auto; padding: 20px 24px; overflow-wrap: anywhere;
+}
+#common-dialog h2 { margin: 0; font-size: 20px; }
+#common-dialog button { min-height: 40px; }
+#common-dialog .home-link { font-size: 14px; }
+#common-dialog .plugin-dialog-head .actions { gap: 8px; }
+#common-dialog .plugin-dialog-head button { min-height: 36px; font-size: 13px; }
+#common-dialog .plugin-dialog-head .home-link { color: var(--accent); background: none; }
+#common-dialog .home-link:hover { text-decoration: underline; }
+#common-dialog .home-link:disabled { color: var(--ink-3); }
+.common-filters {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  border-radius: 12px; padding: 4px; margin: 16px 0 12px; background: var(--surface-2);
+}
+.common-filters button {
+  border: none; border-radius: 8px; background: none; color: var(--ink-2);
+  font-size: 14px; font-weight: 550; cursor: pointer;
+}
+.common-filters button[aria-pressed="true"] {
+  background: var(--surface); color: var(--accent); box-shadow: 0 1px 4px #142c5a1a;
+}
+#common-search { width: 100%; min-width: 0; height: 42px; font-size: 15px; }
+#common-dialog #common-status { margin: 10px 0; color: var(--ink-2); font-size: 13px; }
+#common-errors > div, #common-dialog footer, .common-history > div {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+#common-errors > div, .common-reason { color: var(--warn); font-size: 14px; }
+.common-row { border-top: 1px solid var(--rule); }
+.common-summary {
+  width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto 16px;
+  gap: 12px; padding: 11px 2px; color: var(--ink); border: none; background: transparent;
+  text-align: left; cursor: pointer; font-size: 15px;
+}
+.common-summary small { display: block; margin-top: 4px; color: var(--ink-3); font-size: 13px; }
+.common-summary strong { font-weight: 600; }
+.common-summary:hover strong, .common-summary[aria-expanded="true"] strong { color: var(--accent); }
+.common-arrow { color: var(--ink-3); text-align: center; font-size: 22px; }
+.common-summary[aria-expanded="true"] .common-arrow { transform: rotate(90deg); }
+.common-badge { background: var(--surface-2); color: var(--ink-2); padding: 4px 8px; border-radius: 7px; font-size: 12px; }
+.common-badge[data-ready="true"] { background: var(--accent-soft); color: var(--accent); }
+.common-detail {
+  margin: 0 0 14px; padding: 14px 16px; border-radius: 12px;
+  background: var(--surface-2); color: var(--ink-2); font-size: 14px; line-height: 1.6;
+}
+#common-dialog .common-detail p { margin: 0 0 4px; }
+.common-source { color: var(--ink); font-weight: 600; }
+.common-history { border-top: 1px solid var(--rule); padding-top: 8px; margin-top: 2px; font-size: 13px; }
+.common-history > div { gap: 2px 8px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+#common-dialog footer { margin: 0; padding-top: 12px; border-top: 1px solid var(--rule); }
+@media(max-width: 540px) {
+  #common-dialog { padding: 14px 16px; }
+  .common-summary { gap: 6px; }
+  .common-detail { padding: 12px; }
+  .common-filters button { padding: 0; font-size: 13px; }
+  #home-tools, #home-return, #home-new { font-size: 13px; white-space: nowrap; }
+  .home-head .actions { gap: 6px; }
+}

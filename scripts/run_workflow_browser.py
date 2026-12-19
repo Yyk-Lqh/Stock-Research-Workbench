@@ -135,6 +135,7 @@ GROUPS = {
                  options=("--expert-fixture",)),
         Scenario("market-settings", "browser_market_settings.js", 19583, "sourcesQA", query="#home", viewport="375x812",
                  options=("--market-context-fixture", "--expert-fixture")),
+        Scenario("common-tools", "browser_common_tools.js", 19584, "commonQA", query="#home", viewport="375x812"),
         Scenario("research-home", "browser_research_home.js", 19579, "homeQA", viewport="375x812"),
         Scenario("stock-lookup", "browser_stock_lookup.js", 19577, "lookupQA", query="#analysis", viewport="375x812"),
         Scenario("report-comparison", "browser_report_comparison.js", 19578, "comparisonQA", query="#reports"),
@@ -567,10 +568,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif stage == "ticker-corrected" and scenario.name == "market-context":
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
-                elif stage in ("sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
+                elif stage in ("common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
                                "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
-                    if stage in ("call-chain", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark"):
+                    if stage in ("call-chain", "common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark"):
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
                     for size in sizes:
                         browser("viewport", size)
@@ -578,9 +579,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             const layer=document.querySelector('#comparison-dialog[open]') ||
                                 [...document.querySelectorAll('dialog[open]')].at(-1) || document.documentElement;
                             if (layer.scrollWidth > layer.clientWidth+1) return false;
-                            if (window.sourcesQA) {
+                            if (window.sourcesQA || window.commonQA) {
                                 const controls=[...layer.querySelectorAll('button,input')].filter(el=>el.checkVisibility());
-                                const fits=layer.id==='sources-dialog' && controls.length>=6 && controls.every(el=>{
+                                const expected=window.commonQA?'common-dialog':'sources-dialog';
+                                const fits=layer.id===expected && controls.length>=6 && controls.every(el=>{
                                     el.scrollIntoView({block:'nearest',behavior:'instant'});
                                     const r=el.getBoundingClientRect();
                                     return r.width>0 && r.height>0 && r.left>=0 && r.right<=innerWidth+1 &&
