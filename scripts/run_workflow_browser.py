@@ -37,6 +37,7 @@ class Scenario:
     success: tuple[str, ...] = SUCCESS
     reload_on_pass: bool = False
     viewport: str = "1600x1000"
+    dataset_checks: int = 0
 
 
 HTTP_FIXTURE = "browser_workflow_http_fixture.py"
@@ -171,6 +172,16 @@ GROUPS = {
                  options=("--expert-fixture",)),
         Scenario("tool-input-preview", "browser_tool_input_preview.js", 19595, "toolInputPreviewQA", query="#analysis",
                  options=("--tool-http-port", "19596", "--expert-fixture")),
+    ),
+    "desktop": (
+        Scenario("desktop-archive", "browser_desktop_archive.js", 19597, "desktopArchiveCheck", query="#analysis",
+                 options=("--forecast-fixtures",), viewport="1440x900", dataset_checks=4),
+        Scenario("desktop-library", "browser_desktop_library.js", 19598, "desktopLibraryCheck", query="#analysis",
+                 options=("--forecast-fixtures",), viewport="1280x720", dataset_checks=5),
+        Scenario("desktop-records", "browser_desktop_records.js", 18853, "desktopRecordsTest", query="#analysis",
+                 options=("--record-fixtures",), viewport="1280x800", dataset_checks=7),
+        Scenario("desktop-intake", "browser_desktop_intake.js", 19599, "desktopIntakeTest", fixture="browser_intake_fixture.py",
+                 viewport="1440x900", dataset_checks=8),
     ),
 }
 
@@ -448,6 +459,25 @@ def check_console_not_found(browser, origin: str, folder: Path) -> dict:
             "browser_back": restored, "narrow": narrow, "keyboard_focus": True, "home": home}
 
 
+def desktop_checks(scenario, browser):
+    """The original desktop scripts publish their assertions on the document body."""
+    deadline = time.monotonic() + 145
+    while time.monotonic() < deadline:
+        result = read_object(browser("js", f"document.body.dataset.{scenario.qa} || '{{}}'"))
+        if not result:
+            time.sleep(.18)
+            continue
+        if "error" in result:
+            raise RuntimeError(f"{scenario.name}: {result['error']}")
+        checks = result.get("checks")
+        if (not isinstance(checks, list) or len(checks) != scenario.dataset_checks
+                or not all(isinstance(item, str) and item.strip() for item in checks)
+                or len(set(checks)) != len(checks)):
+            raise RuntimeError(f"{scenario.name}: 桌面验收回执缺失、重复或格式错误")
+        return {"stage": "passed", "checks": checks}
+    raise RuntimeError(f"{scenario.name}: 等待桌面验收回执超时")
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
@@ -504,6 +534,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.prepare:
         browser("js", scenario.prepare)
     browser("eval", "tests/" + script)
+    if scenario.dataset_checks:
+        result = desktop_checks(scenario, browser)
+        view = read_object(browser("js", "JSON.stringify({width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth})"))
+        if f"{view['width']}x{view['height']}" != scenario.viewport or view["overflow"] > 1:
+            raise RuntimeError(f"{scenario.name}: 桌面视口或页面宽度异常 {view}")
+        result["viewport"] = view
+        browser("screenshot", "--viewport", str(folder / f"desktop-{scenario.viewport}.png"))
+        # A full-page capture of an already scrolled intake page paints the
+        # sticky header across the middle of the form.
+        if scenario.name == "desktop-intake":
+            browser("js", "window.scrollTo({top:0,behavior:'instant'})")
+        return result
     if not scenario.qa:
         result = read_object(browser("js", "window.checkWorkflowCatalog()"))
         if result.get("registered") is not True:

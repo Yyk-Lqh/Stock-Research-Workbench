@@ -11,6 +11,26 @@ from unittest.mock import patch
 from scripts import run_workflow_browser as runner
 
 
+class DesktopReceiptTests(unittest.TestCase):
+    def test_desktop_group_uses_separate_seed_data_and_fixed_check_counts(self):
+        cases = {case.name: case for case in runner.GROUPS["desktop"]}
+        self.assertEqual({name: case.dataset_checks for name, case in cases.items()},
+                         {"desktop-archive": 4, "desktop-library": 5, "desktop-records": 7, "desktop-intake": 8})
+        self.assertEqual(cases["desktop-archive"].options, ("--forecast-fixtures",))
+        self.assertEqual(cases["desktop-records"].options, ("--record-fixtures",))
+        self.assertEqual(cases["desktop-intake"].fixture, "browser_intake_fixture.py")
+
+    def test_only_complete_distinct_desktop_assertions_can_pass(self):
+        case = runner.Scenario("archive", "test.js", 18851, "desktopArchiveCheck", dataset_checks=2)
+        checks = ["first", "second"]
+        for item in ({"checks": ["first"]}, {"checks": [1, 2]}, {"checks": ["", "valid"]},
+                     {"checks": ["x", "x"]}, {"checks": checks, "error": "failed"}, {"checks": "ok"}):
+            with self.subTest(item=item), self.assertRaises(RuntimeError):
+                runner.desktop_checks(case, lambda *args, payload=item: json.dumps(payload))
+        self.assertEqual(runner.desktop_checks(case, lambda *args: json.dumps({"checks": checks, "extra": "private"})),
+                         {"stage": "passed", "checks": checks})
+
+
 class BrowserRunReportTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
