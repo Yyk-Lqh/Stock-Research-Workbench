@@ -9,7 +9,7 @@
   const card = id => cards().find(node => node.dataset.binding === id);
   const field = id => [...$('composer-popover').querySelectorAll('[data-analysis-tool]')].find(node => node.dataset.analysisTool === id);
   async function wait(read, label) {
-    const deadline = Date.now() + 16000;
+    const deadline = Date.now() + (label.startsWith('screenshot ') ? 90000 : 16000);
     do {
       const result = await read();
       if (result) return result;
@@ -166,6 +166,10 @@
       return input;
     };
     assert(!$('role-main-max_calls') && !$('role-main-timeout_seconds'), 'Main should use the global budget');
+    assert(!$('role-main-budget_usd') && !limit('prediction','budget_usd',-0.01).checkValidity() &&
+      !limit('risk','budget_usd',101).checkValidity(),'Incorrect budget scope or bounds');
+    assert(limit('prediction','budget_usd',0).checkValidity() && limit('risk','budget_usd',0.0125).checkValidity(),
+      'Zero and fractional dollar caps must be accepted');
     assert(!limit('prediction','max_calls',0).checkValidity() && !limit('risk','timeout_seconds',121).checkValidity(),
       'Out-of-range limits should be invalid');
     for (const [index, key] of ['prediction','risk'].entries()) {
@@ -184,13 +188,17 @@
       settings.agents.prediction.tools.join() === ids[0] && settings.agents.risk.tools.join() === ids[1], 'saved Agent settings');
     await wait(() => !settingsDirty && !$('settings-form').querySelector('[type=submit]').disabled, 'role save complete');
     const saved = await api('settings');
+    assert(saved.agents.prediction.budget_usd===0 && saved.agents.risk.budget_usd===0.0125,
+      'Role cost limits did not survive form refresh and save');
     assert(saved.agents.prediction.max_calls === 2 && saved.agents.risk.timeout_seconds === 9,'Limits not persisted');
     limit('risk','max_calls','');
+    limit('risk','budget_usd','');
     limit('risk','timeout_seconds','');
     $('settings-form').requestSubmit();
     await wait(() => !settingsDirty && !$('settings-form').querySelector('[type=submit]').disabled &&
       settings.agents.risk.max_calls === null && settings.agents.risk.timeout_seconds === null, 'inherit limits again');
     assert(settings.agents.prediction.max_calls === 2 && settings.agents.risk.tools[0] === ids[1], 'Clear changed another field');
+    assert(settings.agents.prediction.budget_usd===0 && settings.agents.risk.budget_usd===null,'Zero cap confused with inherited budget');
     limit('risk','max_calls',3);
     limit('risk','timeout_seconds',9);
     $('settings-form').requestSubmit();
@@ -213,7 +221,7 @@
     await screenshot('finance-mcp-report');
     state.checks.push('Both independently installed tools received the prediction cutoff and returned only earlier facts');
 
-    await run(ids, {split:true});
+    const splitReport = await run(ids, {split:true});
     $('report-open').click();
     AnalysisInput.open('report');
     const assigned = await wait(() => [...$('report').querySelectorAll('summary')].find(node =>
@@ -226,6 +234,21 @@
     assert(usage.textContent.includes('已调用 2 / 2 次 · 时限 8 秒') &&
       usage.textContent.includes('已调用 2 / 3 次 · 时限 9 秒'), 'Report omitted role usage');
     await screenshot('role-usage');
+    assert(usage.textContent.includes('费用预留 $0 / $0'),'Zero budget missing from the receipt');
+    const review = $('sec-agent-review');
+    assert(review && splitReport.agent_review.entries.length>=4 && splitReport.agent_review.checks.length,
+      '缺少主分析、角色和汇总记录');
+    for(const entry of splitReport.agent_review.entries) {
+      const node=review.querySelector('[data-review-step="'+entry.step+'"]');
+      assert(node && entry.evidence_ids.every(id=>node.textContent.includes(id)),'报告丢失角色证据 '+entry.step);
+    }
+    const verdicts=review.querySelectorAll('[data-review-conclusion]');
+    assert(verdicts.length===splitReport.agent_review.checks.length && [...verdicts].every((el,i)=>
+      splitReport.agent_review.checks[i].code===el.dataset.reviewConclusion),'结论核对未绑定实际回执');
+    const risk=review.querySelector('[data-review-step="risk"]');
+    risk.querySelector('summary').click();
+    assert(risk.open && review.textContent.includes('共享引用') && risk.textContent.includes(ids[1]),'引用来源与归属缺失');
+    await screenshot('role-evidence');
     state.checks.push('Local roles cited only their assigned supplemental facts and the report preserved both assignments');
 
     const config = await api('settings');
@@ -238,6 +261,8 @@
     await wait(() => $('sec-usage')?.textContent.includes('已调用 1 / 2 次 · 时限 2 秒 · 角色超时') &&
       $('sec-usage').textContent.includes('已调用 2 / 3 次 · 时限 9 秒'), 'degraded report usage');
     await screenshot('role-timeout');
+    const timedOut=$('sec-agent-review').querySelector('[data-review-step="prediction"]');
+    assert(timedOut.textContent.includes('角色超时') && !timedOut.textContent.includes('已完成'),'超时角色被当作已完成');
     state.checks.push('The slow quote timed out. Only the filing reached the successful role and final report.');
 
     await api('memory/experts/research-notes','PUT');

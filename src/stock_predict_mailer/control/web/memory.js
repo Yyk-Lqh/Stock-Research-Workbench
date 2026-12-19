@@ -8488,7 +8488,8 @@ window.RoleTools = (() => {
   };
   const bounds = [
     ['max_calls','调用上限（次）',50],
-    ['timeout_seconds','执行时限（秒）',120]
+    ['timeout_seconds','执行时限（秒）',120],
+    ['budget_usd','费用上限（美元）',100]
   ];
   function limits(row, role) {
     const group = text(row,'div','','grid-2 role-limits');
@@ -8498,9 +8499,9 @@ window.RoleTools = (() => {
       const field = document.createElement('input');
       field.id = 'role-' + role + '-' + key;
       field.type = 'number';
-      field.min = 1;
+      field.min = key === 'budget_usd' ? 0 : 1;
       field.max = max;
-      field.step = 1;
+      field.step = key === 'budget_usd' ? 'any' : '1';
       field.placeholder = '继承运行边界';
       field.value = settings.agents[role][key] ?? '';
       wrap.append(field);
@@ -8511,21 +8512,67 @@ window.RoleTools = (() => {
     for (const [key, label, max] of bounds) {
       const field = $('role-' + role + '-' + key);
       if (!field.validity.valid) {
-        issue(field.id,roles[role] + '的' + label + '应为 1 至 ' + max + ' 的整数，也可以留空。');
+        const hint = key === 'budget_usd' ? '应在 0 至 100 之间' : '应为 1 至 ' + max + ' 的整数';
+        issue(field.id,roles[role] + '的' + label + hint + '，也可以留空。');
         return null;
       }
       result[key] = field.value === '' ? null : field.valueAsNumber;
     }
     return result;
   }
+  const reasons = {ROLE_CALL_LIMIT:'角色调用次数已用完', CHILD_TIMEOUT:'角色超时', BUDGET_EXHAUSTED:'总预算不足',
+    ROLE_BUDGET_EXHAUSTED:'角色费用额度不足',PRICE_REQUIRED:'缺少报价',NO_RESULTS:'未返回可用结论'};
+  function reservation(used) {
+    if (!Number.isFinite(used?.reserved_usd)) return '';
+    return '费用预留 $'+used.reserved_usd+(used.budget_usd==null ? '' : ' / $'+used.budget_usd);
+  }
   function usage(list, children) {
-    const reasons = {ROLE_CALL_LIMIT:'角色调用次数已用完', CHILD_TIMEOUT:'角色超时', BUDGET_EXHAUSTED:'总预算不足'};
     for (const child of children) {
       if (!child.usage) continue;
       const {calls, max_calls, timeout_seconds} = child.usage;
       text(list,'dt',roles[child.role] || child.role);
       text(list,'dd',[`已调用 ${calls} / ${max_calls} 次`, `时限 ${timeout_seconds} 秒`,
-        reasons[child.error] || child.error].filter(Boolean).join(' · '));
+        reasons[child.error] || child.error,reservation(child.usage)].filter(Boolean).join(' · '));
+    }
+  }
+  function review(host,analysis) {
+    const {entries,checks} = analysis.agent_review;
+    const labels = {...roles,main:'主分析',merge:'最终汇总'};
+    const names = {MODEL_UP:'预测上行',MODEL_FLAT:'预测持平',MODEL_DOWN:'预测下行',INSUFFICIENT:'证据不足',
+      MARKET_RISK:'市场风险',DATA_LIMITED:'资料受限',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可核对资料',MODEL_UNVERIFIED:'模型尚未独立验证'};
+    const label = code => names[code] || code;
+    const decisions = {included:'采用',excluded:'排除',limited:'保留限制'};
+    const rationale = {direction_conflict:'与上游方向不一致',missing_prediction:'没有引用原预测',prediction_match:'方向和原预测一致',
+      insufficient_evidence:'现有证据不足',reviewed:'已核对角色返回的依据'};
+    const facts = new Map((analysis.facts || []).map(f=>[f.id,f]));
+    const refs = (node,ids) => {
+      for (const id of ids || []) {
+        const fact = facts.get(id);
+        const source = fact ? [fact.name,fact.source,fact.available_at?'可用 '+fmt(fact.available_at):''].filter(Boolean).join(' · ') :
+          id==='prediction:'+analysis.prediction.prediction_id ? '本次上游预测' : '请在原报告的资料引用中核对';
+        text(node,'p',id+' · '+source,'hint');
+      }
+    };
+    host.style.overflowWrap='anywhere';
+    for (const check of checks) {
+      const row = text(host,'details','','advanced mt-10');
+      row.dataset.reviewConclusion = check.code;
+      text(row,'summary',decisions[check.status]+' · '+label(check.code)+' · '+rationale[check.reason]);
+      text(row,'p',check.code+' · '+check.steps.map(k=>labels[k]).join('、'));
+      refs(row,check.evidence_ids);
+      if (check.shared_evidence_ids.length) text(row,'p','共享引用　'+check.shared_evidence_ids.join('、'),'hint');
+    }
+    text(host,'h4','分工与引用','mt-14');
+    for (const entry of entries) {
+      const row = text(host,'details','','advanced mt-10');
+      row.dataset.reviewStep = entry.step;
+      const state = entry.status==='completed' ? '已完成' : reasons[entry.error] || entry.error || '未完成';
+      text(row,'summary',labels[entry.step]+' · '+state);
+      if (entry.binding) text(row,'p','分配工具　'+entry.binding,'hint');
+      if (entry.error) text(row,'p','该步骤未提供可采用的结论。原因代码 '+entry.error);
+      if (entry.conclusions?.length) text(row,'p',entry.conclusions.map(label).join('、'));
+      if (entry.uncertainty?.length) text(row,'p',entry.uncertainty.map(label).join('、'),'hint');
+      refs(row,entry.evidence_ids);
     }
   }
   function setup() {
@@ -8634,7 +8681,7 @@ window.RoleTools = (() => {
     if (issue) throw Error(issue);
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, limits, readLimits, usage, assignment, prune, choice, assignmentIssue, apply, clear:()=>plan.clear()};
+  return {setup, limits, readLimits, usage, review, reservation, assignment, prune, choice, assignmentIssue, apply, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();
 

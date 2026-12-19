@@ -506,7 +506,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review", "research-journey") else 145)
+    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review", "research-journey", "finance-context-mcp") else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -594,8 +594,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
                 elif stage in ("check-light", "check-dark", "common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
-                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
+                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout", "role-evidence"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
+                    if stage in ("role-limits", "role-evidence"):
+                        sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932", "320x740")
                     if stage in ("call-chain", "check-light", "check-dark", "common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark"):
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
                     for size in sizes:
@@ -687,6 +689,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             }
                             const stage = window.financeContextQA?.stage;
                             if (stage?.startsWith('role-')) {
+                                if (stage==='role-evidence'){
+                                    const host=document.getElementById('sec-agent-review');
+                                    const controls=[...host.querySelectorAll('summary')];
+                                    const fits=controls.length>=4 && controls.every(el=>{
+                                        el.scrollIntoView({block:'center',behavior:'instant'});
+                                        const r=el.getBoundingClientRect();
+                                        return r.width>0 && r.right<=innerWidth+1 && r.left>=0 &&
+                                            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                                    });
+                                    host.querySelector('[data-review-step="risk"] summary').scrollIntoView({block:'center',behavior:'instant'});
+                                    return fits && host.scrollWidth<=host.clientWidth+1;
+                                }
                                 const usage = ['role-usage','role-timeout'].includes(stage);
                                 const el = stage === 'role-limits' ? document.querySelector('#role-prediction-max_calls').closest('.role-limits') :
                                     usage ? document.querySelector('#sec-usage') :

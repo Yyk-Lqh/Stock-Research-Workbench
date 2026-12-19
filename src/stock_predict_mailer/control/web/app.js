@@ -1688,6 +1688,10 @@ function renderReport(task) {
     c.append(ul);
   }
 
+  if (Array.isArray(analysis.agent_review?.entries) && Array.isArray(analysis.agent_review?.checks)) {
+    const review = block('角色结论核对', '引用按角色返回记录。共享引用只表示多个步骤用了同一份材料，不能当作独立验证。', 'agent-review');
+    window.RoleTools?.review(review,analysis);
+  }
   const coop = block('协作与用量', null, 'usage');
   const kv2 = document.createElement('dl');
   kv2.className = 'kv';
@@ -1914,6 +1918,10 @@ function showEvent(event) {
   body.textContent = `${event.label || event.step || event.kind}${event.code ? ' · ' + event.code : ''}`;
   row.append(body);
   if (event.summary?.length) text(body, 'small', event.summary.join(' / '));
+  if (event.role_usage) {
+    const used = event.role_usage;
+    text(body,'small',['已调用 '+used.calls+' / '+used.max_calls+' 次',window.RoleTools?.reservation(used)].filter(Boolean).join(' · '));
+  }
   if (event.kind === 'model') text(body, 'small', `温度 ${event.temperature ?? '由服务决定'} · 原生推理 ${event.native_reasoning_effort || '未配置'}`);
   $('execution-events').append(row);
   if (event.preview) {
