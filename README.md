@@ -6,6 +6,10 @@ English · [简体中文](README.zh-CN.md) · [Local development and verificatio
 
 The standard workspace now links each personal forecast to its original report. Filter by security, issue date or status, preview an observation, then confirm it to append a receipt. [The review guide](docs/workbench-48-forecast-review.md) explains how the same samples are compared with an unchanged reference and how synthetic records stay separate.
 
+Review lists and observation previews use Shanghai time. Expand the details to check the original timestamps and the declared time zone. Opening a forecast does not fetch prices or save an evaluation. Authorize a daily price lookup for that request and check the source before adopting the observation.
+
+New daily price receipts retain the provider and collection time. Earlier builds cannot read [version 2 receipts](docs/forecast-evaluation.md#评价回执兼容性). [Back up the workspace](docs/workspace-backup.md) before upgrading and use a separate copy of that backup for a rollback.
+
 [![CI on main](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
 [![Source version 0.6.0](https://img.shields.io/badge/source-0.6.0-2563eb)](src/stock_predict_mailer/__init__.py)
 [![Latest tagged version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Research-Workbench?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/tags)
@@ -94,6 +98,8 @@ uv run --locked python scripts/check_installed_wheel.py
 ```
 
 CI covers Linux and Windows, with Python 3.11 and 3.13 in the full matrix. Regenerate the console bundle with `uv run python scripts/build_console.py` after editing web modules. [Local browser acceptance](docs/professional-workflow.md#本机复跑)
+
+With all extras installed, run `python scripts/run_workflow_browser.py --browse <path-to-gstack-browse> --group desktop` to check the archive, library, records and file intake. See the [viewport checks](docs/workbench-49.md) and [offline upgrade checks](docs/workbench-52.md).
 
 ## Documentation
 

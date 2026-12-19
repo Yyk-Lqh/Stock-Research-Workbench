@@ -4,6 +4,8 @@
 
 [个人预测复盘与到期评价](workbench-48-forecast-review.md) · [历史时点与行业成分](workbench-44-offline-data.md) · [联合演练](workbench-51.md) · [本地发布检查](workbench-52.md)
 
+[观测导入](observation-preview.md) · [回执版本与回退限制](forecast-evaluation.md#评价回执兼容性) · [控制台接口](control-api.md)
+
 [工作流回放、插件授权与联合复核](workbench-round2-workflows.md) · [插件开发者指南](workbench-plugins-guide.md) · [备份、验证与恢复](workspace-backup.md) · [界面与移动视口](workbench-49.md) · [性能与容量](workbench-50.md)
 
 [分析前检查](workbench-48-analysis-check.md) · [常用工具](workbench-48-common-tools.md) · [开发交接](development-handoff.md)

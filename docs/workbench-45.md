@@ -4,6 +4,8 @@
 
 [个人预测复盘](workbench-48-forecast-review.md)继续使用原登记、定义和评分。除 JSON、CSV 外，详情支持手工录入和按次授权核对到期不复权收盘价。先预览后显式确认，保留每份修订，分组取每条预测的最新可见评价。训练版本审批与普通模式评价各自独立。历史行情与披露版本的时点约束见[离线数据](workbench-44-offline-data.md)。
 
+评价预览和回执可直接对照预测值或预测方向、实际值和事前基准。授权日线回执增加经核验的来源与时间，回退前请阅读[版本兼容性](forecast-evaluation.md#评价回执兼容性)。
+
 ## 早期阶段记录
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 7b7f6b3、461016a · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)

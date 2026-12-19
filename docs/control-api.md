@@ -48,6 +48,8 @@
 
 所有 POST 沿用 CSRF 校验。`needs_sync` 表示本页未准备好，不能从进度推断状态或得分。传输格式、过期和并发处理详见[预测复盘](workbench-48-forecast-review.md)及[观测导入](observation-preview.md)。
 
+日线查询成功时，`state=candidate` 的响应带 `source_id` 和临时 `candidate_id`。预览请求传 `candidate_id` 和可选 `as_of`。服务端核对来源编号、备用顺序与当次授权，返回 `input.market_evidence`。采用后首次保存写入 `evaluation.market_evidence`，字段为 `source_id`、`provider`、`fallback`、`queried_at`、`collected_at`，详见[评价回执兼容性](forecast-evaluation.md#评价回执兼容性)。手工评价和历史版本 1 沿用原格式，客户端须容忍缺少该字段。
+
 普通分析的可选字段 `knowledge_library` 接受当前访问范围内的库 ID，省略时使用 `default`。请求的 `X-Knowledge-Scope` 和私有身份凭据决定可访问范围。任务回执保存 `metadata.request.knowledge_library` 与 `knowledge_scope`。历史任务缺少库 ID 时仍可按默认库查引用。
 
 普通分析的 `knowledge.status` 取值为 `matched`、`no_hits` 或 `unavailable`。最后一种表示已提交的运行无法继续访问所选库，分析报告记录降级原因。提交时发现所选库无权访问会直接返回错误。专业变量流程的知识检索配置可选 `preset: "general" | "stock"`，省略时沿用 `stock`。检索事件记录实际场景、状态、库 ID 和版本引用，模型上下文事件记录实际保留的引用及排除数量。

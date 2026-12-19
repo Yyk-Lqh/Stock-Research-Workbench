@@ -68,7 +68,11 @@ file_request = {"format": "csv", "content": Path("actual.csv").read_bytes().deco
 
 input 含 format、content_sha256、bytes。JSON/CSV 原文摘要识别接收到的 UTF-8 内容；对象方式识别其规范 JSON 字节。observation_id 则识别校验后标准观测。相同观测的不同空白排版可有不同原文摘要。浏览器保留未编辑文件的 BOM 和 CRLF；原文经用户编辑后，摘要改为识别编辑后的文本。预览针对单份已校验的预测记录快照计算，不二次读入不同版本评分，也不调用归档 evaluate/写锁/发布方法。
 
+对获准查询的日线，`input.format` 为 `market`，`input.market_evidence` 由服务端生成，含 `source_id`、`provider`、`fallback`、`queried_at`、`collected_at`。请同时核对这些信息和实际观测。客户端只回传候选编号和截止时间，不能按手工来源拼装这些证据。`preview_id` 绑定本次核对的输入及历史修订。
+
 已到期且观测可用时，可从预测详情点击“确认观测并保存评估”。`POST /api/tasks/{task_id}/forecast/evaluate` 提交 `preview`（原请求加预览返回的固定 `as_of`）、`forecast_record_id`、`observation_id`、`preview_id`。服务端校验当前任务所有者及模式、预测与观测摘要、截止时点及历史修订。旧手工客户端可省略 `preview_id`，无法检查预览后的历史变化。采用行情候选时必须传入该标识。
+
+候选到期或进程重启后返回 `409 MARKET_CANDIDATE_EXPIRED`，须重新查询。错配查询来源、输入或历史版本时可能返回 `400 FORECAST_CONFLICT`，应刷新原记录并重新预览。网络中断后先查看已有回执。相同观测重复保存只返回首份回执。授权日线新回执采用[版本 2](forecast-evaluation.md#评价回执兼容性)，查看历史无需重新授权。
 
 ## 验证
 

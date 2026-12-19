@@ -6,6 +6,10 @@
 
 普通模式从研究首页进入[预测复盘](docs/workbench-48-forecast-review.md)。按证券、生成日期和状态查找本人预测，回看原报告，预览并确认实际观测后查看评价回执和历史表现。合成与真实声明分组，基准与预测使用同一批有效样本。
 
+复盘列表和观测预览按上海时间显示。展开详情可核对原始时间和评价口径。使用日线前须明确授权本次查询，核对来源并采用候选观测。点击查看详情不会自动采集或保存。
+
+新采用的日线评价保留来源及采集时间。[回执版本 2](docs/forecast-evaluation.md#评价回执兼容性)需要新版程序读取。升级前请[备份工作区](docs/workspace-backup.md)，以便在独立副本中回退。
+
 [English](README.md) · 简体中文
 
 [![主分支 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
@@ -96,6 +100,8 @@ uv run --locked python scripts/check_installed_wheel.py
 ```
 
 CI 的完整依赖矩阵覆盖 Linux 和 Windows 上的 Python 3.11 与 3.13。修改控制台模块后，运行 `uv run python scripts/build_console.py` 更新生成资源。 [本机浏览器验收](docs/professional-workflow.md#本机复跑)
+
+使用带全部可选依赖的环境，可运行 `python scripts/run_workflow_browser.py --browse <gstack-browse-程序路径> --group desktop` 复查归档、资料库、历史记录与文件接入。另见[多视口回归](docs/workbench-49.md)和[离线升级](docs/workbench-52.md)。
 
 ## 文档导航
 
