@@ -154,15 +154,15 @@ class CrawlerAnalysisTests(unittest.TestCase):
             self.rows[0]["publication_verified"] = True
 
     def test_latest_available_period_selected_without_other_subjects(self):
-        previous = self.report.replace(day=1) - timedelta(days=1)
-        previous = date(previous.year, ((previous.month - 1) // 3 + 1) * 3, 1)
-        previous = previous.replace(day=monthrange(previous.year, previous.month)[1])
+        previous = self.report.replace(month=self.report.month - 2, day=1) - timedelta(days=1)
+        self.assertLess(previous, self.report)
         self.rows += [dict(self.rows[0], report_date=previous.isoformat(), pubDate=previous.isoformat(), roeAvg=0.01),
                       dict(self.rows[0], code="000002", roeAvg=99)]
         self.write_view()
         selected = self.collect()["input_evidence"]["snapshot"]["source"]["record"]
         self.assertEqual(selected["code"], "000001")
         self.assertEqual(selected["report_date"], self.report.isoformat())
+        self.assertEqual(float(selected["ROE"]), self.rows[0]["roeAvg"])
 
     def test_forged_context_or_prediction_binding_is_rejected(self):
         collected = self.collect()
