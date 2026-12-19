@@ -74,7 +74,8 @@ window.DesktopLibrary = (() => {
   }
   function dirtySearch() {
     if (!desktop.matches || !searchView) return;
-    if (searchBusy || $('knowledge-results').childElementCount || $('knowledge-answer-result').childElementCount) searchView.textContent = '检索条件已变化；下方如有内容仍为上次结果，请重新检索后使用。';
+    if (searchBusy || !$('knowledge-search-status').hidden)
+      searchView.textContent = '检索条件已变化，已清除上次结果。请重新检索。';
   }
   function paintForecasts() {
     if (!forecastView || !desktop.matches) return;
@@ -180,7 +181,7 @@ window.DesktopLibrary = (() => {
     searchLoading(label) { searchBusy=true; if (desktop.matches && searchView) searchView.textContent=`正在${label}；下方如有内容仍为上次结果。`; },
     searchDiscarded() { searchBusy=false; dirtySearch(); },
     searchError(message) { searchBusy=false; if (desktop.matches && searchView) searchView.textContent=`读取失败：${message}。请重新检索；下方如有内容仍为上次结果。`; },
-    searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.as_of || '今天'}。请对照来源声明核查。`; },
+    searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.cutoff_at || data.as_of || '今天'}。请对照来源声明核查。`; },
     forecasts(value) { forecastItem=value ? {...(forecastItem || {}),list:value} : null; paintForecasts(); },
     forecastDetail(tid,view) { forecastItem={...(forecastItem || {}),tid,view}; renderForecastDetail(); }, forecastClosed,
     preview(result,view,output) { previewView={result,view,output}; renderPreview(); }, records

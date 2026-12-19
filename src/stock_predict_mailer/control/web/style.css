@@ -3608,28 +3608,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .knowledge-import-row .tag { color: var(--ink-2); }
 .knowledge-import-row .actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .knowledge-import-row .actions:empty { display: none; }
-.knowledge-segment-layout{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:24px;align-items:start}
-.knowledge-segment-form,.knowledge-segment-preview,.knowledge-segment-results{display:grid;min-width:0;gap:12px}
-.knowledge-segment-preview{grid-area:1/2/span 2;position:sticky;top:14px;padding:16px;background:var(--surface-2);border:1px solid var(--rule);border-radius:12px}
-.knowledge-segment-preview :is(h3,p),.knowledge-segment-group p{margin:0}
-.knowledge-segment-group{display:grid;min-width:0;gap:10px;margin:0;padding:12px 14px;border:1px solid var(--rule);border-radius:10px}
-.knowledge-segment-group legend{padding-inline:6px;font-weight:650}
-.knowledge-segment-modes,.knowledge-segment-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.knowledge-segment-mode{display:flex;align-items:flex-start;gap:7px;padding:9px;border:1px solid var(--rule);border-radius:8px;cursor:pointer}
-.knowledge-segment-mode:has(:checked){border-color:var(--accent);background:var(--accent-soft)}
-.knowledge-segment-mode small{display:block;margin-top:3px;color:var(--ink-2)}
-.knowledge-segment-layout select{min-width:0;width:100%;min-height:36px}
-.knowledge-segment-results{max-height:55dvh;overflow:auto;overscroll-behavior:contain}
-.knowledge-segment-result{padding:10px;border:1px solid var(--rule);border-radius:8px;overflow-wrap:anywhere}
-.knowledge-segment-result small{display:block}.knowledge-segment-result :is(p,details){margin-top:5px}
-.knowledge-segment-actions{flex-wrap:wrap}
-.knowledge-segment-tags{overflow-wrap:anywhere}
-@media(max-width:900px){
-  .knowledge-segment-layout{display:flex;flex-direction:column;gap:14px}
-  .knowledge-segment-form,.knowledge-segment-preview{width:100%}
-  .knowledge-segment-preview{position:static}
-}
-@media(max-width:480px){.knowledge-segment-modes,.knowledge-segment-fields{grid-template-columns:minmax(0,1fr)}}
 
 .knowledge-import-history summary { cursor: pointer; margin-bottom: 6px; }
 @media (max-width: 760px) {

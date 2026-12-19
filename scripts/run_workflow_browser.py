@@ -142,6 +142,7 @@ GROUPS = {
                  options=("--review-fixtures",)),
         Scenario("research-journey", "browser_research_journey.js", 19589, "researchQA", query="#home",
                  options=("--research-journey", "--mock-delay", "0.5")),
+        Scenario("knowledge-time", "browser_knowledge_time.js", 19591, "publicationQA", query="#knowledge"),
         Scenario("analysis-data-layout", "browser_analysis_data_layout.js", 8991, "analysisDataLayoutQA", signal="state"),
         Scenario("console-checkboxes", "browser_console_checkboxes.js", 8988, "checkboxQA", signal="state"),
         Scenario("market-hall", "browser_hall_flow.js", 8768, "__hallFlow", query="#analysis",
@@ -506,7 +507,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review", "research-journey", "finance-context-mcp") else 145)
+    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review", "research-journey", "finance-context-mcp", "knowledge-time") else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -541,7 +542,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name in ("forecast-review", "research-journey"):
+                if scenario.name in ("forecast-review", "research-journey", "knowledge-time"):
                     sizes = ("1920x1080", "1600x1000", "1440x900", "1366x768", "1280x720", "1024x768",
                              "768x1024", "430x932", "390x844", "375x812", "320x740")
                     for size in sizes:
@@ -550,7 +551,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         save_json(folder / f"{stage}-{size}.json", layout)
                         browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
                         if layout["overflow"] > 1 or layout["blocked"] or not layout["controls"]:
-                            raise RuntimeError(f"{stage} {size} 复盘操作异常 {layout}")
+                            raise RuntimeError(f"{stage} {size} 页面操作异常 {layout}")
                     browser("viewport", "1600x1000")
                 elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",

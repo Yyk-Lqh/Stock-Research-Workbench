@@ -3035,6 +3035,71 @@ window.Workbench = (() => {
     revision, receiveLateTask, result: () => displayed, resultMode: () => displayed && taskMode(displayed)};
 })();
 
+/* 每份本地文件单独声明原文时刻，远程快照继续由服务记录抓取时刻。 */
+window.KnowledgeTime = (() => {
+  function fields(host, item, label, persist) {
+    const group = document.createElement('details');
+    group.className = 'kb-publication';
+    const heading = document.createElement('summary'), help = document.createElement('p');
+    help.className = 'hint';
+    help.textContent = '请核对原文和获取记录，再按北京时间（UTC+08:00）填写两项。系统仅校验格式和先后顺序。';
+    group.append(heading, help);
+    const field = (key, name) => {
+      const input = label(group, name, document.createElement('input'));
+      input.type = 'datetime-local';
+      input.step = 1;
+      input.max = '9999-12-31T23:59:59';
+      input.dataset.publicationField = key;
+      input.value = item.timing?.[key] || '';
+      input.addEventListener('invalid', () => { group.open = true; });
+      return input;
+    };
+    const published = field('published', '原文发布时间'), available = field('available', '实际可用时间');
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.setAttribute('role', 'status');
+    group.append(note);
+    host.append(group);
+    function sync() {
+      const filled = !!(published.value || available.value);
+      published.required = available.required = filled;
+      const reversed = available.valueAsNumber < published.valueAsNumber;
+      const issue = reversed ? '实际可用时间不得早于发布时间。' : filled && (!published.value || !available.value) ? '请同时填写发布和可用时间。' : '';
+      available.setCustomValidity(reversed ? issue : '');
+      item.timing = {published:published.value, available:available.value};
+      heading.textContent = filled ? (issue || '已声明可用时刻 · ' + available.value.replace('T', ' ')) :
+        '声明资料时刻（可选）';
+      note.textContent = issue || (filled ? '按可用时刻筛选同日资料。' : '留空仅记录可用日期 ' + item.metadata.available_date + '，无法用于当天的时点回看。');
+      note.classList.toggle('error-text', !!issue);
+    }
+    group.addEventListener('input', () => { sync(); persist(); });
+    sync();
+    group.open = !!(published.required || available.required);
+  }
+  function metadata(item) {
+    const {published, available} = item.timing || {};
+    if (!published && !available) return {...item.metadata};
+    if (!published || !available) throw Error('请同时填写发布和可用时间。');
+    return {...item.metadata, document_date:published.slice(0, 10), available_date:available.slice(0, 10),
+      published_at:published + '+08:00', available_at:available + '+08:00'};
+  }
+  function cutoff(day, field) {
+    const time = field.value.trim();
+    // 保留 API 记录中的原始偏移与微秒，避免回填历史时扩大可见窗口。
+    const match = /^((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?)(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(time);
+    field.setCustomValidity(time && !day ? '请先选择截止日期。' :
+      time && !match ? '请填写有效的时刻，例如 15:00 或 15:00:30+08:00。' : '');
+    if (time && match && day) return day + 'T' + match[1] + (match[2] || '+08:00');
+  }
+  function describe(meta) {
+    const source = meta?.legacy || meta;
+    if (source?.available_at) return '声明可用 ' + source.available_at;
+    if (meta?.origin?.fetched_at) return '抓取于 ' + meta.origin.fetched_at;
+    return '可用日期 ' + (meta?.available_date || '未知');
+  }
+  return {fields, metadata, cutoff, describe};
+})();
+
 /* Private documents, evidence and review. Source text is always rendered as text. */
 window.KnowledgeUI = (() => {
   let timer = null, epoch = 0, documents = [], catalog = {total: 0, review: 0}, queueTimer = null, waiting = null;
@@ -3079,8 +3144,10 @@ window.KnowledgeUI = (() => {
                   <label class="field"><span>检索场景</span><select id="knowledge-preset"><option value="general">通用资料</option><option value="stock">股票研究</option></select></label>
                   <label class="field"><span>文件格式</span><select id="knowledge-format"><option value="">全部格式</option>${['PDF','DOCX','PPTX','HTML','MD','TXT','XLSX','CSV','TSV','JSON']
                     .map(format=>`<option value="${format.toLowerCase()}">${format}</option>`).join('')}</select></label>
-                  <label class="field"><span>主题标签</span><input id="knowledge-topic" maxlength="100" placeholder="输入导入时填写的标签"></label>
                   <label class="field"><span>截止日期</span><input id="knowledge-asof" type="date"></label>
+                  <label class="field"><span>截止时刻（可选）</span><input id="knowledge-cutoff" type="text" autocomplete="off" maxlength="21" placeholder="例如 15:00" aria-describedby="kb-cutoff-help"></label>
+                  <p id="kb-cutoff-help" class="hint kb-cutoff-note">默认北京时间（UTC+08:00），可指定时区。留空按日期检索。填写后，同日只纳入可核对到时刻且已可用的资料。</p>
+                  <label class="field"><span>主题标签</span><input id="knowledge-topic" maxlength="100" placeholder="输入导入时填写的标签"></label>
                   <label class="field"><span>文档日期不早于</span><input id="knowledge-start" type="date"></label>
                   <label class="field" hidden><span>股票代码</span><input id="knowledge-stock" maxlength="100" placeholder="可选，例如 600000.SH" disabled></label>
                   <label class="field"><span id="knowledge-entity-label">名称或术语</span><input id="knowledge-entity" maxlength="200"></label>
@@ -3833,6 +3900,7 @@ window.KnowledgeUI = (() => {
         text(article, 'h4', item.citation_id);
         text(article, 'p', item.text || item.quote || '', 'source-text');
         text(article, 'p', `文档日期 ${item.metadata?.document_date || '未知'} · ${sourceLocation(item.location)}`, 'hint');
+        text(article, 'p', KnowledgeTime.describe(item.metadata), 'hint');
         for (const warning of item.warnings || []) text(article, 'p', warning, 'note warn');
         renderCitation(article, item, referenceContext); wrap.append(article);
       }
@@ -3901,7 +3969,7 @@ window.KnowledgeUI = (() => {
     const found = data.citations || data.results || [];
     const groups = data.groups || [];
     text(host, 'h3', groups.length ? `来源证据 · ${found.length} 段 · ${groups.length} 个版本` : `来源证据 · ${found.length} 条`);
-    const scope = [`截止日期 ${data.as_of || '今天'}`];
+    const scope = [data.cutoff_at ? '截止时刻 ' + data.cutoff_at : `截止日期 ${data.as_of || '今天'}`];
     if (data.start_date) scope.push(`文档日期不早于 ${data.start_date}`);
     if (data.limit) scope.push(`片段上限 ${data.limit} 段`);
     text(host, 'p', `${scope.join(' · ')}。来源声明与模型推断需要分别核对；日期未知、证据不足与冲突不代表事实已被确认。`, 'hint');
@@ -3921,7 +3989,7 @@ window.KnowledgeUI = (() => {
     const found = data.results || [], groups = data.groups || [], relations = data.relations || [];
     const wrap = document.createElement('section'); wrap.className = 'answer';
     text(wrap, 'h3', `汇总回答 · ${found.length} 段证据 · ${groups.length} 个版本`);
-    const scope = [`截止日期 ${data.as_of || '今天'}`];
+    const scope = [data.cutoff_at ? '截止时刻 ' + data.cutoff_at : `截止日期 ${data.as_of || '今天'}`];
     if (data.start_date) scope.push(`文档日期不早于 ${data.start_date}`);
     if (data.limit) scope.push(`片段上限 ${data.limit} 段`);
     scope.push(data.mode === 'evidence_extract' ? '规则汇总，非模型生成' : String(data.mode || '规则汇总'));
@@ -4206,6 +4274,7 @@ window.KnowledgeUI = (() => {
   }
   function clearRecall() {
     searchForm.reset();
+    $('knowledge-cutoff').setCustomValidity('');
     $('knowledge-rag-options').open = false;
     $('knowledge-asof').value = localInput(new Date()).slice(0, 10);
     $('knowledge-history').replaceChildren();
@@ -4222,6 +4291,7 @@ window.KnowledgeUI = (() => {
     $('knowledge-query').value = filters.query;
     $('knowledge-limit').value = filters.limit;
     for (const [name, id] of Object.entries(FILTER_FIELDS)) $(id).value = filters[name] || '';
+    $('knowledge-cutoff').value = filters.cutoff_at?.slice(11) || '';
     $('knowledge-search-filters').open = true;
     searchForm.dispatchEvent(new Event('input'));
     searchStatus('');
@@ -4242,7 +4312,9 @@ window.KnowledgeUI = (() => {
         const button = action(item.filters.query, () => restoreRecall(item.filters));
         button.className = 'kb-history-query';
         button.title = item.filters.query;
-        text(row, 'td', '').append(button);
+        const queryCell = text(row, 'td', '');
+        queryCell.append(button);
+        if (item.filters.cutoff_at) text(queryCell, 'small', '截止 ' + item.filters.cutoff_at, 'hint kb-history-cutoff');
         text(row, 'td', String(item.hits));
         text(row, 'td', fmt(item.at));
         host.append(row);
@@ -4262,11 +4334,15 @@ window.KnowledgeUI = (() => {
   }
   $('knowledge-history-prev').onclick = () => loadHistory(historyPage - 1);
   $('knowledge-history-next').onclick = () => loadHistory(historyPage + 1);
-  $('knowledge-limit').addEventListener('invalid', () => { $('knowledge-search-filters').open = true; });
+  const cutoffTime = () => KnowledgeTime.cutoff($('knowledge-asof').value, $('knowledge-cutoff'));
+  $('knowledge-search-filters').addEventListener('invalid', () => { $('knowledge-search-filters').open = true; }, true);
   $('knowledge-retrieval-label').onclick = safe(() => openTab('processing'));
   searchForm.addEventListener('input', () => {
     updateRecallLabels();
+    cutoffTime();
     if (searchButton.disabled || $('knowledge-results').childElementCount || $('knowledge-answer-result').childElementCount) {
+      ++searchRequest;
+      clearResults();
       searchStatus('查询条件已更改，请重新运行测试。');
     }
   });
@@ -4293,7 +4369,7 @@ window.KnowledgeUI = (() => {
     const host = $('knowledge-results');
     const found = data.results || [];
     const mode = data.retrieval_mode === 'hybrid' ? '混合检索' : data.preset === 'stock' ? '关键词与关系' : '关键词检索';
-    clearResults(`${mode} · Top K ${data.limit} · 截止 ${data.as_of}`);
+    clearResults(`${mode} · Top K ${data.limit} · 截止 ${data.cutoff_at || data.as_of}`);
     $('knowledge-results-title').textContent = `${found.length} 个召回片段`;
     aliasHint(host, data);
     anchorHint(host, data);
@@ -4327,6 +4403,7 @@ window.KnowledgeUI = (() => {
       const date = item.metadata?.document_date || '未知';
       text(excerpt, 'p', `文档日期 ${date} · ${sourceLocation(item.location)}`, 'hint');
       card.append(excerpt);
+      text(card, 'p', KnowledgeTime.describe(item.metadata), 'hint');
       const tags = [...new Set(Object.keys(TAG_LABEL).flatMap(name => item.metadata?.[name] || []))].slice(0, 5);
       if (tags.length) text(card, 'p', tags.join(' · '), 'hint');
       for (const warning of item.warnings || []) text(card, 'p', warning, 'hint');
@@ -4341,6 +4418,8 @@ window.KnowledgeUI = (() => {
   function searchFilters() {
     const body = {query: $('knowledge-query').value.trim(), limit: Number($('knowledge-limit').value), preset: $('knowledge-preset').value};
     for (const [name, id] of Object.entries(FILTER_FIELDS)) if (!$(id).disabled && $(id).value.trim()) body[name] = $(id).value.trim();
+    const cutoff = cutoffTime();
+    if (cutoff) body.cutoff_at = cutoff;
     if (profile) body.retrieval = retrievalMode();
     return body;
   }
@@ -4388,7 +4467,9 @@ window.KnowledgeUI = (() => {
     }
   }
   async function runRecall(kind = 'search') {
-    if (!searchForm.reportValidity() || !$('knowledge-query').value.trim()) {
+    cutoffTime();
+    if (!searchForm.reportValidity()) return;
+    if (!$('knowledge-query').value.trim()) {
       $('knowledge-query').focus();
       return;
     }
@@ -19608,7 +19689,8 @@ window.DesktopLibrary = (() => {
   }
   function dirtySearch() {
     if (!desktop.matches || !searchView) return;
-    if (searchBusy || $('knowledge-results').childElementCount || $('knowledge-answer-result').childElementCount) searchView.textContent = '检索条件已变化；下方如有内容仍为上次结果，请重新检索后使用。';
+    if (searchBusy || !$('knowledge-search-status').hidden)
+      searchView.textContent = '检索条件已变化，已清除上次结果。请重新检索。';
   }
   function paintForecasts() {
     if (!forecastView || !desktop.matches) return;
@@ -19714,7 +19796,7 @@ window.DesktopLibrary = (() => {
     searchLoading(label) { searchBusy=true; if (desktop.matches && searchView) searchView.textContent=`正在${label}；下方如有内容仍为上次结果。`; },
     searchDiscarded() { searchBusy=false; dirtySearch(); },
     searchError(message) { searchBusy=false; if (desktop.matches && searchView) searchView.textContent=`读取失败：${message}。请重新检索；下方如有内容仍为上次结果。`; },
-    searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.as_of || '今天'}。请对照来源声明核查。`; },
+    searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.cutoff_at || data.as_of || '今天'}。请对照来源声明核查。`; },
     forecasts(value) { forecastItem=value ? {...(forecastItem || {}),list:value} : null; paintForecasts(); },
     forecastDetail(tid,view) { forecastItem={...(forecastItem || {}),tid,view}; renderForecastDetail(); }, forecastClosed,
     preview(result,view,output) { previewView={result,view,output}; renderPreview(); }, records
