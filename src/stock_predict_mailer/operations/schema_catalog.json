@@ -434,7 +434,7 @@
     },
     "legacy.outbox": {
       "source": "stock_predict_mailer/delivery.py",
-      "source_id": "b55f4588f4f959addc38d57aefc9013555d277554b9d9ee34b77f16335f471de",
+      "source_id": "3c3373f4374f503ae05c612caa0f18f9d4432366496e1b39325018d2e8d3e7c1",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS outbox (\n        id TEXT PRIMARY KEY, report_id TEXT NOT NULL, principal TEXT NOT NULL,\n        recipient TEXT NOT NULL, sender TEXT NOT NULL, status TEXT NOT NULL,\n        attempts INTEGER NOT NULL, next_attempt TEXT NOT NULL, updated_at TEXT NOT NULL,\n        message_id TEXT NOT NULL, eml_sha256 TEXT NOT NULL, error TEXT);"
       ],

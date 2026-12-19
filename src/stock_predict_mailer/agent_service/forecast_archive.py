@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..core import Config, atomic_create
 from ..delivery import process_lock
+from ..lock_files import UnsafeLockFile
 from .contracts import ServiceError, decode, instant, keys, prediction, utcnow
 from .forecast_contracts import definition, forecast_id, observation, registration, score
 from .input_evidence import canonical, fingerprint
@@ -110,14 +111,11 @@ class ForecastArchive:
 
     @contextmanager
     def _writer(self):
-        lock = self.root / "pipeline.lock"
-        if os.path.lexists(lock):
-            info = lock.lstat()
-            if lock.is_symlink() or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400) or not stat.S_ISREG(info.st_mode):
-                fail("FORECAST_PATH", "工作区写锁不是安全的普通文件")
         try:
             with process_lock(Config(self.root)):
                 yield
+        except UnsafeLockFile:
+            fail("FORECAST_PATH", "工作区写锁不是安全的普通文件")
         except RuntimeError:
             fail("FORECAST_BUSY", "工作区存在另一个写入操作")
 

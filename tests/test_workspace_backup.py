@@ -322,6 +322,15 @@ class BackupTests(unittest.TestCase):
         self.restore()
         self.assertTrue((self.target / "crawler").is_dir())
 
+    def test_shared_writer_lock_blocks_backup_even_if_the_file_is_idle(self):
+        external = self.base / "other-lock"
+        external.write_bytes(b"0")
+        (self.app / "pipeline.lock").hardlink_to(external)
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertIn("BACKUP_WRITER_BUSY", {item["code"] for item in plan["blockers"]})
+        self.assertEqual(external.read_bytes(), b"0")
+
     def test_active_component_and_business_lock_block_capture(self):
         with Component(self.app, "console") as component:
             component.phase("running")

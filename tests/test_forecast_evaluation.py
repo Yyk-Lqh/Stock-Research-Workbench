@@ -290,6 +290,15 @@ class ForecastTests(unittest.TestCase):
             self.code("FORECAST_BUSY", self.register)
         self.assertFalse((self.workspace / "forecasts").exists())
 
+    def test_hardlinked_lock_cannot_modify_another_file_or_publish_a_forecast(self):
+        self.workspace.mkdir()
+        target = self.base / "empty-file"
+        target.touch()
+        (self.workspace / "pipeline.lock").hardlink_to(target)
+        self.code("FORECAST_PATH", self.register)
+        self.assertEqual(target.read_bytes(), b"")
+        self.assertFalse((self.workspace / "forecasts").exists())
+
     def test_symlinked_archive_and_lock_never_write_outside_workspace(self):
         outside = self.base / "outside"
         outside.mkdir()

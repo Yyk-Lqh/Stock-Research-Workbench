@@ -8,6 +8,7 @@ import threading
 from contextlib import contextmanager
 
 from .core import Config
+from .lock_files import open_lock_file
 
 _owned_locks = set()
 
@@ -43,7 +44,7 @@ def process_lock(cfg: Config):
     """OS releases advisory byte-range lock automatically on process death."""
     cfg.workspace.mkdir(parents=True, exist_ok=True)
     path = cfg.workspace / "pipeline.lock"
-    with path.open("a+b") as handle:
+    with open_lock_file(path) as handle:
         handle.seek(0, os.SEEK_END)
         if handle.tell() == 0:
             handle.write(b"0")

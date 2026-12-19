@@ -215,8 +215,10 @@ class DoctorTests(unittest.TestCase):
         self.root.mkdir()
         (self.root / "empty.lock").touch()
         self.assertEqual(probes.lock_state(self.root, "empty.lock"), "unknown" if os.name == "nt" else "available")
-        with patch.object(Path, "open", side_effect=PermissionError("private-path")):
+        with patch("stock_predict_mailer.lock_files._opener", side_effect=PermissionError("private-path")) as denied:
             self.assertEqual(probes.lock_state(self.root, "empty.lock"), "unknown")
+            denied.assert_called_once()
+        self.assertEqual((self.root / "empty.lock").read_bytes(), b"")
         self.assertEqual(probes.lock_state(self.root, "absent.lock"), "absent")
 
     def test_empty_posix_lock_is_probed_without_writing_and_busy_is_preserved(self):
@@ -397,6 +399,9 @@ class DoctorTests(unittest.TestCase):
         except OSError:
             self.skipTest("symlink creation unavailable for this account")
         self.assertIn("PATH_OUTSIDE_WORKSPACE", self.codes())
+        (self.root / "pipeline.lock").symlink_to(self.root / "missing")
+        self.assertEqual(probes.lock_state(self.root, "pipeline.lock"), "unknown")
+        self.assertFalse((self.root / "missing").exists())
 
 
 if __name__ == "__main__":
