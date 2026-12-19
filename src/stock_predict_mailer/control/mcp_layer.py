@@ -41,6 +41,47 @@ def unique_tools(tools):
     return tools
 
 
+def _check_read(profile, current, *, tool=None, uri=None):
+    if (not current or not current["enabled"] or current.get("analysis_revision") != profile.get("analysis_revision")
+            or tool is not None and (tool not in current["allowed_tools"] or current["effects"].get(tool) != "read")
+            or uri is not None and uri not in current["allowed_resources"]):
+        raise ServiceError("PERMISSION_DENIED", "调用期间服务连接或读取授权已变化，已停止使用该结果")
+
+
+def _reviewed_read(store, profile, name, *, expected=..., live=...):
+    """Check a direct read against the review in force before connecting.
+
+    Legacy services without discovery retain whitelist-only reads. Never let a
+    delayed live response revoke a newer review made while it was in flight.
+    """
+    from . import analysis_tools
+
+    sid = profile["id"]
+    with store.db() as con:
+        # Read grants and the contract in the same snapshot. No connection is
+        # held over session setup, tool execution or a caller's callback.
+        con.execute("BEGIN")
+        if expected is not ...:
+            row = con.execute("SELECT body FROM profiles WHERE kind='mcp' AND id=?", (sid,)).fetchone()
+            _check_read(profile, json.loads(row[0]) if row else None, tool=name)
+        discovery = analysis_tools._state(con, "analysis-tool-discovery:" + sid, {})
+        if not discovery and expected in (..., None):
+            return None
+        reviews = analysis_tools._state(con, "analysis-tool-review:" + sid, {})
+        contract = reviews.get(name)
+        if (discovery.get("revision") != profile.get("analysis_revision", "") or discovery.get("error")
+                or not contract or discovery.get("tools", {}).get(name, {}).get("contract") != contract):
+            raise ServiceError("PERMISSION_DENIED", "请重新测试与发现并复核此只读工具")
+        if expected is not ... and contract != expected:
+            raise ServiceError("TOOL_CONTRACT_CHANGED", "调用期间工具契约已更新，请重新核对")
+        if live is ... or live is not None and analysis_tools._contract(live) == contract:
+            return contract
+        analysis_tools.invalidate_review(con, sid, name, discovery, reviews, removed=live is None)
+    if live is None:
+        raise ServiceError("TOOL_NOT_FOUND", "服务已移除此工具，请重新测试与发现")
+    raise ServiceError("TOOL_CONTRACT_CHANGED", "工具用途或参数已变更，请重新测试与发现并复核")
+
+
 _SENSITIVE = re.compile(r"(?i)(?:password|secret|api[_-]?key|token|authorization|cookie|private[_-]?key|bearer\s+)")
 
 
@@ -215,11 +256,15 @@ class MCPLayer:
                 raise ServiceError("PERMISSION_DENIED", "不在邮件授权服务范围内")
             if arguments.get("recipient") not in policy["recipient_allowlist"]:
                 raise ServiceError("PERMISSION_DENIED", "收件人未授权")
+        direct_read = effect == "read" and check_contract is None
+        expected = _reviewed_read(self.store, profile, name) if direct_read else None
         async with self.session(sid, expected_endpoint) as (client, _, _):
             tools = unique_tools(await self.pages(client.list_tools))
             tool = next((t for t in tools if t["name"] == name), None)
             if check_contract is not None:
                 check_contract(tool)
+            elif direct_read:
+                _reviewed_read(self.store, profile, name, expected=expected, live=tool)
             if tool is None:
                 raise ServiceError("TOOL_NOT_FOUND", "服务未提供此工具")
             validate_data(tool["inputSchema"], arguments)
@@ -233,13 +278,14 @@ class MCPLayer:
                     raise ServiceError("PERMISSION_DENIED", "工具发现期间邮件授权已撤销")
                 if expected_endpoint is not None and endpoint_snapshot(self.store, sid) != expected_endpoint:
                     raise ServiceError("MAIL_ENDPOINT_CHANGED", "工具发现期间 MCP 端点变化")
-            else:
-                current = self.store.get("mcp", sid)
-                if (not current["enabled"] or name not in current["allowed_tools"] or current["effects"].get(name) != effect
-                        or profile.get("analysis_revision") != current.get("analysis_revision")):
-                    raise ServiceError("PERMISSION_DENIED", "发现期间服务连接或读取授权发生变化，请重新检查工具")
+            elif not direct_read:
+                _check_read(profile, self.store.get("mcp", sid), tool=name)
             if before_call is not None:
                 before_call()
+            if direct_read:
+                _reviewed_read(self.store, profile, name, expected=expected)
+            elif effect == "read" and before_call is not None:
+                _check_read(profile, self.store.get("mcp", sid), tool=name)
             response = await client.call_tool(name, arguments)
             if response.isError:
                 raise ServiceError("TOOL_FAILED", "外部工具执行失败")
@@ -250,16 +296,26 @@ class MCPLayer:
                 raise ServiceError("INVALID_TOOL_DATA", "工具须提供结构化内容或单个 JSON text 对象")
             if tool.get("outputSchema"):
                 validate_data(tool["outputSchema"], result)
-            return bounded(result)
+            bounded(result)
+        # Include session cleanup in the untrusted interval. Writes have their
+        # own durable receipt and must not be retried after a late revocation.
+        if direct_read:
+            _reviewed_read(self.store, profile, name, expected=expected)
+        elif effect == "read":
+            _check_read(profile, self.store.get("mcp", sid), tool=name)
+        return result
 
     async def read(self, sid, uri):
         profile = self.store.get("mcp", sid)
         if uri not in profile["allowed_resources"]:
             raise ServiceError("PERMISSION_DENIED", "资源 URI 未授权")
         async with self.session(sid) as (client, _, _):
-            current = self.store.get("mcp", sid)
-            if (not current["enabled"] or uri not in current["allowed_resources"]
-                    or profile.get("analysis_revision") != current.get("analysis_revision")):
-                raise ServiceError("PERMISSION_DENIED", "连接期间服务或资源授权发生变化")
+            _check_read(profile, self.store.get("mcp", sid), uri=uri)
             result = await client.read_resource(uri)
-            return bounded(result.model_dump(mode="json", by_alias=True))
+            data = bounded(result.model_dump(mode="json", by_alias=True))
+        _check_read(profile, self.store.get("mcp", sid), uri=uri)
+        if not isinstance(data, dict) or not isinstance(data.get("contents"), list):
+            raise ServiceError("INVALID_TOOL_DATA", "资源结果缺少内容列表")
+        if any(not isinstance(item, dict) or item.get("uri") != uri for item in data["contents"]):
+            raise ServiceError("PERMISSION_DENIED", "资源结果与本次获准读取的 URI 不一致")
+        return data
