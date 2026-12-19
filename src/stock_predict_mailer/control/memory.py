@@ -368,6 +368,16 @@ class Memory:
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
             if task is not None:
                 con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task, ensure_ascii=False)))
+                # Claim the slot/event before the worker can start. A lost reply or
+                # deleted task must never let an automatic trigger run it twice.
+                workflow = task.get("metadata", {}).get("workflow") or {}
+                kind = workflow.get("flow", {}).get("trigger", {}).get("kind")
+                if kind == "schedule":
+                    from .workflow_schedule import record_submission
+                    record_submission(con, owner, tid, workflow)
+                elif kind in ("webhook", "integration"):
+                    from .workflow_webhook import record_submission
+                    record_submission(con, owner, tid, workflow)
 
     def _write_vector(self, con, owner, value, *, mid=None, mode=STANDARD):
         identity, topic = entry_identity(value)
