@@ -462,6 +462,7 @@ def main():
                 close = (100.0, 100.0) if symbol == "sz000001" else (1480.5, 1490.0)
                 return {"status": "ok", "symbol": f"{symbol[2:]}.{symbol[:2].upper()}",
                         "source": "样例市场", "as_of": "2025-11-26",
+                        "basis": "不复权", "adjustment": "none", "unit": "CNY", "synthetic": True,
                         "closes": [("2025-11-25", close[0]), ("2025-11-26", close[1])]}
 
             stock_patch = patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=stock_bars)

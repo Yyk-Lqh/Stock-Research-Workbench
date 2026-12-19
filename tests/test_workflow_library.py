@@ -199,7 +199,7 @@ class TemplateLibraryTests(unittest.TestCase):
     def test_watchlist_comparison_requires_three_distinct_aligned_series(self):
         self.access()
         flow = self.catalog()["stock-watchlist"]
-        base = {**research.BARS, "basis": "不复权"}
+        base = {**research.BARS, "basis": "不复权", "unit": "CNY", "synthetic": True}
         symbols = ["600519.SH", "000001.SZ", "600000.SH"]
         left, mid, right = [{**base, "symbol": symbol} for symbol in symbols]
         for last, expected in (
@@ -227,7 +227,7 @@ class TemplateLibraryTests(unittest.TestCase):
         self.access()
         flow = self.catalog()["stock-watchlist"]
         symbols = ["600519.SH", "000001.SZ", "600000.SH"]
-        examples = [{**research.BARS, "symbol": name, "basis": "前复权",
+        examples = [{**research.BARS, "symbol": name, "basis": "前复权", "unit": "CNY", "synthetic": True,
                      "closes": [("2025-11-25", 10), ("2025-11-26", value)]}
                     for name, value in zip(symbols, [9, 10, 11], strict=True)]
         with patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=examples):
