@@ -1,6 +1,6 @@
 # 工作台交接与验收 · 2026-12-19
 
-本轮独立克隆位于原工作区的 `.tmp/workbench-37`，此前 59 个提交已按授权快进合并到 GitHub main 的 `f86def3`，[该提交的 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/49951781952) 全部 7 项通过。本地分支 `codex/quick-stock-lookup` 在常用工具的 `f52d015` 基础上新增分析前检查，功能提交至 `42cba9d`。文档提交可用 `git log -1 --oneline` 查看。本轮没有推送、部署或修改旧目录业务文件。所有业务验收使用合成输入、临时工作区、测试模型、回环服务和模拟邮件。
+已用 git ls-remote 核实 GitHub main 为 `1b7fd5eca3e1ef6559c07858f7e55552d705d1d7`。此前从 f86def3 快进合并普通模式的 27 笔提交，[对应 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/50434547048) 七项成功。下文历史记录以当时状态为准。本轮在独立克隆 .tmp/workbench-37 的 codex/forecast-review-center 分支本地开发，未推送或部署。原工作区保留历史修改，正式服务 8767 不参与测试。
 
 [阶段索引](README.md) · [路线与来源](development-roadmap.md) · [执行链](workbench-37.md) · [运行调试](workbench-38.md) · [业务回执](workbench-51.md) · [发布前限制](workbench-52.md)
 
