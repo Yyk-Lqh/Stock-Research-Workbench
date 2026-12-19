@@ -1,5 +1,6 @@
 """在一次性测试工作区重放业务链路，保留合成任务及脱敏回执。"""
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -40,17 +41,45 @@ CASES = {
     "27-compare": "test_report_comparison.ComparisonTests.test_comparison_receipts",
     "26-stock": "test_stock_lookup.StockLookupTests.test_lookup_receipts",
     "25-reports": "test_report_center.ReportCenterTests.test_report_archive_receipts",
+    "32-forecast-queue": "test_forecast_journey.ForecastJourneyTests.test_personal_queue",
+    "33-observation": "test_forecast_journey.ForecastJourneyTests.test_structured_observation",
+    "34-forecast-access": "test_forecast_journey.ForecastJourneyTests.test_replays_and_access",
+    "35-forecast-stats": "test_forecast_journey.ForecastJourneyTests.test_paired_statistics",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
 
+PRIVATE = ("secret", "token", "password", "key", "cookie", "authorization", "reasoning_content",
+           "recipient", "preview_id", "_path", "__rendered_content", "owner")
+ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+")
+
+
 def clean(obj):
-    if isinstance(obj, list):
+    if isinstance(obj, (list, tuple)):
         return [clean(item) for item in obj]
     if isinstance(obj, dict):
         return {key: clean(value) for key, value in obj.items()
-                if not any(part in key.lower() for part in ("secret", "token", "password", "key", "cookie", "authorization", "reasoning_content"))}
+                if not any(part in key.lower() for part in PRIVATE)}
+    if isinstance(obj, str) and "@" in obj:
+        return ADDRESS.sub("[地址已隐藏]", obj)
     return obj
+
+
+def forecast_receipt(request, response):
+    """Retain the matched IDs and scores without logging observation input or credentials."""
+    if not response.is_success:
+        return {"error": response.json()["error"]["code"]}
+    body = response.json()
+    if request.url.path == "/api/forecasts":
+        return {"filter": dict(request.url.params), "result": body}
+    fields = ("state", "persisted", "forecast_id", "forecast_record_id", "observation_id", "as_of", "metrics")
+    receipt = {key: body[key] for key in fields if key in body}
+    if "record" in body:
+        receipt["forecast_id"] = body["record"]["forecast_id"]
+        receipt["evaluation_ids"] = [row["evaluation_id"] for row in body["evaluations"]]
+    if "evaluation" in body:
+        receipt.update({key: body["evaluation"][key] for key in ("evaluation_id", "evaluated_at", "metrics")})
+    return receipt
 
 
 def collect(case, folder):
@@ -71,7 +100,9 @@ def collect(case, folder):
         path = request.url.path
         tool_read = path == "/api/memory/tools/history" and request.method == "GET"
         preview = path == "/api/memory/tools/preview" and request.method == "POST"
-        if request.url.host != "127.0.0.1" or not (preview or tool_read or path.startswith((
+        forecast = path == "/api/forecasts" or path.startswith("/api/tasks/") and path.endswith((
+            "/forecast", "/forecast/preview", "/forecast/evaluate"))
+        if request.url.host != "127.0.0.1" or not (forecast or preview or tool_read or path.startswith((
                 "/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist"))):
             return response
         item = {"port": request.url.port, "path": path, "method": request.method, "status": response.status_code, "mode": request.headers.get("X-Analysis-Mode")}
@@ -88,7 +119,9 @@ def collect(case, folder):
         summaries = ("/api/tasks/research", "/api/tasks/reports", "/api/tasks/stock", "/api/tasks/compare")
         if path in summaries and response.is_success:
             item[path.rsplit("/", 1)[-1]] = response.json()
-        if tool_read or request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", *summaries) or path.endswith("/report"):
+        if forecast:
+            item["forecast"] = forecast_receipt(request, response)
+        if forecast or tool_read or request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", *summaries) or path.endswith("/report"):
             calls.append(item)
         if response.status_code == 202 and not path.endswith("/continue"):
             item["id"] = response.json().get("id")
