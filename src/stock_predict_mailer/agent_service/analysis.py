@@ -155,7 +155,8 @@ def validate_analysis(value, settings=None):
     settings = settings or {}
     keys(value, ("schema_version", "analysis_id", "generated_at", "status", "mode", "prediction", "facts", "inferences",
                  "recommendations", "limitations", "risks"), ("charts", "report_format", "user_constraints", "knowledge_evidence",
-                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools", "tool_receipts", "prediction_run", "analysis_model"))
+                 "input_evidence", "forecast_evidence", "report_renderer", "expert", "expert_review", "expert_tools",
+                 "tool_receipts", "prediction_run", "analysis_model", "agent_review"))
     if "report_renderer" in value:
         _validate_renderer(value["report_renderer"], "report")
     if "knowledge_evidence" in value:
@@ -256,7 +257,10 @@ def validate_analysis(value, settings=None):
         facts = {fact["id"] for fact in value["facts"]}
         bindings = set()
         for item in receipts:
-            keys(item, ("binding", "name", "source", "status"), ("id", "tool", "as_of", "synthetic", "code", "evidence_ids", "input_evidence_id"))
+            keys(item, ("binding", "name", "source", "status"),
+                 ("id", "tool", "as_of", "synthetic", "code", "evidence_ids", "input_evidence_id", "role"))
+            if "role" in item and "agent_review" not in value:
+                fail("角色补查回执缺少复核记录")
             if (any(not isinstance(item[key], str) for key in ("binding", "name", "source", "id", "tool", "as_of", "code") if key in item)
                     or item["binding"] in bindings or item["status"] not in ("returned", "empty", "failed", "not_called")
                     or (item.get("synthetic") is not None and type(item["synthetic"]) is not bool)):
@@ -295,6 +299,10 @@ def validate_analysis(value, settings=None):
     for field in ("recommendations", "limitations", "risks"):
         if any(not isinstance(v, str) or not v.strip() for v in value[field]):
             fail("分析文本无效")
+    if "agent_review" in value:
+        from .agent_review import validate
+
+        validate(value)
     if "input_evidence" in value:
         evidence = validate_input_evidence(value["input_evidence"], value["prediction"], value["facts"], settings)
         if any(note not in value["limitations"] for note in evidence["snapshot"]["source"]["warnings"]):

@@ -146,6 +146,7 @@ class AgentEndpoint(Closed):
 class RoleConfig(Closed):
     max_calls: int | None = Field(default=None, ge=1, le=50)
     timeout_seconds: int | None = Field(default=None, ge=1, le=120)
+    budget_usd: float | None = Field(default=None, ge=0, le=100)
     model_id: str | None = None
     endpoint_id: str | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
@@ -204,6 +205,6 @@ class Settings(Closed):
         if set(self.agents) != set(ROLES):
             raise ValueError("必须配置 main/prediction/risk/advice 四个角色")
         main = self.agents["main"]
-        if main.max_calls is not None or main.timeout_seconds is not None:
+        if main.max_calls is not None or main.timeout_seconds is not None or main.budget_usd is not None:
             raise ValueError("主 Agent 使用任务总限额")
         return self
