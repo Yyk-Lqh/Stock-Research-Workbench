@@ -101,9 +101,9 @@ def classify(con, family):
     registered = (record["application_id"], record["user_version"]) == (APPLICATION_ID, DATABASE_VERSION)
     if registered:
         record["version_source"] = "registered_and_structurally_verified"
-    if record["user_version"] != 0 and not registered:
+    if not registered and (record["user_version"] != 0 or record["application_id"] == APPLICATION_ID):
         record["issues"].append({"code": "UNREGISTERED_USER_VERSION"})
-    if record["application_id"] != 0 and not registered:
+    if record["application_id"] not in (0, APPLICATION_ID):
         record["issues"].append({"code": "FOREIGN_APPLICATION_ID"})
     definition = catalogue()["stores"][family]
     known_keys = set()
@@ -129,6 +129,11 @@ def classify(con, family):
                 record["operations"].append({"id": name + ".initialize", "feature": name, "statements": list(group["ddl"]),
                     "data_effect": effect,
                     "requires_permission_review": False})
+            continue
+        missing_groups = [other for other in group.get("requires", ()) if not any(key in source for key in model(other))]
+        if missing_groups:
+            feature["state"] = "unknown"
+            record["issues"].append({"code": "INCOMPLETE_FEATURE_GROUP", "feature": name, "missing_groups": missing_groups})
             continue
         present_adds, missing_adds = [], []
         for addition in group["additions"]:

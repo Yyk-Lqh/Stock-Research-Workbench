@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "catalogue_revision": "7",
+  "catalogue_revision": "8",
   "app_version": "0.6.0",
   "database_markers": {
     "application_id": 1397771569,
@@ -165,6 +165,83 @@
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_conversations (\n                    owner TEXT NOT NULL, workflow TEXT NOT NULL, conversation TEXT NOT NULL, PRIMARY KEY(owner,workflow));",
         "CREATE UNIQUE INDEX IF NOT EXISTS workflow_conversation_id ON workflow_conversations(owner,conversation);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1"
+    },
+    "control.workflow_definitions": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "0c1a2bcd8634b9af08ef2bec3afe1ef0b0d21f092ab621edc64dd9bd8af748c1",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_definitions (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, graph_version TEXT NOT NULL,\n                    body TEXT NOT NULL, PRIMARY KEY(owner,id,revision));",
+        "CREATE INDEX IF NOT EXISTS workflow_definition_graph ON workflow_definitions(owner,graph_version,id);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1"
+    },
+    "control.workflow_deleted": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "0c1a2bcd8634b9af08ef2bec3afe1ef0b0d21f092ab621edc64dd9bd8af748c1",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_deleted (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner,id));"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions"
+      ]
+    },
+    "control.workflow_schedules": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "0c1a2bcd8634b9af08ef2bec3afe1ef0b0d21f092ab621edc64dd9bd8af748c1",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_schedules (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, revision TEXT NOT NULL,\n                    next_at REAL, last_at REAL, last_status TEXT, last_task TEXT, last_error TEXT,\n                    PRIMARY KEY(owner, flow));",
+        "CREATE INDEX IF NOT EXISTS workflow_schedules_due ON workflow_schedules(next_at)\n                    WHERE next_at IS NOT NULL;"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions"
+      ]
+    },
+    "control.workflow_webhooks": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "0c1a2bcd8634b9af08ef2bec3afe1ef0b0d21f092ab621edc64dd9bd8af748c1",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_webhooks (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL,\n                    PRIMARY KEY(owner, flow));",
+        "CREATE TABLE IF NOT EXISTS workflow_webhook_events (\n                    endpoint TEXT NOT NULL, event TEXT NOT NULL, digest TEXT NOT NULL,\n                    revision TEXT NOT NULL, task TEXT, PRIMARY KEY(endpoint, event));",
+        "CREATE INDEX IF NOT EXISTS workflow_webhook_digest ON workflow_webhook_events(endpoint,digest);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions"
+      ]
+    },
+    "control.workflow_integrations": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "0c1a2bcd8634b9af08ef2bec3afe1ef0b0d21f092ab621edc64dd9bd8af748c1",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_integrations (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL, verified_at TEXT,\n                    PRIMARY KEY(owner, flow));"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions",
+        "control.workflow_webhooks"
+      ]
+    },
+    "control.workflow_pauses": {
+      "source": "stock_predict_mailer/control/workflow_pauses.py",
+      "source_id": "de977c5328b6bfbc3a59805eab2c0f8f9be0a0da078c50b77961cf6175d0c1fd",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_pauses (\n                task TEXT PRIMARY KEY, request_id TEXT NOT NULL, node TEXT NOT NULL,\n                expires REAL NOT NULL, checkpoint BLOB NOT NULL, response BLOB);"
       ],
       "additions": [],
       "initialize_when_absent": false,
@@ -498,6 +575,12 @@
         "control.base",
         "control.memory",
         "control.workflow_conversations",
+        "control.workflow_definitions",
+        "control.workflow_deleted",
+        "control.workflow_schedules",
+        "control.workflow_webhooks",
+        "control.workflow_integrations",
+        "control.workflow_pauses",
         "control.receipts",
         "control.knowledge_owners"
       ]

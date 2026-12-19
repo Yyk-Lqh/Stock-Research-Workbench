@@ -97,6 +97,21 @@ def build():
          "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True},
     ])
     group("control.workflow_conversations", memory_module, objects=workflow_objects)
+    # These features were introduced separately. A complete historical group can
+    # be absent, but a partial event ledger must never look ready for replay.
+    workflow_groups = {
+        "control.workflow_definitions": {"workflow_definitions", "workflow_definition_graph"},
+        "control.workflow_deleted": {"workflow_deleted"},
+        "control.workflow_schedules": {"workflow_schedules", "workflow_schedules_due"},
+        "control.workflow_webhooks": {"workflow_webhooks", "workflow_webhook_events", "workflow_webhook_digest"},
+        "control.workflow_integrations": {"workflow_integrations"},
+    }
+    for name, objects in workflow_groups.items():
+        group(name, "stock_predict_mailer/control/workflow_chat.py", objects=objects)
+        if name != "control.workflow_definitions":
+            groups[name]["requires"] = ["control.workflow_definitions"]
+    groups["control.workflow_integrations"]["requires"].append("control.workflow_webhooks")
+    group("control.workflow_pauses", "stock_predict_mailer/control/workflow_pauses.py")
     groups["control.receipts"] = {"source": "historical control/orchestrator", "ddl": ["CREATE TABLE IF NOT EXISTS mcp_mail (id TEXT PRIMARY KEY,status TEXT);"],
                                   "additions": [], "initialize_when_absent": False, "target_revision": "1"}
     group("control.knowledge_owners", "stock_predict_mailer/knowledge_api.py")
@@ -134,12 +149,13 @@ def build():
     version_tree = ast.parse((ROOT / "src/stock_predict_mailer/__init__.py").read_text(encoding="utf-8"))
     version = next(node.value.value for node in version_tree.body if isinstance(node, ast.Assign) and
                    any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets))
-    return {"schema_version": "1", "catalogue_revision": "7", "app_version": version,
+    return {"schema_version": "1", "catalogue_revision": "8", "app_version": version,
             "database_markers": {"application_id": 0x53504D31, "user_version": 1}, "groups": groups,
             "stores": {
                 "mail": {"required": ["mail.core"], "groups": ["mail.core", "mail.bindings", "mail.archive"]},
                 "control": {"required": ["control.base"], "groups": [
-                    "control.base", "control.memory", "control.workflow_conversations", "control.receipts", "control.knowledge_owners"]},
+                    "control.base", "control.memory", "control.workflow_conversations", *workflow_groups,
+                    "control.workflow_pauses", "control.receipts", "control.knowledge_owners"]},
                 "knowledge": {"required": ["knowledge.core"], "groups": [
                     "knowledge.core", "knowledge.workers", "knowledge.recall", "knowledge.libraries", "knowledge.sources"]},
                 "crawler": {"required": ["crawler.jobs"], "groups": ["crawler.jobs"]},
