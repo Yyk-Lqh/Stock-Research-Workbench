@@ -27,6 +27,20 @@ def seal(value):
     return {**value, "integrity_id": fingerprint(value)}
 
 
+def archive_storage_root(root):
+    """Use the same local I/O paths for forecast writers, readers and backup.
+
+    Only called with resolved roots. Keep the configured path and writer lock
+    in the normal namespace. Two digest filenames can exceed Windows MAX_PATH
+    while the workspace, database and lock still fit comfortably.
+    """
+    if os.name == "nt" and root.is_absolute() and len(root.drive) == 2:
+        suffix = len("/forecasts/evaluations/") + 64 + 1 + 64 + len(".json")
+        if len(str(root).encode("utf-16-le", "surrogatepass")) // 2 + suffix >= 260:
+            return Path("\\\\?\\" + str(root))
+    return root
+
+
 def history_id(evaluations):
     """Identify the exact immutable revisions visible to a preview."""
     return fingerprint(sorted(item["integrity_id"] for item in evaluations))
@@ -42,11 +56,12 @@ def check_entry(info, *, directory=False):
 class ForecastArchive:
     def __init__(self, workspace):
         self.root = Path(workspace).resolve()
+        self._storage = archive_storage_root(self.root)
         self.read_bytes = 0
         self.next_evaluation_at = None
 
     def _directory(self, *parts, create=False):
-        path = self.root
+        path = self._storage
         for part in (None, "forecasts", *parts):
             if part is not None:
                 path /= part
@@ -98,15 +113,25 @@ class ForecastArchive:
             fail("FORECAST_CORRUPT", "归档预测或事前定义不符合契约")
 
     def _entries(self, folder, limit):
-        if not folder.exists():
-            return []
+        # Path.glob can turn a denied or incomplete scan into an empty history.
+        # Only a missing directory at open time denotes a new archive.
         result = []
-        for path in folder.glob("*.json"):
-            if not KEY.fullmatch(path.stem):
-                fail("FORECAST_PATH", "归档中存在未知 JSON 文件名")
-            result.append(path)
-            if len(result) > limit:
-                fail("FORECAST_LIMIT", "归档条数超过读取上限")
+        try:
+            try:
+                entries = os.scandir(folder)
+            except FileNotFoundError:
+                return []
+            with entries as scan:
+                for entry in scan:
+                    if not os.path.normcase(entry.name).endswith(".json"):
+                        continue
+                    if not KEY.fullmatch(entry.name[:-5]):
+                        fail("FORECAST_PATH", "归档中存在未知 JSON 文件名")
+                    result.append(folder / entry.name)
+                    if len(result) > limit:
+                        fail("FORECAST_LIMIT", "归档条数超过读取上限")
+        except OSError:
+            fail("FORECAST_BUSY", "无法完整读取预测归档目录，请检查文件权限后重试")
         return sorted(result)
 
     @contextmanager

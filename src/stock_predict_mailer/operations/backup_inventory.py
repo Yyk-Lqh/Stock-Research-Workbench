@@ -15,6 +15,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
+from ..agent_service.forecast_archive import archive_storage_root
 from ..core import Config
 from ..delivery import process_lock
 from ..naming import env
@@ -90,7 +91,7 @@ def inventory(app, crawler, config, port):
     if type(port) is not int or not 1 <= port <= 65535:
         fail("INVALID_INPUT", "控制台端口须为 1 至 65535")
     entries = []
-    for scope, root in (("app", app), ("crawler", crawler)):
+    for scope, root in (("app", archive_storage_root(app)), ("crawler", crawler)):
         if not root.exists():
             continue
         for parent, dirs, files in os.walk(root, followlinks=False, onerror=_scan_failed):
@@ -131,6 +132,8 @@ def source_path(plan, item):
         return Path(plan["config_path"])
     scope, relative = item["path"].split("/", 1)
     root = Path(plan["origins"][scope])
+    if scope == "app":
+        root = archive_storage_root(root)
     path = root / relative
     try:
         contained(root, path)
