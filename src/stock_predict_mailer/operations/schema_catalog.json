@@ -416,7 +416,7 @@
     },
     "legacy.updates": {
       "source": "stock_predict_mailer/marketdata.py",
-      "source_id": "fcceea2d2ac4c1012f0dae2d46260b27aea0f348d54c4762ed9109d227f5eec8",
+      "source_id": "ecba043434fca7a5d001ea632d54cfcf4bc20d012adf8434f2a242eb1aef329d",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS data_updates (\n        update_id TEXT PRIMARY KEY, owner TEXT NOT NULL, base_snapshot TEXT,\n        result_snapshot TEXT NOT NULL, files TEXT NOT NULL, latest_session TEXT NOT NULL,\n        cutoff TEXT NOT NULL, stale_days INTEGER NOT NULL, verdict TEXT NOT NULL,\n        created_at TEXT NOT NULL);"
       ],
