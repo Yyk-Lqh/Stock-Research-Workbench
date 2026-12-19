@@ -183,6 +183,8 @@ def file_properties(knowledge, owner, reference, requested, key):
 
     try:
         doc = knowledge.document(owner, reference)
+        if doc.get("step") == "retired":
+            error(key, "列表包含已撤销的文件", "FORBIDDEN", field="source")
         if doc["status"] != "ready":
             error(key, "文件尚未处理完成", "WORKFLOW_VALUE", field="source")
         if "size" in requested:

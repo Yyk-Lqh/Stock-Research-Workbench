@@ -47,6 +47,64 @@ def input_schema(raw):
     return {key: required for key, required in raw.items()}
 
 
+def checked_revision(flow_id, body, revision, version):
+    """Check persisted identities without revalidating a historical graph against today's environment."""
+    try:
+        value = json.loads(body)
+        if (isinstance(value, dict) and value.get("id") == flow_id and value.get("revision") == revision
+                and value.get("graph_version") == version and isinstance(value.get("graph"), dict)
+                and identity({k: v for k, v in value.items() if k != "revision"}) == revision
+                and identity({k: v for k, v in value["graph"].items() if k != "canvas"}) == version):
+            return value
+    except (TypeError, ValueError, RecursionError):
+        pass
+    raise ServiceError("WORKFLOW_REVISION_INVALID", "保存的流程版本与内容不一致，请核对原始版本")
+
+
+def _revision_row(con, owner, flow_id, revision=None, *, include_deleted=False):
+    constraint = "AND revision=?" if revision is not None else ""
+    params = (owner, flow_id, revision) if revision is not None else (owner, flow_id)
+    row = con.execute(f"""SELECT body,revision,graph_version FROM workflow_definitions WHERE owner=? AND id=?
+        {constraint} AND (? OR NOT EXISTS (
+            SELECT 1 FROM workflow_deleted WHERE owner=? AND id=?)) ORDER BY rowid DESC LIMIT 1""",
+                      (*params, include_deleted, owner, flow_id)).fetchone()
+    if not row:
+        raise ServiceError("NOT_FOUND", "流程或执行版本不存在")
+    return row
+
+
+def saved_revision(con, owner, flow_id, revision=None, *, include_deleted=False):
+    return checked_revision(flow_id, *_revision_row(con, owner, flow_id, revision, include_deleted=include_deleted))
+
+
+def _revision_id(value):
+    return value if isinstance(value, str) and re.fullmatch("[a-f0-9]{64}", value) else None
+
+
+def _listed_revision(flow_id, body, revision, version):
+    try:
+        return checked_revision(flow_id, body, revision, version)
+    except ServiceError as error:
+        return {"id": flow_id, "mode": "custom", "invalid": True, "name": "版本内容损坏", "updated_at": None, "draft": True,
+                "description": "", "graph": {"version": 2, "nodes": [], "edges": []}, "inputs": {}, "runnable": False, "chat_start": False,
+                "reason": error.message, "revision": _revision_id(revision), "graph_version": _revision_id(version)}
+
+
+def _summary(value):
+    keys = ("revision", "graph_version", "name", "updated_at", "restored_from", "invalid", "reason")
+    return {"draft": bool(value.get("draft")), **{key: value[key] for key in keys if key in value}}
+
+
+def _edit_base(con, owner, flow_id, restoring):
+    if restoring:
+        # A verified historical source supplies all fields. Only the current head ID is needed for conflict detection.
+        _, revision, _ = _revision_row(con, owner, flow_id)
+        if _revision_id(revision):
+            return {"revision": revision}
+        raise ServiceError("WORKFLOW_REVISION_INVALID", "当前版本编号损坏，无法安全恢复")
+    return saved_revision(con, owner, flow_id)
+
+
 class WorkflowChat:
     def __init__(self, engine):
         self.engine = engine
@@ -92,12 +150,7 @@ class WorkflowChat:
                 return value
         else:
             with self.store.db() as con:
-                row = con.execute("""SELECT body FROM workflow_definitions WHERE owner=? AND id=?
-                    AND (? IS NULL OR revision=?) AND (? OR NOT EXISTS (
-                        SELECT 1 FROM workflow_deleted WHERE owner=? AND id=?)) ORDER BY rowid DESC LIMIT 1""",
-                                  (owner, flow_id, revision, revision, include_deleted, owner, flow_id)).fetchone()
-            if row:
-                return json.loads(row[0])
+                return saved_revision(con, owner, flow_id, revision, include_deleted=include_deleted)
         raise ServiceError("NOT_FOUND", "流程或执行版本不存在")
 
     @staticmethod
@@ -107,7 +160,7 @@ class WorkflowChat:
 
     def list(self, owner, *, model=None, tools=None):
         with self.store.db() as con:
-            rows = con.execute("""SELECT body FROM workflow_definitions WHERE rowid IN (
+            rows = con.execute("""SELECT id,body,revision,graph_version FROM workflow_definitions WHERE rowid IN (
                 SELECT max(w.rowid) FROM workflow_definitions w WHERE w.owner=? AND NOT EXISTS (
                     SELECT 1 FROM workflow_deleted d WHERE d.owner=w.owner AND d.id=w.id)
                 GROUP BY w.id) ORDER BY rowid DESC""", (owner,)).fetchall()
@@ -115,7 +168,7 @@ class WorkflowChat:
             hooks = dict(con.execute("SELECT flow,revision FROM workflow_webhooks WHERE owner=? AND enabled=1", (owner,)))
             subscriptions = dict(con.execute("SELECT flow,revision FROM workflow_integrations WHERE owner=? AND enabled=1", (owner,)))
         settings = self.store.settings()
-        flows = [self.system(settings), *(json.loads(row[0]) for row in rows), *(build() for build in BUILTIN_DEFINITIONS.values())]
+        flows = [self.system(settings), *(_listed_revision(*row) for row in rows), *(build() for build in BUILTIN_DEFINITIONS.values())]
         try:
             settings = self.engine.execution_settings(settings, model, tools)
         except ServiceError as error:
@@ -123,6 +176,8 @@ class WorkflowChat:
         else:
             choice_error = None
         for flow in flows:
+            if flow.get("invalid"):
+                continue
             flow["chat_start"] = workflow_entry.kind(flow["graph"]) == "manual"
             if flow["id"] in enabled:
                 flow["schedule_revision"] = enabled[flow["id"]]
@@ -149,23 +204,20 @@ class WorkflowChat:
         return {"items": flows, "fields": FIELDS, "image_limit": IMAGE_LIMIT, "image_types": sorted(IMAGE_TYPES)}
 
     def revisions(self, owner, flow_id, *, before):
-        self.get(owner, flow_id)
         with self.store.db() as con:
             rows = con.execute("""
-                SELECT rowid,revision,graph_version,json_extract(body,'$.name'),
-                    json_extract(body,'$.updated_at'),json_extract(body,'$.draft'),
-                    json_extract(body,'$.restored_from')
+                SELECT rowid,body,revision,graph_version
                 FROM workflow_definitions WHERE owner=? AND id=? AND rowid<?
+                AND NOT EXISTS (SELECT 1 FROM workflow_deleted WHERE owner=? AND id=?)
                 ORDER BY rowid DESC LIMIT 21
-                """, (owner, flow_id, before)).fetchall()
+                """, (owner, flow_id, before, owner, flow_id)).fetchall()
             if not rows and not con.execute(
-                "SELECT 1 FROM workflow_definitions WHERE owner=? AND id=? LIMIT 1", (owner, flow_id)
+                """SELECT 1 FROM workflow_definitions WHERE owner=? AND id=? AND NOT EXISTS
+                   (SELECT 1 FROM workflow_deleted WHERE owner=? AND id=?) LIMIT 1""", (owner, flow_id, owner, flow_id)
             ).fetchone():
                 raise ServiceError("NOT_FOUND", "流程没有保存的版本")
         return {
-            "items": [{"revision": revision, "graph_version": version, "name": name, "updated_at": updated,
-                       "draft": bool(draft), **({"restored_from": source} if source else {})}
-                      for _, revision, version, name, updated, draft, source in rows[:20]],
+            "items": [_summary(_listed_revision(flow_id, *row[1:])) for row in rows[:20]],
             "next_before": rows[19][0] if len(rows) > 20 else None,
         }
 
@@ -221,7 +273,8 @@ class WorkflowChat:
             elif flow_id:
                 if flow_id == "system" or flow_id in BUILTIN_DEFINITIONS:
                     raise ServiceError("FORBIDDEN", "请将系统模板另存为自定义流程")
-                current = self.get(owner, flow_id)
+                with self.store.db() as con:
+                    current = _edit_base(con, owner, flow_id, restored_from)
                 if current["revision"] != raw.get("base_revision"):
                     raise ServiceError("WORKFLOW_CONFLICT", "流程已有更新，请重新打开再保存")
             draft = raw.get("draft", False)
@@ -278,6 +331,13 @@ class WorkflowChat:
                      **({"restored_from": restored_from} if restored_from else {})}
             value["revision"] = identity(value)
             with self.store.db() as con:
+                if current:
+                    # Another process can finish saving while this graph is being validated.
+                    con.execute("BEGIN IMMEDIATE")
+                    if _edit_base(con, owner, flow_id, restored_from)["revision"] != current["revision"]:
+                        raise ServiceError("WORKFLOW_CONFLICT", "流程已有更新，请重新打开再保存")
+                    if restored_from:
+                        saved_revision(con, owner, flow_id, restored_from)
                 con.execute("INSERT OR REPLACE INTO workflow_definitions VALUES (?,?,?,?,?)",
                             (owner, value["id"], value["revision"], value["graph_version"], json.dumps(value, ensure_ascii=False)))
                 source_revision = restored_from or (current and current["revision"])
@@ -361,6 +421,8 @@ class WorkflowChat:
 
     def history(self, owner, flow_id, *, before, task_id=None, node_id=None, node_type=None):
         self.get(owner, flow_id, include_deleted=True)
+        task_filter = "AND t.id=?" if task_id else ""
+        scope = (before, owner, task_id) if task_id else (before, owner)
         with self.store.db() as con:
             versions = [row[0] for row in con.execute("""
                 SELECT graph_version FROM workflow_definitions WHERE owner=? GROUP BY graph_version
@@ -369,27 +431,28 @@ class WorkflowChat:
                 SELECT t.rowid,t.body,
                     CASE WHEN json_extract(t.body,'$.status.state') IN ('failed','canceled')
                         AND json_extract(t.body,'$.metadata.workflow.flow.id') IN ('stock-qa','stock-research')
-                    THEN EXISTS (SELECT 1 FROM task_events e WHERE e.task_id=t.id AND {SAVED_REPLY_SQL})
+                    THEN EXISTS (SELECT 1 FROM task_events e WHERE e.task_id=t.id
+                                 AND CASE WHEN json_valid(e.body) THEN {SAVED_REPLY_SQL} END)
                     ELSE 0 END
-                FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
-                WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?) AND {TASK_MODE_SQL}='professional'
+                FROM tasks t JOIN memory_tasks m ON m.task=t.id
+                WHERE t.rowid<? AND m.owner=? {task_filter}
+                  AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}='professional'
                   AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL
-                  AND json_extract(t.body,'$.contextId')=t.id
-                  AND (? IS NULL OR t.id=?)
+                  AND json_extract(t.body,'$.contextId')=t.id AND json_extract(t.body,'$.id')=t.id
                   AND (json_extract(t.body,'$.metadata.workflow.flow.id')=?
                     OR (json_extract(t.body,'$.metadata.workflow.flow.id') IS NULL AND
                        ((?='system' AND json_extract(t.body,'$.metadata.workflow.mode')='system') OR
                          json_extract(t.body,'$.metadata.workflow.version') IN (SELECT value FROM json_each(?)))))
                   AND (? IS NULL OR (
                     EXISTS (SELECT 1 FROM json_each(t.body,'$.metadata.workflow.graph.nodes') AS n
-                            WHERE json_extract(n.value,'$.id')=? AND json_extract(n.value,'$.data.type')=?)
+                            WHERE CASE WHEN n.type='object' THEN json_extract(n.value,'$.id')=? AND json_extract(n.value,'$.data.type')=? END)
                     AND EXISTS (SELECT 1 FROM task_events e WHERE e.task_id=t.id
-                                AND json_extract(e.body,'$.step')=CASE json_extract(t.body,'$.metadata.workflow.mode')
+                                AND CASE WHEN json_valid(e.body) THEN json_extract(e.body,'$.step')=CASE json_extract(t.body,'$.metadata.workflow.mode')
                                     WHEN 'system' THEN ? ELSE ? END
                                 AND json_extract(e.body,'$.kind') IN ('step','node_result')
-                                AND json_extract(e.body,'$.status') IN ('running','needs_input','completed','degraded','failed','canceled'))))
+                                AND json_extract(e.body,'$.status') IN ('running','needs_input','completed','degraded','failed','canceled') END))) END
                 ORDER BY t.rowid DESC LIMIT 21
-                """, (before, owner, task_id, task_id, flow_id, flow_id, json.dumps(versions),
+                """, (*scope, flow_id, flow_id, json.dumps(versions),
                       node_id, node_id, node_type, STEP_ID.get(node_id, node_id), node_id)).fetchall()
         if task_id:
             if not rows:
