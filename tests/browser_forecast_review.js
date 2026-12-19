@@ -123,6 +123,10 @@
     set('review-end','2099-12-31');
     $('review-search').requestSubmit(); await page(1);
     assert(list.textContent.includes('600519.SH') && list.textContent.includes('110 CNY'),'筛选值或单位错误');
+    assert(list.textContent.includes('15:00:00（上海）') && list.querySelector('button').getAttribute('aria-label').includes('15:00:00（上海）'),
+      '筛选和目标时点没有统一为上海时间');
+    assert(ForecastReview.stamp('2026-12-17T16:09:03.000012Z')==='2026/12/18 00:09:03.000012（上海）' &&
+      ForecastReview.stamp('2026-12-18T07:09:03-02:00').endsWith('17:09:03（上海）'),'跨日、偏移量或小数秒显示错误');
     await shot('review-list');
     fail=true;
     $('forecast-refresh').click();
@@ -139,6 +143,8 @@
     };
     await open();
     assert(!s.previews && !s.saves && !$('observation-value').value,'查看详情写入或带入实际值');
+    assert(detail.querySelector('.kv').textContent.includes('15:00:00（上海）') &&
+      q('.observation-preview').textContent.includes('15:00:00（上海）'),'详情和表单没有按筛选时区显示');
     click(detail,'查看原报告');
     const report=await wait(()=>q('dialog[open] iframe.wfchat-report'),'原报告');
     assert(report.getAttribute('sandbox')==='' && report.srcdoc.includes('600519.SH'),'报告未隔离');
@@ -164,6 +170,13 @@
     await shot('review-form');
     $('observation-preview').click(); await wait(()=>$('observation-save'),'预览');
     assert($('observation-result').textContent.includes('未保存'),'预览缺少标记');
+    const fields=$('observation-result').querySelector('dl.kv').textContent;
+    const matches=q('#observation-result .desktop-match-list');
+    assert(matches && ['不复权收盘价','合成数据','15:00:00（上海）'].every(part=>matches.textContent.includes(part)) &&
+      [...matches.querySelectorAll('dd')].every(item=>item.textContent.startsWith('一致')),'桌面核对表与预览口径不一致');
+    assert(fields.includes('不复权收盘价') && fields.includes('15:00:00（上海）') &&
+      $('observation-result').querySelector('details').textContent.includes($('observation-available').value),
+      '预览缺少中文口径、本地化显示或原始时间');
     set('observation-value','112');
     assert(!$('observation-save') && $('observation-result').hidden,'编辑未使预览失效');
     $('observation-preview').click(); await wait(()=>$('observation-save'),'再次预览');
@@ -188,6 +201,8 @@
     assert(!Object.values(localStorage).some(v=>v.includes('本机合成观测')),'观测泄露至草稿');
     q('.forecast-receipt summary').click();
     assert(q('.forecast-receipt .mono').checkVisibility(),'回执标识不可见');
+    assert(q('.forecast-receipt h4').textContent.includes('（上海）') &&
+      q('.forecast-receipt details').textContent.includes(view.evaluations[0].evaluated_at),'保存时间缺少明确时区或原文');
     await shot('review-receipt');
     click(detail,'返回预测列表'); await page(0);
     assert($('review-subject').value==='600519','筛选丢失');
@@ -224,6 +239,8 @@
     query.click(); query.click();
     assert(queries===1,'授权点击未发起唯一查询');
     await wait(()=>$('observation-adopt'),'候选观测');
+    assert($('observation-status').textContent.includes('采用') && !$('observation-status').textContent.includes('已变化'),
+      '候选尚未采用时提示了错误的下一步');
     assert(queries===1 && $('observation-market').textContent.includes('130 CNY') &&
       $('observation-market').textContent.includes('合成数据') && !$('observation-save'),'候选标记或重复触发');
     await shot('review-market');

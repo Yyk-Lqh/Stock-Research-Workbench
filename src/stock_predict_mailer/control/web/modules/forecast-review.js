@@ -70,6 +70,15 @@ window.ForecastReview = (() => {
   const horizon = h => h.value + ' ' + ({hours:'小时',calendar_days:'自然日',trading_days:'交易日',minutes:'分钟'}[h.unit] || h.unit);
   const number = n => n==null ? '不适用' : Number(n.toPrecision(5));
   const metric = value => value==='close_unadjusted' ? '不复权收盘价' : value==='close' ? '收盘价' : value;
+  const clock = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  function stamp(value) {
+    if (typeof value!=='string' || !/(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value || '—';
+    const date = new Date(value);
+    // Date truncates sub-millisecond evidence. Preserve the original fractional seconds.
+    const fraction = value.match(/\.\d+/)?.[0] || '';
+    return Number.isFinite(date.getTime()) ? clock.format(date)+fraction+'（上海）' : value;
+  }
   function comparison(parent, samples, unit) {
     const table = text(parent,'table','');
     table.setAttribute('aria-label','预测与事前基准的同样本误差对照，单位 '+unit);
@@ -131,6 +140,6 @@ window.ForecastReview = (() => {
     }
     paging = false;
   }
-  return {open, reset, url, render, horizon, metric, search, snapshot:()=>view,
+  return {open, reset, url, render, horizon, metric, stamp, search, snapshot:()=>view,
     active:()=>view.active, hidePages:()=>{ pages.hidden=true; }};
 })();

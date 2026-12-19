@@ -9809,7 +9809,7 @@ window.ObservationPreview = (() => {
     const market = text(form, 'div', '', 'stack'); market.id='observation-market';
     const manual = text(form, 'div', '', 'stack');
     text(manual, 'strong', `${p.subject} · ${ForecastReview.metric(d.metric)}（${d.unit}） · ${p.synthetic ? '仅限合成数据' : '仅限真实数据'}`);
-    text(manual, 'p', `观测时点已锁定为目标时间 ${d.target_at}。参考值 ${d.reference.value} ${d.unit}（${d.reference.source}）。`, 'hint');
+    text(manual, 'p', `观测时点已锁定为目标时间 ${ForecastReview.stamp(d.target_at)}。参考值 ${d.reference.value} ${d.unit}（${d.reference.source}）。`, 'hint');
     const value = field(`实际观测值（${d.unit}）`, 'input', 'observation-value', manual);
     value.type = 'number'; value.step = 'any'; value.required = true;
     const available = field('数据可用时间（含时区）', 'input', 'observation-available', manual);
@@ -9840,7 +9840,8 @@ window.ObservationPreview = (() => {
     const message = (value, error = false) => { status.textContent = value; status.classList.toggle('observation-error', error); };
     function invalidate() {
       ++state.version; output.replaceChildren(); output.hidden = true;
-      message(state.busy ? '输入已变化；当前请求结束后可重新预览。' : '输入已变化，请重新校验并预览。');
+      const pending = method.value==='market' && !candidate;
+      message(pending ? '请先核对并明确采用候选观测。' : state.busy ? '输入已变化，当前请求结束后可重新预览。' : '输入已变化，请重新校验并预览。');
     }
     let queryEpoch=0, candidate=null;
     const queryStatus=text(market,'p','','hint');
@@ -9866,7 +9867,7 @@ window.ObservationPreview = (() => {
         const providers=catalog.market.sources.filter(item=>item.bars).map(item=>item.label);
         if (!providers.length) throw Error('当前来源不提供历史收盘价。');
         text(choices,'strong',p.subject+' · 不复权收盘价（CNY）');
-        text(choices,'p','目标时点 '+d.target_at+'。仅接受'+(p.synthetic?'合成':'声明真实的')+'数据。','hint');
+        text(choices,'p','目标时点 '+ForecastReview.stamp(d.target_at)+'。仅接受'+(p.synthetic?'合成':'声明真实的')+'数据。','hint');
         queryStatus.textContent='确认后将向以下来源按顺序查询该证券截至目标日的日线。'+providers.join(' → ');
         const query=action('授权本次查询',async()=>{
           if (!current() || state.busy) return;
@@ -9883,9 +9884,8 @@ window.ObservationPreview = (() => {
             queryStatus.textContent='已取得候选观测，请核对来源和时间。尚未采用或保存。';
             text(choices,'strong',point.subject+' · '+point.value+' '+point.unit+' · '+(point.synthetic?'合成数据':'来源声明真实'));
             text(choices,'p',point.source+(result.fallback?'（备用来源）':''));
-            const shanghai=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium',hour12:false});
             for (const [name,stamp] of [['观测',point.observed_at],['可用',point.available_at],['采集',result.collected_at]]) {
-              text(choices,'p',name+'时间 '+shanghai.format(new Date(stamp))+'（上海）','hint').title=stamp;
+              text(choices,'p',name+'时间 '+ForecastReview.stamp(stamp),'hint').title=stamp;
             }
             text(choices,'p',describeQuality(result)+'来源声明未经独立认证。候选仅在本机临时保留 '+result.expires_in/60+' 分钟。','hint');
             const use=action('采用这条观测',()=>{
@@ -9978,10 +9978,12 @@ window.ObservationPreview = (() => {
         text(output, 'h4', label);
         text(output, 'p', '观测字段与事前定义匹配；来源仍为提供方声明。', 'hint');
         const actual = result.observation, dl = document.createElement('dl'); dl.className = 'kv'; output.append(dl);
-        for (const [name, value] of [['标的与口径', `${actual.subject} · ${actual.metric} (${actual.unit})`],['观测值', `${actual.value} ${actual.unit}`],
-          ['来源声明', actual.source],['数据标记', actual.synthetic ? '合成数据' : '真实数据'],['观测时点', actual.observed_at],['可用时点', actual.available_at],['评价截止',result.as_of]]) { text(dl, 'dt', name); text(dl, 'dd', value); }
+        for (const [name, value] of [['标的与口径', `${actual.subject} · ${ForecastReview.metric(actual.metric)} (${actual.unit})`],['观测值', `${actual.value} ${actual.unit}`],
+          ['来源声明', actual.source],['数据标记', actual.synthetic ? '合成数据' : '真实数据'],['观测时点', ForecastReview.stamp(actual.observed_at)],
+          ['可用时点', ForecastReview.stamp(actual.available_at)],['评价截止',ForecastReview.stamp(result.as_of)]]) { text(dl, 'dt', name); text(dl, 'dd', value); }
         if (result.metrics) metrics(output, result.metrics, actual);
-        const hashes = document.createElement('details'); hashes.className = 'advanced mt-14'; output.append(hashes); text(hashes, 'summary', '核对内容摘要');
+        const hashes = document.createElement('details'); hashes.className = 'advanced mt-14'; output.append(hashes); text(hashes, 'summary', '核对内容摘要与原始时间');
+        text(hashes, 'p', `观测 ${actual.observed_at} · 可用 ${actual.available_at} · 评价截止 ${result.as_of}`, 'hint');
         for (const [name, value] of [['录入内容',result.input.content_sha256],['标准观测',result.observation_id],['预测与定义',result.forecast_content_id]]) text(hashes, 'p', `${name}：${value}`, 'mono');
         for (const note of result.limitations) text(output, 'p', note, 'hint mt-14');
         if (result.state === 'ready' && ['standard','professional'].includes(view.mode)) {
@@ -10104,6 +10106,15 @@ window.ForecastReview = (() => {
   const horizon = h => h.value + ' ' + ({hours:'小时',calendar_days:'自然日',trading_days:'交易日',minutes:'分钟'}[h.unit] || h.unit);
   const number = n => n==null ? '不适用' : Number(n.toPrecision(5));
   const metric = value => value==='close_unadjusted' ? '不复权收盘价' : value==='close' ? '收盘价' : value;
+  const clock = new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',
+    hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  function stamp(value) {
+    if (typeof value!=='string' || !/(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value || '—';
+    const date = new Date(value);
+    // Date truncates sub-millisecond evidence. Preserve the original fractional seconds.
+    const fraction = value.match(/\.\d+/)?.[0] || '';
+    return Number.isFinite(date.getTime()) ? clock.format(date)+fraction+'（上海）' : value;
+  }
   function comparison(parent, samples, unit) {
     const table = text(parent,'table','');
     table.setAttribute('aria-label','预测与事前基准的同样本误差对照，单位 '+unit);
@@ -10165,7 +10176,7 @@ window.ForecastReview = (() => {
     }
     paging = false;
   }
-  return {open, reset, url, render, horizon, metric, search, snapshot:()=>view,
+  return {open, reset, url, render, horizon, metric, stamp, search, snapshot:()=>view,
     active:()=>view.active, hidePages:()=>{ pages.hidden=true; }};
 })();
 
@@ -10341,17 +10352,17 @@ window.ForecastUI = (() => {
       const row = document.createElement('article'); row.className = 'forecast-row'; row.dataset.forecast = r.forecast_id;
       const main = document.createElement('div');
       text(main, 'h3', r.subject); text(main, 'p', [labels[r.state],r.synthetic ? '合成数据' : '上游声明真实',r.model_version].filter(Boolean).join(' · '), 'hint');
-      text(main, 'p', `预测 ${fmt(r.generated_at || r.registered_at)} · 目标 ${fmt(r.target_at)} · ${ForecastReview.metric(r.metric)} (${r.unit})`, 'hint');
+      text(main, 'p', `预测 ${ForecastReview.stamp(r.generated_at || r.registered_at)} · 目标 ${ForecastReview.stamp(r.target_at)} · ${ForecastReview.metric(r.metric)} (${r.unit})`, 'hint');
       if (r.horizon) text(main, 'p', [ForecastReview.horizon(r.horizon), r.value == null ? '' : r.value+' '+r.unit,
         {up:'上涨',down:'下跌',flat:'持平'}[r.direction]].filter(Boolean).join(' · '));
       if (r.evaluated_at) {
         const metrics = r.latest_metrics;
         const direction = metrics.direction_correct==null ? '' : metrics.direction_correct ? '方向命中' : '方向未命中';
         const error = metrics.absolute_error==null ? '' : '绝对误差 '+metrics.absolute_error+' '+r.unit;
-        text(main,'p',['最近评价 '+fmt(r.evaluated_at),direction,error].filter(Boolean).join(' · '),'hint');
+        text(main,'p',['最近评价 '+ForecastReview.stamp(r.evaluated_at),direction,error].filter(Boolean).join(' · '),'hint');
       }
       const button = action('查看预测详情', () => openTask(r.task_id, false));
-      button.setAttribute('aria-label',`查看预测详情 ${r.subject}，目标 ${fmt(r.target_at)}`);
+      button.setAttribute('aria-label',`查看预测详情 ${r.subject}，目标 ${ForecastReview.stamp(r.target_at)}`);
       row.append(main, button); host.append(row);
     }
     window.DesktopLibrary?.forecasts({items:[...rows.values()], state:$('forecast-state').value, cursor});
@@ -10452,12 +10463,16 @@ window.ForecastUI = (() => {
       if (!view.basis?.has_report) text(host,'p','本任务没有可回看的原始报告。','hint');
       text(host, 'h4', '预测数据', 'mt-14');
       const dl = document.createElement('dl'); dl.className = 'kv'; host.append(dl);
-      for (const [label, v] of [['预测归档', r.forecast_id], ['预测时间', fmt(p.generated_at)], ['注册时间', fmt(r.registered_at)],
-        ['预测周期', `${p.horizon.value} ${{hours:'小时',calendar_days:'自然日',trading_days:'交易日'}[p.horizon.unit]}`],
+      for (const [label, v] of [['预测归档', r.forecast_id], ['预测时间', ForecastReview.stamp(p.generated_at)], ['注册时间', ForecastReview.stamp(r.registered_at)],
+        ['预测周期', ForecastReview.horizon(p.horizon)],
         ['预测值', p.value == null ? '—' : `${p.value} ${p.value_unit}`], ['预测方向', {up:'上涨', down:'下跌', flat:'持平'}[p.direction] || '—'],
-        ['上游版本', p.model_version], ['目标时点', `${fmt(d.target_at)}（本机） · 口径时区 ${d.timezone}`],
+        ['上游版本', p.model_version], ['目标时点', `${ForecastReview.stamp(d.target_at)} · 口径时区 ${d.timezone}`],
         ['评价口径', `${ForecastReview.metric(d.metric)} (${d.unit})`], ['比较基准', `${d.reference.value} ${d.unit} · ${d.reference.source}`],
-        ['基准观测 / 可用', `${d.reference.observed_at} / ${d.reference.available_at}`], ['平盘阈值', `${d.flat_tolerance} ${d.unit}（含边界）`]]) { text(dl, 'dt', label); text(dl, 'dd', v); }
+        ['基准观测 / 可用', `${ForecastReview.stamp(d.reference.observed_at)} / ${ForecastReview.stamp(d.reference.available_at)}`], ['平盘阈值', `${d.flat_tolerance} ${d.unit}（含边界）`]]) { text(dl, 'dt', label); text(dl, 'dd', v); }
+      const times = text(host,'details','','review-evidence');
+      text(times,'summary','核对预测与基准的原始时间');
+      text(times,'p',`预测 ${p.generated_at} · 注册 ${r.registered_at} · 目标 ${d.target_at}`,'hint');
+      text(times,'p',`基准观测 ${d.reference.observed_at} · 可用 ${d.reference.available_at}`,'hint');
       if (d.calendar) text(host, 'p', `声明日历：${d.calendar.source}；${d.calendar.sessions.join('、')}`, 'hint');
       if (view.basis) {
         const basis = text(host,'details','','review-basis');
@@ -10474,11 +10489,11 @@ window.ForecastUI = (() => {
       for (const receipt of [...view.evaluations].reverse()) {
         const m = receipt.metrics, section = document.createElement('section'); section.className = 'forecast-receipt'; host.append(section);
         section.dataset.evaluation = receipt.evaluation_id; section.tabIndex = -1;
-        text(section, 'h4', `评估回执 · ${fmt(receipt.evaluated_at)}`);
+        text(section, 'h4', `评估回执 · ${ForecastReview.stamp(receipt.evaluated_at)}`);
         const evidence = text(section,'details','','review-evidence');
         text(evidence,'summary','核对回执标识和时间');
         text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
-        text(evidence,'p',`观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
+        text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
         text(section, 'p', `实际观测 · ${receipt.observation.value} ${m.unit} · ${receipt.observation.source}`);
         window.ObservationPreview.metrics(section, m, receipt.observation);
         section.append(evidence);
@@ -19797,13 +19812,14 @@ window.DesktopLibrary = (() => {
     const root = make('section', null, 'desktop-observation-check');
     root.append(make('h4','声明一致性核对 · 预览未保存'), make('p','这些检查核对字段一致性，不认证来源真实性；评分仍取决于到期与可用时点。','hint'));
     const checks = [
-      ['标的',expected.prediction.subject,actual.subject], ['指标',expected.definition.metric,actual.metric], ['单位',expected.definition.unit,actual.unit],
-      ['合成标记',expected.prediction.synthetic,actual.synthetic], ['目标观测时点',expected.definition.target_at,actual.observed_at]
+      ['标的',expected.prediction.subject,actual.subject], ['指标',expected.definition.metric,actual.metric,ForecastReview.metric],
+      ['单位',expected.definition.unit,actual.unit], ['合成标记',expected.prediction.synthetic,actual.synthetic,v=>v?'合成数据':'上游声明真实'],
+      ['目标观测时点',expected.definition.target_at,actual.observed_at,ForecastReview.stamp]
     ];
     const list = make('dl',null,'desktop-match-list');
-    for (const [label,wanted,value] of checks) {
-      const matched = label === '目标观测时点' ? Date.parse(wanted) === Date.parse(value) : wanted === value;
-      list.append(make('dt',label), make('dd',`${matched ? '一致' : '不一致'} · ${String(value)}`));
+    for (const [label,wanted,value,display=String] of checks) {
+      // Both times are canonical UTC from the API. Date.parse would discard microseconds.
+      list.append(make('dt',label), make('dd',`${wanted===value ? '一致' : '不一致'} · ${display(value)}`));
     }
     root.append(list); output.querySelector('h4').after(root);
   }

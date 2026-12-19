@@ -122,13 +122,14 @@ window.DesktopLibrary = (() => {
     const root = make('section', null, 'desktop-observation-check');
     root.append(make('h4','声明一致性核对 · 预览未保存'), make('p','这些检查核对字段一致性，不认证来源真实性；评分仍取决于到期与可用时点。','hint'));
     const checks = [
-      ['标的',expected.prediction.subject,actual.subject], ['指标',expected.definition.metric,actual.metric], ['单位',expected.definition.unit,actual.unit],
-      ['合成标记',expected.prediction.synthetic,actual.synthetic], ['目标观测时点',expected.definition.target_at,actual.observed_at]
+      ['标的',expected.prediction.subject,actual.subject], ['指标',expected.definition.metric,actual.metric,ForecastReview.metric],
+      ['单位',expected.definition.unit,actual.unit], ['合成标记',expected.prediction.synthetic,actual.synthetic,v=>v?'合成数据':'上游声明真实'],
+      ['目标观测时点',expected.definition.target_at,actual.observed_at,ForecastReview.stamp]
     ];
     const list = make('dl',null,'desktop-match-list');
-    for (const [label,wanted,value] of checks) {
-      const matched = label === '目标观测时点' ? Date.parse(wanted) === Date.parse(value) : wanted === value;
-      list.append(make('dt',label), make('dd',`${matched ? '一致' : '不一致'} · ${String(value)}`));
+    for (const [label,wanted,value,display=String] of checks) {
+      // Both times are canonical UTC from the API. Date.parse would discard microseconds.
+      list.append(make('dt',label), make('dd',`${wanted===value ? '一致' : '不一致'} · ${display(value)}`));
     }
     root.append(list); output.querySelector('h4').after(root);
   }

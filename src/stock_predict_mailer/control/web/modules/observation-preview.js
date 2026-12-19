@@ -34,7 +34,7 @@ window.ObservationPreview = (() => {
     const market = text(form, 'div', '', 'stack'); market.id='observation-market';
     const manual = text(form, 'div', '', 'stack');
     text(manual, 'strong', `${p.subject} · ${ForecastReview.metric(d.metric)}（${d.unit}） · ${p.synthetic ? '仅限合成数据' : '仅限真实数据'}`);
-    text(manual, 'p', `观测时点已锁定为目标时间 ${d.target_at}。参考值 ${d.reference.value} ${d.unit}（${d.reference.source}）。`, 'hint');
+    text(manual, 'p', `观测时点已锁定为目标时间 ${ForecastReview.stamp(d.target_at)}。参考值 ${d.reference.value} ${d.unit}（${d.reference.source}）。`, 'hint');
     const value = field(`实际观测值（${d.unit}）`, 'input', 'observation-value', manual);
     value.type = 'number'; value.step = 'any'; value.required = true;
     const available = field('数据可用时间（含时区）', 'input', 'observation-available', manual);
@@ -65,7 +65,8 @@ window.ObservationPreview = (() => {
     const message = (value, error = false) => { status.textContent = value; status.classList.toggle('observation-error', error); };
     function invalidate() {
       ++state.version; output.replaceChildren(); output.hidden = true;
-      message(state.busy ? '输入已变化；当前请求结束后可重新预览。' : '输入已变化，请重新校验并预览。');
+      const pending = method.value==='market' && !candidate;
+      message(pending ? '请先核对并明确采用候选观测。' : state.busy ? '输入已变化，当前请求结束后可重新预览。' : '输入已变化，请重新校验并预览。');
     }
     let queryEpoch=0, candidate=null;
     const queryStatus=text(market,'p','','hint');
@@ -91,7 +92,7 @@ window.ObservationPreview = (() => {
         const providers=catalog.market.sources.filter(item=>item.bars).map(item=>item.label);
         if (!providers.length) throw Error('当前来源不提供历史收盘价。');
         text(choices,'strong',p.subject+' · 不复权收盘价（CNY）');
-        text(choices,'p','目标时点 '+d.target_at+'。仅接受'+(p.synthetic?'合成':'声明真实的')+'数据。','hint');
+        text(choices,'p','目标时点 '+ForecastReview.stamp(d.target_at)+'。仅接受'+(p.synthetic?'合成':'声明真实的')+'数据。','hint');
         queryStatus.textContent='确认后将向以下来源按顺序查询该证券截至目标日的日线。'+providers.join(' → ');
         const query=action('授权本次查询',async()=>{
           if (!current() || state.busy) return;
@@ -108,9 +109,8 @@ window.ObservationPreview = (() => {
             queryStatus.textContent='已取得候选观测，请核对来源和时间。尚未采用或保存。';
             text(choices,'strong',point.subject+' · '+point.value+' '+point.unit+' · '+(point.synthetic?'合成数据':'来源声明真实'));
             text(choices,'p',point.source+(result.fallback?'（备用来源）':''));
-            const shanghai=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium',hour12:false});
             for (const [name,stamp] of [['观测',point.observed_at],['可用',point.available_at],['采集',result.collected_at]]) {
-              text(choices,'p',name+'时间 '+shanghai.format(new Date(stamp))+'（上海）','hint').title=stamp;
+              text(choices,'p',name+'时间 '+ForecastReview.stamp(stamp),'hint').title=stamp;
             }
             text(choices,'p',describeQuality(result)+'来源声明未经独立认证。候选仅在本机临时保留 '+result.expires_in/60+' 分钟。','hint');
             const use=action('采用这条观测',()=>{
@@ -203,10 +203,12 @@ window.ObservationPreview = (() => {
         text(output, 'h4', label);
         text(output, 'p', '观测字段与事前定义匹配；来源仍为提供方声明。', 'hint');
         const actual = result.observation, dl = document.createElement('dl'); dl.className = 'kv'; output.append(dl);
-        for (const [name, value] of [['标的与口径', `${actual.subject} · ${actual.metric} (${actual.unit})`],['观测值', `${actual.value} ${actual.unit}`],
-          ['来源声明', actual.source],['数据标记', actual.synthetic ? '合成数据' : '真实数据'],['观测时点', actual.observed_at],['可用时点', actual.available_at],['评价截止',result.as_of]]) { text(dl, 'dt', name); text(dl, 'dd', value); }
+        for (const [name, value] of [['标的与口径', `${actual.subject} · ${ForecastReview.metric(actual.metric)} (${actual.unit})`],['观测值', `${actual.value} ${actual.unit}`],
+          ['来源声明', actual.source],['数据标记', actual.synthetic ? '合成数据' : '真实数据'],['观测时点', ForecastReview.stamp(actual.observed_at)],
+          ['可用时点', ForecastReview.stamp(actual.available_at)],['评价截止',ForecastReview.stamp(result.as_of)]]) { text(dl, 'dt', name); text(dl, 'dd', value); }
         if (result.metrics) metrics(output, result.metrics, actual);
-        const hashes = document.createElement('details'); hashes.className = 'advanced mt-14'; output.append(hashes); text(hashes, 'summary', '核对内容摘要');
+        const hashes = document.createElement('details'); hashes.className = 'advanced mt-14'; output.append(hashes); text(hashes, 'summary', '核对内容摘要与原始时间');
+        text(hashes, 'p', `观测 ${actual.observed_at} · 可用 ${actual.available_at} · 评价截止 ${result.as_of}`, 'hint');
         for (const [name, value] of [['录入内容',result.input.content_sha256],['标准观测',result.observation_id],['预测与定义',result.forecast_content_id]]) text(hashes, 'p', `${name}：${value}`, 'mono');
         for (const note of result.limitations) text(output, 'p', note, 'hint mt-14');
         if (result.state === 'ready' && ['standard','professional'].includes(view.mode)) {

@@ -170,17 +170,17 @@ window.ForecastUI = (() => {
       const row = document.createElement('article'); row.className = 'forecast-row'; row.dataset.forecast = r.forecast_id;
       const main = document.createElement('div');
       text(main, 'h3', r.subject); text(main, 'p', [labels[r.state],r.synthetic ? '合成数据' : '上游声明真实',r.model_version].filter(Boolean).join(' · '), 'hint');
-      text(main, 'p', `预测 ${fmt(r.generated_at || r.registered_at)} · 目标 ${fmt(r.target_at)} · ${ForecastReview.metric(r.metric)} (${r.unit})`, 'hint');
+      text(main, 'p', `预测 ${ForecastReview.stamp(r.generated_at || r.registered_at)} · 目标 ${ForecastReview.stamp(r.target_at)} · ${ForecastReview.metric(r.metric)} (${r.unit})`, 'hint');
       if (r.horizon) text(main, 'p', [ForecastReview.horizon(r.horizon), r.value == null ? '' : r.value+' '+r.unit,
         {up:'上涨',down:'下跌',flat:'持平'}[r.direction]].filter(Boolean).join(' · '));
       if (r.evaluated_at) {
         const metrics = r.latest_metrics;
         const direction = metrics.direction_correct==null ? '' : metrics.direction_correct ? '方向命中' : '方向未命中';
         const error = metrics.absolute_error==null ? '' : '绝对误差 '+metrics.absolute_error+' '+r.unit;
-        text(main,'p',['最近评价 '+fmt(r.evaluated_at),direction,error].filter(Boolean).join(' · '),'hint');
+        text(main,'p',['最近评价 '+ForecastReview.stamp(r.evaluated_at),direction,error].filter(Boolean).join(' · '),'hint');
       }
       const button = action('查看预测详情', () => openTask(r.task_id, false));
-      button.setAttribute('aria-label',`查看预测详情 ${r.subject}，目标 ${fmt(r.target_at)}`);
+      button.setAttribute('aria-label',`查看预测详情 ${r.subject}，目标 ${ForecastReview.stamp(r.target_at)}`);
       row.append(main, button); host.append(row);
     }
     window.DesktopLibrary?.forecasts({items:[...rows.values()], state:$('forecast-state').value, cursor});
@@ -281,12 +281,16 @@ window.ForecastUI = (() => {
       if (!view.basis?.has_report) text(host,'p','本任务没有可回看的原始报告。','hint');
       text(host, 'h4', '预测数据', 'mt-14');
       const dl = document.createElement('dl'); dl.className = 'kv'; host.append(dl);
-      for (const [label, v] of [['预测归档', r.forecast_id], ['预测时间', fmt(p.generated_at)], ['注册时间', fmt(r.registered_at)],
-        ['预测周期', `${p.horizon.value} ${{hours:'小时',calendar_days:'自然日',trading_days:'交易日'}[p.horizon.unit]}`],
+      for (const [label, v] of [['预测归档', r.forecast_id], ['预测时间', ForecastReview.stamp(p.generated_at)], ['注册时间', ForecastReview.stamp(r.registered_at)],
+        ['预测周期', ForecastReview.horizon(p.horizon)],
         ['预测值', p.value == null ? '—' : `${p.value} ${p.value_unit}`], ['预测方向', {up:'上涨', down:'下跌', flat:'持平'}[p.direction] || '—'],
-        ['上游版本', p.model_version], ['目标时点', `${fmt(d.target_at)}（本机） · 口径时区 ${d.timezone}`],
+        ['上游版本', p.model_version], ['目标时点', `${ForecastReview.stamp(d.target_at)} · 口径时区 ${d.timezone}`],
         ['评价口径', `${ForecastReview.metric(d.metric)} (${d.unit})`], ['比较基准', `${d.reference.value} ${d.unit} · ${d.reference.source}`],
-        ['基准观测 / 可用', `${d.reference.observed_at} / ${d.reference.available_at}`], ['平盘阈值', `${d.flat_tolerance} ${d.unit}（含边界）`]]) { text(dl, 'dt', label); text(dl, 'dd', v); }
+        ['基准观测 / 可用', `${ForecastReview.stamp(d.reference.observed_at)} / ${ForecastReview.stamp(d.reference.available_at)}`], ['平盘阈值', `${d.flat_tolerance} ${d.unit}（含边界）`]]) { text(dl, 'dt', label); text(dl, 'dd', v); }
+      const times = text(host,'details','','review-evidence');
+      text(times,'summary','核对预测与基准的原始时间');
+      text(times,'p',`预测 ${p.generated_at} · 注册 ${r.registered_at} · 目标 ${d.target_at}`,'hint');
+      text(times,'p',`基准观测 ${d.reference.observed_at} · 可用 ${d.reference.available_at}`,'hint');
       if (d.calendar) text(host, 'p', `声明日历：${d.calendar.source}；${d.calendar.sessions.join('、')}`, 'hint');
       if (view.basis) {
         const basis = text(host,'details','','review-basis');
@@ -303,11 +307,11 @@ window.ForecastUI = (() => {
       for (const receipt of [...view.evaluations].reverse()) {
         const m = receipt.metrics, section = document.createElement('section'); section.className = 'forecast-receipt'; host.append(section);
         section.dataset.evaluation = receipt.evaluation_id; section.tabIndex = -1;
-        text(section, 'h4', `评估回执 · ${fmt(receipt.evaluated_at)}`);
+        text(section, 'h4', `评估回执 · ${ForecastReview.stamp(receipt.evaluated_at)}`);
         const evidence = text(section,'details','','review-evidence');
         text(evidence,'summary','核对回执标识和时间');
         text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
-        text(evidence,'p',`观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
+        text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
         text(section, 'p', `实际观测 · ${receipt.observation.value} ${m.unit} · ${receipt.observation.source}`);
         window.ObservationPreview.metrics(section, m, receipt.observation);
         section.append(evidence);
