@@ -64,20 +64,26 @@ window.ForecastUI = (() => {
     throw Error(message);
   }
   function validate() {
-    const payload = input(), d = payload.evaluation_definition;
+    const payload = input();
+    if (payload.evaluation_definition != null && !enabled.checked) restore(payload);
+    const issue = definitionIssue(payload);
+    if (issue) invalid(issue.id, issue.message);
+  }
+  function definitionIssue(payload) {
+    const d = payload.evaluation_definition;
     if (d == null) return;
-    if (!enabled.checked) restore(payload);
-    if (!payload.prediction) return invalid('target', '归档需要本轮完整预测，请先导入预测再填写定义。');
-    for (const [key, id] of Object.entries(names)) if (key !== 'flat_tolerance' && (typeof d[key] !== 'string' || !d[key].trim())) return invalid(id, '请填写完整的目标、时区、指标和单位。');
-    if (!Number.isFinite(d.flat_tolerance) || d.flat_tolerance < 0) return invalid('tolerance', '平盘阈值须为不小于零的有限数字。');
-    if (!Number.isFinite(d.reference?.value)) return invalid('reference', '请填写有限的基准值。');
-    if (typeof d.reference.synthetic !== 'boolean' || d.reference.synthetic !== payload.prediction.synthetic) return invalid('source', '基准合成标记与预测不同，请核对并重新导入定义。');
+    const issue = (id, message) => ({id, message});
+    if (!payload.prediction) return issue('target', '归档需要本轮完整预测，请先导入预测再填写定义。');
+    for (const [key, id] of Object.entries(names)) if (key !== 'flat_tolerance' && (typeof d[key] !== 'string' || !d[key].trim())) return issue(id, '请填写完整的目标、时区、指标和单位。');
+    if (!Number.isFinite(d.flat_tolerance) || d.flat_tolerance < 0) return issue('tolerance', '平盘阈值须为不小于零的有限数字。');
+    if (!Number.isFinite(d.reference?.value)) return issue('reference', '请填写有限的基准值。');
+    if (typeof d.reference.synthetic !== 'boolean' || d.reference.synthetic !== payload.prediction.synthetic) return issue('source', '基准合成标记与预测不同，请核对并重新导入定义。');
     for (const [at, id] of [[d.target_at, 'target'], [d.reference?.observed_at, 'observed'], [d.reference?.available_at, 'available']]) {
-      if (typeof at !== 'string' || !/(Z|[+-]\d{2}:\d{2})$/i.test(at) || !Number.isFinite(Date.parse(at))) return invalid(id, '时点需要有效的日期时间及 Z 或 +08:00 等明确时区。');
+      if (typeof at !== 'string' || !/(Z|[+-]\d{2}:\d{2})$/i.test(at) || !Number.isFinite(Date.parse(at))) return issue(id, '时点需要有效的日期时间及 Z 或 +08:00 等明确时区。');
     }
-    if (Date.parse(d.target_at) <= Date.now()) return invalid('target', '目标时点必须晚于现在，请核对本轮定义。');
-    if (!d.reference?.source?.trim()) return invalid('source', '请填写基准来源。');
-    if (payload.prediction.horizon?.unit === 'trading_days' && (!d.calendar?.source?.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return invalid('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
+    if (Date.parse(d.target_at) <= Date.now()) return issue('target', '目标时点必须晚于现在，请核对本轮定义。');
+    if (typeof d.reference?.source !== 'string' || !d.reference.source.trim()) return issue('source', '请填写基准来源。');
+    if (payload.prediction.horizon?.unit === 'trading_days' && (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return issue('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
   }
   enabled.onchange = write;
   fields.addEventListener('input', event => { if (event.target.id !== 'evaluation-import') write(); });
@@ -215,7 +221,7 @@ window.ForecastUI = (() => {
   $('forecast-refresh').onclick = () => load(true); $('forecast-more').onclick = () => load();
   $('forecast-state').onchange = () => { if (archive.dataset.detail) close(); persistView(); load(true); };
   restore(input());
-  return {restore, reset, validate, load, openTask, close, remember, identityChanged:clearList,
+  return {restore, reset, validate, definitionIssue, load, openTask, close, remember, identityChanged:clearList,
     enter({restoreDetail=true}={}){
       count();
       if(!pages&&!busy)load(true);

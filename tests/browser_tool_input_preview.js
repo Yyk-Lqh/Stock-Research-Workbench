@@ -84,6 +84,10 @@
     setSubject('AAPL');
     await wait(() => status().includes('不匹配') && field()?.checked, 'incompatible saved choice');
     ComposerControls.close();
+    AnalysisCheck.open();
+    await wait(() => !$('check-again').disabled, 'check selected MCP');
+    assert($('check-list').textContent.includes('不接受本轮标的') && !requests.length, 'incompatible MCP was not flagged');
+    $('check-close').click();
     $('conversation-message').value = '查看本轮标的资料';
     $('conversation-message').dispatchEvent(new Event('input', {bubbles:true}));
     $('task-form').requestSubmit();
@@ -94,6 +98,10 @@
     $('composer-tools').click();
     await wait(() => status().includes('已预检') && field()?.checked, 'matching draft restored');
     ComposerControls.close();
+    AnalysisCheck.open();
+    await wait(() => !$('check-again').disabled, 'check corrected MCP');
+    assert($('check-list').textContent.includes('本轮参数符合') && requests.length===1, 'corrected MCP preview');
+    $('check-close').click();
     $('task-form').requestSubmit();
     const accepted = await wait(() => requests[1]?.receipt.id, 'accepted task');
     const scope = AnalysisMode.capture();

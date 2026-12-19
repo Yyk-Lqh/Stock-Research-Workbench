@@ -1108,6 +1108,7 @@ function factRow(fact, index) {
     input.value = fact[key] ?? '';
     input.type = type;
     input.placeholder = placeholder;
+    input.dataset.factField = key;
     input.oninput = () => { fact[key] = input.value; syncJSON(); };
     field.append(input);
     return input;

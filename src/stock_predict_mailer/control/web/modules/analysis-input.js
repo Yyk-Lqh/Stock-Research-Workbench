@@ -64,38 +64,94 @@ window.AnalysisInput = (() => {
     window.PonyOffice?.layout();
   }
   window.visualViewport?.addEventListener('resize', viewport); window.visualViewport?.addEventListener('scroll', viewport);
-  const invalid = (id, message) => {
-    const field = $(id); field.setAttribute('aria-invalid', 'true'); field.setCustomValidity?.(message);
-    open('input'); let parent = field.parentElement;
-    while (parent && parent !== form) { if (parent.tagName === 'DETAILS') parent.open = true; parent = parent.parentElement; }
-    field.focus(); field.scrollIntoView({block: 'nearest'}); field.reportValidity?.();
-    throw new Error(message);
-  };
+  function locate(field) {
+    if (!field || field.matches(':disabled')) field = $('task-data');
+    open('input');
+    for (let parent = field.parentElement; parent && parent !== form; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    field.focus();
+    field.scrollIntoView({block:'nearest'});
+  }
+  const day = 86400000;
+  function instant(value) {
+    return typeof value === 'string' && /(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim()) ? Date.parse(value) : NaN;
+  }
+  function inspect(request) {
+    let input;
+    const issues = [];
+    const add = (id, message, group = '预测资料') => issues.push({field:$(id), message, group});
+    const filled = value => typeof value === 'string' && value.trim();
+    try { input = request ?? JSON.parse($('task-data').value); } catch (_) { /* handled below */ }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      add('task-data', '原始 JSON 无法解析，请检查格式。');
+      return {issues};
+    }
+    const prediction = request ? input.prediction : input.prediction ?? lastPrediction;
+    const p = prediction || {};
+    if (!filled(p.subject)) add('p-subject', '请先填写本轮分析的标的代码。');
+    if (!filled(p.model_version)) add('p-model-version', '请填写上游模型版本。');
+    if (p.direction !== undefined ? !['up','down','flat'].includes(p.direction) : !Number.isFinite(p.value))
+      add('p-direction-up', '请按上游预测选择本轮方向。');
+    const days = p.horizon?.value;
+    if (!Number.isInteger(days) || days < 1 || days > 365) add('p-horizon-value', '预测周期须为 1 至 365 的整数。');
+    const now = Date.now(), generated = instant(p.generated_at), until = instant(p.valid_until);
+    let deadline = Math.min(until, generated + day + 1);
+    if (!(until > now)) add('p-valid-until', '预测已过期或有效期无效，请核对并更新预测。');
+    else if (!(generated <= now)) add('task-data', '请核对预测生成时间和时区，生成时间不能在未来。');
+    else if (now - generated > day) add('task-data', '预测生成已超过 24 小时，请导入最新预测。');
+    if (p.confidence != null && !(Number.isFinite(p.confidence) && p.confidence >= 0 && p.confidence <= 1))
+      add('p-confidence', '置信度须在 0 到 1 之间，也可以留空。');
+    const facts = input.context?.facts;
+    if (input.context != null && !Array.isArray(facts)) add('task-data', '请核对原始 JSON 中的事实列表。', '客观事实');
+    if (Array.isArray(facts) && filled(p.subject) && filled(input.context.subject) !== p.subject.trim())
+      add('task-data', '事实标的与本轮预测不一致，请核对原始 JSON。', '客观事实');
+    if (Array.isArray(facts)) {
+      const names = {source:'来源', name:'名称', value:'数值', unit:'单位'};
+      for (const [i, fact] of facts.entries()) {
+        const observed = instant(fact?.observed_at), available = instant(fact?.available_at);
+        let key = Object.keys(names).find(k => !filled(fact?.[k]) && !(k==='value' && Number.isFinite(fact?.value)));
+        let reason = key && '缺少'+names[key];
+        if (!reason && !(observed <= available && available <= now)) {
+          key = 'observed_at';
+          reason = '的时间无效，请核对观测时间、可用时间与时区';
+        } else if (!reason && now-observed > day) {
+          key = 'observed_at';
+          reason = '的观测时间已超过 24 小时，请更新资料';
+        }
+        if (reason) {
+          const field = $('facts').children[i]?.querySelector('[data-fact-field="'+key+'"]') || $('task-data');
+          issues.push({field, group:'客观事实', message:'第 '+(i+1)+' 条事实'+reason+'。'});
+          break;
+        }
+        deadline = Math.min(deadline, observed+day+1);
+      }
+    }
+    const recipient = $('task-recipient');
+    if (!request && $('task-notify').checked && (!recipient.value.trim() || recipient.validity.typeMismatch))
+      add('task-recipient', recipient.multiple?'请填写有效的收件地址，多个邮箱用逗号分隔。':'请填写有效的收件地址。', '邮件');
+    return {input, prediction, issues, deadline: deadline > now ? deadline : null};
+  }
   function validate() {
     form.querySelectorAll('[aria-invalid]').forEach(field => { field.removeAttribute('aria-invalid'); field.setCustomValidity?.(''); });
-    let input;
-    try { input = JSON.parse($('task-data').value); } catch (_) { return invalid('task-data', '原始 JSON 无法解析，请检查格式。'); }
-    const prediction = input.prediction || lastPrediction;
-    if (!prediction?.subject?.trim()) return invalid('p-subject', '请先填写本轮分析的标的代码。');
-    if (!prediction.model_version?.trim()) return invalid('p-model-version', '请填写上游模型版本。');
-    if (!prediction.direction && !Number.isFinite(prediction.value)) return invalid('p-direction-up', '请按上游预测选择本轮方向。');
-    if (!(prediction.horizon?.value > 0)) return invalid('p-horizon-value', '预测周期必须大于零。');
-    if (!prediction.valid_until || !(Date.parse(prediction.valid_until) > Date.now())) return invalid('p-valid-until', '预测已过期或有效期无效，请核对并更新预测。');
-    if (prediction.confidence != null && !(prediction.confidence >= 0 && prediction.confidence <= 1)) return invalid('p-confidence', '置信度须在 0 到 1 之间，也可以留空。');
-    for (const fact of input.context?.facts || []) if (!fact.source?.trim() || !Number.isFinite(Date.parse(fact.observed_at))) {
-      $('facts-editor').open = true; open('input'); throw new Error('每条客观事实都需要来源和有效的观测时间。');
+    const {input, prediction, issues} = inspect();
+    if (issues.length) {
+      const {field, message} = issues[0];
+      field.setAttribute('aria-invalid', 'true');
+      field.setCustomValidity?.(message);
+      locate(field);
+      field.reportValidity?.();
+      throw new Error(message);
     }
-    if ($('task-notify').checked && (!$('task-recipient').value.trim() || !$('task-recipient').checkValidity())) return invalid('task-recipient', $('task-recipient').multiple?'请填写有效的收件地址，多个邮箱用逗号分隔。':'请填写有效的收件地址。');
     lastPrediction = prediction;
     window.PonyOffice?.hall?.capture(input);
   }
   function update() {
-    let prediction;
-    try { prediction = JSON.parse($('task-data').value).prediction || lastPrediction; } catch (_) { /* show invalid state */ }
-    const ready = Boolean(prediction?.subject && prediction.model_version && (prediction.direction || Number.isFinite(prediction.value)) && Date.parse(prediction.valid_until) > Date.now());
+    const {prediction, issues} = inspect();
+    const ready = !issues.length;
     const label = ready ? '资料已准备' : prediction?.subject ? '有信息需要修正' : '填写分析资料';
     data.textContent = label; status.dataset.state = ready ? 'ready' : prediction?.subject ? 'review' : 'empty';
-    status.textContent = ready ? '资料已填写，发送时会再次校验。' : prediction?.subject ? '待修正，请核对预测与有效期。' : '请填写本轮预测资料。';
+    status.textContent = ready ? '资料已填写，发送时会再次校验。' : issues[0].message;
     session.textContent = $('conversation-id').value ? '当前分析会话' : '新分析会话';
     window.ComposerControls?.update();
     autoSize();
@@ -104,6 +160,7 @@ window.AnalysisInput = (() => {
     return Object.keys(panes).filter(id => id !== 'input' || AnalysisMode.active() === 'standard');
   }
   function modeChanged() {
+    window.AnalysisCheck?.reset();
     window.StockLookup?.reset();
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
@@ -141,7 +198,7 @@ window.AnalysisInput = (() => {
     if (prediction) lastPrediction = prediction;
     update();
   }
-  function reset() { lastPrediction = null; update(); }
+  function reset() { window.AnalysisCheck?.reset(); lastPrediction = null; update(); }
   function restorePrediction(value) { lastPrediction = value || null; update(); }
   form.addEventListener('input', update); form.addEventListener('change', update);
   form.addEventListener('input', event => {
@@ -174,5 +231,5 @@ window.AnalysisInput = (() => {
   const currentPrediction = () => {
     try { return JSON.parse($('task-data').value).prediction || lastPrediction; } catch (_) { return null; }
   };
-  return {open, availableTabs, modeChanged, pane: () => mode, validate, observe, reset, restorePrediction, update, layout, currentPrediction,resize:autoSize};
+  return {open, inspect, locate, availableTabs, modeChanged, pane: () => mode, validate, observe, reset, restorePrediction, update, layout, currentPrediction,resize:autoSize};
 })();

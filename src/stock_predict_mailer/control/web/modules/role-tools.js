@@ -144,13 +144,17 @@ window.RoleTools = (() => {
     wrap.append(select);
     if (current) text(wrap,'small','仅向此角色补充事实，汇总时复核。','hint');
   }
+  function assignmentIssue(effort) {
+    if (plan.size && (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple'))
+      return '角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。';
+  }
   function apply(request, selected, expert, effort) {
     prune(selected, expert);
     if (!plan.size) return;
-    if (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple')
-      throw Error('角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。');
+    const issue = assignmentIssue(effort);
+    if (issue) throw Error(issue);
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, limits, readLimits, usage, assignment, prune, choice, apply, clear:()=>plan.clear()};
+  return {setup, limits, readLimits, usage, assignment, prune, choice, assignmentIssue, apply, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();

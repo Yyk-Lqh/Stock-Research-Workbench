@@ -457,6 +457,7 @@ window.Workbench = (() => {
     const previous = document.body.dataset.view;
     if (previous === 'home') window.ResearchHome?.leave();
     if (previous === 'analysis' && name !== 'analysis') saveUI();
+    if (name !== 'analysis') window.AnalysisCheck?.reset();
     if (name !== 'analysis') document.body.classList.remove('analysis-composer-visible');
     else document.body.classList.add('analysis-composer-visible');
     document.body.classList.toggle('dify-knowledge-view', name === 'knowledge');
@@ -587,6 +588,7 @@ window.Workbench = (() => {
     window.KnowledgeUI?.init();
   }
   async function identityChanged() {
+    window.AnalysisCheck?.reset();
     if (!ready) return;
     window.ToolsCenter?.identityChanged();
     window.ModelDirectory?.identityChanged();

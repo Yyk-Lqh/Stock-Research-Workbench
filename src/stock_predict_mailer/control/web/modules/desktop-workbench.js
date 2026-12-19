@@ -2650,8 +2650,25 @@ window.DesktopWorkbench = (() => {
     });
   }
 
-  function inputState(request) { let raw; try { raw = request || JSON.parse($('task-data').value); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error(); } catch (_) { return {state: 'invalid', field: 'task-data', label: '请修正原始 JSON', detail: '原始输入无法解析，请打开资料检查格式。'}; } const prediction = request ? request.prediction : window.AnalysisInput.currentPrediction(); if (typeof prediction?.subject !== 'string' || !prediction.subject.trim()) return {state: 'empty', label: '填写分析资料', detail: ''}; const result = {prediction, facts: Array.isArray(raw.context?.facts) ? raw.context.facts.length : 0}; if (typeof prediction.model_version !== 'string' || !prediction.model_version.trim()) return {...result, state: 'invalid', field: 'p-model-version', label: '补充模型版本', detail: '请填写这份预测的上游模型版本。'}; if (!prediction.direction && !Number.isFinite(prediction.value)) return {...result, state: 'invalid', field: 'p-direction-up', label: '补充预测方向', detail: '请按上游预测选择本轮方向。'}; if (!(Number.isFinite(prediction.horizon?.value) && prediction.horizon.value > 0)) return {...result, state: 'invalid', field: 'p-horizon-value', label: '核对预测周期', detail: '预测周期需要大于零。'}; if (!(Date.parse(prediction.valid_until) > Date.now())) return {...result, state: 'expired', field: 'p-valid-until', label: '更新过期预测', detail: '预测已过期或缺少有效期，请核对原始资料后更新。'}; if (prediction.confidence != null && !(Number.isFinite(prediction.confidence) && prediction.confidence >= 0 && prediction.confidence <= 1)) return {...result, state: 'invalid', field: 'p-confidence', label: '核对置信度', detail: '置信度须在 0 到 1 之间；上游未提供时可留空。'}; if (raw.context?.facts && (!Array.isArray(raw.context.facts) || raw.context.facts.some(fact => typeof fact?.source !== 'string' || !fact.source.trim() || !Number.isFinite(Date.parse(fact.observed_at))))) return {...result, state: 'invalid', label: '补充事实来源', detail: '每条客观事实都需要来源和有效的观测时间。'}; return {...result, state: 'ready', label: prediction.subject, detail: '主要资料已填写；发送时会再次校验资料、归档和授权。'}; }
-  function openData() { if (AnalysisMode.active() !== 'standard') return; origin = document.activeElement?.getClientRects?.().length ? document.activeElement : $('analysis-data-open'); $('prediction-editor').open = true; window.AnalysisInput.open('input'); const target = $('task-form').querySelector('[aria-invalid="true"]') || $(inputState().field || 'p-subject'); for (let parent = target.parentElement; parent && parent !== $('task-form'); parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true; target.focus(); target.scrollIntoView({block: 'nearest'}); }
+  function inputState(request) {
+    const {input, prediction, issues, deadline} = AnalysisInput.inspect(request);
+    const issue = issues[0];
+    const result = {prediction, deadline, facts:input?.context?.facts?.length || 0};
+    if (!issue) return {...result, state:'ready', label:prediction.subject, detail:'主要资料已填写，发送时会再次校验资料、归档和授权。'};
+    const field = issue.field.id;
+    if (field==='p-subject') return {state:'empty', label:'填写分析资料', detail:''};
+    const labels = {'p-model-version':'补充模型版本', 'p-direction-up':'补充预测方向',
+      'p-horizon-value':'核对预测周期', 'p-valid-until':'更新过期预测', 'p-confidence':'核对置信度',
+      'task-data':'核对原始资料', 'task-recipient':'核对收件地址'};
+    return {...result, state:field==='p-valid-until'?'expired':'invalid', target:issue.field,
+      label:labels[field] || '核对客观事实', detail:issue.message};
+  }
+  function openData() {
+    if (AnalysisMode.active() !== 'standard') return;
+    origin = document.activeElement?.getClientRects?.().length ? document.activeElement : $('analysis-data-open');
+    $('prediction-editor').open = true;
+    AnalysisInput.locate(inputState().target || $('p-subject'));
+  }
   function openResult(event) {
     const task = window.Workbench?.result();
     if (!task) return;
@@ -4035,7 +4052,7 @@ window.DesktopWorkbench = (() => {
     const input = inputState();
     const model = safeProfiles().find(item => item.enabled && item.id === AnalysisMode.model());
     const prediction = input.prediction;
-    const until = Date.parse(prediction?.valid_until) || 0;
+    const until = input.deadline || 0;
     if (until !== expiresAt) {
       clearTimeout(expiry);
       expiresAt = until;
@@ -4055,8 +4072,6 @@ window.DesktopWorkbench = (() => {
       : result ? '上一轮报告已生成。' : viewTask ? '本任务没有可读取的报告。' : '';
     let feedbackText = outcome || (!model ? '先选择模型，或准备离线示例。' : input.detail || '请填写本轮分析资料。');
     if (active && disconnected) feedbackText = '进度读取中断，任务可能仍在运行。';
-    if (!viewTask && input.state === 'ready' && $('task-notify').checked && !$('task-recipient').value.trim())
-      feedbackText = '本轮已启用邮件，请填写授权收件地址。';
     if (configPending) feedbackText = '正在读取运行配置…';
     if (configFailed) feedbackText = '运行配置读取失败，请重试。';
     put('desktop-feedback-text', waiting ? '正在切换会话…' : selectionFeedback?.message || feedbackText);

@@ -78,6 +78,7 @@ window.ComposerControls = (() => {
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
   function files(host) {
     row('填写预测与客观事实',()=>{close();AnalysisInput.open('input');},false,host);
+    if (AnalysisMode.active()==='standard') row('分析前检查',()=>{close(true);AnalysisCheck.open();},false,host).id='composer-check';
     row('导入预测 JSON',()=>{close();AnalysisInput.open('input');$('prediction-import').click();},false,host);
   }
   function settingsPage(tab) {
@@ -333,6 +334,11 @@ window.ComposerControls = (() => {
     }
     return '';
   }
+  function previewPayload(current) {
+    const subject = typeof current?.subject === 'string' ? current.subject.trim() : '';
+    const stamp = current?.generated_at;
+    return {subject, generated_at:typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) ? stamp : null};
+  }
   function toolChoices(host, target) {
     const scope = AnalysisMode.capture(), cid = $('conversation-id').value;
     const owns = () => host.contains(search) && active === 'tools' && AnalysisMode.current(scope) && cid === $('conversation-id').value;
@@ -429,10 +435,8 @@ window.ComposerControls = (() => {
     cancelToolPreview = () => { clearTimeout(timer); controller?.abort(); };
     refreshToolPreview = (force = false) => {
       if (!owns() || loading || error) return;
-      const current = AnalysisInput.currentPrediction();
-      const subject = typeof current?.subject === 'string' ? current.subject.trim() : '';
-      const generated_at = typeof current?.generated_at === 'string' && Number.isFinite(Date.parse(current.generated_at)) ? current.generated_at : null;
-      const payload = {subject, generated_at};
+      const payload = previewPayload(AnalysisInput.currentPrediction());
+      const {subject} = payload;
       const key = JSON.stringify(payload), catalog = ToolsCenter.installedCatalog();
       if (!force && key === previewKey && catalog === previewCatalog) return;
       previewKey = key; previewCatalog = catalog;
@@ -769,7 +773,14 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    toolReason,
+    toolReason, previewPayload,
+    assignmentIssue: () => RoleTools.assignmentIssue(effective()),
+    consentIssue(item) {
+      const consent = item.id === marketId ? marketSelection : item.id === marketContextId ? marketContextSelection : undefined;
+      if (!toolConsent(item.id) || (consent && consent.revision !== item.market_revision))
+        return '请按当前标的和行情来源重新授权，或移除此工具。';
+      return '';
+    },
     locateTool(item) {
       if (document.body.dataset.view !== 'analysis' || AnalysisMode.active() !== 'standard') return;
       close();

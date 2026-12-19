@@ -469,13 +469,17 @@ window.KnowledgeUI = (() => {
     }
     if (selectionEditor.open) loadTaskLibraries();
   }
+  function selectionIssue() {
+    if ($('task-knowledge-query').value.trim() && taskLibraryField.selectedOptions[0]?.disabled)
+      return '本轮所选知识库不可访问，请核对资料范围或重新选择知识库。';
+  }
   function validateTaskSelection() {
-    if (!$('task-knowledge-query').value.trim()) return;
-    if (taskLibraryField.selectedOptions[0]?.disabled) {
+    const issue = selectionIssue();
+    if (issue) {
       window.AnalysisInput?.open('input');
       selectionEditor.open = true;
       taskLibraryField.focus();
-      throw Error('本轮所选知识库不可访问，请核对资料范围或重新选择知识库。');
+      throw Error(issue);
     }
   }
   function renderDifyDocuments() {
@@ -1399,7 +1403,7 @@ window.KnowledgeUI = (() => {
   });
   return {init, load, reset, identityReset, scope: () => scope, taskScope: () => taskScopeField.value,
     taskLibraryName: () => taskLibraryField.selectedOptions[0]?.textContent || LIBRARY_DEFAULTS.name,
-    restore, selection, validateTaskSelection, evidence, renderEvidence, renderCitation, taskReference, outcomeText,
+    restore, selection, selectionIssue, validateTaskSelection, evidence, renderEvidence, renderCitation, taskReference, outcomeText,
     sourceLocation, open:openDocuments, close(){leaveDocumentLink();closeDetail();}, openLinkedDocument, closeLinkedDocument,
     add:() => goCreate(true), processing: safe(() => openTab('processing'))};
 })();

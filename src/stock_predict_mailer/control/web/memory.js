@@ -2532,6 +2532,7 @@ window.Workbench = (() => {
     const previous = document.body.dataset.view;
     if (previous === 'home') window.ResearchHome?.leave();
     if (previous === 'analysis' && name !== 'analysis') saveUI();
+    if (name !== 'analysis') window.AnalysisCheck?.reset();
     if (name !== 'analysis') document.body.classList.remove('analysis-composer-visible');
     else document.body.classList.add('analysis-composer-visible');
     document.body.classList.toggle('dify-knowledge-view', name === 'knowledge');
@@ -2662,6 +2663,7 @@ window.Workbench = (() => {
     window.KnowledgeUI?.init();
   }
   async function identityChanged() {
+    window.AnalysisCheck?.reset();
     if (!ready) return;
     window.ToolsCenter?.identityChanged();
     window.ModelDirectory?.identityChanged();
@@ -3271,13 +3273,17 @@ window.KnowledgeUI = (() => {
     }
     if (selectionEditor.open) loadTaskLibraries();
   }
+  function selectionIssue() {
+    if ($('task-knowledge-query').value.trim() && taskLibraryField.selectedOptions[0]?.disabled)
+      return '本轮所选知识库不可访问，请核对资料范围或重新选择知识库。';
+  }
   function validateTaskSelection() {
-    if (!$('task-knowledge-query').value.trim()) return;
-    if (taskLibraryField.selectedOptions[0]?.disabled) {
+    const issue = selectionIssue();
+    if (issue) {
       window.AnalysisInput?.open('input');
       selectionEditor.open = true;
       taskLibraryField.focus();
-      throw Error('本轮所选知识库不可访问，请核对资料范围或重新选择知识库。');
+      throw Error(issue);
     }
   }
   function renderDifyDocuments() {
@@ -4201,7 +4207,7 @@ window.KnowledgeUI = (() => {
   });
   return {init, load, reset, identityReset, scope: () => scope, taskScope: () => taskScopeField.value,
     taskLibraryName: () => taskLibraryField.selectedOptions[0]?.textContent || LIBRARY_DEFAULTS.name,
-    restore, selection, validateTaskSelection, evidence, renderEvidence, renderCitation, taskReference, outcomeText,
+    restore, selection, selectionIssue, validateTaskSelection, evidence, renderEvidence, renderCitation, taskReference, outcomeText,
     sourceLocation, open:openDocuments, close(){leaveDocumentLink();closeDetail();}, openLinkedDocument, closeLinkedDocument,
     add:() => goCreate(true), processing: safe(() => openTab('processing'))};
 })();
@@ -6723,38 +6729,94 @@ window.AnalysisInput = (() => {
     window.PonyOffice?.layout();
   }
   window.visualViewport?.addEventListener('resize', viewport); window.visualViewport?.addEventListener('scroll', viewport);
-  const invalid = (id, message) => {
-    const field = $(id); field.setAttribute('aria-invalid', 'true'); field.setCustomValidity?.(message);
-    open('input'); let parent = field.parentElement;
-    while (parent && parent !== form) { if (parent.tagName === 'DETAILS') parent.open = true; parent = parent.parentElement; }
-    field.focus(); field.scrollIntoView({block: 'nearest'}); field.reportValidity?.();
-    throw new Error(message);
-  };
+  function locate(field) {
+    if (!field || field.matches(':disabled')) field = $('task-data');
+    open('input');
+    for (let parent = field.parentElement; parent && parent !== form; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') parent.open = true;
+    }
+    field.focus();
+    field.scrollIntoView({block:'nearest'});
+  }
+  const day = 86400000;
+  function instant(value) {
+    return typeof value === 'string' && /(Z|[+-]\d{2}:?\d{2})$/i.test(value.trim()) ? Date.parse(value) : NaN;
+  }
+  function inspect(request) {
+    let input;
+    const issues = [];
+    const add = (id, message, group = '预测资料') => issues.push({field:$(id), message, group});
+    const filled = value => typeof value === 'string' && value.trim();
+    try { input = request ?? JSON.parse($('task-data').value); } catch (_) { /* handled below */ }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      add('task-data', '原始 JSON 无法解析，请检查格式。');
+      return {issues};
+    }
+    const prediction = request ? input.prediction : input.prediction ?? lastPrediction;
+    const p = prediction || {};
+    if (!filled(p.subject)) add('p-subject', '请先填写本轮分析的标的代码。');
+    if (!filled(p.model_version)) add('p-model-version', '请填写上游模型版本。');
+    if (p.direction !== undefined ? !['up','down','flat'].includes(p.direction) : !Number.isFinite(p.value))
+      add('p-direction-up', '请按上游预测选择本轮方向。');
+    const days = p.horizon?.value;
+    if (!Number.isInteger(days) || days < 1 || days > 365) add('p-horizon-value', '预测周期须为 1 至 365 的整数。');
+    const now = Date.now(), generated = instant(p.generated_at), until = instant(p.valid_until);
+    let deadline = Math.min(until, generated + day + 1);
+    if (!(until > now)) add('p-valid-until', '预测已过期或有效期无效，请核对并更新预测。');
+    else if (!(generated <= now)) add('task-data', '请核对预测生成时间和时区，生成时间不能在未来。');
+    else if (now - generated > day) add('task-data', '预测生成已超过 24 小时，请导入最新预测。');
+    if (p.confidence != null && !(Number.isFinite(p.confidence) && p.confidence >= 0 && p.confidence <= 1))
+      add('p-confidence', '置信度须在 0 到 1 之间，也可以留空。');
+    const facts = input.context?.facts;
+    if (input.context != null && !Array.isArray(facts)) add('task-data', '请核对原始 JSON 中的事实列表。', '客观事实');
+    if (Array.isArray(facts) && filled(p.subject) && filled(input.context.subject) !== p.subject.trim())
+      add('task-data', '事实标的与本轮预测不一致，请核对原始 JSON。', '客观事实');
+    if (Array.isArray(facts)) {
+      const names = {source:'来源', name:'名称', value:'数值', unit:'单位'};
+      for (const [i, fact] of facts.entries()) {
+        const observed = instant(fact?.observed_at), available = instant(fact?.available_at);
+        let key = Object.keys(names).find(k => !filled(fact?.[k]) && !(k==='value' && Number.isFinite(fact?.value)));
+        let reason = key && '缺少'+names[key];
+        if (!reason && !(observed <= available && available <= now)) {
+          key = 'observed_at';
+          reason = '的时间无效，请核对观测时间、可用时间与时区';
+        } else if (!reason && now-observed > day) {
+          key = 'observed_at';
+          reason = '的观测时间已超过 24 小时，请更新资料';
+        }
+        if (reason) {
+          const field = $('facts').children[i]?.querySelector('[data-fact-field="'+key+'"]') || $('task-data');
+          issues.push({field, group:'客观事实', message:'第 '+(i+1)+' 条事实'+reason+'。'});
+          break;
+        }
+        deadline = Math.min(deadline, observed+day+1);
+      }
+    }
+    const recipient = $('task-recipient');
+    if (!request && $('task-notify').checked && (!recipient.value.trim() || recipient.validity.typeMismatch))
+      add('task-recipient', recipient.multiple?'请填写有效的收件地址，多个邮箱用逗号分隔。':'请填写有效的收件地址。', '邮件');
+    return {input, prediction, issues, deadline: deadline > now ? deadline : null};
+  }
   function validate() {
     form.querySelectorAll('[aria-invalid]').forEach(field => { field.removeAttribute('aria-invalid'); field.setCustomValidity?.(''); });
-    let input;
-    try { input = JSON.parse($('task-data').value); } catch (_) { return invalid('task-data', '原始 JSON 无法解析，请检查格式。'); }
-    const prediction = input.prediction || lastPrediction;
-    if (!prediction?.subject?.trim()) return invalid('p-subject', '请先填写本轮分析的标的代码。');
-    if (!prediction.model_version?.trim()) return invalid('p-model-version', '请填写上游模型版本。');
-    if (!prediction.direction && !Number.isFinite(prediction.value)) return invalid('p-direction-up', '请按上游预测选择本轮方向。');
-    if (!(prediction.horizon?.value > 0)) return invalid('p-horizon-value', '预测周期必须大于零。');
-    if (!prediction.valid_until || !(Date.parse(prediction.valid_until) > Date.now())) return invalid('p-valid-until', '预测已过期或有效期无效，请核对并更新预测。');
-    if (prediction.confidence != null && !(prediction.confidence >= 0 && prediction.confidence <= 1)) return invalid('p-confidence', '置信度须在 0 到 1 之间，也可以留空。');
-    for (const fact of input.context?.facts || []) if (!fact.source?.trim() || !Number.isFinite(Date.parse(fact.observed_at))) {
-      $('facts-editor').open = true; open('input'); throw new Error('每条客观事实都需要来源和有效的观测时间。');
+    const {input, prediction, issues} = inspect();
+    if (issues.length) {
+      const {field, message} = issues[0];
+      field.setAttribute('aria-invalid', 'true');
+      field.setCustomValidity?.(message);
+      locate(field);
+      field.reportValidity?.();
+      throw new Error(message);
     }
-    if ($('task-notify').checked && (!$('task-recipient').value.trim() || !$('task-recipient').checkValidity())) return invalid('task-recipient', $('task-recipient').multiple?'请填写有效的收件地址，多个邮箱用逗号分隔。':'请填写有效的收件地址。');
     lastPrediction = prediction;
     window.PonyOffice?.hall?.capture(input);
   }
   function update() {
-    let prediction;
-    try { prediction = JSON.parse($('task-data').value).prediction || lastPrediction; } catch (_) { /* show invalid state */ }
-    const ready = Boolean(prediction?.subject && prediction.model_version && (prediction.direction || Number.isFinite(prediction.value)) && Date.parse(prediction.valid_until) > Date.now());
+    const {prediction, issues} = inspect();
+    const ready = !issues.length;
     const label = ready ? '资料已准备' : prediction?.subject ? '有信息需要修正' : '填写分析资料';
     data.textContent = label; status.dataset.state = ready ? 'ready' : prediction?.subject ? 'review' : 'empty';
-    status.textContent = ready ? '资料已填写，发送时会再次校验。' : prediction?.subject ? '待修正，请核对预测与有效期。' : '请填写本轮预测资料。';
+    status.textContent = ready ? '资料已填写，发送时会再次校验。' : issues[0].message;
     session.textContent = $('conversation-id').value ? '当前分析会话' : '新分析会话';
     window.ComposerControls?.update();
     autoSize();
@@ -6763,6 +6825,7 @@ window.AnalysisInput = (() => {
     return Object.keys(panes).filter(id => id !== 'input' || AnalysisMode.active() === 'standard');
   }
   function modeChanged() {
+    window.AnalysisCheck?.reset();
     window.StockLookup?.reset();
     window.PersonalWatchlist?.reset();
     window.RecentResearch?.reset();
@@ -6800,7 +6863,7 @@ window.AnalysisInput = (() => {
     if (prediction) lastPrediction = prediction;
     update();
   }
-  function reset() { lastPrediction = null; update(); }
+  function reset() { window.AnalysisCheck?.reset(); lastPrediction = null; update(); }
   function restorePrediction(value) { lastPrediction = value || null; update(); }
   form.addEventListener('input', update); form.addEventListener('change', update);
   form.addEventListener('input', event => {
@@ -6833,7 +6896,7 @@ window.AnalysisInput = (() => {
   const currentPrediction = () => {
     try { return JSON.parse($('task-data').value).prediction || lastPrediction; } catch (_) { return null; }
   };
-  return {open, availableTabs, modeChanged, pane: () => mode, validate, observe, reset, restorePrediction, update, layout, currentPrediction,resize:autoSize};
+  return {open, inspect, locate, availableTabs, modeChanged, pane: () => mode, validate, observe, reset, restorePrediction, update, layout, currentPrediction,resize:autoSize};
 })();
 
 /* Only user actions in the ordinary analysis panel can change this list. */
@@ -8252,14 +8315,18 @@ window.RoleTools = (() => {
     wrap.append(select);
     if (current) text(wrap,'small','仅向此角色补充事实，汇总时复核。','hint');
   }
+  function assignmentIssue(effort) {
+    if (plan.size && (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple'))
+      return '角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。';
+  }
   function apply(request, selected, expert, effort) {
     prune(selected, expert);
     if (!plan.size) return;
-    if (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple')
-      throw Error('角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。');
+    const issue = assignmentIssue(effort);
+    if (issue) throw Error(issue);
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, limits, readLimits, usage, assignment, prune, choice, apply, clear:()=>plan.clear()};
+  return {setup, limits, readLimits, usage, assignment, prune, choice, assignmentIssue, apply, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();
 
@@ -8343,6 +8410,7 @@ window.ComposerControls = (() => {
   function note(text){const p=document.createElement('p');p.className='hint';p.textContent=text;panel.append(p);}
   function files(host) {
     row('填写预测与客观事实',()=>{close();AnalysisInput.open('input');},false,host);
+    if (AnalysisMode.active()==='standard') row('分析前检查',()=>{close(true);AnalysisCheck.open();},false,host).id='composer-check';
     row('导入预测 JSON',()=>{close();AnalysisInput.open('input');$('prediction-import').click();},false,host);
   }
   function settingsPage(tab) {
@@ -8598,6 +8666,11 @@ window.ComposerControls = (() => {
     }
     return '';
   }
+  function previewPayload(current) {
+    const subject = typeof current?.subject === 'string' ? current.subject.trim() : '';
+    const stamp = current?.generated_at;
+    return {subject, generated_at:typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) ? stamp : null};
+  }
   function toolChoices(host, target) {
     const scope = AnalysisMode.capture(), cid = $('conversation-id').value;
     const owns = () => host.contains(search) && active === 'tools' && AnalysisMode.current(scope) && cid === $('conversation-id').value;
@@ -8694,10 +8767,8 @@ window.ComposerControls = (() => {
     cancelToolPreview = () => { clearTimeout(timer); controller?.abort(); };
     refreshToolPreview = (force = false) => {
       if (!owns() || loading || error) return;
-      const current = AnalysisInput.currentPrediction();
-      const subject = typeof current?.subject === 'string' ? current.subject.trim() : '';
-      const generated_at = typeof current?.generated_at === 'string' && Number.isFinite(Date.parse(current.generated_at)) ? current.generated_at : null;
-      const payload = {subject, generated_at};
+      const payload = previewPayload(AnalysisInput.currentPrediction());
+      const {subject} = payload;
       const key = JSON.stringify(payload), catalog = ToolsCenter.installedCatalog();
       if (!force && key === previewKey && catalog === previewCatalog) return;
       previewKey = key; previewCatalog = catalog;
@@ -9034,7 +9105,14 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    toolReason,
+    toolReason, previewPayload,
+    assignmentIssue: () => RoleTools.assignmentIssue(effective()),
+    consentIssue(item) {
+      const consent = item.id === marketId ? marketSelection : item.id === marketContextId ? marketContextSelection : undefined;
+      if (!toolConsent(item.id) || (consent && consent.revision !== item.market_revision))
+        return '请按当前标的和行情来源重新授权，或移除此工具。';
+      return '';
+    },
     locateTool(item) {
       if (document.body.dataset.view !== 'analysis' || AnalysisMode.active() !== 'standard') return;
       close();
@@ -9084,6 +9162,170 @@ window.ComposerControls = (() => {
     consumeExpertMarket(){RoleTools.clear();marketSelection=marketContextSelection=null;refreshExpertPreparation?.();},
     prioritySelection, prioritySupported:()=>prioritySupported,setPrioritySupport:supported=>{prioritySupported=supported;},
     consumePriority(choice){if(choice&&choice===priorityChoice){priorityChoice=null;update();}}};
+})();
+
+/* Inspect a draft without invoking submit, saving a grant or changing the installed catalog. */
+window.AnalysisCheck = (() => {
+  const dialog = $('check-dialog'), list = $('check-list'), summary = $('check-summary'), again = $('check-again');
+  const levels = {blocked:'需修正', unknown:'待核对', optional:'可选', ok:'已核对'};
+  const trigger = text(document.querySelector('.analysis-data-toolbar'),'button','分析前检查','btn tiny');
+  trigger.type = 'button';
+  trigger.id = 'analysis-check-open';
+  trigger.setAttribute('aria-haspopup','dialog');
+  let session, timer;
+  const active = s => session === s && dialog.open && AnalysisMode.current(s.scope) &&
+    document.body.dataset.view === 'analysis' && s.cid === $('conversation-id').value;
+  function reset() {
+    clearTimeout(timer);
+    session?.controller.abort();
+    session = null;
+    dialog.close();
+    list.replaceChildren();
+    summary.textContent = '';
+  }
+  function render(s) {
+    if (!active(s)) return;
+    const total = key => s.rows.filter(row => row.level === key).length;
+    const blocked = total('blocked'), unknown = total('unknown');
+    summary.dataset.state = blocked ? 'blocked' : unknown ? 'unknown' : 'ok';
+    summary.textContent = [blocked && blocked+' 项需修正', unknown && unknown+' 项待核对',
+      !blocked && !unknown && '未发现阻止发送的问题', total('optional') && total('optional')+' 项可选'].filter(Boolean).join(' · ');
+    list.replaceChildren();
+    for (const {level,title,message,label,edit} of s.rows) {
+      const row = text(list,'div','');
+      row.dataset.level = level;
+      const body = text(row,'div','');
+      text(body,'small',levels[level]);
+      text(body,'strong',title);
+      text(body,'p',message);
+      const button = text(row,'button',label,'home-link');
+      button.type = 'button';
+      button.setAttribute('aria-label',label+' · '+title);
+      button.onclick = () => {
+        if (!active(s)) return;
+        reset();
+        edit();
+      };
+    }
+    again.disabled = false;
+    dialog.scrollTop = 0;
+  }
+  function composer(show) {
+    // On narrow screens the inspector otherwise covers the tool or model picker.
+    if (matchMedia('(max-width: 760px)').matches) Workbench.inspector(false);
+    ComposerControls.close();
+    show();
+  }
+  function local(s, input, prediction, issues) {
+    const locate = field => () => AnalysisInput.locate(field);
+    for (const issue of issues) s.add('blocked',issue.group,issue.message,'去修正',locate(issue.field));
+    if (prediction && !issues.some(item => item.group==='预测资料')) {
+      s.add('ok','预测资料',(input.prediction?'':'沿用会话预测 · ')+prediction.subject+' · 有效期至 '+fmt(prediction.valid_until),
+        '查看',locate($('p-subject')));
+    }
+    if (input && !issues.some(item => item.group==='客观事实')) {
+      const count = input.context?.facts?.length;
+      if (count) s.add('ok','客观事实','本轮填写 '+count+' 条事实，已核对来源和观测时间。','查看',locate($('fact-add')));
+      else s.add('optional','客观事实',!input.prediction && !input.fresh_context && !('context' in input) ?
+        '本轮未新增事实，可沿用会话已有资料。' : '本轮未填写事实，可补充来源和观测时间。','补充',locate($('fact-add')));
+    }
+    if (input?.evaluation_definition != null) {
+      const issue = ForecastUI.definitionIssue(input);
+      s.add(issue?'blocked':'ok','预测归档',issue?.message || '已填写本轮事前评价定义。',issue?'去修正':'查看',
+        locate(issue ? $('evaluation-'+issue.id) : $('evaluation-enabled')));
+    }
+    const knowledge = window.KnowledgeUI?.selectionIssue();
+    if (knowledge) s.add('blocked','知识库',knowledge,'去修正',locate($('task-knowledge-library')));
+    if ($('task-notify').checked && !issues.some(i => i.group==='邮件'))
+      s.add('unknown','邮件','已启用报告投递，发送时仍需核对收件授权。','查看',locate($('task-recipient')));
+    const model = (level,message) => s.add(level,'分析模型',message,'选模型',()=>composer(ComposerControls.openModels));
+    const expert = $('task-expert').value;
+    if (consoleConfigState !== 'ready') model('unknown','配置暂不可用，请恢复连接后重新检查。');
+    else if (!AnalysisMode.read('model') && settings?.agents?.main?.endpoint_id) {
+      if (expert && expert!=='general') model('blocked','外部主 Agent 不支持专家视角，请选择本机模型。');
+      else model('unknown','使用外部主 Agent，本次未测试连接。');
+    } else {
+      const profile = profiles.find(item => item.id === AnalysisMode.model());
+      const reason = profile && window.ModelDirectory?.readiness(profile,'analysis');
+      if (!profile) model('blocked','请先选择可用的分析模型。');
+      else if (reason) model('blocked',profile.name+' · '+reason);
+      else model('ok',profile.name+(profile.provider==='mock'?' · 离线模拟':' · 使用当前配置，未测试连接'));
+    }
+  }
+  async function tools(s, prediction) {
+    const ids = ComposerControls.toolSnapshot();
+    const add = (level, message, title='本轮工具') => s.add(level,title,message,'查工具',()=>composer(()=>$('composer-tools').click()));
+    if (!ids.length) return add('optional','未选择工具，可使用已有资料进行分析。');
+    const issue = ComposerControls.assignmentIssue();
+    if (issue) add('blocked',issue,'角色分工');
+    const fetchData = (path,body) => api('memory/tools'+path,body?'POST':'GET',body,
+      AbortSignal.any([s.controller.signal,AbortSignal.timeout(8000)]),s.scope);
+    let catalog;
+    try { catalog = (await fetchData('')).tools; }
+    catch (_) { return add('unknown','目录读取失败，请重新检查安装和授权。'); }
+    if (!active(s)) return;
+    const pending = [];
+    for (const id of ids) {
+      const item = catalog.find(row => row.id===id);
+      const reason = ComposerControls.toolReason(item) || ComposerControls.consentIssue(item);
+      if (reason) add('blocked',reason,item?.name || id);
+      else if (item.kind==='mcp-tool') pending.push(item);
+      else add('ok',item.market_revision?'本轮标的及行情来源授权有效。':'已安装，可用于本轮分析。',item.name);
+    }
+    if (!pending.length) return;
+    const payload = ComposerControls.previewPayload(prediction);
+    if (!payload.subject) return add('unknown','填写标的后可核对所选 MCP 工具的参数。');
+    let checks;
+    try { checks = (await fetchData('/preview',payload)).checks; }
+    catch (_) { return add('unknown','MCP 参数预检暂不可用，请重新检查。'); }
+    for (const item of pending) {
+      const check = checks.find(row => row.binding===item.id);
+      if (!check) add('unknown','未返回此工具的预检结果，请重新核对授权。',item.name);
+      else if (check.reason) add('blocked',check.reason,item.name);
+      else add('ok','本轮参数符合已授权的工具要求。',item.name);
+    }
+  }
+  async function run() {
+    const scope = AnalysisMode.capture();
+    if (scope.mode!=='standard' || document.body.dataset.view!=='analysis') return;
+    if ($('task-form').inert || window.DesktopInteractions?.draftBlocked()) {
+      reset();
+      notice('请等待当前会话加载完成后再检查。',true);
+      return;
+    }
+    clearTimeout(timer);
+    session?.controller.abort();
+    const s = session = {scope, cid:$('conversation-id').value, controller:new AbortController(), rows:[],
+      add(level,title,message,label,edit) { this.rows.push({level,title,message,label,edit}); }};
+    if (!dialog.open) dialog.showModal();
+    else if (list.contains(document.activeElement)) $('check-close').focus();
+    list.replaceChildren();
+    again.disabled = true;
+    summary.dataset.state = 'loading';
+    summary.textContent = '正在核对资料和本轮工具…';
+    try {
+      const {input,prediction,issues,deadline} = AnalysisInput.inspect();
+      local(s,input,prediction,issues);
+      await tools(s,prediction);
+      if (!active(s)) return;
+      render(s);
+      const remaining = deadline-Date.now();
+      if (remaining>0 && remaining<2147483647) timer=setTimeout(()=>{if (active(s)) run();},remaining+1);
+      else if (deadline && remaining<=0) run();
+    } catch (_) {
+      if (!active(s)) return;
+      summary.dataset.state = 'unknown';
+      summary.textContent = '未能完成检查，请核对原始资料后重试。';
+      again.disabled = false;
+    }
+  }
+  function open() { if (!dialog.open) run(); }
+  trigger.onclick = open;
+  again.onclick = run;
+  $('check-close').onclick = reset;
+  dialog.onclose = () => { if (!dialog.open && session) reset(); };
+  $('task-form').addEventListener('input',()=>{ if (dialog.open) reset(); });
+  return {open,reset};
 })();
 
 /* Explicit local imports; preview responses never become archive receipts. */
@@ -9264,20 +9506,26 @@ window.ForecastUI = (() => {
     throw Error(message);
   }
   function validate() {
-    const payload = input(), d = payload.evaluation_definition;
+    const payload = input();
+    if (payload.evaluation_definition != null && !enabled.checked) restore(payload);
+    const issue = definitionIssue(payload);
+    if (issue) invalid(issue.id, issue.message);
+  }
+  function definitionIssue(payload) {
+    const d = payload.evaluation_definition;
     if (d == null) return;
-    if (!enabled.checked) restore(payload);
-    if (!payload.prediction) return invalid('target', '归档需要本轮完整预测，请先导入预测再填写定义。');
-    for (const [key, id] of Object.entries(names)) if (key !== 'flat_tolerance' && (typeof d[key] !== 'string' || !d[key].trim())) return invalid(id, '请填写完整的目标、时区、指标和单位。');
-    if (!Number.isFinite(d.flat_tolerance) || d.flat_tolerance < 0) return invalid('tolerance', '平盘阈值须为不小于零的有限数字。');
-    if (!Number.isFinite(d.reference?.value)) return invalid('reference', '请填写有限的基准值。');
-    if (typeof d.reference.synthetic !== 'boolean' || d.reference.synthetic !== payload.prediction.synthetic) return invalid('source', '基准合成标记与预测不同，请核对并重新导入定义。');
+    const issue = (id, message) => ({id, message});
+    if (!payload.prediction) return issue('target', '归档需要本轮完整预测，请先导入预测再填写定义。');
+    for (const [key, id] of Object.entries(names)) if (key !== 'flat_tolerance' && (typeof d[key] !== 'string' || !d[key].trim())) return issue(id, '请填写完整的目标、时区、指标和单位。');
+    if (!Number.isFinite(d.flat_tolerance) || d.flat_tolerance < 0) return issue('tolerance', '平盘阈值须为不小于零的有限数字。');
+    if (!Number.isFinite(d.reference?.value)) return issue('reference', '请填写有限的基准值。');
+    if (typeof d.reference.synthetic !== 'boolean' || d.reference.synthetic !== payload.prediction.synthetic) return issue('source', '基准合成标记与预测不同，请核对并重新导入定义。');
     for (const [at, id] of [[d.target_at, 'target'], [d.reference?.observed_at, 'observed'], [d.reference?.available_at, 'available']]) {
-      if (typeof at !== 'string' || !/(Z|[+-]\d{2}:\d{2})$/i.test(at) || !Number.isFinite(Date.parse(at))) return invalid(id, '时点需要有效的日期时间及 Z 或 +08:00 等明确时区。');
+      if (typeof at !== 'string' || !/(Z|[+-]\d{2}:\d{2})$/i.test(at) || !Number.isFinite(Date.parse(at))) return issue(id, '时点需要有效的日期时间及 Z 或 +08:00 等明确时区。');
     }
-    if (Date.parse(d.target_at) <= Date.now()) return invalid('target', '目标时点必须晚于现在，请核对本轮定义。');
-    if (!d.reference?.source?.trim()) return invalid('source', '请填写基准来源。');
-    if (payload.prediction.horizon?.unit === 'trading_days' && (!d.calendar?.source?.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return invalid('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
+    if (Date.parse(d.target_at) <= Date.now()) return issue('target', '目标时点必须晚于现在，请核对本轮定义。');
+    if (typeof d.reference?.source !== 'string' || !d.reference.source.trim()) return issue('source', '请填写基准来源。');
+    if (payload.prediction.horizon?.unit === 'trading_days' && (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return issue('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
   }
   enabled.onchange = write;
   fields.addEventListener('input', event => { if (event.target.id !== 'evaluation-import') write(); });
@@ -9415,7 +9663,7 @@ window.ForecastUI = (() => {
   $('forecast-refresh').onclick = () => load(true); $('forecast-more').onclick = () => load();
   $('forecast-state').onchange = () => { if (archive.dataset.detail) close(); persistView(); load(true); };
   restore(input());
-  return {restore, reset, validate, load, openTask, close, remember, identityChanged:clearList,
+  return {restore, reset, validate, definitionIssue, load, openTask, close, remember, identityChanged:clearList,
     enter({restoreDetail=true}={}){
       count();
       if(!pages&&!busy)load(true);
@@ -16618,8 +16866,25 @@ window.DesktopWorkbench = (() => {
     });
   }
 
-  function inputState(request) { let raw; try { raw = request || JSON.parse($('task-data').value); if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error(); } catch (_) { return {state: 'invalid', field: 'task-data', label: '请修正原始 JSON', detail: '原始输入无法解析，请打开资料检查格式。'}; } const prediction = request ? request.prediction : window.AnalysisInput.currentPrediction(); if (typeof prediction?.subject !== 'string' || !prediction.subject.trim()) return {state: 'empty', label: '填写分析资料', detail: ''}; const result = {prediction, facts: Array.isArray(raw.context?.facts) ? raw.context.facts.length : 0}; if (typeof prediction.model_version !== 'string' || !prediction.model_version.trim()) return {...result, state: 'invalid', field: 'p-model-version', label: '补充模型版本', detail: '请填写这份预测的上游模型版本。'}; if (!prediction.direction && !Number.isFinite(prediction.value)) return {...result, state: 'invalid', field: 'p-direction-up', label: '补充预测方向', detail: '请按上游预测选择本轮方向。'}; if (!(Number.isFinite(prediction.horizon?.value) && prediction.horizon.value > 0)) return {...result, state: 'invalid', field: 'p-horizon-value', label: '核对预测周期', detail: '预测周期需要大于零。'}; if (!(Date.parse(prediction.valid_until) > Date.now())) return {...result, state: 'expired', field: 'p-valid-until', label: '更新过期预测', detail: '预测已过期或缺少有效期，请核对原始资料后更新。'}; if (prediction.confidence != null && !(Number.isFinite(prediction.confidence) && prediction.confidence >= 0 && prediction.confidence <= 1)) return {...result, state: 'invalid', field: 'p-confidence', label: '核对置信度', detail: '置信度须在 0 到 1 之间；上游未提供时可留空。'}; if (raw.context?.facts && (!Array.isArray(raw.context.facts) || raw.context.facts.some(fact => typeof fact?.source !== 'string' || !fact.source.trim() || !Number.isFinite(Date.parse(fact.observed_at))))) return {...result, state: 'invalid', label: '补充事实来源', detail: '每条客观事实都需要来源和有效的观测时间。'}; return {...result, state: 'ready', label: prediction.subject, detail: '主要资料已填写；发送时会再次校验资料、归档和授权。'}; }
-  function openData() { if (AnalysisMode.active() !== 'standard') return; origin = document.activeElement?.getClientRects?.().length ? document.activeElement : $('analysis-data-open'); $('prediction-editor').open = true; window.AnalysisInput.open('input'); const target = $('task-form').querySelector('[aria-invalid="true"]') || $(inputState().field || 'p-subject'); for (let parent = target.parentElement; parent && parent !== $('task-form'); parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true; target.focus(); target.scrollIntoView({block: 'nearest'}); }
+  function inputState(request) {
+    const {input, prediction, issues, deadline} = AnalysisInput.inspect(request);
+    const issue = issues[0];
+    const result = {prediction, deadline, facts:input?.context?.facts?.length || 0};
+    if (!issue) return {...result, state:'ready', label:prediction.subject, detail:'主要资料已填写，发送时会再次校验资料、归档和授权。'};
+    const field = issue.field.id;
+    if (field==='p-subject') return {state:'empty', label:'填写分析资料', detail:''};
+    const labels = {'p-model-version':'补充模型版本', 'p-direction-up':'补充预测方向',
+      'p-horizon-value':'核对预测周期', 'p-valid-until':'更新过期预测', 'p-confidence':'核对置信度',
+      'task-data':'核对原始资料', 'task-recipient':'核对收件地址'};
+    return {...result, state:field==='p-valid-until'?'expired':'invalid', target:issue.field,
+      label:labels[field] || '核对客观事实', detail:issue.message};
+  }
+  function openData() {
+    if (AnalysisMode.active() !== 'standard') return;
+    origin = document.activeElement?.getClientRects?.().length ? document.activeElement : $('analysis-data-open');
+    $('prediction-editor').open = true;
+    AnalysisInput.locate(inputState().target || $('p-subject'));
+  }
   function openResult(event) {
     const task = window.Workbench?.result();
     if (!task) return;
@@ -18003,7 +18268,7 @@ window.DesktopWorkbench = (() => {
     const input = inputState();
     const model = safeProfiles().find(item => item.enabled && item.id === AnalysisMode.model());
     const prediction = input.prediction;
-    const until = Date.parse(prediction?.valid_until) || 0;
+    const until = input.deadline || 0;
     if (until !== expiresAt) {
       clearTimeout(expiry);
       expiresAt = until;
@@ -18023,8 +18288,6 @@ window.DesktopWorkbench = (() => {
       : result ? '上一轮报告已生成。' : viewTask ? '本任务没有可读取的报告。' : '';
     let feedbackText = outcome || (!model ? '先选择模型，或准备离线示例。' : input.detail || '请填写本轮分析资料。');
     if (active && disconnected) feedbackText = '进度读取中断，任务可能仍在运行。';
-    if (!viewTask && input.state === 'ready' && $('task-notify').checked && !$('task-recipient').value.trim())
-      feedbackText = '本轮已启用邮件，请填写授权收件地址。';
     if (configPending) feedbackText = '正在读取运行配置…';
     if (configFailed) feedbackText = '运行配置读取失败，请重试。';
     put('desktop-feedback-text', waiting ? '正在切换会话…' : selectionFeedback?.message || feedbackText);

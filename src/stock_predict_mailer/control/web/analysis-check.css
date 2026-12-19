@@ -1,0 +1,28 @@
+#check-dialog {
+  width: min(590px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
+  overflow: auto; padding: 20px 24px; overflow-wrap: anywhere;
+}
+#check-title { margin: 0; font-size: 20px; }
+#check-dialog button { min-height: 36px; }
+#check-summary {
+  background: var(--accent-wash); color: var(--accent); font-size: 14px; font-weight: 600;
+  border-radius: 10px; padding: 11px 14px; margin: 14px 0 6px;
+}
+#check-summary[data-state="blocked"], #check-summary[data-state="unknown"] {
+  color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+#check-list > div, .check-actions { display: flex; align-items: center; gap: 14px; justify-content: space-between; }
+#check-list > div { padding: 11px 0; border-bottom: 1px solid var(--line); }
+#check-list strong { color: var(--ink); font-size: 14px; }
+#check-list small { font-size: 12px; font-weight: 500; margin-right: 9px; color: var(--ink-2); }
+#check-list [data-level="ok"] small { color: var(--down); }
+#check-list [data-level="blocked"] small, #check-list [data-level="unknown"] small { color: var(--warn); }
+#check-list p { margin: 3px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+#check-list .home-link { font-size: 13px; }
+#check-dialog button { flex: none; }
+.check-actions { margin-top: 14px; }
+@media (max-width: 540px) {
+  #check-dialog { padding: 16px; }
+  #check-list > div, .check-actions { gap: 8px; }
+  #check-dialog button { min-height: 42px; }
+}
