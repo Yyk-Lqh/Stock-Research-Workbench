@@ -4,6 +4,8 @@
 
 English · [简体中文](README.zh-CN.md) · [Local development and verification notes (中文)](docs/development-handoff.md)
 
+The standard workspace now links each personal forecast to its original report. Filter by security, issue date or status, preview an observation, then confirm it to append a receipt. [The review guide](docs/workbench-48-forecast-review.md) explains how the same samples are compared with an unchanged reference and how synthetic records stay separate.
+
 [![CI on main](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)
 [![Source version 0.6.0](https://img.shields.io/badge/source-0.6.0-2563eb)](src/stock_predict_mailer/__init__.py)
 [![Latest tagged version](https://img.shields.io/github/v/tag/Yyk-Lqh/Stock-Research-Workbench?label=latest%20tag)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/tags)

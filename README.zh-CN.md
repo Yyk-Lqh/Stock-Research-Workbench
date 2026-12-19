@@ -4,6 +4,8 @@
 
 [历史调用追踪](docs/workbench-37.md) · [运行调试](docs/workbench-38.md) · [本机 OpenAPI 测试](docs/openapi-1214.md) · [行情监测与自选股复盘](docs/workbench-47.md) · [开发交接](docs/development-handoff.md)
 
+普通模式从研究首页进入[预测复盘](docs/workbench-48-forecast-review.md)。按证券、生成日期和状态查找本人预测，回看原报告，预览并确认实际观测后查看评价回执和历史表现。合成与真实声明分组，基准与预测使用同一批有效样本。
+
 [English](README.md) · 简体中文
 
 [![主分支 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/workflows/ci.yml)

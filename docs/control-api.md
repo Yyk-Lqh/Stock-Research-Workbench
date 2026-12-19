@@ -28,6 +28,22 @@
 
 专业任务提交包含 `workflow`。带有效 `X-Memory-Key` 提交的新任务由该所有者访问，包括独立普通分析、独立画布和单节点调试。旧无主任务及省略密钥的兼容预测入口沿用既有规则。两种模式均可传入 `model_id` 和 `tools`，后者只接受主 Agent 已授权的 MCP 工具。工具配置、模型配置和知识库仍使用原有权限。使用知识检索的任务在 `metadata.request.knowledge_scope` 写入实际检索范围。任务已保存但执行器无法启动时，任务收据为 `failed` 并带有可重试的 `TASK_START_FAILED`。重放原提交标识可读取原收据，重新执行使用新标识。`DELETE /api/tasks/{id}` 删除指定模式的终态任务及其进度，保留会话消息。取消、删除、人工继续及邮件回执更正均校验模式及原有权限。`GET /api/forecasts` 也接受模式请求头，在扫描和分页前过滤关联任务。
 
+### 个人预测复盘
+
+普通模式携带当前 `X-Memory-Key`、`X-Analysis-Mode: standard`。原 `GET /api/forecasts` 继续支持按任务扫描。带 `review` 的个人查询先核对普通模式主任务、所有权、登记和回执，按预测去重并筛选后分页。其他身份、未归属、专业任务和单节点调试均不纳入个人统计。
+
+|调用|结果|
+|---|---|
+|`GET /api/forecasts?review=summary`|按状态计数和最近三条评价，冷读超预算仅提示同步|
+|`GET /api/forecasts?review=1&state=due&subject=600519.SH&limit=20`|个人列表。可附上海生成日期 `start`、`end` 和上一页的 `next_before` 作为 `before`|
+|`GET /api/forecasts?review=stats`|以组分页，按个人列表的证券与日期条件筛选，拒绝状态参数。每条取最新评价|
+|`GET /api/tasks/{id}/forecast`|原记录与修订，读取不发起查询或写入|
+|`POST /api/tasks/{id}/forecast/market-observation`|按本次工具授权查询，由 `subject`、`forecast_record_id`、`market_revision` 绑定。候选短时有效|
+|`POST /api/tasks/{id}/forecast/preview`|提供观测对象、导入内容或已选择的候选，仅计算预览|
+|`POST /api/tasks/{id}/forecast/evaluate`|提交 `preview`、`forecast_record_id`、`observation_id`、`preview_id`，确认并追加回执|
+
+所有 POST 沿用 CSRF 校验。`needs_sync` 表示本页未准备好，不能从进度推断状态或得分。传输格式、过期和并发处理详见[预测复盘](workbench-48-forecast-review.md)及[观测导入](observation-preview.md)。
+
 普通分析的可选字段 `knowledge_library` 接受当前访问范围内的库 ID，省略时使用 `default`。请求的 `X-Knowledge-Scope` 和私有身份凭据决定可访问范围。任务回执保存 `metadata.request.knowledge_library` 与 `knowledge_scope`。历史任务缺少库 ID 时仍可按默认库查引用。
 
 普通分析的 `knowledge.status` 取值为 `matched`、`no_hits` 或 `unavailable`。最后一种表示已提交的运行无法继续访问所选库，分析报告记录降级原因。提交时发现所选库无权访问会直接返回错误。专业变量流程的知识检索配置可选 `preset: "general" | "stock"`，省略时沿用 `stock`。检索事件记录实际场景、状态、库 ID 和版本引用，模型上下文事件记录实际保留的引用及排除数量。
