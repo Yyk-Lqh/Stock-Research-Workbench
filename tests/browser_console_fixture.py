@@ -78,15 +78,13 @@ def seed_review_load(server, size):
         from benchmark_forecast_review import seed
     finally:
         sys.path.pop(0)
-    if len(seed(server.store, "review-load", size)) != size:
-        raise RuntimeError("合成归档数量错误")
     create = server.engine.memory.create_owner
+    identity = create()
+    if len(seed(server.store, identity["owner"], size)) != size:
+        raise RuntimeError("合成归档数量错误")
 
     def initial_owner():
-        identity = create()
         server.engine.memory.create_owner = create
-        with server.store.db() as con:
-            con.execute("UPDATE memory_tasks SET owner=? WHERE owner='review-load'", (identity["owner"],))
         return identity
 
     server.engine.memory.create_owner = initial_owner

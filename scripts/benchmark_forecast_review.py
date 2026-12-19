@@ -22,7 +22,8 @@ from cryptography.fernet import Fernet
 
 from stock_predict_mailer.agent_service import forecast_archive
 from stock_predict_mailer.agent_service.contracts import utcnow
-from stock_predict_mailer.control import forecast_review
+from stock_predict_mailer.agent_service.input_evidence import fingerprint
+from stock_predict_mailer.control import forecast_review, forecast_scope, task_submission
 from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
 
@@ -57,7 +58,7 @@ class FixtureArchive(forecast_archive.ForecastArchive):
         return super()._entries(folder, limit)
 
 
-def seed(store, owner, count):
+def seed(store, owner, count, *, legacy_links=False):
     archive = FixtureArchive(store.root)
     now = utcnow().replace(microsecond=0) - timedelta(minutes=3)
     rows = []
@@ -93,6 +94,9 @@ def seed(store, owner, count):
             task["status"]["timestamp"] = registered.isoformat()
             con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task)))
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, "benchmark"))
+            if not legacy_links:
+                task_submission.register(con, task, owner=owner, tid=tid)
+                con.execute("INSERT INTO state VALUES (?,?)", (forecast_scope.PREFIX + key, fingerprint([owner, "standard"])))
             event = {"kind": "forecast", "forecast_id": key, "created": True}
             con.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)", (tid, json.dumps(event)))
             rows.append((tid, state, subject, generated.astimezone(SHANGHAI).date()))
@@ -163,6 +167,18 @@ def measure_sql(store, owner, rows, rounds):
     return summary(timings)
 
 
+def measure_links(store, owner, rows, rounds):
+    """单独测量服务端真实归属、去重及档案关联查询，排除文件读取和 HTTP 传输。"""
+    expected = [row[0] for row in rows]
+    timings = []
+    for _ in range(rounds):
+        start = perf_counter_ns()
+        found = forecast_review._links(store, owner)
+        timings.append(elapsed_ms(start))
+        assert [row[1] for row in found] == expected
+    return summary(timings)
+
+
 def measure_aggregation(store, rows, rounds):
     """仅测已验证投影的筛选和分组计算，排除权限、文件、时钟、JSON 与传输开销。"""
     by_task = {tid: (state, subject) for tid, state, subject, _ in rows}
@@ -200,15 +216,16 @@ def cold_list(client, owner, size):
     raise AssertionError("归档未在有限同步次数内完成")
 
 
-def benchmark(size, rounds):
+def benchmark(size, rounds, *, legacy_links=False):
     """独立工作区从冷缓存开始，所有热查询逐次核对期望集合。"""
     normal_limit = forecast_archive.MAX_RECORDS
     with tempfile.TemporaryDirectory(prefix="review-bench-") as folder, console(Path(folder)) as (server, client), \
             patch.object(forecast_archive, "MAX_RECORDS", max(size, normal_limit)):
         owner, peer = (server.engine.memory.create_owner() for _ in range(2))
         start = perf_counter_ns()
-        rows = seed(server.store, owner["owner"], size)
+        rows = seed(server.store, owner["owner"], size, legacy_links=legacy_links)
         report = {"size": size, "extended": size > normal_limit, "setup_ms": round(elapsed_ms(start), 3),
+                  "legacy_links": legacy_links,
                   "counts": Counter(row[1] for row in rows)}
         print(f"{size} 条合成预测已就绪，开始查询", file=sys.stderr, flush=True)
         cold, home = request(client, SUMMARY, owner)
@@ -256,6 +273,7 @@ def benchmark(size, rounds):
         report["warm_http"] = {name: summary(values) for name, values in timings.items()}
         print(f"{size} 热查询 {rounds} 轮通过，开始四路并发", file=sys.stderr, flush=True)
         report["sql_owner_ids_only"] = measure_sql(server.store, owner["owner"], rows, rounds)
+        report["database_links"] = measure_links(server.store, owner["owner"], rows, rounds)
         report["aggregation_only"] = measure_aggregation(server.store, rows, rounds)
         jobs = ("summary", "due", "stats", "peer")
         gate = threading.Barrier(len(jobs), timeout=620)
@@ -279,6 +297,7 @@ def main():
     parser.add_argument("--sizes", nargs="+", type=int, choices=(100, 1000, 10000, 20000), default=[100, 1000],
                         help="超过工作区容量的样本仅在隔离压测进程临时扩展归档数量上限")
     parser.add_argument("--rounds", type=int, default=20, help="预热一次后的采样轮数")
+    parser.add_argument("--legacy-links", action="store_true", help="复测无独立归属回执的旧档案路径")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("采样轮数必须为正整数")
@@ -287,8 +306,9 @@ def main():
     report = {"python": platform.python_version(), "sqlite": sqlite3.sqlite_version, "platform": platform.platform(),
               "logical_limit": forecast_archive.MAX_RECORDS, "rounds": args.rounds, "synthetic": True,
               "notes": "全新临时工作区，操作系统文件缓存不受控。HTTP 时长含回环传输与响应读取，不含 JSON 解码及断言。"
-                       "四并发包含一个空身份。SQL 仅查任务标识，非复盘 API。P95 取升序第 ceil(0.95n) 项。",
-              "results": [benchmark(size, args.rounds) for size in args.sizes]}
+                       "四并发包含一个空身份。简单 SQL 只查任务标识，database_links 含鉴权、去重和档案关联。"
+                       "P95 取升序第 ceil(0.95n) 项。",
+              "results": [benchmark(size, args.rounds, legacy_links=args.legacy_links) for size in args.sizes]}
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 

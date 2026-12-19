@@ -28,6 +28,10 @@ class ForecastBenchmarkTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, bench.console(Path(folder)) as (server, client):
             owner = server.engine.memory.create_owner()
             rows = bench.seed(server.store, owner["owner"], 24)
+            with server.store.db() as con:
+                self.assertEqual(con.execute("SELECT count(*) FROM state WHERE id GLOB 'task-owner:v1:*' AND body=?",
+                                             (owner["owner"],)).fetchone(), (24,))
+                self.assertEqual(con.execute("SELECT count(*) FROM state WHERE id GLOB 'forecast-scope:*'").fetchone(), (24,))
             with patch.object(forecast_views, "MAX_READ", 12 * 1024):
                 requests, page = bench.cold_list(client, owner, len(rows))
             self.assertGreater(len(requests), 1)
@@ -45,3 +49,15 @@ class ForecastBenchmarkTests(unittest.TestCase):
         self.assertEqual(set(report["concurrent_http"]), {"summary", "due", "stats", "peer"})
         self.assertEqual(report["warm_http"]["next"]["n"], 1)
         self.assertEqual(report["aggregation_only"]["n"], 1)
+        self.assertEqual(report["database_links"]["n"], 1)
+        self.assertFalse(report["legacy_links"])
+
+    def test_legacy_benchmark_uses_only_historical_links(self):
+        with tempfile.TemporaryDirectory() as folder, bench.console(Path(folder)) as (server, client):
+            owner = server.engine.memory.create_owner()
+            rows = bench.seed(server.store, owner["owner"], 24, legacy_links=True)
+            with server.store.db() as con:
+                self.assertFalse(con.execute("SELECT 1 FROM state WHERE id GLOB 'task-owner:v1:*' OR id GLOB 'forecast-scope:*'").fetchone())
+            _, page = bench.cold_list(client, owner, len(rows))
+            bench.verify("list", page, rows)
+            self.assertEqual(bench.measure_links(server.store, owner["owner"], rows, 1)["n"], 1)
