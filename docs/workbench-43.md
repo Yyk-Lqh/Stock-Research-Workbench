@@ -1,5 +1,7 @@
 # 43 · 受限多角色并发
 
+**2026-12-19 补充**　[角色费用与证据](workbench-round2-workflows.md#角色证据和资料时点)记录独立费用上限、补查、共享引用和冲突处理。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · f3938cb · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 ## 本轮范围

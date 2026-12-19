@@ -1,5 +1,7 @@
 # 37 · 从失败调用追踪到备用节点
 
+**2026-12-19 补充**　从子流程的每轮运行追到重试、默认出口和恢复分支，参见[原版本回放](workbench-round2-workflows.md#从异常运行查回原版本)。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · e8b977d、59a1f45、356a5c3、033deab · [交接与复现](development-handoff.md)
 
 ## 如何使用

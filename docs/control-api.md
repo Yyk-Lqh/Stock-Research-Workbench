@@ -12,6 +12,10 @@
 
 普通模式的 `POST /api/tasks` 可以在已创建的会话中携带 `submission_id`，需用会话所有者的 `X-Memory-Key`。标识可包含 1 至 128 个 ASCII 字母、数字、横线或下划线。在同一工作区、身份和会话中，用相同参数及标识重试会返回原任务当前的收据，只记录一次会话消息。复用标识但更改输入会收到 HTTP 409 `TASK_CONFLICT`。任务记录保留期间可在重启后重放收据。主动重新执行须使用新标识，省略标识的既有提交仍按原方式处理。
 
+普通和专业任务的受理回执随任务及归属在同一事务保存。专业模式继续使用工作流的 `key`。接收成功、响应丢失时，保留原身份、会话、版本、请求和标识重试。任务已删除时，仅保留该作用域的提交摘要用于拒绝迟到的重试。原任务、绑定或输入冲突会返回 `TASK_CONFLICT` 或 `WORKFLOW_CONFLICT`。未设置标识时不保证去重。旧库在首次识别时登记可读提交，两条记录声称同一标识时不任选其一。
+
+`task-owner:v1:` 与 `task-submit:v1:` 是控制库 `state` 内部记录，不是 API 请求参数。私有任务丢失绑定时不变成本地共享任务。任务编号错位或结构损坏会被排除在个人列表、复盘、统计和工作流回放之外。直接按编号读取异常任务返回 404。历史工具事件允许任务没有状态块，但必须有匹配的任务编号、模式和归属。
+
 任务记录使用 `GET /api/tasks/records` 查询可访问的主任务。支持 `mode`（`all`、`standard`、`professional`、`legacy`）、`state`（`all`、`active` 或任务状态）、`q`（最多 128 字）、`day`（`YYYY-MM-DD`）、`limit`（1–100）与 `before`。关键词按字面匹配标的、任务或流程名称、任务 ID 和错误码。传入 `day` 时按任务状态更新的 UTC 日期筛选，仅返回当前身份明确拥有的任务，与个人资料活动图的统计口径一致。结果按状态更新时间倒序分页，保持筛选条件并为下一页传入 `next_before`。`counts` 统计当前模式、关键词和日期下各状态的完整匹配数。原 `/api/tasks` 继续按提交顺序提供游标。
 
 `GET /api/session` 的 `task_records_activity: true` 表示当前进程支持任务贡献图。贡献图请求 `activity=1`，返回 `activity.start`、`activity.end` 和有任务的 `activity.days`（`date`、`count`）。统计最近 365 个 UTC 日，沿用任务记录的身份、模式、状态和搜索条件，覆盖全部分页。点选日期用 `updated_day=YYYY-MM-DD` 筛选同一记录范围，图表仍展示整个期间。`updated_day` 和 `activity` 均不可与个人资料使用的 `day` 同传。旧后端缺少该能力标记时，控制台使用原任务列表参数。
@@ -130,6 +134,7 @@
 - `GET /api/workflows/definitions/{id}/revisions/{revision}/runs` 返回 `revision`、`items` 和 `next_before`。每次按任务插入顺序从新到旧读取至多 20 条，下一页传 `?before={next_before}`。每条只含任务 `id`、`state` 和状态时间 `timestamp`。
 - `GET /api/workflows/definitions/{id}/revisions/{revision}/runs/{task}` 默认返回 `revision`、`run`、`trace` 和以节点 ID 为键的 `nodes`。可选参数 `call` 用于下文的单次调用定位。流程版本号为 64 位、任务 ID 为 32 位小写十六进制。格式不符或重复游标返回 `INVALID_INPUT`。
 - 需要专业模式、当前记忆身份、未删除的自定义流程及可见的保存版本。任务必须由该身份持有，记录中包含相同流程 ID 与版本号，且为非调试的独立任务。无显式归属或仅图指纹相同的旧任务不纳入。目标不存在或无权访问则返回 `NOT_FOUND`。
+- 最新版本损坏时，目录和版本列表保留 `invalid=true`、`draft=true` 的占位项，不展示损坏正文。不能用该项发起新运行。恢复已核实的旧版本时，在写事务中复查来源和基线，冲突返回 `WORKFLOW_CONFLICT`。
 - 不带 `call` 的详情在同一个只读快照中读取任务和事件。无节点事件时返回空对象。每个节点的字段都可能缺失，不能将缺失解释为跳过。
 
 | 字段 | 证据来源 | 含义 |
@@ -249,7 +254,7 @@ enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effe
 - 行情计算工具 `stock:price_performance`、`stock:price_averages` 和 `stock:price_volatility` 读取最多 20 个已校验的观测点。`stock:price_volatility` 返回相邻观测区间样本数、下跌占比，以及至少三个价格时的对数收益样本标准差。普通分析获得本地计算事实，适用专家可按需提取结果作为工具证据。
 - 预测复盘工具 `stock:forecast_history`、`stock:forecast_evaluations` 和 `stock:forecast_errors` 读取当前身份、同标的、同合成标记、普通模式下已完成的关联归档，最多使用 10 个去重预测。数据和评价均以本轮预测生成时间为截止点。`stock:forecast_errors` 限同一模型版本和周期，有本轮评价定义时使用其指标和单位，否则采用最近可比评价的指标和单位。结果包括样本数、平均绝对误差和实际值减预测值的平均偏差。
 - 通用分析选择已安装的 `stock:market_context` 时，须同轮提交 `market_subject`，并与本轮预测的沪深代码匹配。工具先检查本轮是否已有至少两个可用的观测价格。已有时记录 `not_called`，其余价格工具继续使用原序列。需要补齐时，使用工作区 `market.json` 支持未复权日线的行情源，从最近 60 个自然日取最多 20 个截至预测生成时点的未复权收盘价，再执行选中的本地价格计算工具。已安装行情工具在发起查询前和结果返回时重新校验安装、来源和行情启用状态。
-- `POST /api/mcp/{id}/test` 记录发现结果并返回 `discovery_token`。`POST /api/mcp/{id}/tool-review` 接受 `{"discovery_token":"…","tools":["get_context"]}`。复核仅适用于本次发现且已在服务中配置为只读的工具。端点、凭据或工具契约改变时须重新发现并复核。服务授权及主 Agent 设置仍由原接口管理。
+- `POST /api/mcp/{id}/test` 记录发现结果并返回 `discovery_token`。`POST /api/mcp/{id}/tool-review` 接受 `{"discovery_token":"…","tools":["get_context"]}`。复核仅适用于本次发现且已在服务中配置为只读的工具。端点、凭据或工具契约改变时须重新发现并复核。服务授权及主 Agent 设置仍由原接口管理。 连接配置写入与工具复核是两个独立请求。配置保存成功后，如果复核返回 `CONFIG_CONFLICT`，应重新测试、发现和复核，请勿重复创建服务。运行时在派发前及读取返回后复核当前授权。
 - 使用 `tool_selection: "installed"` 时，若已复核的 MCP 入参 Schema 将 `as_of` 声明为必填的 `string`（`format: "date-time"`），主 Agent 执行适配器会传入本轮 `prediction.generated_at`。专家模型的工具声明仍只提供受限的 `subject`。服务端拒绝任何 `available_at` 晚于截止时间的事实，回执代码为 `TOOL_FUTURE_DATA`。通用上下文的 24 小时事实时效规则仍适用。仅接收 `subject` 的工具、旧请求和专业节点沿用各自的参数契约。可运行示例见 [本地金融资料 MCP](console-workbench.md#安装本地金融资料-mcp)。
 - 新式普通任务的 `metadata.request.tools` 保存提交时的绑定、工具名和来源。报告的 `analysis.tool_receipts` 区分 `returned`、`empty`、`failed` 和 `not_called`。证据回执记录来源、数据截止时间及合成标记。专家的 `expert_tools` 保留可引用的证据 ID。卸载后仍可按任务原有权限读取历史。
 - 专家每轮最多产生两条工具补查回执。模型可在同一次响应提出两项查询，服务端逐项检查授权和额度，再执行已选工具。专家沪深日线以 `prediction.generated_at` 为截止，使用未复权收盘价。新式选择中，未调用的工具可带 `EXPERT_TOOL_NOT_NEEDED`、`EXPERT_TOOL_UNAVAILABLE`、`EXPERT_TOOL_LIMIT` 或实际权限错误码。只有取得证据的 `expert-tool:*` 可作为研判引用。
@@ -265,6 +270,8 @@ MCP 邮件工具须接受 `recipient,subject,text,html,idempotency_key`，返回
 settings.default_model_id 可空（运行时将明确降级），agents 包含 main/prediction/risk/advice，每项为 model_id、endpoint_id、temperature（均可 null）和 tools 数组。main 固定本机编排，子 Agent 可指定外部 endpoint。外部 agents 配置必填 name/url，可选 enabled、timeout_seconds（默认20）、cost_ceiling_usd（默认0.01）、auth_token（加密）。远端调用按配置费用上限预留，向远端传同一额度，远端必须同意执行相应预算；不把第三方自报费用当可强制控制的账单。
 
 limits 默认 `{max_subagents:3,max_depth:1,max_calls:8,timeout_seconds:90,child_timeout_seconds:20,budget_usd:0.1}`。支持最多3个叶子子 Agent、总深度上限0..3（当前叶子禁止递归，因此有效深度最多1），全局最多4个同时运行的主任务。所有模型尝试、MCP 工具及外部 A2A 委派均计入调用预算；发现/读取为用户直接操作，以各自超时控制；其连接测试单独计预算。本机子任务并发执行，共享预算并按计划顺序合并。未指定分工时，auto 在事实多于 1 条或 metrics 非空时视为复杂，complex 允许主 Agent 自行决定，simple 不委派。
+
+子角色的 `settings.agents.{prediction,risk,advice}.budget_usd` 可省略或传 `null` 来使用共享上限，也可指定 0 至 100 的有限数。0 只允许免费请求。按独立上限和共享剩余额度中较小者约束，`children[].usage` 和 `step.role_usage` 可返回 `budget_usd` 及 `reserved_usd`。预留金额不等同账单。含子角色的报告可含 `analysis.agent_review` 和 `analysis.tool_receipts[].role`。参见[证据范围与冲突处理](workbench-round2-workflows.md#角色证据和资料时点)。
 
 #### 角色时限和调用上限
 
@@ -440,6 +447,8 @@ HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新�
 `POST /api/knowledge/documents` 支持在 `metadata` 中成对提交 `published_at` 和 `available_at`，时间须含时区偏移。可用时间须大于等于发布时间。字段不完整或与对应日期矛盾返回 400。
 
 `POST /api/knowledge/search`、`/api/knowledge/answer` 和 `/api/knowledge/rag` 增加可选的 `cutoff_at`。传入时按绝对时刻检索，响应带 `cutoff_at` 及 `prior_day_only=true`。仅有日期的资料和表格行须早于截止日。`as_of` 可省略，填写时须等于截止时间在所给偏移下的日期。只传 `as_of` 仍按日查询，包含当天。RAG 保留原有显式发送授权。预测分析以预测生成时刻为准，评价定义决定所用时区。含知识证据的新报告记录截止时刻与仅日期资料的处理方式。
+
+精确截止时刻会考虑同日表格行的可用时刻。没有时区或存在矛盾的行级时间不能作为历史证据。正常换版保留可验证的历史引用，撤销或删除资料会阻断再次使用。检索重排后与模型返回后复查原始版本、所有者和引用。长期记忆的历史筛选还检查实际录入、更正、停用与删除状态。
 
 ## 2026-12-15 插件兼容与确认恢复
 

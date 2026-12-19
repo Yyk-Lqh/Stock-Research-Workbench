@@ -1,5 +1,7 @@
 # 40 · 本机 OpenAPI 只读工具
 
+**2026-12-19 补充**　[工具开发与复核](workbench-round2-workflows.md#工具从发现到运行)补充必填输入、标量类型、枚举范围及输出映射的检查。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 4088f61、f6fbd7a · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 ## 本轮范围

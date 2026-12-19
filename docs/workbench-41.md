@@ -1,5 +1,7 @@
 # 41 · MCP 逐项授权与故障定位
 
+**2026-12-19 补充**　[发现和授权](workbench-round2-workflows.md#工具从发现到运行)增加派发前和返回后两次检查，撤销授权后不再把在途结果交给后续节点。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 5784eba · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 ## 本轮范围

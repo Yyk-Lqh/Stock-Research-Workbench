@@ -1,5 +1,7 @@
 # 46 · 知识库的历史可用日期
 
+**2026-12-19 补充**　[资料时点与记忆](workbench-round2-workflows.md#角色证据和资料时点)补充行级时间、撤销、历史版本及模型调用期间的权限复核。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 461016a · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 最新进展见[资料时点、预测与引用复核](workbench-46-cutoff.md)。20 组业务演练通过。下文保留上一轮实现与当时的限制。
