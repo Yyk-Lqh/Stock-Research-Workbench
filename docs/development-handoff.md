@@ -37,7 +37,7 @@
 
 ### 本机复现
 
-在 `D:\python\Stock-Predict-Mailer\.tmp\workbench-37` 的 PowerShell 中执行。旧的 `.tmp/venv313` 指向已失效的基解释器，保留原目录，改用 `.tmp/round2-py313`。下面是本轮实际使用的两个解释器和 gstack 程序，外部环境按安装位置修改。先确认分支和本机可用的解释器。
+从原工作区进入 `.tmp/workbench-37` 独立克隆，在该克隆根目录打开 PowerShell。旧的 `.tmp/venv313` 指向已失效的基解释器，保留原目录，改用 `.tmp/round2-py313`。本轮使用下列两个解释器和 gstack 1.60.1.0，其他环境按实际安装位置修改。先确认分支和本机可用的解释器。
 
 ```powershell
 git status --short --branch
