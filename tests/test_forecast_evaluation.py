@@ -147,6 +147,15 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(self.archive.evaluate(key, self.actual, now=self.target)["state"], "awaiting_observation")
         self.assertEqual(self.files(), before)
 
+    def test_fractional_offset_must_not_move_a_future_observation_onto_the_cutoff(self):
+        key = self.register()["forecast_id"]
+        before = self.files()
+        for offset in ("-00:00:00.000001", "-000000,999999"):
+            with self.subTest(offset=offset):
+                observation = {**self.actual, "available_at": "2026-11-16T10:10:00" + offset}
+                self.code("INVALID_INPUT", self.archive.evaluate, key, observation, now=self.end)
+        self.assertEqual(self.files(), before)
+
     def test_submicrosecond_times_cannot_be_truncated_into_the_scoring_window(self):
         key = self.register()["forecast_id"]
         before = self.files()

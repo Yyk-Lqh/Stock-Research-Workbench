@@ -424,7 +424,7 @@
     },
     "legacy.runs": {
       "source": "stock_predict_mailer/core.py",
-      "source_id": "d94ec9b4f273cb63f5b4de9997bbc0525f01312d44ae8c5c90ec0361bd132f6d",
+      "source_id": "aaddbb3e2742eae1b075fad3073e66293f4db9b65829238c954cfbb7117a67d7",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS runs (\n            id TEXT PRIMARY KEY, task TEXT NOT NULL, started_at TEXT NOT NULL,\n            finished_at TEXT, status TEXT NOT NULL, error TEXT);"
       ],

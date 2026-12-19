@@ -77,6 +77,12 @@ def timestamp(value: str) -> datetime:
     # Do not move a later publication onto a cutoff. Extra zeros are exact.
     if re.search(r"[.,][0-9]{6}0*[1-9]", value):
         raise ValueError("timestamp cannot be represented at microsecond precision")
+    # fromisoformat normalizes e.g. +07:60 and drops offsets below one second.
+    # Both can move an availability time across an evidence cutoff.
+    if not value.endswith(("Z", "+00:00")):
+        zone = re.search(r"[+-][0-9]{2}(?::?[0-5][0-9]){0,2}(?:[.,][0-9]+)?\Z", value)
+        if not zone or (not result.utcoffset() and re.search(r"[1-9]", zone[0])):
+            raise ValueError("invalid or inexact timezone offset")
     return result
 
 

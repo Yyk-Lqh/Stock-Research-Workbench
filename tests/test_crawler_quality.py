@@ -28,6 +28,14 @@ def fundamental(pub="2026-10-25", **updates):
 
 
 class QualityTests(unittest.TestCase):
+    def test_unrepresentable_or_overflowing_offsets_are_not_normalized(self):
+        for offset in ("-00:00:00.999999", "+00:00:00,000001", "+07:60", "+0760", "+07:59:60"):
+            with self.subTest(offset=offset), self.assertRaises(quality.DataQualityError):
+                quality.timestamp("2026-11-15T16:00:00" + offset)
+        for value in ("08:00:00Z", "08:00:00-00:00", "16:00:00+08", "16:00:00+0800", "16:00:30+08:00:30"):
+            with self.subTest(value=value):
+                self.assertEqual(quality.timestamp("2026-11-15T" + value), NOW)
+
     def test_collection_times_cannot_drop_nonzero_submicroseconds(self):
         with self.assertRaises(quality.DataQualityError) as caught:
             quality.timestamp("2026-11-15T16:00:00.0000001+08:00")
