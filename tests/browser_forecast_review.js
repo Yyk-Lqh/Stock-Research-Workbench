@@ -53,6 +53,9 @@
       const expected=['110 CNY',s.stage.includes('daily')?'130 CNY':'112 CNY','100 CNY'];
       assert(data.join('|')===expected.join('|'),'数值与事前口径或本次观测不符');
       for (const cell of strip.querySelectorAll('dd')) {
+          const digits=document.createRange();
+          digits.selectNodeContents(cell.firstChild);
+          if (digits.getClientRects().length!==1) blocked.push('数值从中断行');
         const box=cell.getBoundingClientRect();
         if (box.top<0 || box.bottom>innerHeight || cell.scrollWidth>cell.clientWidth+1) blocked.push('预测与观测对照');
       }

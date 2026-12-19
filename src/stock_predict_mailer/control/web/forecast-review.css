@@ -38,9 +38,10 @@
 }
 #forecast-detail p { margin:6px 0; line-height:1.65 }
 .review-values {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; padding:12px 0;
+  display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; padding:12px 0;
   border-block:1px solid var(--rule); font-variant-numeric:tabular-nums
 }
+.review-values > div { flex:1 1 max-content; min-width:30%; max-width:100% }
 .review-values dt { font-size:13px; color:var(--ink-2) }
 .review-values dd { font-size:clamp(16px,1.6vw,21px); font-weight:600; margin:3px 0 0 }
 .review-values small { font-size:12px; font-weight:400 }
