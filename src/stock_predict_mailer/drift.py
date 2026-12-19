@@ -12,8 +12,7 @@ import json
 import numpy as np
 
 from . import dataset_auth
-from .calendar import market_context
-from .contracts import FEATURE_ORDER, prepare_rows
+from .contracts import FEATURE_ORDER, dataset_context, prepare_rows
 from .core import Config, atomic_write, connect, digest, now
 from .data import load_snapshot
 from .model_registry import get_model, identifier, owner_key
@@ -58,7 +57,7 @@ def _matrix(rows: list[dict]) -> np.ndarray:
 
 def _window_rows(cfg: Config, snapshot: str, contract: dict, cutoff: str, dates: list[str] | None) -> list[dict]:
     data_manifest, raw = load_snapshot(cfg, snapshot)
-    sessions, actions = market_context(cfg, contract)
+    sessions, actions = dataset_context(cfg, data_manifest, contract)
     _, rows = prepare_rows(raw, contract, cutoff, sessions=sessions, actions=actions)
     if dates is not None:
         keep = set(dates)

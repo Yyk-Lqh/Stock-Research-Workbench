@@ -16,8 +16,7 @@ import numpy as np
 from scipy.stats import rankdata
 
 from . import dataset_auth
-from .calendar import market_context
-from .contracts import prepare_rows
+from .contracts import dataset_context, prepare_rows
 from .core import Config, connect, now
 from .data import load_snapshot
 from .model_registry import get_model
@@ -85,7 +84,7 @@ def evaluate_shadow(cfg: Config, cutoff: str | None = None) -> dict:
             continue
         model, _, _ = get_model(cfg, record["model_version"])
         data_manifest, raw = load_snapshot(cfg, record["snapshot_id"])
-        sessions, actions = market_context(cfg, model["contract"])
+        sessions, actions = dataset_context(cfg, data_manifest, model["contract"])
         boundary = cutoff or f"{record['prediction_date']}T23:59:59+08:00"
         _, rows = prepare_rows(raw, model["contract"], boundary, sessions=sessions, actions=actions)
         rows = [row for row in rows if row["date"] == record["prediction_date"]]

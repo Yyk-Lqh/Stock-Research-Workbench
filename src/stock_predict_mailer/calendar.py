@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -25,7 +26,6 @@ CALENDAR_FIELDS = ("date",)
 ACTION_FIELDS = ("security_id", "ex_date", "kind", "price_factor")
 ACTION_KINDS = ("split", "reverse_split", "cash_dividend", "spin_off")
 BASES = ("unadjusted", "forward_adjusted", "backward_adjusted")
-EPSILON = 1e-9
 
 
 def schema(con) -> None:
@@ -41,10 +41,19 @@ def schema(con) -> None:
 
 
 def _rows(text: str) -> list[dict]:
-    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
-    if reader.fieldnames is None:
+    reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")), strict=True)
+    try:
+        header = reader.fieldnames
+        records = list(reader)
+    except csv.Error:
+        raise ValueError("CSV 格式无效，请检查分隔符和引号") from None
+    if header is None:
         raise ValueError("empty CSV")
-    return [dict(row) for row in reader]
+    if len(set(header)) != len(header) or "" in header:
+        raise ValueError("CSV headers must be distinct and nonempty")
+    if any(None in row or None in row.values() for row in records):
+        raise ValueError("CSV data must match its header")
+    return records
 
 
 def import_calendar(cfg: Config, path: Path, market: str, source: str = "owner-import") -> dict:
@@ -64,8 +73,8 @@ def import_calendar(cfg: Config, path: Path, market: str, source: str = "owner-i
         raise ValueError("empty calendar file")
     header = set(records[0])
     field = "date" if "date" in header else "session" if "session" in header else None
-    if field is None:
-        raise ValueError("calendar needs a date or session column")
+    if field is None or {"date", "session"} <= header:
+        raise ValueError("calendar needs exactly one of date or session")
     sessions = []
     for record in records:
         value = (record.get(field) or "").strip()
@@ -76,6 +85,7 @@ def import_calendar(cfg: Config, path: Path, market: str, source: str = "owner-i
     stamp = now()
     with connect(cfg) as con:
         schema(con)
+        con.execute("BEGIN IMMEDIATE")
         before = {row["session"] for row in con.execute(
             "SELECT session FROM exchange_calendars WHERE market=?", (market,))}
         con.executemany("INSERT OR IGNORE INTO exchange_calendars VALUES (?, ?, ?, ?)",
@@ -112,6 +122,8 @@ def import_actions(cfg: Config, path: Path, source: str = "owner-import") -> dic
     split 1-for-2 = 2.0. Volume uses the inverse, so a volume ratio across the
     ex-date stays comparable.
     """
+    if not isinstance(source, str) or not source.strip() or len(source) > 200:
+        raise ValueError("corporate action source is required")
     text = path.read_bytes().decode("utf-8-sig")
     records = _rows(text)
     if not records:
@@ -139,7 +151,14 @@ def import_actions(cfg: Config, path: Path, source: str = "owner-import") -> dic
         clean.append((security, ex_date, kind, factor, source, stamp))
     with connect(cfg) as con:
         schema(con)
-        con.executemany("INSERT OR REPLACE INTO corporate_actions VALUES (?, ?, ?, ?, ?, ?)", clean)
+        con.execute("BEGIN IMMEDIATE")
+        for event in clean:
+            existing = con.execute("""SELECT price_factor FROM corporate_actions
+                WHERE security_id=? AND ex_date=? AND kind=?""", event[:3]).fetchone()
+            if existing is None:
+                con.execute("INSERT INTO corporate_actions VALUES (?, ?, ?, ?, ?, ?)", event)
+            elif existing[0] != event[3]:
+                raise ValueError("公司行动因子与已有记录冲突，整批未导入")
     return {"imported": len(clean), "securities": len({row[0] for row in clean}),
             "start": min(row[1] for row in clean), "end": max(row[1] for row in clean), "source": source}
 
@@ -149,7 +168,7 @@ def action_map(cfg: Config) -> dict[str, list[tuple[str, float]]]:
     with connect(cfg) as con:
         schema(con)
         rows = con.execute("""SELECT security_id, ex_date, price_factor FROM corporate_actions
-            ORDER BY security_id, ex_date""").fetchall()
+            ORDER BY security_id, ex_date, kind""").fetchall()
     grouped: dict[str, list[tuple[str, float]]] = defaultdict(list)
     for row in rows:
         grouped[row["security_id"]].append((row["ex_date"], float(row["price_factor"])))
@@ -166,38 +185,67 @@ def adjust_rows(rows: list[dict], actions: dict[str, list[tuple[str, float]]], p
     """
     if price_basis not in BASES:
         raise ValueError("unsupported price basis")
-    if price_basis == "unadjusted" or not actions:
-        return rows, {"adjusted": False, "basis": price_basis, "actions_applied": 0}
     if price_basis == "forward_adjusted":
         raise ValueError("forward-adjusted prices are not produced locally; import backward-adjusted data or a factor file")
+    if price_basis == "unadjusted" or not actions or not rows:
+        return rows, {"adjusted": False, "basis": price_basis, "actions_applied": 0}
+    anchor = max(row["date"] for row in rows)
     adjusted, applied = [], 0
     for row in rows:
         events = actions.get(row["security_id"])
         factor = 1.0
         for ex_date, value in events or ():
-            if row["date"] < ex_date:
+            if row["date"] < ex_date <= anchor:
                 factor *= value
-        if abs(factor - 1.0) < EPSILON:
+        if factor == 1.0:
             adjusted.append(row)
             continue
+        if not math.isfinite(factor) or factor <= 0:
+            raise ValueError("invalid cumulative price factor")
         copy = dict(row)
         for field in ("open", "high", "low", "close"):
             copy[field] = row[field] * factor
         copy["volume"] = row["volume"] / factor
+        if not all(0 < copy[k] < math.inf for k in ("open", "high", "low", "close")) or not 0 <= copy["volume"] < math.inf:
+            raise ValueError("adjusted price or volume is outside the supported range")
         adjusted.append(copy)
         applied += 1
     return adjusted, {"adjusted": applied > 0, "basis": price_basis, "actions_applied": applied,
                       "securities_with_actions": len(actions)}
 
 
-def market_context(cfg: Config, contract: dict) -> tuple[list[str] | None, dict | None]:
+def market_context(cfg: Config, contract: dict, manifest: dict | None = None) -> tuple[list[str] | None, dict | None]:
     """Certified sessions and corporate actions that apply to this contract.
 
-    Returns ``(None, None)`` when the owner has imported neither, which keeps the
-    synthetic/demo path exactly as it was before this module existed.
+    Only explicitly unadjusted input can use local factors. Already adjusted
+    input must match its contract exactly and does not consume factors.
     """
     sessions = certified_sessions(cfg, contract["market"])
-    actions = None
-    if contract["price_basis"] != "unadjusted":
-        actions = action_map(cfg) or None
+    target = contract["price_basis"]
+    if manifest is not None:
+        provenance = manifest.get("provenance", {})
+        if not isinstance(provenance, dict):
+            raise ValueError("invalid price provenance")
+        declared = provenance.get("price_basis")
+        if declared == target:
+            # The imported bars already use the requested basis. Applying local
+            # actions would silently rescale the series a second time.
+            return sessions, None
+        if declared not in (None, "unknown", "unadjusted"):
+            raise ValueError("dataset price_basis conflicts with the task contract")
+        if target != "unadjusted" and declared != "unadjusted":
+            raise ValueError("复权前需要确认快照的原始价格口径")
+    if target == "unadjusted":
+        return sessions, None
+    if target != "backward_adjusted":
+        raise ValueError("该价格口径需直接导入已按相同口径处理的行情")
+    symbols = {*contract["universe"], contract["benchmark_id"]}
+    actions = {key: value for key, value in action_map(cfg).items() if key in symbols} or None
+    if manifest is not None and not actions:
+        raise ValueError("未导入公司行动，无法将不复权行情转换为契约要求的价格")
     return sessions, actions
+
+
+def has_trading_bar(row: dict | None) -> bool:
+    """A zero-volume day does not prove a halt, but it cannot prove a trade."""
+    return row is not None and row.get("suspended", False) is False and row["volume"] > 0

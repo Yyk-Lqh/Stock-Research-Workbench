@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from .core import digest, timestamp
+from .calendar import adjust_rows, has_trading_bar, market_context
+from .core import Config, digest, timestamp
 
 FEATURE_ORDER = ("return_1", "return_5", "return_20", "volatility_20", "relative_volume")
 KEYS = {"schema_version", "market", "benchmark_id", "universe", "features", "horizon", "timezone",
@@ -90,19 +91,24 @@ def prepare_rows(raw: list[dict], contract: dict, cutoff: str, *, sessions: list
     zone = ZoneInfo(contract["timezone"])
     last_date = instant.astimezone(zone).date().isoformat()
     rows = [row for row in raw if row["date"] <= last_date and timestamp(row["available_at"]) <= instant]
-    if actions:
-        from .calendar import adjust_rows
-
-        rows, _ = adjust_rows(rows, actions, contract["price_basis"])
-    lookup = {(r["date"], r["security_id"]): r for r in rows}
-    if sessions:
+    benchmark = contract["benchmark_id"]
+    lookup = {(r["date"], r["security_id"]): r for r in rows
+              if has_trading_bar(r) or (r["security_id"] == benchmark and r.get("suspended", False) is False)}
+    if sessions is not None:
         calendar = sorted({day for day in sessions if day <= last_date})
         if not calendar:
             raise ValueError("certified calendar has no sessions inside the data window")
     else:
-        calendar = sorted({r["date"] for r in rows if r["security_id"] == contract["benchmark_id"]})
-    if not calendar:
+        calendar = sorted({r["date"] for r in rows if r["security_id"] == benchmark})
+    if not calendar or not any((day, benchmark) in lookup for day in calendar):
         raise ValueError("fixed benchmark is missing; cannot infer a benchmark from uploaded stocks")
+    # A later split must not alter an earlier history, even when the two
+    # price ratios would otherwise cancel (e.g. a low-volume denominator).
+    basis = contract["price_basis"]
+    factors = actions if basis != "unadjusted" else None
+    if factors and basis != "backward_adjusted":
+        raise ValueError("unsupported local adjustment basis")
+    available = {key: timestamp(row["available_at"]) for key, row in lookup.items()}
     feature_time = time.fromisoformat(contract["feature_cutoff"])
     features, labelled = [], []
     for i in range(20, len(calendar)):
@@ -110,10 +116,16 @@ def prepare_rows(raw: list[dict], contract: dict, cutoff: str, *, sessions: list
         feature_cutoff = datetime.combine(date.fromisoformat(day), feature_time, zone)
         if feature_cutoff > instant:
             continue
+        if sessions is None and any((d, benchmark) not in available or available[d, benchmark] > feature_cutoff
+                                    for d in calendar[i - 20:i + 1]):
+            continue
         for security in contract["universe"]:
-            window = [lookup.get((d, security)) for d in calendar[i - 20:i + 1]]
-            if any(r is None or timestamp(r["available_at"]) > feature_cutoff for r in window):
+            keys = [(d, security) for d in calendar[i - 20:i + 1]]
+            if any(key not in available or available[key] > feature_cutoff for key in keys):
                 continue
+            window = [lookup[key] for key in keys]
+            if factors and security in factors:
+                window, _ = adjust_rows(window, factors, basis)
             close = np.array([r["close"] for r in window], dtype=float)
             volumes = np.array([r["volume"] for r in window], dtype=float)
             x = [close[-1] / close[-2] - 1, close[-1] / close[-6] - 1,
@@ -132,6 +144,9 @@ def prepare_rows(raw: list[dict], contract: dict, cutoff: str, *, sessions: list
             benchmark_exit = lookup.get((exit_day, contract["benchmark_id"]))
             if benchmark_entry is None or benchmark_exit is None:
                 continue
+            if factors and (security in factors or benchmark in factors):
+                bars, _ = adjust_rows([entry, exit_bar, benchmark_entry, benchmark_exit], factors, basis)
+                entry, exit_bar, benchmark_entry, benchmark_exit = bars
             gross = exit_bar["open"] / entry["open"] - 1
             reference = benchmark_exit["open"] / benchmark_entry["open"] - 1
             labelled.append({**feature, "entry_date": entry_day, "label_end": exit_day,
@@ -139,13 +154,22 @@ def prepare_rows(raw: list[dict], contract: dict, cutoff: str, *, sessions: list
     return features, labelled
 
 
-def dataset_compatible(manifest: dict, contract: dict, allow_unverified_real: bool = False) -> None:
-    if bool(manifest["synthetic"]) != (contract["market"] == "synthetic"):
+def dataset_compatible(manifest: dict, contract: dict, allow_unverified_real: bool = False, *, actions=None) -> None:
+    if type(manifest.get("synthetic")) is not bool or manifest["synthetic"] != (contract["market"] == "synthetic"):
         raise ValueError("synthetic/real dataset does not match the contract market")
     if not manifest["synthetic"] and not allow_unverified_real:
         raise ValueError("real data requires explicit exploratory allowance; stable certification is not implemented")
     provenance = manifest.get("provenance", {})
     for field in ("price_basis", "volume_unit"):
         value = provenance.get(field)
+        if field == "price_basis" and value == "unadjusted" and contract[field] == "backward_adjusted" and actions:
+            continue
         if value and value != "unknown" and value != contract[field]:
             raise ValueError(f"dataset {field} conflicts with the task contract")
+
+
+def dataset_context(cfg: Config, manifest: dict, contract: dict, allow_unverified_real: bool = False):
+    """Resolve input basis and compatibility identically for training and replay."""
+    sessions, actions = market_context(cfg, contract, manifest)
+    dataset_compatible(manifest, contract, allow_unverified_real, actions=actions)
+    return sessions, actions

@@ -12,8 +12,7 @@ import uuid
 from pathlib import Path
 
 from . import dataset_auth
-from .calendar import market_context
-from .contracts import contract_id, dataset_compatible, prepare_rows, validate_contract
+from .contracts import contract_id, dataset_context, prepare_rows, validate_contract
 from .core import Config, atomic_write, digest, now, write_json
 from .data import load_snapshot
 from .native_models import continue_native, fit_native, native_predict
@@ -60,9 +59,8 @@ def run(folder: Path, cfg: Config, job_id: str) -> dict:
     contract = validate_contract(spec["contract"])
     if contract_id(contract) != spec["contract_id"]:
         raise TrainingError("contract_mismatch", "persisted contract does not match its recorded identity")
-    dataset_compatible(data_manifest, contract, bool(spec["allow_unverified_real"]))
+    sessions, actions = dataset_context(cfg, data_manifest, contract, bool(spec["allow_unverified_real"]))
     _stage(folder, "preparing_features", "building point-in-time features and matured labels")
-    sessions, actions = market_context(cfg, contract)
     _, rows = prepare_rows(raw, contract, spec["train_cutoff"], sessions=sessions, actions=actions)
     dates = {row["date"] for row in rows}
     securities = {row["security_id"] for row in rows}

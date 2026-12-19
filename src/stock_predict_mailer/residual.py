@@ -24,8 +24,7 @@ import numpy as np
 from scipy.stats import rankdata
 
 from . import dataset_auth
-from .calendar import market_context
-from .contracts import contract_id, dataset_compatible, prepare_rows, validate_contract
+from .contracts import contract_id, dataset_context, prepare_rows, validate_contract
 from .core import Config, atomic_write, connect, digest, now, write_json
 from .data import load_snapshot
 from .model_registry import get_model, model_scores, personal_model_folder
@@ -92,8 +91,7 @@ def fit_residual_adapter(cfg: Config, parent_version: str, snapshot: str, cutoff
     dataset_auth.require(cfg, snapshot, "personal_training")
     data_manifest, raw = load_snapshot(cfg, snapshot)
     contract = validate_contract(parent["contract"])
-    dataset_compatible(data_manifest, contract, allow_unverified_real)
-    sessions, actions = market_context(cfg, contract)
+    sessions, actions = dataset_context(cfg, data_manifest, contract, allow_unverified_real)
     _, all_rows = prepare_rows(raw, contract, cutoff, sessions=sessions, actions=actions)
     boundary = parent["train_label_end"]
     rows = [row for row in all_rows if row["date"] > boundary]

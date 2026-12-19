@@ -17,6 +17,7 @@ from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from .calendar import has_trading_bar
 from .core import Config, atomic_write, digest, now, timestamp, write_json
 from .data import asof_rows, load_snapshot
 
@@ -24,13 +25,18 @@ FEATURES = ("return_1", "return_5", "return_20", "volatility_20", "relative_volu
 
 
 def feature_rows(rows: list[dict], cfg: Config) -> list[dict]:
+    days = sorted({row["date"] for row in rows})
+    position = {day: i for i, day in enumerate(days)}
     by_security = defaultdict(list)
     for row in rows:
-        by_security[row["security_id"]].append(row)
+        if has_trading_bar(row):
+            by_security[row["security_id"]].append(row)
     result = []
     for security, bars in by_security.items():
         bars.sort(key=lambda r: r["date"])
         for i in range(20, len(bars)):
+            if position[bars[i]["date"]] - position[bars[i - 20]["date"]] != 20:
+                continue
             cutoff = datetime.combine(datetime.fromisoformat(bars[i]["date"]).date(), time(20), ZoneInfo(cfg.timezone))
             window = bars[i - 20:i + 1]
             if any(timestamp(r["available_at"]) > cutoff for r in window):
@@ -57,7 +63,7 @@ def label_rows(rows: list[dict], features: list[dict], horizon: int) -> list[dic
         entry_day, exit_day = dates[i + 1], dates[i + horizon + 1]
         entry = lookup.get((entry_day, feature["security_id"]))
         exit_bar = lookup.get((exit_day, feature["security_id"]))
-        if entry is None or exit_bar is None:
+        if not has_trading_bar(entry) or not has_trading_bar(exit_bar):
             continue
         result.append({**feature, "entry_date": entry_day, "label_end": exit_day,
                        "gross_return": exit_bar["open"] / entry["open"] - 1})

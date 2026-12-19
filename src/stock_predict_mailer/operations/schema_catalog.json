@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "7f91fccf3ec5d2b28c21f19002b367ebbf43fe45018c751805e72afe10fd1f42",
+      "source_id": "684030ddec2e226d8b2563eaafaf2fb85b383e212920d0ce48533e1f2216ccfc",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -364,7 +364,7 @@
     },
     "legacy.training": {
       "source": "stock_predict_mailer/model_training.py",
-      "source_id": "71527c05af05c63ccaa4f7ffd8cf227c202b877ec9a75730d056158d68267332",
+      "source_id": "da91ce7897b40e8a6151ad7e378f793d82f4d28ecfbbed4b025cb2d9bfe0743d",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS training_specs (\n        spec_id TEXT PRIMARY KEY, owner TEXT NOT NULL, spec_sha256 TEXT NOT NULL,\n        parent_version TEXT NOT NULL, snapshot_id TEXT NOT NULL, contract_id TEXT NOT NULL,\n        contract TEXT NOT NULL, method TEXT NOT NULL, algorithm TEXT NOT NULL,\n        train_cutoff TEXT NOT NULL, max_seconds INTEGER NOT NULL, max_rows INTEGER NOT NULL,\n        allow_unverified_real INTEGER NOT NULL, created_at TEXT NOT NULL,\n        UNIQUE (owner, spec_sha256));",
         "CREATE TABLE IF NOT EXISTS training_jobs (\n        job_id TEXT PRIMARY KEY, spec_id TEXT NOT NULL, owner TEXT NOT NULL,\n        status TEXT NOT NULL, stage TEXT NOT NULL, progress TEXT,\n        created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, heartbeat_at TEXT,\n        cancel_requested INTEGER NOT NULL DEFAULT 0, worker_pid INTEGER,\n        error_category TEXT, error_message TEXT, result_version TEXT, result_sha256 TEXT);",
@@ -405,7 +405,7 @@
     },
     "legacy.calendar": {
       "source": "stock_predict_mailer/calendar.py",
-      "source_id": "5729fb5032a31a83fab31f34133f5bbf4c6edaf98225540d268248b36dd46891",
+      "source_id": "0d9fd3bc0bcee69e587b2ca3d2c0fc0760b2a75e09eeec97a264d4295c622afc",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS exchange_calendars (\n        market TEXT NOT NULL, session TEXT NOT NULL, source TEXT NOT NULL,\n        certified_at TEXT NOT NULL, PRIMARY KEY (market, session));",
         "CREATE TABLE IF NOT EXISTS corporate_actions (\n        security_id TEXT NOT NULL, ex_date TEXT NOT NULL, kind TEXT NOT NULL,\n        price_factor REAL NOT NULL, source TEXT NOT NULL, recorded_at TEXT NOT NULL,\n        PRIMARY KEY (security_id, ex_date, kind));"
@@ -426,7 +426,7 @@
     },
     "legacy.registry": {
       "source": "stock_predict_mailer/model_registry.py",
-      "source_id": "b59328e35928344d7d9ab7b8edb5508f3483e13d1fd6eadbf1dbb0f53cb997bd",
+      "source_id": "4fcf721d5abd5224cdcf37ae20f8ee880c7324c0455d4feb1eab7b228b52a882",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS registry_models (\n        version TEXT PRIMARY KEY, owner TEXT NOT NULL, created_by TEXT NOT NULL,\n        scope TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL,\n        channel TEXT, manifest_sha256 TEXT NOT NULL, publication_sha256 TEXT);",
         "CREATE TABLE IF NOT EXISTS registry_evaluations (\n        id TEXT PRIMARY KEY, model_version TEXT NOT NULL, owner TEXT NOT NULL,\n        sha256 TEXT NOT NULL);",
@@ -438,7 +438,7 @@
     },
     "legacy.drift": {
       "source": "stock_predict_mailer/drift.py",
-      "source_id": "a19e76d3e59f82dbbdf679cbd15a427cbc2a8473f4ed270ae0bb78da8d60a27e",
+      "source_id": "c4559f2b93b95286e2672e363baa13f341ddc90b7d9ad6d7d00bd78cf16373d5",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS drift_reports (\n        drift_id TEXT PRIMARY KEY, owner TEXT NOT NULL, model_version TEXT NOT NULL,\n        reference_snapshot TEXT NOT NULL, current_snapshot TEXT NOT NULL, cutoff TEXT NOT NULL,\n        window_days INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL);"
       ],
@@ -468,7 +468,7 @@
     },
     "legacy.shadow": {
       "source": "stock_predict_mailer/shadow.py",
-      "source_id": "1079673d02018441aad6f981778e6f61df9bf24b490a0e7abcb053a9aadfc451",
+      "source_id": "8692a03ff8ac71ca29f1bd5758e91e984683df30d5888f3b0752f82a632ef5d5",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS shadow_records (\n        prediction_id TEXT PRIMARY KEY, owner TEXT NOT NULL, model_version TEXT NOT NULL,\n        snapshot_id TEXT NOT NULL, prediction_date TEXT NOT NULL, payload TEXT NOT NULL,\n        created_at TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS shadow_outcomes (\n        prediction_id TEXT PRIMARY KEY, owner TEXT NOT NULL, model_version TEXT NOT NULL,\n        prediction_date TEXT NOT NULL, rank_ic REAL NOT NULL, securities INTEGER NOT NULL,\n        evaluated_at TEXT NOT NULL);",
