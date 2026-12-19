@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,7 +95,11 @@ def _schema(value):
     kind = value["type"]
     allowed = {"type", "description", "title"}
     if kind in SCALARS:
-        allowed.update(("enum", "minimum", "maximum", "minLength", "maxLength"))
+        allowed.add("enum")
+        if kind in ("number", "integer"):
+            allowed.update(("minimum", "maximum"))
+        if kind == "string":
+            allowed.update(("minLength", "maxLength"))
     elif kind == "object":
         allowed.update(("properties", "required", "additionalProperties"))
         if value.get("additionalProperties", False) is not False:
@@ -109,8 +114,19 @@ def _schema(value):
     if kind == "object":
         schema["properties"] = {k: _schema(v) for k, v in value["properties"].items()}
         schema["additionalProperties"] = False
+        if set(value.get("required", [])) - schema["properties"].keys():
+            raise SpecError("必填字段须在对象的属性中声明")
     elif kind == "array":
         schema["items"] = _schema(value["items"])
+    for lower, upper in (("minimum", "maximum"), ("minLength", "maxLength"), ("minItems", "maxItems")):
+        if lower in schema and upper in schema:
+            low, high = schema[lower], schema[upper]
+            if low > high or kind == "integer" and math.ceil(low) > math.floor(high):
+                raise SpecError("范围或长度约束没有可用值")
+    if "enum" in schema:
+        validator = Draft202012Validator({k: v for k, v in schema.items() if k != "enum"})
+        if not any(validator.is_valid(item) for item in schema["enum"]):
+            raise SpecError("枚举中没有符合类型和范围的值")
     return schema
 
 
@@ -123,11 +139,17 @@ class Operation:
     port: int | None = None
 
     def _request(self, arguments):
-        Draft202012Validator(self.tool.inputSchema).validate(arguments)
+        try:
+            json.dumps(arguments, allow_nan=False, ensure_ascii=False).encode()
+            Draft202012Validator(self.tool.inputSchema).validate(arguments)
+        except (ValidationError, TypeError, ValueError, RecursionError, OverflowError):
+            raise SpecError("请检查请求参数的名称、类型和取值范围") from None
         _check(arguments)
         path, query, headers = self.route, {}, {}
         for name, value in arguments.items():
             part = self.locations[name]
+            if self.tool.inputSchema["properties"][name]["type"] == "integer":
+                value = int(value)
             text = str(value).lower() if isinstance(value, bool) else str(value)
             if len(text) > 1024 or any(c in text for c in "\r\n\0"):
                 raise SpecError("参数过长或包含控制字符")
@@ -195,6 +217,10 @@ def _compile(route, entry, port):
             raise SpecError("最多 40 个参数，使用不重复的英文标识")
         if part not in ("path", "query", "header") or param["schema"]["type"] not in SCALARS:
             raise SpecError("只接受路径、查询和请求头标量参数")
+        style = "form" if part == "query" else "simple"
+        if ("content" in param or param.get("style", style) != style or param.get("allowReserved", False) is not False
+                or type(param.get("explode", False)) is not bool):
+            raise SpecError("请使用默认标量编码，查询参数为 form，路径与请求头为 simple")
         if port and part == "header" and key.lower() != "x-region":
             raise SpecError("本机 GET 只允许 X-Region 测试请求头")
         if type(param.get("required", False)) is not bool or part == "path" and not param.get("required"):
