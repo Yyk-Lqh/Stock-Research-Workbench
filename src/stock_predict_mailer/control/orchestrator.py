@@ -15,7 +15,6 @@ from pydantic import Field, ValidationError
 from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent, identity, validate_analysis, validate_expert_review
 from ..agent_service.charts import build_charts, chart_data, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction, utcnow
-from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import save_report
 from ..delivery import address
@@ -26,6 +25,7 @@ from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
 from .execution import DEFAULT_EFFORT, LABELS, Effort, Progress, envelope
+from .forecast_scope import register as register_forecast
 from .mcp_layer import MCPLayer
 from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, explicit_memory
 from .models import Budget, ModelAdapter, RoleBudget
@@ -994,8 +994,9 @@ class Orchestrator:
         if request.get("evaluation_definition") is not None:
             with progress.step("forecast", "归档本次预测与事前评价定义"):
                 check_forecast_facts({"request": request, "facts": facts})
-                forecast = ForecastArchive(self.store.root).register(p, request["evaluation_definition"])
+                forecast = register_forecast(self.store, progress.tid, p, request["evaluation_definition"])
             progress.emit("forecast", step="forecast", label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
+                          forecast_record_id=forecast["record"]["integrity_id"],
                           created=forecast["created"])
         budget.check()
         knowledge_result = None

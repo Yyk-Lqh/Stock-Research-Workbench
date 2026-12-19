@@ -26,23 +26,37 @@ def seal(value):
     return {**value, "integrity_id": fingerprint(value)}
 
 
+def history_id(evaluations):
+    """Identify the exact immutable revisions visible to a preview."""
+    return fingerprint(sorted(item["integrity_id"] for item in evaluations))
+
+
+def check_entry(info, *, directory=False):
+    """Use one no-follow stat for the file type and Windows reparse flags."""
+    valid = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+    if not valid or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        fail("FORECAST_PATH", "归档路径只允许普通目录或文件，不跟随链接或重解析点")
+
+
 class ForecastArchive:
     def __init__(self, workspace):
         self.root = Path(workspace).resolve()
         self.read_bytes = 0
+        self.next_evaluation_at = None
 
     def _directory(self, *parts, create=False):
         path = self.root
-        if path.exists() and not path.is_dir():
-            fail("FORECAST_PATH", "工作区不是目录")
-        for part in ("forecasts", *parts):
-            path /= part
-            if create:
-                path.mkdir(parents=True, exist_ok=True)
-            if os.path.lexists(path):
+        for part in (None, "forecasts", *parts):
+            if part is not None:
+                path /= part
+            try:
                 info = path.lstat()
-                if path.is_symlink() or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400) or not path.is_dir():
-                    fail("FORECAST_PATH", "不跟随归档目录链接或重解析点")
+            except FileNotFoundError:
+                if not create:
+                    continue
+                path.mkdir(parents=True, exist_ok=True)
+                info = path.lstat()
+            check_entry(info, directory=True)
         return path
 
     def _path(self, key, evaluation=None, create=False):
@@ -52,11 +66,11 @@ class ForecastArchive:
                 self._directory("evaluations", key, create=create) / (evaluation + ".json"))
 
     def _read(self, path):
-        if not os.path.lexists(path):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
             fail("FORECAST_NOT_FOUND", "预测或评估记录不存在")
-        info = path.lstat()
-        if path.is_symlink() or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400) or not stat.S_ISREG(info.st_mode):
-            fail("FORECAST_PATH", "不读取链接、重解析点或特殊文件")
+        check_entry(info)
         if info.st_size > MAX_FILE:
             fail("FORECAST_LIMIT", "归档文件超过 1 MiB")
         with path.open("rb") as stream:
@@ -148,11 +162,17 @@ class ForecastArchive:
     def _evaluations(self, record, at):
         folder = self._directory("evaluations", record["forecast_id"])
         result = []
+        # Internal expiry for the current read only. A cached projection must
+        # be recomputed when a later receipt becomes visible, even without I/O.
+        self.next_evaluation_at = None
         for path in self._entries(folder, MAX_EVALUATIONS):
             value = self._evaluation(path, record)
-            if instant(value["evaluated_at"]) <= at:
+            evaluated = instant(value["evaluated_at"])
+            if evaluated <= at:
                 result.append(value)
-        return sorted(result, key=lambda r: (r["evaluated_at"], r["evaluation_id"]))
+            elif self.next_evaluation_at is None or evaluated < self.next_evaluation_at:
+                self.next_evaluation_at = evaluated
+        return sorted(result, key=lambda r: (instant(r["evaluated_at"]), r["evaluation_id"]))
 
     def _evaluation(self, path, record):
         value = self._read(path)
@@ -161,7 +181,8 @@ class ForecastArchive:
             actual = observation(value["observation"], record)
             key = fingerprint({"forecast_content_id": record["content_id"], "observation": actual})
             if (value["schema_version"] != "1" or value["forecast_id"] != record["forecast_id"] or value["forecast_content_id"] != record["content_id"]
-                    or value["evaluation_id"] != key or path.stem != key or value["metrics"] != score(record, actual)
+                    or value["evaluation_id"] != key or path.stem != key
+                    or canonical(value["metrics"]) != canonical(score(record, actual))
                     or not instant(record["registered_at"]) <= instant(value["as_of"]) <= instant(value["evaluated_at"])
                     or instant(actual["available_at"]) > instant(value["as_of"])):
                 raise ValueError()
@@ -195,10 +216,11 @@ class ForecastArchive:
         return {"as_of": at.isoformat(), "total": len(records), "returned": len(values), "records": values, "offset": offset,
                 "next_offset": offset + len(values) if offset + len(values) < len(records) else None}
 
-    def evaluate(self, key, raw_observation=None, *, as_of=None, now=None, dry_run=False, expected_record_id=None):
+    def evaluate(self, key, raw_observation=None, *, as_of=None, now=None, dry_run=False, expected_record_id=None, expected_history_id=None):
         self.read_bytes = 0
         if type(dry_run) is not bool:
             fail("INVALID_INPUT", "dry_run 必须为布尔值")
+        fixed_time = now is not None
         at, now = self._as_of(as_of, now)
         record = self._record(key)
         if expected_record_id is not None and record["integrity_id"] != expected_record_id:
@@ -226,7 +248,15 @@ class ForecastArchive:
             path = self._path(key, evaluation_id)
             if os.path.lexists(path):
                 value = self._evaluation(path, record)
+                # Another request may have committed after this one started.
+                # Recheck at the lock, preserving an explicit historical clock.
+                if instant(value["evaluated_at"]) > (now if fixed_time else utcnow()):
+                    fail("FORECAST_CONFLICT", "已有回执的保存时间晚于当前时点，请核对工作区时间")
             else:
+                if expected_history_id is not None:
+                    existing = self._evaluations(record, now)
+                    if self.next_evaluation_at is not None or history_id(existing) != expected_history_id:
+                        fail("FORECAST_CONFLICT", "评价历史已有变化，请刷新查看回执并重新预览")
                 if len(self._entries(self._directory("evaluations", key), MAX_EVALUATIONS)) >= MAX_EVALUATIONS:
                     fail("FORECAST_LIMIT", "此预测的评估修订数量已满")
                 self._publish(self._path(key, evaluation_id, create=True), value)

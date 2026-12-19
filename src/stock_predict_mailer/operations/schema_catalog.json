@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "3cd2f59f3eef53d502fa462682d305b9df72a526728d1f0948adf1c5898e9461",
+      "source_id": "7f91fccf3ec5d2b28c21f19002b367ebbf43fe45018c751805e72afe10fd1f42",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -67,10 +67,42 @@
           "data_sql": [],
           "data_effect": "creates_index",
           "registered_upgrade": true
+        },
+        {
+          "id": "control.personal_forecast_task",
+          "object": "index:personal_forecast_task",
+          "sql": "CREATE INDEX IF NOT EXISTS personal_forecast_task ON tasks(\n    id,json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),\n    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.integrity_id'))\n    WHERE CASE WHEN json_valid(body) THEN\n    CASE\n    WHEN json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy')\n        THEN json_extract(body,'$.metadata.mode')\n    WHEN json_type(body,'$.metadata.workflow')='object' THEN 'professional'\n    WHEN json_type(body,'$.metadata.request')='object' THEN 'standard'\n    ELSE 'legacy' END='standard' AND\n    json_extract(body,'$.metadata.workflow.debug') IS NULL\n    AND coalesce(nullif(json_extract(body,'$.contextId'), ''), id)=id\n    AND json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL\n    ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.personal_forecast_event",
+          "object": "index:personal_forecast_event",
+          "sql": "CREATE INDEX IF NOT EXISTS personal_forecast_event ON task_events(\n    task_id,seq,json_extract(body,'$.forecast_id'),json_extract(body,'$.forecast_record_id'))\n    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.forecast_scope_task",
+          "object": "index:forecast_scope_task",
+          "sql": "CREATE INDEX IF NOT EXISTS forecast_scope_task ON tasks(\n    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),id)\n    WHERE CASE WHEN json_valid(body) THEN\n    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.forecast_scope_event",
+          "object": "index:forecast_scope_event",
+          "sql": "CREATE INDEX IF NOT EXISTS forecast_scope_event ON task_events(\n    json_extract(body,'$.forecast_id'),task_id)\n    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
         }
       ],
       "initialize_when_absent": false,
-      "target_revision": "3"
+      "target_revision": "4"
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",

@@ -7,10 +7,10 @@ from copy import deepcopy
 from ..agent_service.analysis import identity, validate_analysis
 from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
-from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.reporting import render, save_report
 from . import prediction_review, workflow_agent, workflow_tools
 from .execution import LABELS
+from .forecast_scope import register as register_forecast
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
 from .workflow_tools import authorized_mcp
@@ -79,8 +79,9 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         context(_context(p, facts), p["subject"])
     elif kind == "forecast":
         workflow_tools.check_forecast_facts(state)
-        forecast = state["forecast"] = ForecastArchive(engine.store.root).register(p, request["evaluation_definition"])
+        forecast = state["forecast"] = register_forecast(engine.store, progress.tid, p, request["evaluation_definition"])
         progress.emit("forecast", step=key, label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
+                      forecast_record_id=forecast["record"]["integrity_id"],
                       created=forecast["created"])
     elif kind == "database":
         config = data["config"]

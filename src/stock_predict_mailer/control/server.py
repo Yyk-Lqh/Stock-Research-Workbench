@@ -67,6 +67,7 @@ CONSOLE_ASSETS = {
     "/analysis-check.css": ("analysis-check.css", "text/css; charset=utf-8"),
     "/common-tools.css": ("common-tools.css", "text/css; charset=utf-8"),
     "/market-settings.css": ("market-settings.css", "text/css; charset=utf-8"),
+    "/forecast-review.css": ("forecast-review.css", "text/css; charset=utf-8"),
     "/research-home.css": ("research-home.css", "text/css; charset=utf-8"),
     "/report-center.css": ("report-center.css", "text/css; charset=utf-8"),
     "/workflow-templates.css": ("workflow-templates.css", "text/css; charset=utf-8"),
@@ -596,6 +597,14 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if method != "GET" or len(parts) != 2:
                         raise ServiceError("NOT_FOUND", "预测列表仅支持只读查询")
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if "review" in query:
+                        from .forecast_review import review
+
+                        if self.request_mode() != STANDARD:
+                            raise ServiceError("FORBIDDEN", "个人预测复盘仅在普通模式可用")
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(review(store, owner, query))
+                        return
                     if set(query) - {"before", "limit", "state"} or any(len(values) != 1 for values in query.values()):
                         raise ServiceError("INVALID_INPUT", "预测列表参数无效")
                     try:
@@ -913,15 +922,15 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         require_mode(task_mode(store.task(parts[2])), self.request_mode(write=True))
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "评估参数须通过 JSON 请求体提供")
-                        self.output(forecast_evaluate(store, parts[2], self.body()))
+                        self.output(forecast_evaluate(store, parts[2], self.body(), scope=(owner, self.request_mode(write=True))))
                     elif method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "preview"]:
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "预览参数须通过 JSON 请求体提供")
-                        self.output(forecast_preview(store, parts[2], self.body()))
+                        self.output(forecast_preview(store, parts[2], self.body(), scope=(owner, mode)))
                     elif method == "GET" and len(parts) == 4 and parts[3] == "forecast":
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "任务预测详情不接受查询参数")
-                        self.output({**forecast_detail(store, parts[2]), "mode": task_mode(store.task(parts[2]))})
+                        self.output(forecast_detail(store, parts[2], scope=(owner, mode)))
                     elif method == "POST" and len(parts) == 2:
                         from .workflow_values import dataflow, needs_knowledge
                         from .workflow_wiring import ancestor_graph, draft_graph

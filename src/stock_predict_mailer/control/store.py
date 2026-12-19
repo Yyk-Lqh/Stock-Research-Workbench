@@ -36,6 +36,34 @@ HISTORY_INDEX = """CREATE INDEX IF NOT EXISTS task_execution_history ON task_eve
                   AND json_extract(body,'$.status') != 'running'
               ELSE 0 END"""
 
+# Keep personal review lookups independent of task/event payload sizes.
+FORECAST_TASK_INDEX = """CREATE INDEX IF NOT EXISTS personal_forecast_task ON tasks(
+    id,json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),
+    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.integrity_id'))
+    WHERE CASE WHEN json_valid(body) THEN
+    CASE
+    WHEN json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy')
+        THEN json_extract(body,'$.metadata.mode')
+    WHEN json_type(body,'$.metadata.workflow')='object' THEN 'professional'
+    WHEN json_type(body,'$.metadata.request')='object' THEN 'standard'
+    ELSE 'legacy' END='standard' AND
+    json_extract(body,'$.metadata.workflow.debug') IS NULL
+    AND coalesce(nullif(json_extract(body,'$.contextId'), ''), id)=id
+    AND json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL
+    ELSE 0 END"""
+FORECAST_EVENT_INDEX = """CREATE INDEX IF NOT EXISTS personal_forecast_event ON task_events(
+    task_id,seq,json_extract(body,'$.forecast_id'),json_extract(body,'$.forecast_record_id'))
+    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END"""
+
+# Reverse lookups protect old records that predate per-archive owner markers.
+SCOPE_TASK_INDEX = """CREATE INDEX IF NOT EXISTS forecast_scope_task ON tasks(
+    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),id)
+    WHERE CASE WHEN json_valid(body) THEN
+    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL ELSE 0 END"""
+SCOPE_EVENT_INDEX = """CREATE INDEX IF NOT EXISTS forecast_scope_event ON task_events(
+    json_extract(body,'$.forecast_id'),task_id)
+    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END"""
+
 TYPES = {"models": ModelProfile, "mcp": MCPProfile, "agents": AgentEndpoint}
 SECRETS = {"models": {"api_key"}, "mcp": {"auth_token", "env"}, "agents": {"auth_token"}}
 
@@ -85,6 +113,12 @@ class Store:
                 raise ServiceError("SECRET_CONFIG", "主密钥无法解密已有工作区，请恢复原主密钥") from None
             con.execute(HISTORY_INDEX)
             con.execute(REPORT_INDEX)
+            con.execute(FORECAST_TASK_INDEX)
+            con.execute(FORECAST_EVENT_INDEX)
+            con.execute(SCOPE_TASK_INDEX)
+            con.execute(SCOPE_EVENT_INDEX)
+        self.forecast_cache = {}
+        self.forecast_lock = threading.Lock()
 
     def history_reader(self):
         """One read-only SELECT with its own SQLite snapshot, independent of other readers."""
