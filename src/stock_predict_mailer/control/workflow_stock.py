@@ -1,17 +1,20 @@
 """Built-in stock question workflow and its bounded read-only market tool."""
 import asyncio
-import math
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from time import monotonic
 
 from ..agent_service.analysis import identity
 from ..agent_service.charts import chart_svg
 from ..agent_service.contracts import ServiceError, instant
 from ..plugins import registry
+from ..plugins.builtin.eastmoney import EastmoneyError
+from ..plugins.builtin.market import TencentError
 from ..plugins.errors import PluginError
 from .market_feed import SHANGHAI, TIMEOUT_SECONDS, MarketError, _settings, _sources
+from .market_quality import QualityError, for_prediction, project
 from .mcp_layer import validate_data
+from .personal_watchlist import canonical_symbol
 
 FLOW_ID = "stock-qa"
 TOOL = "stock:daily_bars"
@@ -60,59 +63,96 @@ def close_points(closes):
     return [{"at": instant(day + "T15:00:00+08:00").isoformat(), "value": value} for day, value in closes]
 
 
-def daily_bars(root, symbol, timeout, *, as_of=None, approved_sources=None):
-    _, _, enabled, raw = _settings(root, strict=approved_sources is not None)
-    if not enabled:
+def _chain(root):
+    _, _, enabled, raw = _settings(root, strict=True)
+    return (_sources(raw) or registry.DEFAULT_MARKET_SOURCES) if enabled else ()
+
+
+def _basis(plugin_id, capability):
+    if capability == "bars" and plugin_id in ("market_tencent", "market_eastmoney"):
+        return "none"
+    if capability == "candles" and plugin_id == "market_eastmoney":
+        return "qfq"
+    # Tencent may return unadjusted day rows even for a qfq request.
+    return "unknown"
+
+
+def daily_bars(root, symbol, timeout, *, as_of=None, approved_sources=None, through=None, recheck=None):
+    """Bound observed sessions by through and information availability by as_of."""
+    if through is not None and (as_of is None or type(through) is not date):
+        raise ValueError("指定最后观测日须同时提供截止时间，观测日须为日期")
+    sources = _chain(root)
+    if not sources:
         return {"status": "unavailable", "reason": "工作区已停用行情"}
+    ticker = canonical_symbol(symbol)
+    if ticker is None or not ticker.endswith((".SH", ".SZ")):
+        return {"status": "invalid_symbol", "reason": "请提供有效的沪深股票代码，例如 600519.SH"}
+    symbol = ticker[-2:].lower() + ticker[:6]
     deadline = monotonic() + timeout
     now = datetime.now(SHANGHAI)
     if as_of is not None:
+        if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+            raise ValueError("行情截止时间必须含时区")
         now = min(now, as_of.astimezone(SHANGHAI))
     capability = "bars" if as_of is not None else "candles"
     last_closed = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
-    sources = _sources(raw) or registry.DEFAULT_MARKET_SOURCES
+    if through is not None:
+        last_closed = min(last_closed, through)
+    start = date.fromordinal(max(1, last_closed.toordinal() - 59))
     if approved_sources is not None and sources != approved_sources:
         raise ServiceError("PERMISSION_DENIED", "行情来源已变更，请重新授权")
+    failures, quality = [], {}
     for index, plugin_id in enumerate(sources):
+        if index and _chain(root) != sources:
+            raise ServiceError("PERMISSION_DENIED", "行情来源已变更，请重新授权")
+        # The owner can uninstall or replace a tool while a failed primary is
+        # still in flight. The workspace's configured chain need not change.
+        if recheck is not None and recheck() != sources:
+            raise ServiceError("PERMISSION_DENIED", "行情授权已变化，请重新核对来源")
         remaining = deadline - monotonic()
         if remaining <= 0:
+            failures.append("timeout")
             break
         try:
             adapter = registry.resolve(plugin_id, "market_source")
             if capability not in adapter.manifest.capabilities:
+                failures.append("capability_unavailable")
                 continue
             # A later corporate action can change today's forward-adjusted history.
-            rows = (adapter.bars(symbol, last_closed - timedelta(days=59), last_closed, remaining)
+            rows = (adapter.bars(symbol, start, last_closed, remaining)
                     if capability == "bars" else adapter.candles(symbol, remaining))
-            closes = {}
-            for row in rows:
-                day, close = date.fromisoformat(row["at"]), row["close"]
-                if day > last_closed:
-                    continue
-                stamp = day.isoformat()
-                if type(close) not in (float, int) or not 0 < close <= 1e9 or not math.isfinite(close):
-                    raise ValueError("日线收盘价无效")
-                if stamp in closes and closes[stamp] != close:
-                    raise ValueError("同一交易日存在冲突收盘价")
-                closes[stamp] = close
-        except (PluginError, MarketError, OSError, ValueError, TypeError, KeyError, OverflowError):
+            collected_at = datetime.now(timezone.utc).isoformat()
+            result = project(rows, ticker, now, last_closed, historical=as_of is not None,
+                             default_adjustment=_basis(plugin_id, capability))
+        except QualityError as exc:
+            failures.append(str(exc))
             continue
-        if len(closes) >= 2:
-            points = sorted(closes.items())[-20:]
-            # Candles may return unadjusted day rows even for a qfq request.
-            basis = "未确认复权口径"
-            if plugin_id in ("market_tencent", "market_eastmoney"):
-                if capability == "bars":
-                    basis = "不复权"
-                elif plugin_id == "market_eastmoney":
-                    basis = "前复权"
-            return {"status": "ok", "source": adapter.manifest.label, "as_of": points[-1][0],
-                    "basis": basis, "data_kind": "历史收盘", "fallback": index > 0,
-                    "symbol": symbol[2:] + "." + symbol[:2].upper(), "closes": points}
-    return {"status": "unavailable", "reason": "所配置的行情源未返回足够的日线"}
+        except (PluginError, MarketError, TencentError, EastmoneyError, OSError, ValueError, TypeError, KeyError, OverflowError):
+            failures.append("provider_error")
+            continue
+        quality = result["quality"]
+        if result["status"] == "ok":
+            if _chain(root) != sources:
+                raise ServiceError("PERMISSION_DENIED", "行情来源已变更，请重新授权")
+            quality["fallback_reasons"] = failures
+            return {**result, "source": adapter.manifest.label, "collected_at": collected_at, "fallback": index > 0}
+        failures.append("insufficient_data")
+    return {"status": "unavailable", "reason": "所配置的行情源未返回足够的可用日线",
+            "quality": {"issues": [], **quality, "fallback_reasons": failures}}
 
 
-async def execute(root, arguments, budget, key, *, on_dispatch=None, on_return=None, as_of=None):
+def record_market(progress, step, symbol, result):
+    """Only source declarations and aggregate checks belong in the event log."""
+    fields = ("status", "source", "as_of", "reason", "basis", "data_kind", "fallback", "synthetic",
+              "unit", "adjustment", "observed_at", "available_at", "collected_at", "quality", "warning")
+    observation = {field: result[field] for field in fields if field in result}
+    observation["symbol"] = result.get("symbol") or canonical_symbol(symbol)
+    label = " · ".join(observation[field] for field in ("symbol", "source", "as_of") if observation.get(field))
+    progress.emit("market_observation", step=step, label=label, **observation)
+    return observation
+
+
+async def execute(root, arguments, budget, key, *, on_dispatch=None, on_return=None, as_of=None, prediction=None):
     with budget.progress.tool(key, TOOL_NAME, tool=TOOL, transport="market") as counts:
         try:
             validate_data(DEFINITION["parameters"], arguments)
@@ -126,6 +166,12 @@ async def execute(root, arguments, budget, key, *, on_dispatch=None, on_return=N
         clock = {"as_of": as_of} if as_of is not None else {}
         if on_dispatch is not None:
             clock["approved_sources"] = on_dispatch()
+            if on_return is not None:
+                def recheck():
+                    budget.check()
+                    return on_return()
+
+                clock["recheck"] = recheck
         try:
             result = await asyncio.to_thread(daily_bars, root, symbol, timeout, **clock)
         except ValueError:
@@ -133,11 +179,12 @@ async def execute(root, arguments, budget, key, *, on_dispatch=None, on_return=N
         budget.check()
         if on_return is not None:
             on_return()
+        if prediction is not None and result["status"] == "ok":
+            result = for_prediction(result, prediction)
         counts.update(argument_count=len(arguments), point_count=len(result.get("closes", ())))
-        observation = {field: result[field] for field in ("status", "source", "as_of", "reason", "basis", "data_kind", "fallback") if field in result}
-        observation["symbol"] = result.get("symbol") or f"{symbol[2:]}.{symbol[:2].upper()}"
-        label = " · ".join(observation[field] for field in ("symbol", "source", "as_of") if observation.get(field))
-        budget.progress.emit("market_observation", step=key, label=label, **observation)
+        metadata = record_market(budget.progress, key, symbol, result)
+        if prediction is not None:
+            result = {**result, "market": metadata}
         if result["status"] == "ok" and arguments.get("chart"):
             title = f"{result['symbol']} · 日线收盘价"
             caption = f"历史收盘数据 · {result['source']} · 截至 {result['as_of']}"
@@ -145,8 +192,14 @@ async def execute(root, arguments, budget, key, *, on_dispatch=None, on_return=N
                 caption += " · " + result["basis"]
             if result.get("fallback"):
                 caption += " · 备用来源"
+            if result.get("synthetic") is True:
+                caption += " · 合成数据"
+            elif result.get("synthetic") is not False:
+                caption += " · 真实性未声明"
+            if not result.get("available_at"):
+                caption += " · 可用时间未声明"
             points = close_points(result["closes"])
-            chart = {"title": title, "caption": caption, "unit": "CNY",
+            chart = {"title": title, "caption": caption, "unit": result.get("unit") or "单位未声明",
                      "series": {"observed": {"source": result["source"], "points": points}}}
             budget.progress.emit("chart", step=key, label=title, caption=caption, svg=chart_svg(chart))
     return result
