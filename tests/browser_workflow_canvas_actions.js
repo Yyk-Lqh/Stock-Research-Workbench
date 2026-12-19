@@ -212,11 +212,24 @@
     focus();keys(board(),'f',{ctrlKey:true});
     const finder=document.querySelector('dialog[open][aria-label="查找画布节点"]');
     const search=finder.querySelector('input');
+    const kind=finder.querySelector('select');
+    kind.value=graph().nodes.find(node=>node.id==='brief').data.type;
+    kind.dispatchEvent(new Event('change'));
+    assert(finder.querySelectorAll('[data-find-node]').length===graph().nodes.filter(n=>n.data.type===kind.value).length,
+      '画布查找未筛选节点类型');
     search.value='BRIEF';search.dispatchEvent(new Event('input'));
     assert(finder.querySelectorAll('[data-find-node]').length===1,'画布查找未匹配节点 ID');
+    keys(search,'ArrowDown');
+    assert(document.activeElement.dataset.findNode==='brief','方向键没有定位查找结果');
+    keys(document.activeElement,'ArrowUp');
+    assert(document.activeElement===search,'没有返回查找框');
     await stage('find-node');
     keys(search,'Enter');
     assert(!finder.open&&card('brief').classList.contains('selected')&&JSON.stringify(graph())===original,'定位未选中目标或修改了草稿');
+    tool('find').click();
+    const another=document.querySelector('dialog.workflow-node-find[open]');
+    assert(another && !another.querySelector('input').value,'查找入口没有重置关键词');
+    another.close();
     DesktopWorkbench.fitCanvas();
     const blank=area(.25,.72);
     right(board(),blank);assert(!menu().hidden&&menu().textContent.includes('Alt + R')&&!menu().textContent.includes('更改节点'),'Wrong blank menu');

@@ -9,6 +9,7 @@ window.WorkflowCanvasUI = (() => {
     '↶':'m9 6-4 4 4 4m-4-4h9a4 4 0 1 1 0 8h-2',
     '↷':'m15 6 4 4-4 4m4-4h-9a4 4 0 1 0 0 8h2',
     '⛶':'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+    '⌕':'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
     '⋯':'M5 12h.01m7 0h.01m7 0h.01'};
   const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
   const point=({x,y})=>({x:clamp(x,-20000,20000),y:clamp(y,-20000,20000)});
@@ -296,32 +297,54 @@ window.WorkflowCanvasUI = (() => {
       return data?.edgeId || data?.edgeHit || data?.edgeInsert;
     }
     function findNode() {
-      const source=api.data();
-      if(!source || !api.editable())return;
-      const dialog=element('dialog','plugin-dialog workflow-run-dialog workflow-issues');
+      const source=api.source(), context=AnalysisMode.capture();
+      const current=()=>source===api.source() && AnalysisMode.current(context) && board.checkVisibility();
+      if(!source || !current())return;
+      const graph=api.inspectGraph(), historical=!api.data();
+      const dialog=element('dialog','plugin-dialog workflow-run-dialog workflow-node-find');
       dialog.setAttribute('aria-label','查找画布节点');
-      label(dialog,'h3','查找画布节点');
+      label(dialog,'h3',historical?'查找本次运行的节点':'查找画布节点');
       const search=element('input'), results=element('div','workflow-issues');
-      search.type='search';search.placeholder='输入节点名称、类型或 ID';
+      search.type='search';search.placeholder=historical?'按名称、类型、ID 或执行状态查找':'输入节点名称、类型或 ID';
       search.setAttribute('aria-label',search.placeholder);
-      dialog.append(search,results,button('关闭',()=>dialog.close()));
-      search.oninput=()=>{
+      const kind=element('select');
+      kind.setAttribute('aria-label','按节点类型筛选');
+      kind.add(new Option('所有节点类型',''));
+      for(const type of new Set(graph.nodes.map(node=>node.data.type))) kind.add(new Option(api.typeLabel(type),type));
+      const count=element('p','hint');
+      count.role='status';
+      dialog.append(search,kind,count,results,button('关闭',()=>dialog.close()));
+      const update=()=>{
+        if(!current()){dialog.close();return;}
         results.replaceChildren();
-        const query=search.value.trim().toLowerCase();
-        for(const {id,data} of source.nodes){
-          const caption=[data.label,api.typeLabel(data.type),id].join(' · ');
-          if(!caption.toLowerCase().includes(query) && !data.type.toLowerCase().includes(query))continue;
+        const terms=search.value.trim().toLowerCase().split(/\s+/);
+        for(const {id,data} of graph.nodes){
+          if (kind.value && kind.value!==data.type)continue;
+          const caption=[...new Set([data.label,api.typeLabel(data.type),id,api.execution(id)].filter(Boolean))].join(' · ');
+          const haystack=(caption+' '+data.type).toLowerCase();
+          if(!terms.every(term=>haystack.includes(term)))continue;
           const item=button(caption,()=>{
             dialog.close();
-            if(api.data()!==source || !api.editable())return;
+            if(!current())return;
             api.select(id);api.fit(id);board.querySelector(`[data-workflow-node="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
           });
           item.className='desktop-flow-issue';item.dataset.findNode=id;results.append(item);
         }
-        if(!results.children.length)label(results,'p',source.nodes.length?'没有匹配的节点':'画布还没有节点');
+        count.textContent='已匹配 '+results.children.length+' / '+graph.nodes.length+' 个节点';
+        if(!results.children.length)label(results,'p',graph.nodes.length?'没有匹配的节点，请尝试其他关键词或类型。':'画布还没有节点');
       };
+      search.oninput=kind.onchange=update;
       search.onkeydown=event=>{
-        if(event.key==='Enter' && !event.isComposing){event.preventDefault();results.querySelector('button')?.click();}
+        if(event.isComposing)return;
+        if(event.key==='Enter'){event.preventDefault();results.querySelector('button')?.click();}
+        if(event.key==='ArrowDown'){event.preventDefault();results.querySelector('button')?.focus();}
+      };
+      results.onkeydown=event=>{
+        if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+          event.preventDefault();
+          const next=event.key==='ArrowUp'?(event.target.previousElementSibling || search):event.target.nextElementSibling;
+          next?.focus();
+        }
       };
       dialog.onclose=()=>dialog.remove();
       document.body.append(dialog);search.oninput();dialog.showModal();search.focus();
@@ -368,7 +391,11 @@ window.WorkflowCanvasUI = (() => {
       if(!toolbar.contains(event.target) && !event.target.closest('[data-canvas-note]'))dropNoteFocus();
     });
     document.addEventListener('keydown',event=>{
-      if(event.defaultPrevented || !api.editable() || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
+      if(event.defaultPrevented || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
+      if((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='f' && board.contains(event.target) && board.checkVisibility()){
+        event.preventDefault();findNode();return;
+      }
+      if(!api.editable())return;
       const key=event.key.toLowerCase(), modified=event.ctrlKey || event.metaKey, node=api.selected();
       if(key==='escape'){
         closeMenu(true);closeComment();dropNoteFocus();setBoxTool(false);
@@ -383,7 +410,6 @@ window.WorkflowCanvasUI = (() => {
       if(key===' ' && event.target===board){setSpaceHeld(true);event.preventDefault();return;}
       let action;
       if(event.altKey && key==='r')action=api.run;
-      else if(modified && key==='f' && board.contains(event.target))action=findNode;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
       else if(modified && key==='c' && node && !active)action=()=>saveCopy(node);
       else if(modified && key==='d' && node && !active)action=()=>api.duplicate(node);
@@ -416,6 +442,7 @@ window.WorkflowCanvasUI = (() => {
     const selectionTool=tool('select','➚','选择与平移',()=>setBoxTool(!boxTool));
     selectionTool.setAttribute('aria-description','单击选择节点。拖动节点调整位置，拖动空白平移。按住 Shift 拖动空白也可框选。');
     rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),selectionTool);
+    rail.append(tool('find','⌕','查找画布节点',findNode,'Ctrl/Cmd + F'));
     rail.append(tool('fit','⛶','适应视图',api.fit),tool('more','⋯','更多操作',event=>{
       const rect=event.currentTarget.getBoundingClientRect();
       showMenu([['查找画布节点','Ctrl/Cmd + F',findNode],['自动排列节点','',api.arrange],

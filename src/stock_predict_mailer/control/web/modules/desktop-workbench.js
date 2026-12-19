@@ -2753,7 +2753,8 @@ window.DesktopWorkbench = (() => {
       showPrefill:true, context:()=>({...scope,knowledgeScope:knowledge.value,knowledgeLibrary:'default'}),
       changed:(name,value)=>{values[name]=value;persist();}
     });
-    knowledge.onchange=()=>{setKnowledgeScope(knowledge.value);inputs.loadFiles(true);};
+    knowledge.onchange=()=>{inputs.resetConsent();setKnowledgeScope(knowledge.value);inputs.loadFiles(true);};
+    form.elements.message.oninput=inputs.resetConsent;
     function persist() {
       write(draftKey,{message:form.elements.message.value,values},scope);
     }
@@ -2763,11 +2764,14 @@ window.DesktopWorkbench = (() => {
     let signature, key;
     form.onsubmit=async event=>{
       event.preventDefault();
-      const submit=form.querySelector('[type=submit]');submit.disabled=true;
+      const submit=form.querySelector('[type=submit]');
+      if(submit.disabled)return;
+      submit.disabled=true;
       const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
       try {
         if (!dialog.open || !ownsCanvas()) return;
         const parameters=inputs.read();
+        inputs.resetConsent();
         const choices={model_id:AnalysisMode.read('model'),...(AnalysisMode.read('tools')?{tools:AnalysisMode.tools()}: {})};
         const request={message:form.elements.message.value.trim(),parameters,...choices};
         const next=JSON.stringify([request,knowledge.value]);
@@ -3420,6 +3424,8 @@ window.DesktopWorkbench = (() => {
     const board=$('desktop-workflow-canvas');
     canvasUI=CanvasUI.install({board,rail,panel:host,button:makeButton,
       data:()=>showingRun()?null:graph,node:nodeById,selected:()=>nodeById(selected),owner:()=>AnalysisMode.capture().key,
+      inspectGraph:shownGraph, source:()=>showingRun()?shownTask()?.id:graph,
+      execution:id=>showingRun()?STATUS_LABEL[statusFor(id)] || '暂无状态':'',
       editable:()=>AnalysisMode.active()===professional && !showingRun() && board.getClientRects().length,
       commit,message:setMessage,copy:safeNode,duplicate:duplicateNode,remove:removeNode,removeEdge:removeConnection,run:runWorkflow,undo,redo,
       fit:fitCanvas,arrange:arrangeNodes,typeLabel:nodeTypeLabel,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),

@@ -2633,7 +2633,7 @@ window.Workbench = (() => {
     const result = value.artifacts?.[0]?.parts?.[0]?.data;
     $('report-open').disabled = false;
     if (['submitted', 'working'].includes(value.status.state) && !document.body.classList.contains('report-dismissed')) inspector(true);
-    $('result-summary').textContent = result?.workflow_debug ? state + ' · 单节点调试' : result?.analysis
+    $('result-summary').textContent = result?.workflow_debug ? state + (result.skipped ? ' · 调试节点未执行' : ' · 单节点调试') : result?.analysis
       ? `${state} · ${result.analysis?.status === 'degraded' ? '分析已降级' : '报告已生成'} · ${MAIL_STATE[result.mail?.status || 'not_requested'] || result.mail?.status}`
         + (result.knowledge ? ' · ' + window.KnowledgeUI.outcomeText(result.knowledge) : '')
       : state;
@@ -13813,6 +13813,14 @@ window.WorkflowNodeUI = (() => {
     const inputs=new Map();
     const fileInputs=[];
     let generation=0;
+    let consent, approved;
+    // A share switch applies to the visible packet and model only, never to the next draft.
+    const packet=()=>JSON.stringify([AnalysisMode.read('model'), ...Array.from(inputs.values(),item=>item.rawValue())]);
+    function resetConsent() {
+      if(!consent)return;
+      consent.value='false';
+      approved=undefined;
+    }
     for(const spec of configRows(specs)) {
       if(spec.prefill && !showPrefill)continue;
       const json=['object','list'].includes(spec.type), multiple=spec.type==='file_list', file=files(spec.type);
@@ -13828,6 +13836,11 @@ window.WorkflowNodeUI = (() => {
       if(spec.description)text(field.parentElement,'small',spec.description,'hint');
       if(json)field.placeholder=spec.type==='list'?'JSON 列表':'JSON 对象';
       if(spec.prefill)field.disabled=true;
+      if(spec.name==='share' && spec.type==='boolean' && spec.default===false && !spec.prefill) {
+        consent=field;
+        delete values[spec.name];
+        field.autocomplete='off';
+      }
       const value=spec.prefill?spec.default:values[spec.name] ?? spec.default;
       const raw=value===undefined?'':typeof value==='string'?value:JSON.stringify(value);
       let fileInput;
@@ -13845,7 +13858,9 @@ window.WorkflowNodeUI = (() => {
         field.removeAttribute('aria-invalid');
         const value=rawValue();
         if(fileInput)fileInput.raw=value;
-        changed?.(spec.name,value);
+        if(field===consent)approved=value==='true'?packet():undefined;
+        else resetConsent();
+        changed?.(spec.name,field===consent?'false':value);
       });
     }
     if(fileInputs.length) {
@@ -13903,6 +13918,11 @@ window.WorkflowNodeUI = (() => {
       return true;
     }
     function read() {
+      if(consent?.value==='true' && approved!==packet()) {
+        resetConsent();
+        issueAt('share');
+        throw Error('材料或模型已更改，请重新确认是否共享。');
+      }
       const parameters=Object.create(null);
       for(const [name,{spec,field,rawValue}] of inputs) {
         if(spec.prefill)continue;
@@ -13926,7 +13946,7 @@ window.WorkflowNodeUI = (() => {
       if(new TextEncoder().encode(JSON.stringify(parameters)).length>12000)throw Error('参数合计超过 12 KB。');
       return parameters;
     }
-    return {read, loadFiles, issueAt};
+    return {read, loadFiles, issueAt, resetConsent};
   }
   function pendingInput(task, events) {
     if(task?.status.state!=='working')return;
@@ -14158,6 +14178,7 @@ window.WorkflowCanvasUI = (() => {
     '↶':'m9 6-4 4 4 4m-4-4h9a4 4 0 1 1 0 8h-2',
     '↷':'m15 6 4 4-4 4m4-4h-9a4 4 0 1 0 0 8h2',
     '⛶':'M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5',
+    '⌕':'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
     '⋯':'M5 12h.01m7 0h.01m7 0h.01'};
   const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
   const point=({x,y})=>({x:clamp(x,-20000,20000),y:clamp(y,-20000,20000)});
@@ -14445,32 +14466,54 @@ window.WorkflowCanvasUI = (() => {
       return data?.edgeId || data?.edgeHit || data?.edgeInsert;
     }
     function findNode() {
-      const source=api.data();
-      if(!source || !api.editable())return;
-      const dialog=element('dialog','plugin-dialog workflow-run-dialog workflow-issues');
+      const source=api.source(), context=AnalysisMode.capture();
+      const current=()=>source===api.source() && AnalysisMode.current(context) && board.checkVisibility();
+      if(!source || !current())return;
+      const graph=api.inspectGraph(), historical=!api.data();
+      const dialog=element('dialog','plugin-dialog workflow-run-dialog workflow-node-find');
       dialog.setAttribute('aria-label','查找画布节点');
-      label(dialog,'h3','查找画布节点');
+      label(dialog,'h3',historical?'查找本次运行的节点':'查找画布节点');
       const search=element('input'), results=element('div','workflow-issues');
-      search.type='search';search.placeholder='输入节点名称、类型或 ID';
+      search.type='search';search.placeholder=historical?'按名称、类型、ID 或执行状态查找':'输入节点名称、类型或 ID';
       search.setAttribute('aria-label',search.placeholder);
-      dialog.append(search,results,button('关闭',()=>dialog.close()));
-      search.oninput=()=>{
+      const kind=element('select');
+      kind.setAttribute('aria-label','按节点类型筛选');
+      kind.add(new Option('所有节点类型',''));
+      for(const type of new Set(graph.nodes.map(node=>node.data.type))) kind.add(new Option(api.typeLabel(type),type));
+      const count=element('p','hint');
+      count.role='status';
+      dialog.append(search,kind,count,results,button('关闭',()=>dialog.close()));
+      const update=()=>{
+        if(!current()){dialog.close();return;}
         results.replaceChildren();
-        const query=search.value.trim().toLowerCase();
-        for(const {id,data} of source.nodes){
-          const caption=[data.label,api.typeLabel(data.type),id].join(' · ');
-          if(!caption.toLowerCase().includes(query) && !data.type.toLowerCase().includes(query))continue;
+        const terms=search.value.trim().toLowerCase().split(/\s+/);
+        for(const {id,data} of graph.nodes){
+          if (kind.value && kind.value!==data.type)continue;
+          const caption=[...new Set([data.label,api.typeLabel(data.type),id,api.execution(id)].filter(Boolean))].join(' · ');
+          const haystack=(caption+' '+data.type).toLowerCase();
+          if(!terms.every(term=>haystack.includes(term)))continue;
           const item=button(caption,()=>{
             dialog.close();
-            if(api.data()!==source || !api.editable())return;
+            if(!current())return;
             api.select(id);api.fit(id);board.querySelector(`[data-workflow-node="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
           });
           item.className='desktop-flow-issue';item.dataset.findNode=id;results.append(item);
         }
-        if(!results.children.length)label(results,'p',source.nodes.length?'没有匹配的节点':'画布还没有节点');
+        count.textContent='已匹配 '+results.children.length+' / '+graph.nodes.length+' 个节点';
+        if(!results.children.length)label(results,'p',graph.nodes.length?'没有匹配的节点，请尝试其他关键词或类型。':'画布还没有节点');
       };
+      search.oninput=kind.onchange=update;
       search.onkeydown=event=>{
-        if(event.key==='Enter' && !event.isComposing){event.preventDefault();results.querySelector('button')?.click();}
+        if(event.isComposing)return;
+        if(event.key==='Enter'){event.preventDefault();results.querySelector('button')?.click();}
+        if(event.key==='ArrowDown'){event.preventDefault();results.querySelector('button')?.focus();}
+      };
+      results.onkeydown=event=>{
+        if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+          event.preventDefault();
+          const next=event.key==='ArrowUp'?(event.target.previousElementSibling || search):event.target.nextElementSibling;
+          next?.focus();
+        }
       };
       dialog.onclose=()=>dialog.remove();
       document.body.append(dialog);search.oninput();dialog.showModal();search.focus();
@@ -14517,7 +14560,11 @@ window.WorkflowCanvasUI = (() => {
       if(!toolbar.contains(event.target) && !event.target.closest('[data-canvas-note]'))dropNoteFocus();
     });
     document.addEventListener('keydown',event=>{
-      if(event.defaultPrevented || !api.editable() || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
+      if(event.defaultPrevented || !spaceTarget(event.target) || editing(event.target) || document.querySelector('dialog[open]'))return;
+      if((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='f' && board.contains(event.target) && board.checkVisibility()){
+        event.preventDefault();findNode();return;
+      }
+      if(!api.editable())return;
       const key=event.key.toLowerCase(), modified=event.ctrlKey || event.metaKey, node=api.selected();
       if(key==='escape'){
         closeMenu(true);closeComment();dropNoteFocus();setBoxTool(false);
@@ -14532,7 +14579,6 @@ window.WorkflowCanvasUI = (() => {
       if(key===' ' && event.target===board){setSpaceHeld(true);event.preventDefault();return;}
       let action;
       if(event.altKey && key==='r')action=api.run;
-      else if(modified && key==='f' && board.contains(event.target))action=findNode;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
       else if(modified && key==='c' && node && !active)action=()=>saveCopy(node);
       else if(modified && key==='d' && node && !active)action=()=>api.duplicate(node);
@@ -14565,6 +14611,7 @@ window.WorkflowCanvasUI = (() => {
     const selectionTool=tool('select','➚','选择与平移',()=>setBoxTool(!boxTool));
     selectionTool.setAttribute('aria-description','单击选择节点。拖动节点调整位置，拖动空白平移。按住 Shift 拖动空白也可框选。');
     rail.prepend(add,tool('note','▧','添加注释',()=>addNote(api.center())),selectionTool);
+    rail.append(tool('find','⌕','查找画布节点',findNode,'Ctrl/Cmd + F'));
     rail.append(tool('fit','⛶','适应视图',api.fit),tool('more','⋯','更多操作',event=>{
       const rect=event.currentTarget.getBoundingClientRect();
       showMenu([['查找画布节点','Ctrl/Cmd + F',findNode],['自动排列节点','',api.arrange],
@@ -17823,7 +17870,8 @@ window.DesktopWorkbench = (() => {
       showPrefill:true, context:()=>({...scope,knowledgeScope:knowledge.value,knowledgeLibrary:'default'}),
       changed:(name,value)=>{values[name]=value;persist();}
     });
-    knowledge.onchange=()=>{setKnowledgeScope(knowledge.value);inputs.loadFiles(true);};
+    knowledge.onchange=()=>{inputs.resetConsent();setKnowledgeScope(knowledge.value);inputs.loadFiles(true);};
+    form.elements.message.oninput=inputs.resetConsent;
     function persist() {
       write(draftKey,{message:form.elements.message.value,values},scope);
     }
@@ -17833,11 +17881,14 @@ window.DesktopWorkbench = (() => {
     let signature, key;
     form.onsubmit=async event=>{
       event.preventDefault();
-      const submit=form.querySelector('[type=submit]');submit.disabled=true;
+      const submit=form.querySelector('[type=submit]');
+      if(submit.disabled)return;
+      submit.disabled=true;
       const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
       try {
         if (!dialog.open || !ownsCanvas()) return;
         const parameters=inputs.read();
+        inputs.resetConsent();
         const choices={model_id:AnalysisMode.read('model'),...(AnalysisMode.read('tools')?{tools:AnalysisMode.tools()}: {})};
         const request={message:form.elements.message.value.trim(),parameters,...choices};
         const next=JSON.stringify([request,knowledge.value]);
@@ -18490,6 +18541,8 @@ window.DesktopWorkbench = (() => {
     const board=$('desktop-workflow-canvas');
     canvasUI=CanvasUI.install({board,rail,panel:host,button:makeButton,
       data:()=>showingRun()?null:graph,node:nodeById,selected:()=>nodeById(selected),owner:()=>AnalysisMode.capture().key,
+      inspectGraph:shownGraph, source:()=>showingRun()?shownTask()?.id:graph,
+      execution:id=>showingRun()?STATUS_LABEL[statusFor(id)] || '暂无状态':'',
       editable:()=>AnalysisMode.active()===professional && !showingRun() && board.getClientRects().length,
       commit,message:setMessage,copy:safeNode,duplicate:duplicateNode,remove:removeNode,removeEdge:removeConnection,run:runWorkflow,undo,redo,
       fit:fitCanvas,arrange:arrangeNodes,typeLabel:nodeTypeLabel,export:exportWorkflow,add:openLibrary,select:id=>selectNode(id),
@@ -21126,6 +21179,17 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
   host.insertBefore(filter,select);
   host.append(debug);
   let request, snapshot, cursor, baseline;
+  const exits = new Map([['default','使用默认值'],['value','正常输出'],['empty','空结果'],['error','异常分支']]);
+  const stops = new Map([['condition','条件不再成立'],['limit','达到轮数上限'],['break','命中退出条件']]);
+  const breakdown = row => {
+    const sub = row.subgraph;
+    if (!sub) return null;
+    return {轮次:sub.rounds,完成:sub.completed,失败:sub.failed,取消:sub.canceled,
+      采用默认值:sub.defaults,停止原因:stops.get(sub.stop) || null};
+  };
+  const needsAttention = row => ['failed','canceled','degraded','needs_input'].includes(row.state) ||
+    row.retries>0 || row.subgraph?.defaults>0 || row.subgraph?.failed>0 || row.subgraph?.canceled>0 ||
+    ['default','error','empty'].includes(row.exit) || row.subgraph?.stop==='limit';
   function diagnosis(result) {
     debug.replaceChildren();
     const rows=result.trace;
@@ -21134,7 +21198,7 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
     const total=key=>rows.reduce((sum,row)=>sum+row[key],0);
     const tokens=total('models') && rows.every(row=>!row.models || row.tokens!=null) ? total('tokens') : '未知';
     const failed=rows.filter(row=>row.state==='failed');
-    text(debug,'p','终态调用 '+total('calls')+' · 其中重试 '+total('retries')+' · 降级 '+rows.filter(row=>row.state==='degraded').length+
+    text(debug,'p','终态工具调用 '+total('calls')+' · 重试 '+total('retries')+' · 降级 '+rows.filter(row=>row.state==='degraded').length+
       ' · 节点模型记录 '+total('models')+' · Token '+tokens+' · 费用未知','hint');
     const buttons=mk('div','revision-heading');
     buttons.append(button(baseline?'清除对照':'设为对照',()=>{
@@ -21148,7 +21212,7 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
         节点:ids.get(row.id),顺序:row.order,状态:states[row.state] || '未知',
         上游:row.parents?.map(id=>ids.get(id)) ?? null,耗时毫秒:row.duration_ms,
         终态调用:row.calls,重试:row.retries,模型记录:row.models,Token:row.tokens,费用:null,
-        输出摘要类型:row.shape,错误码:row.code || null
+        输出摘要类型:row.shape,错误码:row.code || null,出口:exits.get(row.exit) || null,子流程:breakdown(row)
       }));
       const a=mk('a');
       a.download='运行诊断.json';
@@ -21158,12 +21222,31 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
     }));
     debug.append(buttons);
     const against=new Map(baseline?.trace.map(row=>[row.id,row]));
+    const comparing=baseline && baseline.run.id!==result.run.id;
     if (baseline) text(debug,'p','对照任务 '+baseline.run.id.slice(0,8)+
       (baseline.run.id===result.run.id?' · 请在上方切换到另一次运行':' · 下方标出状态、调用数及耗时变化'),'hint');
     const cards=new Map();
+    const scope=mk('select');
+    scope.setAttribute('aria-label','筛选运行节点');
+    scope.add(new Option('全部节点 · '+rows.length,'all'));
+    scope.add(new Option('需要关注 · '+rows.filter(needsAttention).length,'attention'));
+    if (comparing) scope.add(new Option('执行路径或结果变化','changed'));
+    const count=text(debug,'p','','hint');
+    count.role='status';
+    debug.insertBefore(scope,count);
+    scope.onchange=()=>{
+      let matches=0;
+      for (const card of cards.values()) {
+        card.hidden=scope.value!=='all' && card.dataset[scope.value]!=='true';
+        if(!card.hidden) matches++;
+      }
+      count.hidden=scope.value==='all';
+      count.textContent=matches+' 个节点'+(scope.value==='changed'?' · 对比状态、出口、上游、重试和子流程，不计单纯耗时波动。':' · 包括异常、降级、重试、取消、待输入和触及上限。');
+    };
     const locate=id=>{
       const el=cards.get(id);
       if (!el) return;
+      if (el.hidden) {scope.value='all';scope.onchange();}
       el.open=true;
       el.querySelector('summary').focus({preventScroll:true});
       el.scrollIntoView({block:'center'});
@@ -21177,16 +21260,33 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
       cards.set(row.id,card);
       const prev=against.get(row.id);
       const diff=[];
-      if (prev && baseline.run.id!==result.run.id) {
+      if (prev && comparing) {
         if (prev.state!==row.state) diff.push('原为'+label(prev));
         if (row.calls!==prev.calls) diff.push('原有 '+prev.calls+' 条调用');
+        if (row.retries!==prev.retries) diff.push('原重试 '+prev.retries+' 次');
+        if (row.exit!==prev.exit) diff.push('原出口 · '+(exits.get(prev.exit) || '无记录'));
+        if (row.code!==prev.code) diff.push('错误码有变化');
+        if (JSON.stringify(row.parents)!==JSON.stringify(prev.parents)) diff.push('上游有变化');
+        if (JSON.stringify(result.nodes[row.id]?.selected)!==JSON.stringify(baseline.nodes[row.id]?.selected))
+          diff.push('选中出口有变化');
+        if (JSON.stringify(row.subgraph)!==JSON.stringify(prev.subgraph)) diff.push('子流程执行有变化');
+      }
+      card.dataset.changed=String(diff.length>0 || Boolean(comparing&&!prev));
+      card.dataset.attention=String(needsAttention(row));
+      if (prev && comparing) {
         if (row.duration_ms!=null && prev.duration_ms!=null && row.duration_ms!==prev.duration_ms)
           diff.push('耗时变化 '+(row.duration_ms-prev.duration_ms)+' ms');
       }
-      const heading=[row.order && '第 '+row.order+' 步',routes.names.get(row.id) || row.id,label(row),
+      const heading=[row.order && '第 '+row.order+' 步',routes.names.get(row.id) || row.id,label(row),exits.get(row.exit),
         row.duration_ms!=null && row.duration_ms+' ms',row.code,...diff];
       text(card,'summary',heading.filter(Boolean).join(' · '));
       text(card,'div','终态调用 '+row.calls+' · 重试 '+row.retries+' · 模型记录 '+row.models+' · Token '+(row.tokens ?? '未知'));
+      const sub=breakdown(row);
+      if (sub) {
+        const details=Object.entries(sub).filter(([,v])=>v!=null).map(([k,v])=>k+' '+v);
+        text(card,'p','子流程 · '+details.join(' · '),'hint');
+      } else if (['iteration','loop'].includes(routes.nodes.get(row.id)?.type))
+        text(card,'p','未记录子流程轮次，无法判断执行次数。','hint');
       if (row.parents?.length) {
         const parents=mk('div','revision-heading');
         text(parents,'span','命中上游');
@@ -21202,7 +21302,8 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
       text(card,'p','输出摘要结构 · '+(types.join('、') || '无字段证据'),'hint');
       debug.append(card);
     }
-    text(debug,'p','仅统计可关联到节点的事件。无记录时无法确认是否执行。输出类型取自历史摘要，可能经过截断或脱敏。','hint');
+    scope.onchange();
+    text(debug,'p','只统计能关联到节点的事件。重试包括有记录的工具、模型和代码尝试。无记录时无法确认是否执行。输出类型取自可能截断或脱敏的摘要。','hint');
     title.tabIndex=-1;
   }
   function paint(el) {
@@ -21676,8 +21777,8 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
   return rows=>{
     const initial = !versions.size;
     for (const row of rows) {
-      if (versions.has(row.revision)) continue;
-      const prefix = versions.size===0 ? '最新 · ' : '';
+      if (row.invalid || !row.revision || versions.has(row.revision)) continue;
+      const prefix = versions.size===0 ? '最新可用 · ' : '';
       versions.add(row.revision);
       const label = prefix+row.revision.slice(0,8)+' · '+fmt(row.updated_at)+' · '+row.name+(row.draft?' · 草稿':'');
       for (const select of [from,to]) select.add(new Option(label,row.revision));
@@ -21893,7 +21994,19 @@ window.WorkflowChat = (() => {
       const card = mk('article', 'wfcat-card'), head = mk('div', 'wfcat-card-head'), heading = mk('div', 'wfcat-card-heading');
       appendFlowImage(head, item, 'wfcat-image');
       const title = text(heading, 'h3', item.name); title.title = item.name;
-      const meta = text(heading, 'p', item.updated_at ? '更新于 ' + fmt(item.updated_at) : '版本 ' + item.revision.slice(0,8), 'wfcat-meta');
+      const meta = text(heading, 'p', item.updated_at ? '更新于 ' + fmt(item.updated_at) :
+        item.revision ? '版本 ' + item.revision.slice(0,8) : '版本标识无法读取', 'wfcat-meta');
+      if (item.invalid) {
+        card.dataset.invalidFlow = '';
+        head.append(heading);
+        card.append(head);
+        text(card, 'p', item.reason || '无法校验此流程。请查看可用的历史版本。', 'note warn');
+        const history = button('查看版本记录', () => showRevisions(item), 'btn tiny wfcat-versions');
+        history.setAttribute('aria-label', '查看损坏流程的历史版本');
+        card.append(history);
+        grid.append(card);
+        return;
+      }
       text(meta,'span',WorkflowNodeUI.flowName(WorkflowNodeUI.isVariable(item.graph)),'wfcat-state');
       const state = text(meta, 'span', item.upgrade?'待保存新版':item.runnable ? '可运行' : '草稿', 'wfcat-state');
       state.dataset.state = item.runnable ? 'ready' : 'invalid';
@@ -21964,6 +22077,7 @@ window.WorkflowChat = (() => {
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) {
       stopSpeech();
+      typedInputs?.resetConsent();
       cancelAnimationFrame(replyFrame); replyFrame=0;
       for (const dialog of root.querySelectorAll('.workflow-mail-dialog[open]')) dialog.close();
       articles.clear();
@@ -21983,6 +22097,7 @@ window.WorkflowChat = (() => {
     }
   }
   function enterCanvas(value, options) {
+    if (value?.invalid) { showRevisions(value); return false; }
     window.DesktopWorkbench?.setMode('focus');
     if (!window.DesktopWorkbench?.useDefinition(value || null, options)) {
       state().error = '画布尚未加载，请重试。';
@@ -22033,7 +22148,7 @@ window.WorkflowChat = (() => {
     const more = button('加载更早的版本', load);
     body.append(list, more, preview);
     const readVersion = revision => api(url + '/' + revision, 'GET', undefined, undefined, context);
-    let cursor, latest, baseline, selection = 0;
+    let cursor, latest, baseline, latestInvalid, selection = 0;
     const appendVersions = WorkflowRevisionCompare({
       layer, body, list, more, preview, url, context, visible, mk, button,
       reset:()=>{
@@ -22049,12 +22164,23 @@ window.WorkflowChat = (() => {
       try {
         const page = await api(url + (cursor ? '?before=' + cursor : ''), 'GET', undefined, undefined, context);
         if (!visible()) return;
-        latest ||= page.items[0]?.revision;
+        if (cursor == null) {
+          latest = page.items[0]?.revision;
+          latestInvalid = page.items[0]?.invalid;
+        }
         appendVersions(page.items);
         cursor = page.next_before;
-        status.textContent = item.name;
+        status.textContent = latestInvalid ? (latest ?
+          '当前版本损坏。可查看有效版本，确认恢复后会新增一个版本，保留原始记录。' :
+          '当前版本标识损坏，暂时只能查看有效记录。请从已核对的备份恢复。') : item.name;
         for (const row of page.items) {
           const currentVersion = row.revision === latest;
+          if (row.invalid || !row.revision) {
+            const warning = text(list, 'p', (currentVersion ? '当前版本损坏' : '历史版本损坏') +
+              (row.revision ? ' · ' + row.revision.slice(0, 8) : '') + ' · ' + (row.reason || '无法校验，已停用此版本。'), 'note warn');
+            warning.dataset.invalidRevision = '';
+            continue;
+          }
           const label = [
             currentVersion ? '当前' : '版本', row.revision.slice(0, 8), fmt(row.updated_at), row.name,
             row.draft ? '草稿' : '', row.restored_from ? '恢复自 ' + row.restored_from.slice(0, 8) : '',
@@ -22115,10 +22241,12 @@ window.WorkflowChat = (() => {
             requested = false;
           }
         };
-        preview.append(comparison);
+        if (!latestInvalid) preview.append(comparison);
+        if (!latest) return;
         const restore = button('恢复此版本', async () => {
+          if (!visible() || request !== selection || restore.disabled) return;
           if (restore.textContent === '恢复此版本') {
-            feedback.textContent = '将此版本的画布和卡片保存为新的当前版本。';
+            feedback.textContent = '将版本 ' + row.revision.slice(0, 8) + ' 的画布和卡片保存为新的当前版本。';
             restore.textContent = '确认恢复'; return;
           }
           restore.disabled = true;
@@ -22128,7 +22256,14 @@ window.WorkflowChat = (() => {
             if (visible()) { layer.close(); notice('已恢复流程 · ' + saved.revision.slice(0, 8)); }
             loadCatalog({reload:true});
           } catch (error) {
-            if (visible() && request === selection) feedback.textContent = error.message;
+            if (visible() && request === selection) {
+              feedback.textContent = error.message;
+              restore.textContent = '恢复此版本';
+              if (error.message.includes('WORKFLOW_CONFLICT')) {
+                feedback.append(' ', button('重新读取版本', () => { layer.close(); showRevisions(item); }));
+                return;
+              }
+            }
             restore.disabled = false;
           }
         }, 'btn primary');
@@ -22250,6 +22385,11 @@ window.WorkflowChat = (() => {
     const host = el('definition');
     host.replaceChildren();
     if (!item) { text(host, 'p', '选择后可查看流程说明与版本。', 'hint wfchat-aside-note'); return; }
+    if (item.invalid) {
+      text(host, 'p', item.reason || '版本无法校验', 'note warn');
+      host.append(button('查看版本记录', () => showRevisions(item)));
+      return;
+    }
     const heading = mk('div', 'wfchat-flow-heading'), details = mk('div');
     appendFlowImage(heading, item);
     text(details, 'h3', item.name).title = item.name;
@@ -22451,19 +22591,39 @@ window.WorkflowChat = (() => {
     if (retry) {
       const feedback = text(body, 'p', '', 'hint');
       feedback.role = 'status';
+      let consent;
+      if(entry.input.parameters?.share===true) {
+        const packet=mk('details','wfchat-output');
+        text(packet,'summary','核对将再次共享的原始参数');
+        text(packet,'pre',JSON.stringify(entry.input.parameters,null,2));
+        const label=mk('label');
+        consent=mk('input');
+        consent.type='checkbox';
+        consent.autocomplete='off';
+        label.append(consent,' 同意本次重试再次将原材料交给模型');
+        const row=mk('p');
+        row.append(label);
+        body.append(packet,row);
+      }
       body.append(button('确认新建任务', () => {
         if (!visible()) return;
+        if(consent && !consent.checked) {
+          feedback.textContent='请先确认本次共享，或关闭窗口返回对话。';
+          consent.focus();
+          return;
+        }
         if (el('send').disabled || state().viewing || state().pending) {
           feedback.textContent = '当前无法提交，请返回对话检查待确认的提交和运行状态。';
           return;
         }
         layer.close();
-        send(entry);
+        send(entry,consent?.checked);
       }, 'btn primary'));
     }
   }
-  async function send(retryEntry = null) {
+  async function send(retryEntry = null, shared = false) {
     if (retryEntry && (retryEntry.flowId !== current || state().pending || !retryEntry.receipt?.version)) return;
+    if(retryEntry?.input?.parameters?.share===true && !shared)return reviewRun(retryEntry,true);
     const id = current, item = flow(), data = state();
     if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
@@ -22481,6 +22641,7 @@ window.WorkflowChat = (() => {
         const {knowledge_scope, ...runChoices} = picked;
         data.pending = {knowledgeScope:knowledge_scope || el('knowledge').value, fromDraft:!retryEntry, body:{revision:retryEntry?.receipt?.version || item.revision,
           key:crypto.randomUUID(), message, parameters, ...runChoices}};
+        typedInputs?.resetConsent();
         persist(id);
       } catch (error) { data.error = error.message; renderFeedback(); return; }
     }
@@ -22620,7 +22781,7 @@ window.WorkflowChat = (() => {
       if (AnalysisMode.sameOwner(context)) entry.error = error.message;
     } finally {
       entry.canceling = false;
-      if (AnalysisMode.sameOwner(context) && matches(id)) { renderThread(); renderHistory(); }
+      if (AnalysisMode.sameOwner(context) && matches(id)) { renderThread(); renderHistory(); renderFeedback(); }
     }
   }
   function trace(entry, host, opened, generating) {
@@ -22976,6 +23137,7 @@ window.WorkflowChat = (() => {
   function viewRun(id) {
     const data = state();
     stopSpeech();
+    typedInputs?.resetConsent();
     if (!data.viewing) data.scroll = el('thread').scrollTop;
     data.viewing = id; persist(); renderThread({restore:true}); renderFeedback(); renderHistory();
     loadRun(id, current); schedule();
@@ -23237,12 +23399,12 @@ window.WorkflowChat = (() => {
     el('resume').onclick = () => send();
     el('more').onclick = () => loadHistory(current, Boolean(state().cursor));
     el('live').onclick = () => { state().viewing = ''; persist(); renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0); };
-    el('message').oninput = () => { state().draft.message = el('message').value; persist(); };
-    el('form').onsubmit = event => { event.preventDefault(); send(); };
+    el('message').oninput = () => { typedInputs?.resetConsent(); state().draft.message = el('message').value; persist(); };
+    el('form').onsubmit = event => { event.preventDefault(); if(!state().pending)send(); };
     el('inputs').ontoggle = () => {
       if (active() && current) { state().draft.inputsOpen = el('inputs').open; persist(); }
     };
-    el('knowledge').onchange = () => { state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
+    el('knowledge').onchange = () => { typedInputs?.resetConsent();state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
     el('fill').onclick = () => {
       try { applyParameters(JSON.parse($('task-data').value)); }
       catch (_) { state().error = '请先在分析资料中准备可用的预测数据。'; renderFeedback(); }

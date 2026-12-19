@@ -2155,7 +2155,7 @@ body.workflow-chat-view .workspace-bar { display: none !important; }
 .wfchat-step[data-state="completed"]::before { background: var(--down); }
 .wfchat-step[data-state="failed"]::before, .wfchat-step[data-state="canceled"]::before { background: var(--danger); }
 .workflow-human-action { display: grid; gap: 8px; margin-block: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 10px; }
-.workflow-human-action label { display: grid; gap: 4px; }
+.workflow-human-action label { position: relative; display: grid; gap: 4px; }
 .workflow-human-action :is(input, textarea, select) { width: 100%; min-width: 0; }
 .workflow-human-action p { margin: 0; overflow-wrap: anywhere; }
 .workflow-human-action p:empty { display: none; }
@@ -2269,7 +2269,7 @@ body.workflow-chat-view .workspace-bar { display: none !important; }
 .wfchat-nav { flex: none; }
 @media (max-width: 780px) {
   .workflow-chat { grid-template-columns: minmax(0,1fr); }
-  .wfchat-thread { padding-top: 46px; }
+  .wfchat-thread { margin-top: 46px; padding-top: 0; }
   .wfchat-aside { position: absolute; top: 10px; right: 10px; z-index: 7; border-radius: 8px; border: 1px solid var(--rule); max-width: calc(100% - 20px); }
   .wfchat-aside > details > summary { display: list-item; padding: 6px 10px; cursor: pointer; font-size: 12px; }
   .wfchat-aside-content { width: min(310px,calc(100vw - 24px)); max-height: 42dvh; overflow: auto; }
@@ -2779,7 +2779,7 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
   justify-content: flex-start; text-align: left; border: 1px dashed var(--rule-strong); min-height: 31px;
 }
 .workflow-branch-next > .workflow-next-port { background: var(--llm-control,#f0f1f3); }
-.workflow-branch-run-banner { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.workflow-agent-run-banner.workflow-branch-run-banner { grid-template-columns: repeat(2,minmax(0,1fr)); }
 .workflow-node-glyph.workflow-knowledge-glyph {
   background: #19bf6a url("data:image/webp;base64,UklGRpoBAABXRUJQVlA4II4BAABwBwCdASoeAB4APmEmj0UkIiEYDAYAQAYEtgBOmUI6u9mTxzvGv7Vfrd7QDxfo+PNAC4JkSVgNNVu2l2P0ugGHUDEh9gD+/mWsuMXCqINev67gA2MGlowE6jEFch2yx9W+/DbmXUuKwjLaFmSJm4D7WviekmU/k6r3K63dTSX+6CADofI/n//GLoJv//TMa/RpNA/g4sP+Z87f5RK+cFv/VY1y/+ph/E2P83Qfqc5AfBmq8PVlUDuozqdtFrEbNWiv1edkxRE9/ZY0Jb5oCRvDKD/8q4TgVe7kCt3IB2Y3nv9DkxMa/w0c/0ToN5X/e58XAQrb0axlqk9FaTWmk1Wmt54WpdC1dVPH7f6/FQf598YpIGZGW9/8/98r74jaDBM441V/8L8cVXcaVQ94HgLyoM0mmv8LHP3ONezPhbzO9r46Y8N/z/5Genq+QxQz78Bxrw1/+YqPA/oQXjFlsHfSYfMCW9XX9nso2GdLKRbHhFEEaXr3NLhpLwcMsHs28Ngb1AYt2bOcLye0cGAAAA==") center / cover;
 }
@@ -3242,16 +3242,16 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .workflow-agent-output-row { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
 .workflow-agent-run-banner {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; margin: 6px 0 12px;
-  padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--llm-control,#f0f1f3);
+  padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--surface-2); color: var(--ink);
 }
-.workflow-agent-run-banner[data-state="completed"] { border-color: #75cb9b; background: #ecf9f0; color: #087443; }
+.workflow-agent-run-banner[data-state="completed"] { border-color: var(--down); }
 .workflow-agent-run-banner[data-state="completed"] > div:first-child strong::before {
   content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 2px; background: #35bd76;
 }
-.workflow-agent-run-banner[data-state="failed"] { background: #fef3f2; color: #b42318; }
-.workflow-agent-run-banner[data-state="handled"] { border-color: #f2c76f; background: #fff8e8; color: #974c0d; }
+.workflow-agent-run-banner[data-state="failed"] { border-color: var(--danger); }
+.workflow-agent-run-banner[data-state="handled"] { border-color: var(--warn); }
 .workflow-agent-run-banner > div { display: grid; gap: 3px; }
-.workflow-agent-run-banner small { font-size: 10px; }
+.workflow-agent-run-banner small { font-size: 12px; }
 .workflow-agent-run-banner > div + div strong { color: var(--ink-2); font-weight: 500; }
 .workflow-agent-run-data { margin-bottom: 8px; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; }
 .workflow-agent-run-data summary { padding: 6px 8px; cursor: pointer; font-weight: 650; }
@@ -3515,6 +3515,18 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-port[data-invalid]::before { border: 2px solid var(--danger); background: var(--surface); }
 #desktop-focus .desktop-flow-node[data-drop-invalid] { outline-color: var(--danger); }
 .workflow-issues { display: grid; gap: 8px; }
+.workflow-node-find[open] { display: grid; grid-template-columns: minmax(0,1fr) minmax(116px,35%); gap: 10px; width: min(560px,calc(100vw - 24px)); max-height: 88dvh; }
+.workflow-node-find :is(h3,.hint,.workflow-issues) { grid-column: 1 / -1; margin: 0; }
+.workflow-node-find :is(select,input) { min-width: 0; min-height: 38px; width: 100%; }
+.workflow-node-find .workflow-issues { grid-template-columns: minmax(0,1fr); overflow: auto; max-height: 45dvh; padding: 3px; overscroll-behavior: contain; }
+.workflow-node-find .desktop-flow-issue { min-height: 38px; text-align: left; margin: 0; white-space: normal; }
+.workflow-node-find > button { grid-column: 1 / -1; justify-self: end; min-height: 36px; }
+.revision-runs [data-diagnostic] { margin: 6px 0; padding: 6px 10px; border-inline-start: 3px solid var(--rule); background: var(--surface-2); border-radius: 6px; line-height: 1.6; }
+.revision-runs [data-attention=true] { border-inline-start-color: var(--accent); }
+.revision-runs [data-diagnostic] summary { font-weight: 600; }
+.revision-runs :is(input,select) { min-width: 0; max-width: 100%; }
+.wfcat-revision-list [data-invalid-revision] { margin: 0; overflow-wrap: anywhere; }
+@media(max-width: 490px) { .workflow-node-find[open] { grid-template-columns: minmax(0,1fr); } }
 .binding-preview { min-width:0; overflow-wrap:anywhere; }
 .binding-preview summary { cursor:pointer; font-weight:600; }
 .binding-preview section { display:grid; gap:4px; padding:9px 0; border-top:1px solid var(--rule); }

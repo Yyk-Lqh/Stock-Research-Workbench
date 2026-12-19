@@ -339,9 +339,10 @@ def joint_review():
               template="本次未授权，材料没有发送给模型。如需联合复核，请确认材料可以共享后再提交。"),
         _node("oversize", "answer", "提示整理材料", 3, y=710,
               template="材料超出填写上限，尚未发送给模型。请按字段提示缩减内容后再提交。"),
-        _node("brief", "template", "固定两方共用的证据", 3, template=(
-            "研究范围 · {{request.symbol}}\n截止日 · {{request.as_of}}\n出处 · {{request.source}}\n"
-            "待核实的主张\n{{request.claim}}\n证据摘录\n{{request.evidence}}")),
+        _node("brief", "template", "固定两方共用的证据", 3, mode="jinja2",
+              bindings=_bindings(**{key: f"request.{key}" for key in ("symbol", "as_of", "source", "claim", "evidence")}),
+              template="研究范围 · {{ symbol }}\n截止日 · {{ as_of }}\n出处 · {{ source }}\n"
+                       "待核实的主张\n{{ claim }}\n证据摘录\n{{ evidence }}"),
         *[_node(key, "llm", f"{role}视角独立核查", 4, y=y, format="text", messages=[
             {"role": "system", "mode": "plain", "content": (
                 f"你承担{role}核查。{instruction}用中文，最多 220 字。只使用所给材料，注明出处，区分事实与推断。"

@@ -14,6 +14,7 @@ import threading
 import time
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated
 
@@ -68,6 +69,44 @@ def seed_forecasts(server, *, personal=False):
         if name in {"evaluated", "monthly"}:
             archive.evaluate(record["forecast_id"], {"schema_version": "1", "subject": p["subject"], "metric": d["metric"], "unit": d["unit"],
                 "value": 112 if name == "evaluated" else 106, "observed_at": d["target_at"], "available_at": d["target_at"], "source": "browser synthetic observation", "synthetic": True})
+
+
+def seed_replay(server):
+    """Give only the first isolated owner two valid revisions and a damaged head."""
+    from stock_predict_mailer.control.workflow_chat import WorkflowChat
+    from stock_predict_mailer.control.workflow_templates import _edge, _field, _node
+
+    def chain(*nodes):
+        return {"version": 2, "nodes": list(nodes),
+                "edges": [_edge(a["id"], b["id"]) for a, b in pairwise(nodes)]}
+
+    body = chain(
+        _node("local", "input", "单项参数", 0, fields=[_field("item", "number"), _field("index", "number")]),
+        _node("ratio", "code", "核算比值", 1, program="def main(item):\n    return {'result': 12 / item}",
+              bindings=[{"name": "item", "source": "local.item"}], fields=[_field("result", "number")],
+              retry={"count": 1, "delay_ms": 0}, on_error={"mode": "default", "output": {"result": 0}}),
+        _node("result", "output", "单项结果", 2, format="json", fields=[_field("part", "number", source="ratio.result")]))
+    graph = chain(
+        _node("start", "input", "样本输入", 0, fields=[_field("items", "list")]),
+        _node("each", "iteration", "并行核算", 1, source="start.items", body=body,
+              result_field="part", limit=8, parallel=2, on_error="null"),
+        _node("output", "output", "核算结果", 2, format="json", fields=[_field("results", "list", source="each.value")]))
+    create = server.engine.memory.create_owner
+
+    def initial_owner():
+        identity = create()
+        server.engine.memory.create_owner = create
+        catalog = WorkflowChat(server.engine)
+        owner = identity["owner"]
+        saved = catalog.save(owner, {"name": "核算初版", "graph": graph})
+        for name in ("并行样本核算", "PRIVATE_TITLE"):
+            saved = catalog.save(owner, {"name": name, "graph": graph, "base_revision": saved["revision"]}, flow_id=saved["id"])
+        with server.store.db() as con:
+            con.execute("UPDATE workflow_definitions SET body=? WHERE owner=? AND id=? AND revision=?",
+                        ("{PRIVATE_BROKEN", owner, saved["id"], saved["revision"]))
+        return identity
+
+    server.engine.memory.create_owner = initial_owner
 
 
 def seed_private_review(server):
@@ -397,6 +436,8 @@ def main():
     parser.add_argument("--tool-recovery", action="store_true")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
+    parser.add_argument("--joint-evidence", type=Path, help="Record aggregate counts from two isolated local perspectives.")
+    parser.add_argument("--replay-fixture", action="store_true", help="Seed a recoverable workflow in the disposable console.")
     parser.add_argument("--expert-fixture", action="store_true", help="Return expert findings with synthetic source and tool evidence.")
     parser.add_argument("--tool-http-port", type=int, help="Run a local analysis MCP tool fixture on this port.")
     parser.add_argument("--tool-evidence", type=Path, help="Save synthetic model and MCP observations when the fixture exits.")
@@ -469,6 +510,8 @@ def main():
             stock_patch.start()
         if args.review_fixtures:
             seed_private_review(server)
+        if args.replay_fixture:
+            seed_replay(server)
         if args.research_journey:
             model = server.store.put("models", {"name": "合成研究 · 本地模拟", "provider": "mock"})
             settings = server.store.settings()
@@ -551,6 +594,14 @@ def main():
         agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture,
                                                tool_timeline=tool_timeline)
                           if args.agent_provider_port or args.expert_fixture else None)
+        if args.joint_evidence:
+            assert agent_provider is None
+            agent_provider = start_agent_provider(server, 0, expert=True)
+            opinions = {"研究": "合成三季报中现金流增加 20 万元，尚不能判断回款原因。",
+                        "风控": "未提供同期应收账款，无法排除一次性因素。"}
+            agent_provider.reply = lambda body: next(
+                (opinion for role, opinion in opinions.items() if f"承担{role}核查" in body["messages"][-2]["content"]),
+                "缺少角色")
         if args.backup_service:
             from mock_tool_review import review_context
 
@@ -641,6 +692,15 @@ def main():
             if agent_provider:
                 agent_provider.shutdown()
                 agent_provider.server_close()
+                if args.joint_evidence:
+                    calls = [request["messages"] for request in agent_provider.requests]
+                    args.joint_evidence.write_text(json.dumps({
+                        "synthetic": True, "calls": len(calls),
+                        "independent": all(reply not in str(prompt) for prompt in calls for reply in opinions.values()),
+                        "roles": {role: sum(f"承担{role}核查" in call[-2]["content"] for call in calls) for role in opinions},
+                        "same_evidence": bool(calls) and all(call[-1] == calls[0][-1] for call in calls),
+                        "no_tools": all(not request.get("tools") for request in agent_provider.requests),
+                    }, ensure_ascii=False, indent=2), encoding="utf-8")
             if market_mocks and args.tool_evidence:
                 calls = [{"symbol": call.args[1], "as_of": call.kwargs["as_of"].isoformat()} for call in market_mocks[1].call_args_list]
                 args.tool_evidence.write_text(json.dumps({"market_calls": calls, "model_requests": agent_provider.requests},

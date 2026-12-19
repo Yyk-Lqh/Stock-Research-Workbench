@@ -143,6 +143,8 @@ GROUPS = {
         Scenario("research-journey", "browser_research_journey.js", 19589, "researchQA", query="#home",
                  options=("--research-journey", "--mock-delay", "0.5")),
         Scenario("knowledge-time", "browser_knowledge_time.js", 19591, "publicationQA", query="#knowledge"),
+        Scenario("joint-review", "browser_joint_review.js", 19592, "jointQA", query="#workflow-catalog"),
+        Scenario("workflow-replay", "browser_workflow_replay.js", 19593, "replayQA", query="#workflow-catalog"),
         Scenario("analysis-data-layout", "browser_analysis_data_layout.js", 8991, "analysisDataLayoutQA", signal="state"),
         Scenario("console-checkboxes", "browser_console_checkboxes.js", 8988, "checkboxQA", signal="state"),
         Scenario("market-hall", "browser_hall_flow.js", 8768, "__hallFlow", query="#analysis",
@@ -507,7 +509,9 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review", "research-journey", "finance-context-mcp", "knowledge-time") else 145)
+    review_layout = scenario.name in ("forecast-review", "research-journey", "knowledge-time", "joint-review", "workflow-replay")
+    extended = review_layout or scenario.name in ("viewports", "prediction-analysis", "finance-context-mcp")
+    deadline = time.monotonic() + (480 if extended else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -542,7 +546,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name in ("forecast-review", "research-journey", "knowledge-time"):
+                if review_layout:
                     sizes = ("1920x1080", "1600x1000", "1440x900", "1366x768", "1280x720", "1024x768",
                              "768x1024", "430x932", "390x844", "375x812", "320x740")
                     for size in sizes:
@@ -1040,6 +1044,10 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
     if scenario.name == "model-services":
         options += ("--model-service-evidence", str(folder / "model-requests.json"))
+    if scenario.name == "joint-review":
+        options += ("--joint-evidence", str(folder / "joint-evidence.json"))
+    if scenario.name == "workflow-replay":
+        options += ("--replay-fixture",)
     with log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
                                     "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,
@@ -1075,6 +1083,12 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
                     raise
     if fixture.returncode:
         raise RuntimeError(f"Console fixture exited with status {fixture.returncode}; see fixture.log")
+    if scenario.name == "joint-review":
+        expected = {"synthetic": True, "calls": 8, "roles": {"研究": 4, "风控": 4},
+                    "same_evidence": True, "independent": True, "no_tools": True}
+        result["observed"] = read_object((folder / "joint-evidence.json").read_text(encoding="utf-8"))
+        if result["observed"] != expected:
+            raise RuntimeError("联合复核模型调用次数、角色或证据边界异常")
     if scenario.name == TOOL_DIRECTORY:
         save_json(folder / "browser-rounds.json", result)
         try:

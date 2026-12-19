@@ -1535,6 +1535,11 @@ function renderReport(task) {
     return;
   }
   if (result.workflow_debug || !result.analysis) {
+    if (result.workflow_debug && result.skipped) {
+      text(host, 'p', '调试节点未执行 · ' + (result.reason || '上游未进入此路径'), 'note warn');
+      text(host, 'p', '请核对上游条件、实际选择的出口和测试输入。此节点没有输出。', 'hint');
+      return;
+    }
     text(host, 'pre', JSON.stringify(result.workflow_debug ? result.summary : result, null, 2));
     return;
   }

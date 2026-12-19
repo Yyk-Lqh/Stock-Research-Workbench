@@ -327,7 +327,7 @@ window.Workbench = (() => {
     const result = value.artifacts?.[0]?.parts?.[0]?.data;
     $('report-open').disabled = false;
     if (['submitted', 'working'].includes(value.status.state) && !document.body.classList.contains('report-dismissed')) inspector(true);
-    $('result-summary').textContent = result?.workflow_debug ? state + ' · 单节点调试' : result?.analysis
+    $('result-summary').textContent = result?.workflow_debug ? state + (result.skipped ? ' · 调试节点未执行' : ' · 单节点调试') : result?.analysis
       ? `${state} · ${result.analysis?.status === 'degraded' ? '分析已降级' : '报告已生成'} · ${MAIL_STATE[result.mail?.status || 'not_requested'] || result.mail?.status}`
         + (result.knowledge ? ' · ' + window.KnowledgeUI.outcomeText(result.knowledge) : '')
       : state;
