@@ -4,7 +4,7 @@ import re
 from datetime import date, timedelta
 
 from ..agent_service.contracts import ServiceError
-from .modes import LEGACY, MODES, TASK_MODE_SQL, with_task_mode
+from .modes import LEGACY, MODES, TASK_MODE_SQL, TASK_READABLE_SQL, with_task_mode
 
 ACTIVE = ("submitted", "working")
 STATES = (*ACTIVE, "completed", "failed", "canceled")
@@ -20,7 +20,7 @@ MAIN_RUN = """
 """
 MAIL = """COALESCE(json_extract(t.body,'$.artifacts[0].parts[0].data.mail.status'),
     (SELECT json_extract(e.body,'$.status') FROM task_events e
-     WHERE e.task_id=t.id AND json_extract(e.body,'$.kind')='mail'
+     WHERE e.task_id=t.id AND CASE WHEN json_valid(e.body) THEN json_extract(e.body,'$.kind')='mail' END
      ORDER BY e.seq DESC LIMIT 1))"""
 SEARCH = (
     "t.id",
@@ -39,12 +39,13 @@ SEARCH = (
 ELIGIBLE = f"""
     FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
     WHERE (m.owner IS NULL OR m.owner=:owner)
-      AND (:header IS NULL OR {TASK_MODE_SQL}=:header)
+      AND CASE WHEN {TASK_READABLE_SQL} THEN (:header IS NULL OR {TASK_MODE_SQL}=:header)
       AND (:mode='all' OR {TASK_MODE_SQL}=:mode)
       AND {MAIN_RUN}
       AND (:day IS NULL OR (m.owner=:owner AND {DAY}=:day))
       AND (:updated_day IS NULL OR {DAY}=:updated_day)
       AND (:q='' OR ({" OR ".join(f"instr(record_fold({field}), :q)>0" for field in SEARCH)}))
+      END
 """
 MATCH_STATE = f"(:state='all' OR {STATE}=:state OR (:state='active' AND {STATE} IN ('submitted','working')))"
 

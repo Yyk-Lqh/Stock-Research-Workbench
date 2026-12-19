@@ -9,7 +9,7 @@ from statistics import fmean, stdev
 from ..agent_service.contracts import ServiceError, context, instant
 from .forecast_scope import check_scope
 from .forecast_views import Reader
-from .modes import TASK_MODE_SQL
+from .modes import TASK_MODE_SQL, TASK_READABLE_SQL
 from .workflow_database import DEFAULTS, query
 
 PERFORMANCE = "stock:price_performance"
@@ -166,10 +166,10 @@ def archive_views(store, request, cutoff):
                 receipt = con.execute(f"""SELECT json_extract(t.body,
                     '$.artifacts[0].parts[0].data.analysis.forecast_evidence.integrity_id')
                     FROM tasks t JOIN memory_tasks m ON m.task=t.id
-                    WHERE t.id=? AND m.owner=? AND {TASK_MODE_SQL}=?
+                    WHERE t.id=? AND m.owner=? AND CASE WHEN {TASK_READABLE_SQL} THEN {TASK_MODE_SQL}=?
                       AND json_extract(t.body,'$.status.state')='completed'
                       AND json_extract(t.body,'$.status.timestamp')=?
-                      AND json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id')=?""",
+                      AND json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id')=? END""",
                                       (row["task_id"], owner, mode, row["completed_at"], row["forecast_id"])).fetchone()
                 if not receipt:
                     raise ServiceError("FORBIDDEN", "关联归档任务或访问范围已变化")

@@ -6,7 +6,7 @@ from datetime import datetime
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
 from . import tool_history, workflow_call_timeline, workflow_run_trace
-from .modes import TASK_MODE_SQL
+from .modes import TASK_MODE_SQL, TASK_OWNER_SQL
 from .workflow_chat import saved_revision
 from .workflow_values import REFERENCES, error_branches, human_routes, matches_exit
 
@@ -134,7 +134,7 @@ def read(chat, owner, flow, revision, query, task=None):
             SELECT t.rowid,t.id,json_extract(t.body,'$.status.state'),json_extract(t.body,'$.status.timestamp'),
                    json_extract(t.body,'$.metadata.workflow.graph')
             FROM tasks t JOIN memory_tasks m ON m.task=t.id
-            WHERE m.owner=? AND t.rowid<? {task_filter}
+            WHERE m.owner=? AND t.rowid<? {task_filter} AND {TASK_OWNER_SQL}
                 AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}='professional'
                 AND json_extract(t.body,'$.contextId')=t.id AND json_extract(t.body,'$.id')=t.id
                 AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL

@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, instant, utcnow
 from . import workflow_entry
+from .modes import TASK_READABLE_SQL
 
 MAX_DELAY = 15 * 60
 
@@ -63,13 +64,13 @@ def record_submission(con, owner, task_id, workflow):
 def prior_admission(con, owner, flow_id, revision, scheduled):
     """Older releases committed a task before its slot. Never resubmit an overdue slot."""
     key = identity(["schedule", flow_id, revision, scheduled])
-    return con.execute("""SELECT t.id FROM memory_tasks m JOIN tasks t ON t.id=m.task
-        WHERE m.owner=? AND json_valid(t.body) AND json_extract(t.body,'$.contextId')=t.id
+    return con.execute(f"""SELECT t.id FROM memory_tasks m JOIN tasks t ON t.id=m.task
+        WHERE m.owner=? AND CASE WHEN {TASK_READABLE_SQL} THEN json_extract(t.body,'$.contextId')=t.id
         AND json_extract(t.body,'$.metadata.workflow.key')=?
         AND json_extract(t.body,'$.metadata.workflow.flow.id')=?
         AND json_extract(t.body,'$.metadata.workflow.flow.revision')=?
         AND json_extract(t.body,'$.metadata.workflow.flow.trigger.kind')='schedule'
-        AND json_extract(t.body,'$.metadata.workflow.flow.trigger.scheduled_at')=?
+        AND json_extract(t.body,'$.metadata.workflow.flow.trigger.scheduled_at')=? END
         LIMIT 1""", (owner, key, flow_id, revision, recorded_time(scheduled))).fetchone()
 
 

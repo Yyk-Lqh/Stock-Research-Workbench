@@ -37,7 +37,7 @@ from .forecast_views import listing as forecast_listing
 from .knowledge_rag import generate_answer
 from .market_feed import MarketFeed
 from .memory import MEMORY_KINDS
-from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, require_mode, task_mode, with_task_mode
+from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, TASK_READABLE_SQL, require_mode, task_mode, with_task_mode
 from .orchestrator import Orchestrator
 from .recent_research import archive as report_archive
 from .recent_research import listing as recent_research
@@ -580,8 +580,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             rows = con.execute(
                                 "SELECT t.rowid,t.body FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id "
                                 "WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?) "
-                                f"AND {TASK_MODE_SQL}='professional' "
-                                "AND json_extract(t.body,'$.contextId')=t.id ORDER BY t.rowid DESC LIMIT 31",
+                                f"AND CASE WHEN {TASK_READABLE_SQL} THEN {TASK_MODE_SQL}='professional' "
+                                "AND json_extract(t.body,'$.contextId')=t.id END ORDER BY t.rowid DESC LIMIT 31",
                                 (before, owner),
                             ).fetchall()
                         items = []
@@ -979,8 +979,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             rows = con.execute(
                                 "SELECT t.rowid,t.body FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id "
                                 f"WHERE t.rowid{compare}? AND (m.owner IS NULL OR m.owner=?) "
-                                f"AND (? IS NULL OR {TASK_MODE_SQL}=?) "
-                                "AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL "
+                                f"AND CASE WHEN {TASK_READABLE_SQL} THEN (? IS NULL OR {TASK_MODE_SQL}=?) "
+                                "AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL END "
                                 f"ORDER BY t.rowid {order} LIMIT ?", (cursor, owner, mode, mode, limit + 1)
                             ).fetchall()
                         body = {"items": [with_task_mode(json.loads(r[1])) for r in rows[:limit]]}

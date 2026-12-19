@@ -9,7 +9,7 @@ from pathlib import Path
 from time import monotonic
 
 from ..agent_service.contracts import ServiceError, instant, utcnow
-from .modes import TASK_MODE_SQL
+from .modes import TASK_MODE_SQL, TASK_READABLE_SQL
 
 SOURCES = {"tasks": "项目任务库", "sqlite": "本机 SQLite 文件"}
 QUERIES = {"completed": "已完成分析", "archived": "已归档预测的分析"}
@@ -263,14 +263,15 @@ def query(store, request, config, *, archive_before=None):
                    json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id')
             FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
             WHERE (m.owner IS NULL OR m.owner=?)
-              AND (? IS NULL OR {TASK_MODE_SQL}=?)
+              AND CASE WHEN {TASK_READABLE_SQL} THEN
+                  (? IS NULL OR {TASK_MODE_SQL}=?)
               AND json_extract(t.body,'$.status.state')='completed'
               AND json_type(t.body,'$.artifacts[0].parts[0].data.analysis')='object'
               AND (? IS NULL OR json_extract(t.body,'$.metadata.request.subject')=? COLLATE NOCASE)
               AND (?=0 OR json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL)
               AND (? IS NULL OR (m.owner=? AND ? IS NOT NULL AND completed_by(json_extract(t.body,'$.status.timestamp'))
                                  AND json_type(t.body,'$.metadata.request.synthetic') IN ('true','false')
-                                 AND json_extract(t.body,'$.metadata.request.synthetic')=?))
+                                 AND json_extract(t.body,'$.metadata.request.synthetic')=?)) END
             ORDER BY t.rowid DESC LIMIT ?
             """,
             (request.get("_owner"), mode, mode, subject, subject, config["query"] == "archived",

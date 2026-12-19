@@ -19,6 +19,7 @@ from pydantic import Field, ValidationError, model_validator
 from ..agent_service.contracts import ServiceError, instant, utcnow
 from .modes import PROFESSIONAL, STANDARD, migrate, require_mode
 from .schemas import Closed
+from .task_submission import PRIVATE, forget, register
 
 Kind = Literal["user_statement", "preference", "watchlist", "constraint", "prediction", "inference"]
 MEMORY_KINDS = get_args(Kind)
@@ -332,6 +333,9 @@ class Memory:
     def task_owner(self, tid):
         with self.store.db() as con:
             row = con.execute("SELECT owner FROM memory_tasks WHERE task=?", (tid,)).fetchone()
+            expected = con.execute("SELECT body FROM state WHERE id=?||?", (PRIVATE, tid)).fetchone()
+            if expected and row != expected:
+                raise ServiceError("FORBIDDEN", "任务归属记录异常，无法打开")
         return row[0] if row else None
 
     def begin(self, owner, cid, tid, request, task):
@@ -350,6 +354,7 @@ class Memory:
                 "goal": request["goal"], "task": tid, "prediction": p}
         with self.store.db() as con:
             con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task)))
+            register(con, task, owner=owner, tid=tid)
             seq = con.execute("INSERT INTO conversation_turns(conversation,body) VALUES (?,?)", (cid, self.seal(turn))).lastrowid
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
             for item in request.get("remember", []):
@@ -366,6 +371,7 @@ class Memory:
     def bind_child(self, owner, cid, tid, *, task=None):
         with self.store.db() as con:
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
+            register(con, task, owner=owner, tid=tid)
             if task is not None:
                 con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task, ensure_ascii=False)))
                 # Claim the slot/event before the worker can start. A lost reply or
@@ -538,6 +544,7 @@ class Memory:
                             turn.pop("task")
                             con.execute("UPDATE conversation_turns SET body=? WHERE seq=?", (self.seal(turn), seq))
             con.execute("DELETE FROM task_events WHERE task_id=?", (tid,))
+            forget(con, tid)
             con.execute("DELETE FROM workflow_llm_turns WHERE task=?", (tid,))
             con.execute("DELETE FROM memory_tasks WHERE task=?", (tid,))
             con.execute("DELETE FROM tasks WHERE id=?", (tid,))

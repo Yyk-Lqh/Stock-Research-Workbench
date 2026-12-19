@@ -31,8 +31,9 @@ from .forecast_scope import register as register_forecast
 from .mcp_layer import MCPLayer
 from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, explicit_memory
 from .models import Budget, ModelAdapter, RoleBudget
-from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
+from .modes import MODES, PROFESSIONAL, STANDARD, TASK_SHAPE_SQL, require_mode, task_mode
 from .schemas import Closed
+from .task_submission import replay
 from .workflow import check_system_analysis, check_tool, freeze
 from .workflow_pauses import WorkflowPauses
 from .workflow_tools import authorized_mcp, check_forecast_facts, knowledge_context, knowledge_note, knowledge_window
@@ -163,7 +164,8 @@ class Orchestrator:
         self.pauses = WorkflowPauses(store)
         parked = self.pauses.ids()
         with self.store.db() as con:
-            previous_tasks = con.execute("SELECT id,body FROM tasks WHERE json_valid(body)").fetchall()
+            previous_tasks = con.execute(f"""SELECT id,body FROM tasks t WHERE CASE WHEN {TASK_SHAPE_SQL}
+                THEN json_extract(body,'$.status.state') IN ('submitted','working') END""").fetchall()
         for tid, body in previous_tasks:
             previous = json.loads(body)
             if previous["status"]["state"] in ("working", "submitted"):
@@ -320,17 +322,8 @@ class Orchestrator:
                 if bound_workflow != (workflow_ref["id"] if workflow_ref else None):
                     raise ServiceError("FORBIDDEN", "会话属于其他流程")
             if submission:
-                with self.store.db() as con:
-                    prior = con.execute("""
-                        SELECT t.body FROM tasks t JOIN memory_tasks m ON m.task=t.id
-                        WHERE m.owner=? AND m.conversation=?
-                          AND json_extract(t.body,'$.metadata.request.submission.scope')=?
-                    """, (owner, cid, submission["scope"])).fetchone()
-                if prior:
-                    saved = json.loads(prior[0])
-                    require_mode(task_mode(saved), mode)
-                    if saved["metadata"]["request"]["submission"]["fingerprint"] != submission["fingerprint"]:
-                        raise ServiceError("TASK_CONFLICT", "此提交标识已用于其他输入，请重新提交")
+                saved = replay(self.store, mode, owner, cid, submission["scope"], submission["fingerprint"])
+                if saved:
                     return saved
             if graph is not None:
                 key = graph.get("key") if isinstance(graph, dict) else None
@@ -338,14 +331,8 @@ class Orchestrator:
                 fingerprint = identity([workflow_ref, graph, knowledge_owner] if workflow_ref else
                                        [raw, graph, knowledge_owner] if knowledge_owner else [raw, graph])
                 if isinstance(key, str):
-                    with self.store.db() as con:
-                        prior = con.execute("SELECT body FROM tasks WHERE json_extract(body,'$.metadata.workflow.submission')=?",
-                                            (scope,)).fetchone()
-                    if prior:
-                        saved = json.loads(prior[0])
-                        require_mode(task_mode(saved), mode)
-                        if saved["metadata"]["workflow"]["fingerprint"] != fingerprint:
-                            raise ServiceError("WORKFLOW_CONFLICT", "此提交标识已用于其他输入或流程版本")
+                    saved = replay(self.store, mode, owner, raw.get("conversation_id"), scope, fingerprint)
+                    if saved:
                         return saved
             if not self.accepting:
                 raise ServiceError("SERVICE_STOPPING", "控制台正在停止，不再接收新的分析任务", True)

@@ -5,7 +5,7 @@ from datetime import date
 
 from ..agent_service.contracts import ServiceError
 from .execution import tool_counts
-from .modes import MODES, TASK_MODE_SQL
+from .modes import MODES, TASK_MODE_SQL, TASK_OWNER_SQL
 from .store import HISTORY_INDEX
 
 SOURCES = ("mcp", "local", "market", "http", "check", "chart", "report", "mail")
@@ -184,11 +184,11 @@ def page(store, owner, mode, query):
     if usage:
         scope = f"""WHERE e.task_id IN (
             SELECT t.id FROM memory_tasks m JOIN tasks t ON t.id=m.task
-            WHERE m.owner=? AND {TASK_MODE_SQL}=?
+            WHERE m.owner=? AND {TASK_OWNER_SQL} AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}=? END
         )"""
     else:
         scope = f"""JOIN memory_tasks m ON m.task=e.task_id JOIN tasks t ON t.id=e.task_id
-            WHERE m.owner=? AND {TASK_MODE_SQL}=?"""
+            WHERE m.owner=? AND {TASK_OWNER_SQL} AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}=? END"""
     # Reject unmatched bindings before extracting the rest of the event.
     search = ""
     values = [before, owner, mode]

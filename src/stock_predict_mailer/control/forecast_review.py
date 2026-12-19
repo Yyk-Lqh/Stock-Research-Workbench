@@ -12,7 +12,7 @@ from ..agent_service.contracts import instant
 from . import forecast_views
 from .forecast_scope import check_scope
 from .forecast_views import Reader, bounded, fail
-from .modes import STANDARD, TASK_MODE_SQL
+from .modes import STANDARD, TASK_MODE_SQL, TASK_OWNER_SQL
 from .personal_watchlist import canonical_symbol
 from .task_records import MAIN_RUN
 
@@ -82,14 +82,14 @@ def _links(store, owner):
                                  FROM task_events e INDEXED BY personal_forecast_event
                                  WHERE e.task_id=t.id AND {EVENT} ORDER BY e.seq LIMIT 1),{RECEIPT}) AS receipt
                 FROM tasks t INDEXED BY personal_forecast_task CROSS JOIN memory_tasks m
-                WHERE {ARTIFACT} AND m.task=t.id AND m.owner=:owner
+                WHERE {ARTIFACT} AND m.task=t.id AND m.owner=:owner AND {TASK_OWNER_SQL}
                 UNION ALL
                 SELECT t.rowid,t.id,{EVENT_KEY},{EVENT_RECEIPT}
                 FROM task_events e INDEXED BY personal_forecast_event CROSS JOIN memory_tasks m CROSS JOIN tasks t
                 WHERE {EVENT} AND m.task=e.task_id AND m.owner=:owner
                   AND NOT EXISTS (SELECT 1 FROM tasks t INDEXED BY personal_forecast_task
                                   WHERE t.id=e.task_id AND {ARTIFACT})
-                  AND t.id=e.task_id AND CASE WHEN json_valid(t.body) THEN {PERSONAL} ELSE 0 END
+                  AND t.id=e.task_id AND {TASK_OWNER_SQL} AND CASE WHEN json_valid(t.body) THEN {PERSONAL} ELSE 0 END
                   AND e.seq=(SELECT e.seq FROM task_events e INDEXED BY personal_forecast_event
                              WHERE e.task_id=t.id AND {EVENT} ORDER BY e.seq LIMIT 1)
             ), ranked AS (

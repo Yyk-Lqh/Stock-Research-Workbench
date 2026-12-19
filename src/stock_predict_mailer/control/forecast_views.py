@@ -3,7 +3,7 @@ from ..agent_service.contracts import ServiceError, decode, instant, number, str
 from ..agent_service.forecast_archive import KEY, MAX_READ, ForecastArchive
 from ..agent_service.input_evidence import canonical
 from .forecast_scope import check_scope
-from .modes import TASK_MODE_SQL, require_mode, task_mode
+from .modes import TASK_MODE_SQL, TASK_OWNER_SQL, TASK_SHAPE_SQL, require_mode, task_mode
 
 MAX_BODY = 2 * 1024 * 1024
 MAX_RESPONSE = 2 * 1024 * 1024
@@ -42,8 +42,9 @@ class Reader:
             fail("FORECAST_LIMIT", "预测任务查询超过读取预算，请缩小分页")
 
     def key(self, con, tid, *, scope=None):
-        row = con.execute("""SELECT substr(CAST(t.body AS BLOB),1,?),m.owner FROM tasks t
-                             LEFT JOIN memory_tasks m ON m.task=t.id WHERE t.id=?""", (MAX_BODY + 1, tid)).fetchone()
+        row = con.execute(f"""SELECT substr(CAST(t.body AS BLOB),1,?),m.owner FROM tasks t
+                             LEFT JOIN memory_tasks m ON m.task=t.id WHERE t.id=? AND {TASK_OWNER_SQL}""",
+                          (MAX_BODY + 1, tid)).fetchone()
         if row is None:
             fail("NOT_FOUND", "任务不存在")
         if scope is not None and row[1] != scope[0]:
@@ -122,7 +123,8 @@ def listing(store, owner=None, *, before=2**63 - 1, limit=20, state="all", mode=
         con.execute("BEGIN")
         rows = con.execute(f"""SELECT t.rowid,t.id FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id
                            WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?)
-                           AND (? IS NULL OR {TASK_MODE_SQL}=?)
+                           AND {TASK_OWNER_SQL}
+                           AND CASE WHEN ? IS NULL THEN 1 WHEN {TASK_SHAPE_SQL} THEN {TASK_MODE_SQL}=? END
                            ORDER BY t.rowid DESC LIMIT ?""",
                            (before, owner, mode, mode, limit + 1)).fetchall()
         for _, tid in rows[:limit]:

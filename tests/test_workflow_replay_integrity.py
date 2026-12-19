@@ -279,6 +279,24 @@ class WorkflowIntegrityTests(unittest.TestCase):
                 if status == 200:
                     self.assertEqual(response.json()["items"], [])
 
+    def test_matching_revision_cannot_claim_a_task_after_reassignment(self):
+        self.access()
+        published = workflow_chat.utcnow()
+        with patch.object(workflow_chat, "utcnow", return_value=published):
+            flow = self.save("同源", classification(), import_key="shared-source")
+        task = self.run_flow(flow, "行情 PRIVATE_FIRST")
+        other = self.server.engine.memory.owner(self.access())
+        with patch.object(workflow_chat, "utcnow", return_value=published):
+            second = self.save("同源", classification(), import_key="shared-source")
+        self.assertEqual(flow["revision"], second["revision"])
+        with self.server.store.db() as con:
+            con.execute("UPDATE memory_tasks SET owner=? WHERE task=?", (other, task["id"]))
+        for scope in ("", f"/revisions/{flow['revision']}"):
+            path = f"{BASE}/{second['id']}{scope}/runs"
+            page = self.client.get(path, headers=MODE).raise_for_status()
+            self.assertEqual(page.json()["items"], [])
+            self.assertEqual(self.client.get(path + "/" + task["id"], headers=MODE).status_code, 404)
+
     def update_title(self):
         return self.client.put(self.base, headers=MODE, json={
             "name": "新版", "base_revision": self.flow["revision"], "graph": classification()

@@ -446,7 +446,7 @@ def record_dispatch(progress, request, binding, step):
 
 def history(store, owner, binding, mode):
     """Bounded event projection for the current identity, without private task payloads."""
-    from .modes import MODES, TASK_MODE_SQL
+    from .modes import MODES, TASK_MODE_SQL, TASK_OWNER_SQL
 
     if mode not in MODES or not binding or len(binding) > 161:
         raise ServiceError("INVALID_INPUT", "请选择当前模式与工具")
@@ -454,14 +454,15 @@ def history(store, owner, binding, mode):
         rows = con.execute(f"""
             WITH recent AS (
                 SELECT t.id FROM tasks t JOIN memory_tasks m ON m.task=t.id
-                WHERE m.owner=? AND {TASK_MODE_SQL}=? ORDER BY t.rowid DESC LIMIT 100
+                WHERE m.owner=? AND {TASK_OWNER_SQL} AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}=? END
+                ORDER BY t.rowid DESC LIMIT 100
             )
             SELECT e.task_id, json_extract(e.body,'$.timestamp'), json_extract(e.body,'$.step'),
                    json_extract(e.body,'$.status'), json_extract(e.body,'$.duration_ms')
             FROM recent r JOIN task_events e ON e.task_id=r.id
-            WHERE json_extract(e.body,'$.kind') IN ('tool','tool_receipt')
+            WHERE CASE WHEN json_valid(e.body) THEN json_extract(e.body,'$.kind') IN ('tool','tool_receipt')
               AND json_extract(e.body,'$.status')!='running'
-              AND coalesce(json_extract(e.body,'$.binding'),json_extract(e.body,'$.tool'))=?
+              AND coalesce(json_extract(e.body,'$.binding'),json_extract(e.body,'$.tool'))=? END
             ORDER BY e.seq DESC LIMIT 12
         """, (owner, mode, binding)).fetchall()
     return {"items": [{"task": task, "timestamp": timestamp, "step": step, "status": status, "duration_ms": duration}
