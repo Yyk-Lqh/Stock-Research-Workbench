@@ -11,13 +11,14 @@ from contextlib import contextmanager, suppress
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import NamedTuple
 
 from cryptography.fernet import InvalidToken
 
 from ..agent_service.contracts import ServiceError, utcnow
 from ..core import atomic_write, timestamp
 from .aliases import expand
-from .availability import publication_metadata, row_available, visible_version
+from .availability import publication_metadata, row_metadata, visible_row, visible_version
 from .companies import company_key, company_labels, company_pattern, label_text
 from .embedding import LOCAL_EMBEDDING, EmbeddingAdapter, configuration, endpoint_base, index_identity, local_endpoint
 from .parsing import FORMATS, clean, parse, segment_options
@@ -106,6 +107,61 @@ def domain(logical):
     return logical.split("/", 1)[0].strip()
 
 
+def _window(as_of, cutoff_at, prior_day_only):
+    if type(prior_day_only) is not bool:
+        raise ServiceError("INVALID_INPUT", "当日资料限制须为布尔值")
+    try:
+        cutoff = timestamp(cutoff_at) if cutoff_at is not None else None
+    except (ValueError, TypeError, OverflowError):
+        raise ServiceError("INVALID_INPUT", "截止时间须包含时区") from None
+    if as_of is None:
+        cutoff = cutoff or utcnow()
+        as_of = cutoff.date().isoformat()
+    else:
+        as_of = day(as_of)
+    if cutoff is not None and cutoff.date().isoformat() != as_of:
+        raise ServiceError("INVALID_INPUT", "检索日期与截止时间不一致")
+    return as_of, cutoff
+
+
+class _Version(NamedTuple):
+    order: tuple[str, str, str]
+    document_id: str
+    metadata: dict
+    source_hash: str
+
+
+def _visible_versions(con, owner, as_of, cutoff, prior_day_only, *, domains=None, logical=None):
+    query = """SELECT d.id,d.logical,d.metadata,d.uploaded,d.hash FROM documents d
+        WHERE d.owner=? AND d.status='ready' AND d.step='indexed'
+        AND EXISTS (SELECT 1 FROM documents a WHERE a.owner=d.owner AND a.logical=d.logical
+                    AND a.active=1 AND a.status='ready')"""
+    args = [owner]
+    if logical is not None:
+        query += " AND d.logical=?"
+        args.append(logical)
+    selected = {}
+    for row in con.execute(query, args):
+        slot = row["logical"]
+        if domains is not None and domain(slot) not in domains:
+            continue
+        meta = json.loads(row["metadata"])
+        version = visible_version(meta, as_of, cutoff, prior_day_only)
+        if version is None:
+            continue
+        key = version, row["uploaded"], row["id"]
+        if slot not in selected or key > selected[slot].order:
+            selected[slot] = _Version(key, row["id"], meta, row["hash"])
+    return selected
+
+
+def _hit_metadata(meta, chunk):
+    fetched = meta.get("origin", {}).get("fetched_at")
+    return {**meta, **row_metadata(chunk), "entities": chunk.get("entities", {}),
+            **({"fetched_at": fetched} if fetched else {}),
+            "stock_codes": sorted(set(meta["stock_codes"] + chunk.get("stock_codes", [])))}
+
+
 def domain_scope(domains):
     if domains is None:
         return None
@@ -176,7 +232,7 @@ PROFILE = {"name": "通用资料库", "description": "", "icon": "library", "top
 RETRIEVAL_MODES = ("auto", "lexical")
 RECALL_HISTORY_LIMIT = 100
 SEARCHABLE_CHUNKS = """FROM chunks c JOIN documents d ON c.doc=d.id AND c.owner=d.owner
-    WHERE d.owner=? AND d.status='ready' AND d.logical IN
+    WHERE d.owner=? AND d.status='ready' AND d.step='indexed' AND d.logical IN
     (SELECT logical FROM documents WHERE owner=? AND active=1)"""
 # A worker beats at least every ten seconds while idle; ninety seconds of silence
 # means it is gone and the queue is stalled, not merely busy with a large file.
@@ -432,6 +488,7 @@ class Knowledge:
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = self._row(con, owner, did)
+            self._require_readable(row)
             state = json.loads(row["extraction"]) if row["extraction"] else None
             current_digest = self.review_digest(row)
             if decision is not None:
@@ -455,7 +512,7 @@ class Knowledge:
         with self.db() as con:
             con.execute("BEGIN IMMEDIATE")
             row = self._row(con, owner, did)
-            if row["active"] or row["status"] not in ("failed", "review", "rejected"):
+            if row["active"] or row["step"] == "retired" or row["status"] not in ("failed", "review", "rejected"):
                 raise ServiceError("INVALID_STATE", "仅未发布的失败、待审阅或已拒绝版本可重新入队")
             step = "chunked" if row["draft"] else "parsed" if row["parsed"] else "received"
             con.execute("UPDATE documents SET status='pending',step=?,error=NULL WHERE id=? AND owner=?", (step, did, owner))
@@ -635,6 +692,11 @@ class Knowledge:
             raise ServiceError("NOT_FOUND", "资料不存在或无权访问")
         return row
 
+    @staticmethod
+    def _require_readable(row):
+        if row["status"] == "deleting":
+            raise ServiceError("NOT_FOUND", "资料正在删除，仅保留重试入口")
+
     def _summary(self, row, detail=False):
         # Shared by document() and catalog(): one row in, the same list shape out.
         result = {k: row[k] for k in ("id", "logical", "filename", "hash", "uploaded", "status", "step", "error", "active")}
@@ -653,6 +715,8 @@ class Knowledge:
             if detail:
                 con.execute("BEGIN")
             row = dict(self._row(con, owner, did))
+            if detail:
+                self._require_readable(row)
             result = self._summary(row, detail)
             if detail:
                 chunks = [json.loads(r[0]) for r in con.execute("SELECT body FROM chunks WHERE doc=? AND owner=? ORDER BY ordinal", (did, owner))]
@@ -723,17 +787,75 @@ class Knowledge:
             return [dict(row) for row in con.execute("SELECT id,logical,active,status,uploaded FROM documents WHERE owner=? AND logical=? ORDER BY uploaded,id",
                                                      (owner, logical))]
 
-    def citation(self, owner, citation_id):
+    def citation(self, owner, citation_id, *, as_of=None, cutoff_at=None, prior_day_only=False, allow_label_source=False):
+        """Open a stored reference or require the exact version selected at a research cutoff."""
+        self.check_owner(owner)
+        window = None
+        if as_of is not None or cutoff_at is not None:
+            window = (*_window(as_of, cutoff_at, prior_day_only), prior_day_only)
+        with self.db() as con:
+            con.execute("BEGIN")
+            return self._citation(con, owner, citation_id, window, allow_label_source=allow_label_source)
+
+    def _citation(self, con, owner, citation_id, window, *, allow_label_source=False, compact=False):
         if not isinstance(citation_id, str) or not re.fullmatch(r"(?:[a-f0-9]{32}|[a-f0-9]{64}):[0-9]{1,8}", citation_id):
             raise ServiceError("INVALID_INPUT", "引用 ID 无效")
         did, ordinal = citation_id.split(":")
-        item = self.document(owner, self.resolve_document(owner, did))
-        with self.db() as con:
-            row = con.execute("SELECT body FROM chunks WHERE doc=? AND owner=? AND ordinal=?",
-                              (item["id"], owner, int(ordinal))).fetchone()
+        resolved = historical_document_id(owner, did) if len(did) == 64 else did
+        row = con.execute("""SELECT d.id,d.logical,d.filename,d.hash,d.metadata,c.id AS chunk_id,c.body
+            FROM documents d JOIN chunks c ON c.doc=d.id AND c.owner=d.owner
+            WHERE d.owner=? AND d.id=? AND d.status='ready' AND d.step='indexed' AND c.ordinal=?""",
+                          (owner, resolved, int(ordinal))).fetchone()
         if row is None:
-            raise ServiceError("NOT_FOUND", "引用不存在或已删除")
-        return {"citation_id": citation_id, "document": item, "chunk": json.loads(row[0])}
+            raise ServiceError("NOT_FOUND", "引用不存在或已撤销")
+        meta = json.loads(row["metadata"])
+        if resolved != did and meta.get("legacy", {}).get("id") != did:
+            raise ServiceError("NOT_FOUND", "历史资料不存在或无权访问")
+        chunk = json.loads(row["body"])
+        if window:
+            as_of, cutoff, prior_day_only = window
+            slot = row["logical"]
+            selected = _visible_versions(con, owner, as_of, cutoff, prior_day_only, logical=slot).get(slot)
+            if not selected or (selected.document_id != resolved and not (
+                    allow_label_source and selected.metadata.get("company_labels_from") == resolved
+                    and selected.source_hash == row["hash"])):
+                raise ServiceError("NOT_FOUND", "该版本在指定时点不可引用")
+            if visible_version({**meta, **row_metadata(chunk)}, as_of, cutoff, prior_day_only) is None:
+                raise ServiceError("NOT_FOUND", "该分段在指定时点不可引用")
+        if compact:
+            # Model-bound checks do not need the full parsed draft, reviews or original document.
+            item = {"id": resolved, "hash": row["hash"], "filename": row["filename"], "metadata": meta}
+        else:
+            item = self._summary(self._row(con, owner, resolved))
+        return {"citation_id": citation_id, "document": item, "chunk": chunk,
+                **({"chunk_id": row["chunk_id"]} if window else {})}
+
+    def check_hit(self, owner, hit, *, as_of, cutoff_at=None, prior_day_only=False, excerpt_limit=None):
+        self.check_hits(owner, [hit], as_of=as_of, cutoff_at=cutoff_at,
+                        prior_day_only=prior_day_only, excerpt_limit=excerpt_limit)
+
+    def check_hits(self, owner, hits, *, as_of, cutoff_at=None, prior_day_only=False, excerpt_limit=None):
+        """Verify the complete evidence bundle in a single read snapshot before model or report use."""
+        if not as_of:
+            raise ServiceError("NOT_FOUND", "引用缺少检索时点")
+        self.check_owner(owner)
+        window = (*_window(as_of, cutoff_at, prior_day_only), prior_day_only)
+        with self.db() as con:
+            con.execute("BEGIN")
+            for hit in hits:
+                found = self._citation(con, owner, hit["citation_id"], window, compact=True)
+                doc, chunk = found["document"], found["chunk"]
+                expected = chunk["text"]
+                if excerpt_limit and expected != hit["text"]:
+                    expected = expected.encode()[:excerpt_limit].decode(errors="ignore")
+                meta = _hit_metadata(doc["metadata"], chunk)
+                if (doc["id"] != hit["document_id"] or doc["id"] != hit.get("source_version", doc["id"])
+                        or doc["hash"] != hit["source_hash"] or doc["filename"] != hit["filename"]
+                        or chunk["location"] != hit["location"] or expected != hit["text"]
+                        or ("heading" in hit and hit["heading"] != chunk.get("heading", ""))
+                        or ("parent_context" in hit and hit["parent_context"] != chunk.get("parent_context"))
+                        or any(k not in meta or meta[k] != v for k, v in hit["metadata"].items())):
+                    raise ServiceError("NOT_FOUND", "引用内容或来源已变化")
 
     def resolve_document(self, owner, did):
         if isinstance(did, str) and re.fullmatch(r"[a-f0-9]{64}", did):
@@ -746,6 +868,7 @@ class Knowledge:
 
     def original(self, owner, did):
         item = self.document(owner, did)
+        self._require_readable(item)
         if "legacy" in item["metadata"]:
             raise ServiceError("NOT_FOUND", "旧库仅保存文本分段，原始文件不可用")
         try:
@@ -859,7 +982,7 @@ class Knowledge:
                     config_blob = con.execute("SELECT config FROM owners WHERE owner=?", (owner,)).fetchone()[0]
                     self._authorize_generation(self.opened(active["config"]), self._embedding_config(config_blob), require_current=True)
                 newer = con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND status='ready'
-                    AND step='indexed' AND (uploaded,id) > (?,?) LIMIT 1""",
+                    AND step IN ('indexed','retired') AND (uploaded,id) > (?,?) LIMIT 1""",
                     (owner, row["logical"], row["uploaded"], did)).fetchone()
                 if parent:
                     self._require_company_label_source(con, owner, row["logical"], parent)
@@ -867,6 +990,12 @@ class Knowledge:
                         raise ServiceError("LABEL_SOURCE_CHANGED", ERRORS["LABEL_SOURCE_CHANGED"])
                 publish = meta.get("legacy", {}).get("active", True) and not newer
                 if publish:
+                    # Older databases had no distinct retirement marker. A logical document with
+                    # no active version must not regain its old indexed history on a later upload.
+                    con.execute("""UPDATE documents SET step='retired' WHERE owner=? AND logical=?
+                        AND status='ready' AND step='indexed' AND NOT EXISTS (
+                            SELECT 1 FROM documents WHERE owner=? AND logical=? AND active=1)""",
+                                (owner, row["logical"], owner, row["logical"]))
                     con.execute("UPDATE documents SET active=0 WHERE owner=? AND logical=?", (owner, row["logical"]))
                 for ordinal, chunk in enumerate(draft["chunks"]):
                     chunk["stock_codes"] = sorted(set(stock_codes(chunk["text"]) + [
@@ -1111,6 +1240,15 @@ class Knowledge:
                 "waiting": counts["pending"] + counts["processing"],
                 "attention": attention, "worker": worker}
 
+    @staticmethod
+    def _retire_history(con, owner, row):
+        # An unfinished older import must not republish after its successor has been withdrawn.
+        con.execute("""UPDATE documents SET active=0,step='retired',claim=NULL,
+            status=CASE WHEN status='ready' THEN 'ready' ELSE 'rejected' END
+            WHERE owner=? AND logical=? AND ((status='ready' AND step='indexed') OR
+                (status IN ('pending','processing','failed','review') AND (uploaded,id)<=(?,?)))""",
+                    (owner, row["logical"], row["uploaded"], row["id"]))
+
     def retire(self, owner, did):
         # Withdraws a version from retrieval while keeping its encrypted original:
         # deletion cannot be undone, so "revoke" must not be mapped onto it. Older
@@ -1121,14 +1259,17 @@ class Knowledge:
             row = self._row(con, owner, did)
             if not row["active"]:
                 raise ServiceError("INVALID_STATE", "该版本未激活，无需撤销")
-            con.execute("UPDATE documents SET active=0 WHERE id=? AND owner=?", (did, owner))
+            self._retire_history(con, owner, row)
             con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         return {"id": did, "status": "retired"}
 
     def delete(self, owner, did):
         self.ensure(owner)
         with self.db() as con:
-            self._row(con, owner, did)
+            con.execute("BEGIN IMMEDIATE")
+            row = self._row(con, owner, did)
+            if row["active"]:
+                self._retire_history(con, owner, row)
             con.execute("UPDATE documents SET active=0,status='deleting',claim=NULL WHERE owner=? AND id=?", (owner, did))
             con.execute("UPDATE owners SET revision=revision+1 WHERE owner=?", (owner,))
         try:
@@ -1174,13 +1315,7 @@ class Knowledge:
         if topic is not None and (not isinstance(topic, str) or not 1 <= len(topic.strip()) <= 100):
             raise ServiceError("INVALID_INPUT", "主题标签须为 1–100 字符")
         topic_key = topic.strip().casefold() if topic else None
-        try:
-            cutoff = timestamp(cutoff_at) if cutoff_at is not None else None
-        except (ValueError, TypeError, OverflowError):
-            raise ServiceError("INVALID_INPUT", "截止时间须包含时区") from None
-        as_of = day(as_of or (cutoff or utcnow()).date().isoformat())
-        if cutoff is not None and cutoff.date().isoformat() != as_of:
-            raise ServiceError("INVALID_INPUT", "检索日期与截止时间不一致")
+        as_of, cutoff = _window(as_of, cutoff_at, prior_day_only)
         start_date = day(start_date) if start_date else None
         # 空列表代表「什么都不许读」，与 None（不限制）必须区分开。
         allowed_domains = domain_scope(domains)
@@ -1191,33 +1326,14 @@ class Knowledge:
         entity_key = flat(entity) if entity and not stock else None
         with self.db() as con:
             con.execute("BEGIN")
-            versions = con.execute("SELECT id,logical,metadata,uploaded FROM documents WHERE owner=? AND status='ready' AND logical IN (SELECT logical FROM documents WHERE owner=? AND active=1)", (owner, owner)).fetchall()
-            selected, registry, stocks = {}, {}, {}
-            for version in versions:
-                # 权限过滤必须在排名与 limit 之前：先筛再截断，才不会被越权资料占用名额。
-                if allowed_domains is not None and domain(version["logical"]) not in allowed_domains:
-                    continue
-                meta = json.loads(version["metadata"])
-                version_time = visible_version(meta, as_of, cutoff, prior_day_only)
-                if version_time is None:
-                    continue
-                # 主体注册表只由当前可读的版本构成：锚点指向读不到的资料，等于把人引向 403。
-                if stock:
-                    for name in meta["companies"]:
-                        registry.setdefault(name, set()).add(version["logical"])
-                    for code in meta["stock_codes"]:
-                        stocks.setdefault(code, set()).add(version["logical"])
-                key = (version_time, version["uploaded"], version["id"])
-                if version["logical"] not in selected or key > selected[version["logical"]][0]:
-                    selected[version["logical"]] = (key, version["id"])
-            selected_ids = {v[1] for v in selected.values()}
-            rows = con.execute("SELECT c.id,c.doc,c.ordinal,c.body,d.filename,d.metadata,d.hash,d.logical FROM chunks c JOIN documents d ON d.id=c.doc WHERE c.owner=? AND d.owner=?", (owner, owner)).fetchall()
-            rows = [r for r in rows if r["doc"] in selected_ids]
-            anchors = entity_anchors(query, entity, stock_code, registry, stocks) if stock else []
-            anchor_names = {item["value"] for item in anchors}
-            # 锚点落在槽位上，再映射回本次真正可读的那个版本：否则锚点会指向旧版本。
-            anchor_docs = {selected[slot][1] for item in anchors for slot in item["slots"] if slot in selected}
-            relations = [dict(r) for r in con.execute("SELECT r.* FROM relations r JOIN documents d ON r.doc=d.id WHERE r.owner=? AND d.owner=?", (owner, owner)) if r["doc"] in selected_ids] if stock else []
+            revision = con.execute("SELECT revision FROM owners WHERE owner=?", (owner,)).fetchone()[0]
+            selected = _visible_versions(con, owner, as_of, cutoff, prior_day_only, domains=allowed_domains)
+            selected_ids = packed([v.document_id for v in selected.values()])
+            rows = con.execute("""SELECT c.id,c.doc,c.ordinal,c.body,d.filename,d.hash,d.logical
+                FROM chunks c JOIN documents d ON d.id=c.doc
+                WHERE c.owner=? AND d.owner=? AND c.doc IN (SELECT value FROM json_each(?))""", (owner, owner, selected_ids))
+            relations = [dict(r) for r in con.execute("""SELECT * FROM relations WHERE owner=?
+                AND doc IN (SELECT value FROM json_each(?))""", (owner, selected_ids))] if stock else []
             active = (con.execute("SELECT * FROM generations WHERE owner=? AND status='active'", (owner,)).fetchone()
                       if retrieval == "auto" else None)
             eligible = []
@@ -1227,7 +1343,7 @@ class Knowledge:
                     file_format = "html"
                 if document_format and file_format != document_format:
                     continue
-                meta = json.loads(row["metadata"])
+                meta = selected[row["logical"]].metadata
                 if topic_key and not any(tag.casefold() == topic_key for tag in meta.get("topics", [])):
                     continue
                 if start_date and (not meta["document_date"] or meta["document_date"] < start_date):
@@ -1235,21 +1351,34 @@ class Knowledge:
                 chunk = json.loads(row["body"])
                 if entity_key and not any(entity_key in flat(value) for value in (chunk["text"], *meta["companies"])):
                     continue
-                if not row_available(chunk.get("data_date"), as_of, prior_day_only):
+                if not visible_row(row_metadata(chunk), as_of, cutoff, prior_day_only):
                     continue
                 if start_date and chunk.get("data_date") and chunk["data_date"] < start_date:
                     continue
                 if stock_code and not set(stock_codes(stock_code, explicit=True)) & set(meta["stock_codes"] + chunk.get("stock_codes", [])):
                     continue
-                eligible.append({**dict(row), **chunk, "metadata": meta, "document_format": file_format,
-                                 "anchored": row["doc"] in anchor_docs})
+                eligible.append({**dict(row), **chunk, "metadata": meta, "document_format": file_format})
+            registry, stocks = {}, {}
+            # Derive anchors only from the selected versions with at least one visible row.
+            if stock:
+                for slot in dict.fromkeys(row["logical"] for row in eligible):
+                    meta = selected[slot].metadata
+                    for name in meta["companies"]:
+                        registry.setdefault(name, set()).add(slot)
+                    for code in meta["stock_codes"]:
+                        stocks.setdefault(code, set()).add(slot)
+            anchors = entity_anchors(query, entity, stock_code, registry, stocks) if stock else []
+            anchor_names = {item["value"] for item in anchors}
+            anchor_docs = {selected[slot].document_id for item in anchors for slot in item["slots"] if slot in selected}
+            for row in eligible:
+                row["anchored"] = row["doc"] in anchor_docs
             company, query_text = general_company_topic(query, eligible) if general_auto else (None, query)
             if company:
                 subject_key, pattern = company_key(company), company_pattern(company)
                 eligible = [row for row in eligible if company_context_matches(row, subject_key, pattern)]
             ids = {row["id"] for row in eligible}
-            vecs = {r[0]: json.loads(r[1]) for r in con.execute("SELECT chunk,vector FROM vectors WHERE generation=?", (active["id"],))
-                    if r[0] in ids} if active and ids else {}
+            vecs = {r[0]: json.loads(r[1]) for r in con.execute("""SELECT chunk,vector FROM vectors
+                WHERE generation=? AND chunk IN (SELECT value FROM json_each(?))""", (active["id"], packed(list(ids))))} if active and ids else {}
             # 传了主体却一条都没连上：多半是填了简称，直接说清楚，别让它退化成空结果。
             unmatched = stock and bool(entity) and not any(
                 item["source"] == "param" and item["slots"] for item in anchors) and not any(entity in row["text"] for row in eligible)
@@ -1286,7 +1415,10 @@ class Knowledge:
                         continue
                     local.append((row["id"], exact, coverage))
                 ranks = {cid: i + 1 for i, (cid, _, _) in enumerate(sorted(local, key=lambda row: (-row[1], -row[2], row[0])))}
-        relations = [r for r in relations if r["chunk"] in ids and (not r["valid_from"] or r["valid_from"] <= as_of)
+        current_docs = {v.document_id for v in selected.values()
+                        if not v.metadata.get("valid_to") or v.metadata["valid_to"] >= as_of} if relations else set()
+        relations = [r for r in relations if r["chunk"] in ids and r["doc"] in current_docs
+                     and (not r["valid_from"] or r["valid_from"] <= as_of)
                      and (not r["valid_to"] or r["valid_to"] >= as_of)]
         seeds = anchor_names | {v for r in relations for v in (r["subject"], r["object"]) if flat(v) in flat(query)}
         linked, edges = set(seeds), []
@@ -1357,8 +1489,8 @@ class Knowledge:
                                 "filename": row["filename"], "text": row["text"], "location": row["location"],
                                 "heading": row.get("heading", ""), "document_format": row["document_format"],
                                 "fields": row["fields"], "extractions": row.get("extractions", []),
-                                "semantic_reviewed": row.get("semantic_reviewed", False), "metadata": {**meta, "data_date": row.get("data_date"),
-                                    "entities": row.get("entities", {}), "stock_codes": sorted(set(meta["stock_codes"] + row.get("stock_codes", [])))}, "score": score, "warnings": item_warnings,
+                                "semantic_reviewed": row.get("semantic_reviewed", False), "metadata": _hit_metadata(meta, row),
+                                "score": score, "warnings": item_warnings,
                                 "ranking": {"keyword_rank": ranks.get(cid), "vector_rank": vector_ranks.get(cid),
                                             "vector_similarity": round(similarities[cid], 6) if cid in vector_ranks else None,
                                             "stock_context": graph},
@@ -1384,24 +1516,28 @@ class Knowledge:
             if item["chunk_id"] not in shown:
                 shown.add(item["chunk_id"])
                 chosen.append(item)
-        groups = []
+        groups = {}
         for item in results:
-            group = next((g for g in groups if g["logical"] == item["logical"]), None)
+            group = groups.get(item["logical"])
             if group is None:
                 meta = item["metadata"]
                 group = {"logical": item["logical"], "document_id": item["document_id"], "filename": item["filename"],
                          "document_date": meta["document_date"], "available_date": meta["available_date"],
                          "valid_to": meta["valid_to"], "expired": item["expired"],
                          "hits": 0, "shown": 0, "best_citation": item["citation_id"]}
-                groups.append(group)
+                groups[item["logical"]] = group
             group["hits"] += 1
             group["shown"] += 1 if item["chunk_id"] in shown else 0
-        order = {item["chunk_id"]: index for index, item in enumerate(chosen)}
-        chosen.sort(key=lambda item: (next(i for i, g in enumerate(groups) if g["logical"] == item["logical"]), order[item["chunk_id"]]))
+        order = {slot: index for index, slot in enumerate(groups)}
+        chosen.sort(key=lambda item: order[item["logical"]])
         chosen_ids = {r["chunk_id"] for r in chosen}
+        # Ranking can outlive a concurrent withdrawal, deletion or publication during embedding.
+        with self.db() as con:
+            if con.execute("SELECT revision FROM owners WHERE owner=?", (owner,)).fetchone()[0] != revision:
+                raise ServiceError("INDEX_CHANGED", "检索期间资料或授权发生变化，请重新检索", True)
         return {"query": query, "aliases": aliases, "anchors": anchors, "as_of": as_of, "start_date": start_date, "results": chosen,
-                **({"cutoff_at": cutoff_at, "prior_day_only": prior_day_only} if cutoff else {}),
-                "groups": [g for g in groups if g["shown"]], "logical_total": len(groups), "limit": limit,
+                **({"cutoff_at": cutoff_at or cutoff.isoformat(), "prior_day_only": prior_day_only} if cutoff else {}),
+                "groups": [g for g in groups.values() if g["shown"]], "logical_total": len(groups), "limit": limit,
                 "retrieval_mode": effective_mode, "preset": preset,
                 "domains": sorted(allowed_domains) if allowed_domains is not None else None,
                 "relations": [r for r in edges if r["chunk"] in chosen_ids], "warnings": warnings}

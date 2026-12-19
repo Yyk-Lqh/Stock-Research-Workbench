@@ -612,8 +612,11 @@ class Orchestrator:
             budget.calls, budget.reserved_usd = resume["calls"], resume["reserved"]
             progress.steps, progress.tools, progress.retries = resume["steps"], resume["tools"], resume["retries"]
         if (cid := request.get("conversation_id")) and not (workflow and workflow.get("variables")):
+            from .workflow_runtime import _historical
+
             owner = request["_owner"]
-            budget.memory_context = lambda size: self.memory.context(owner, cid, request, size, progress)
+            historical = bool(workflow and _historical(workflow))
+            budget.memory_context = lambda size: self.memory.context(owner, cid, request, size, progress, historical=historical)
         entry = self.active.get(tid)
 
         def persist(state, **details):
@@ -889,17 +892,13 @@ class Orchestrator:
             # Keep whole excerpts: never silently truncate financial statements.
             for item in knowledge_result["results"]:
                 try:
-                    current = self.knowledge.citation(owner, item["citation_id"])
-                    versions = self.knowledge.versions(owner, current["document"]["logical"])
+                    self.knowledge.check_hit(owner, item, as_of=knowledge_result["as_of"],
+                                             cutoff_at=knowledge_result.get("cutoff_at"),
+                                             prior_day_only=knowledge_result.get("prior_day_only", False))
                 except ServiceError as exc:
                     if exc.code not in ("FORBIDDEN", "NOT_FOUND"):
                         raise
-                    notes.append("KNOWLEDGE_UNAVAILABLE：本轮引用已删除或授权失效。")
-                    continue
-                if not any(version["active"] for version in versions):
-                    notes.append("KNOWLEDGE_UNAVAILABLE：本轮引用所在资料已停用。")
-                    continue
-                if current["document"]["status"] != "ready" or current["document"]["hash"] != item["source_hash"] or current["document"]["metadata"] != {k: v for k, v in item["metadata"].items() if k in current["document"]["metadata"]}:
+                    notes.append("KNOWLEDGE_UNAVAILABLE：引用已停用、版本变化或授权失效。")
                     continue
                 entry = {k: item[k] for k in ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust")}
                 if "library_id" in item:

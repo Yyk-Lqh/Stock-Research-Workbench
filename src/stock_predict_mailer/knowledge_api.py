@@ -169,6 +169,13 @@ def ingest_document(cfg: Config, path: Path, published_at: str, available_at: st
     return {"document_id": ids.get(cfg.principal) or next(iter(ids.values())), "status": "created"}
 
 
+def _source_times(metadata):
+    source = metadata.get("legacy", metadata)
+    return {"published_at": source.get("published_at") or metadata.get("document_date") or "",
+            "available_at": source.get("available_at") or metadata.get("origin", {}).get("fetched_at")
+            or metadata.get("available_date") or ""}
+
+
 def retrieve(cfg: Config, query: str, cutoff: str, limit: int = 5) -> list[dict]:
     if not query.strip() or not 1 <= limit <= 20:
         raise ValueError("nonempty query and limit 1..20 required")
@@ -177,8 +184,7 @@ def retrieve(cfg: Config, query: str, cutoff: str, limit: int = 5) -> list[dict]
     return [{"chunk_id": item["chunk_id"], "document_id": item["document_id"],
              "ordinal": int(item["citation_id"].split(":")[1]), "content": item["text"],
              "sha256": digest(item["text"].encode("utf-8")), "title": item["filename"],
-             "published_at": item["metadata"].get("legacy", item["metadata"]).get("published_at") or item["metadata"].get("document_date") or "",
-             "available_at": item["metadata"].get("legacy", item["metadata"]).get("available_at") or item["metadata"].get("available_date") or "",
+             **_source_times(item["metadata"]),
              "score": item["score"], "citation_id": item["citation_id"],
              "warnings": item.get("warnings", [])} for item in found["results"]]
 
@@ -187,30 +193,24 @@ def validate_citations(cfg: Config, evidence: list[dict], cutoff: str) -> None:
     as_of = _as_of(cutoff)
     kb, owner = _context(cfg)
     for item in evidence:
-        if digest(item["content"].encode("utf-8")) != item["sha256"]:
+        if (not isinstance(item, dict) or not isinstance(item.get("content"), str)
+                or digest(item["content"].encode("utf-8")) != item.get("sha256")):
             raise ValueError("citation content mismatch")
         try:
-            found = kb.citation(owner, item["citation_id"])
+            found = kb.citation(owner, item.get("citation_id"), as_of=as_of, cutoff_at=cutoff,
+                                prior_day_only=True, allow_label_source=True)
         except ServiceError:
             raise ValueError("citation revoked, unauthorized or not yet available") from None
         if found["chunk"].get("text") != item["content"]:
             raise ValueError("citation content mismatch")
-        metadata = found["document"]["metadata"]
-        historical = len(item["citation_id"].split(":")[0]) == 64
-        if historical:
-            available = (found["chunk"].get("legacy_chunk_id") == item["chunk_id"] and
-                         timestamp(metadata["legacy"]["available_at"]) <= timestamp(cutoff))
-        else:
-            available = _available({**metadata, "data_date": found["chunk"].get("data_date")}, as_of, timestamp(cutoff))
         document = found["document"]
-        active = document["active"]
-        if not active and available and document["status"] == "ready":
-            with kb.db() as con:
-                active = con.execute("""SELECT 1 FROM documents WHERE owner=? AND logical=? AND hash=?
-                    AND active=1 AND status='ready' AND json_extract(metadata,'$.company_labels_from')=?""",
-                                     (owner, document["logical"], document["hash"], document["id"])).fetchone()
-        if not active or not available:
-            raise ValueError("citation revoked, unauthorized or not yet available")
+        metadata = document["metadata"]
+        did, ordinal = item["citation_id"].split(":")
+        chunk_id = found["chunk"].get("legacy_chunk_id") if len(did) == 64 else found["chunk_id"]
+        fields = {"document_id": did, "ordinal": int(ordinal), "title": document["filename"], **_source_times(metadata)}
+        if (type(item.get("chunk_id")) is not int or item["chunk_id"] != chunk_id
+                or any(key in item and (type(item[key]) is not type(value) or item[key] != value) for key, value in fields.items())):
+            raise ValueError("citation source mismatch")
 
 
 def revoke(cfg: Config, document_id: str) -> None:
@@ -222,13 +222,19 @@ def revoke(cfg: Config, document_id: str) -> None:
         raise ValueError("unknown document") from None
     with kb.db() as con:
         con.execute("BEGIN IMMEDIATE")
-        row = con.execute("SELECT logical,metadata FROM documents WHERE owner=? AND id=?", (owner, document_id)).fetchone()
-        if row is None:
+        # A grant can exclude the issuer. Permit revocation without reading another owner's copy.
+        row = con.execute("""SELECT logical,json_extract(metadata,'$.origin.grant') AS grant_key,
+            json_extract(metadata,'$.origin.issuer') AS issuer FROM documents WHERE id=? AND
+            (owner=? OR (json_extract(metadata,'$.origin.issuer')=? AND json_extract(metadata,'$.origin.grant') IS NOT NULL))""",
+                          (document_id, owner, owner)).fetchone()
+        if row is None or (row["grant_key"] and row["issuer"] != owner):
             raise ValueError("unknown document")
-        origin = json.loads(row["metadata"]).get("origin", {})
         clauses = "owner=? AND (id=? OR json_extract(metadata,'$.company_labels_from')=?)"
         parameters = [owner, document_id, document_id]
-        if origin.get("issuer") == owner and origin.get("grant"):
-            clauses, parameters = "logical=? AND json_extract(metadata,'$.origin.grant')=?", [row["logical"], origin["grant"]]
-        changed = con.execute(f"UPDATE documents SET active=0 WHERE active=1 AND {clauses} RETURNING owner", parameters)
+        if row["grant_key"]:
+            clauses = "logical=? AND json_extract(metadata,'$.origin.issuer')=? AND json_extract(metadata,'$.origin.grant')=?"
+            parameters = [row["logical"], owner, row["grant_key"]]
+        changed = con.execute(f"""UPDATE documents SET active=0,step='retired',claim=NULL,
+            status=CASE WHEN status='ready' THEN 'ready' ELSE 'rejected' END
+            WHERE status!='deleting' AND step NOT IN ('retired','attachment') AND {clauses} RETURNING owner""", parameters)
         con.executemany("UPDATE owners SET revision=revision+1 WHERE owner=?", [(item,) for item in {r[0] for r in changed}])

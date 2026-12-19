@@ -739,7 +739,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
                         found = operation(owner, **data)
                         if route == ["rag"]:
-                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id))
+                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id, owner=owner))
                         self.output(found)
                     elif len(route) == 2 and route[0] == "citations" and method == "GET":
                         self.output(kb.citation(owner, route[1]))
