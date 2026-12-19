@@ -65,7 +65,16 @@
     assert(writes.length === 0 && beforeSave.allowed_tools.includes('revoke_read') && !beforeSave.allowed_tools.includes('new_read'),
       'Reading discovery and editing local controls do not persist grants');
     editor.querySelector('form').requestSubmit();
-    await wait(() => editor.querySelector('[role="status"]').textContent.includes('模拟保存错误'), 'save validation error');
+    const notice = editor.querySelector('footer [role="status"]');
+    await wait(() => notice.textContent.includes('模拟保存错误'), 'save validation error');
+    const bounds = notice.closest('footer').getBoundingClientRect(), frame = editor.getBoundingClientRect();
+    assert(document.activeElement === notice && notice.dataset.state === 'error', 'Save error did not receive focus');
+    assert(notice.checkVisibility() && bounds.top >= frame.top && bounds.bottom <= frame.bottom &&
+      bounds.left >= frame.left && bounds.right <= frame.right, 'Save error is outside the visible dialog');
+    assert(writes.length === 1 && !editor.textContent.includes('fixture-credential'), 'Permission save leaked or repeated');
+    window.standardToolsQA.stage = 'mcp-save-failed';
+    await wait(() => window.standardToolsContinue === 'mcp-save-failed', 'save error screenshot');
+    window.standardToolsQA.stage = 'running';
     assert(grant('new_read').value === 'read' && grant('new_mail').value === 'email' && grant('revoke_read').value === 'deny',
       'A failed save must retain all draft changes');
     assert((await readServer()).allowed_tools.includes('revoke_read'), 'A failed save must leave the stored grants intact');
@@ -73,6 +82,7 @@
     editor.querySelector('form').requestSubmit();
     await wait(() => !editor.open, 'explicit save and close');
     const saved = await readServer();
+    assert(writes.length === 2, 'Each explicit save must send exactly one request');
     assert(saved.allowed_tools.join(',') === 'keep_read,old_deny,new_read,new_mail', 'Only explicit grants and revocations update the allowlist');
     assert(saved.effects.keep_read === 'read' && saved.effects.new_read === 'read' && saved.effects.new_mail === 'email' &&
       saved.effects.revoke_read === 'deny' && saved.effects.old_deny === 'deny' && saved.effects.hidden_deny === 'deny' &&
@@ -80,6 +90,38 @@
     assert(saved.allowed_resources.join(',') === 'fixture://kept' && saved.has_secret && !Object.hasOwn(writes.at(-1), 'auth_token'),
       'Saving tool grants preserves resources and the stored credential');
     checks.push('发现结果默认拒绝；保存失败保留草稿；显式保存更新只读与邮件授权和撤销，并保留旧拒绝、资源和凭据');
+
+    // The real service must reject a stale discovery token after the profile
+    // PUT succeeds. Never repeat the write to retry a separate review.
+    discovery.discovery_token = 'fixture-stale-review';
+    const updated = await wait(() => [...document.querySelectorAll('[data-resource-type="mcp"]')]
+      .find(item => item.textContent.includes(fixture.name)), 'updated service card');
+    button(updated, '测试与发现').click();
+    const repeated = await wait(() => document.querySelector('.tools-dialog-mcp-discovery[open]'), 'second discovery');
+    button(repeated, '编辑授权').click();
+    const edit = await wait(() => document.querySelector('.tools-dialog-mcp[open]'), 'second permission editor');
+    const changedName = 'MCP 授权验收 · 已保存';
+    edit.querySelector('input[type=text]').value = changedName;
+    const secondForm = edit.querySelector('form');
+    secondForm.requestSubmit();
+    const partial = await wait(() => {
+      const status = edit.querySelector('footer [role=status]');
+      return status.textContent.includes('重新测试与发现') && status;
+    }, 'stale tool review');
+    assert((await readServer()).name === changedName && partial.textContent.includes('服务已保存'),
+      'Successful profile write was misreported as a failed save');
+    const blocked = secondForm.querySelector('[type=submit]');
+    assert(blocked.disabled && !blocked.checkVisibility() && document.activeElement === partial,
+      'Stale review allowed a second save');
+    secondForm.requestSubmit();
+    assert(writes.length === 3, 'Retrying review wrote the profile twice');
+    window.standardToolsQA.stage = 'mcp-saved-needs-review';
+    await wait(() => window.standardToolsContinue === 'mcp-saved-needs-review', 'review screenshot');
+    window.standardToolsQA.stage = 'running';
+    button(secondForm, '关闭').click();
+    await wait(() => !edit.open && [...document.querySelectorAll('[data-resource-type="mcp"]')]
+      .some(item => item.textContent.includes(changedName)), 'saved profile did not refresh after review failed');
+    checks.push('连接已保存但工具复核未通过时提示重新发现，阻止重复保存');
 
     document.querySelector('[data-tools-tab="workflow"]').click();
     const canvas = await wait(() => button(document.getElementById('tools-resource-grid'), '打开画布'), 'workflow card');

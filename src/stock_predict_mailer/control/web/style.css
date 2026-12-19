@@ -2427,6 +2427,11 @@ body.tools-center-view .tools-page {
 .tools-config-summary p { color: var(--ink-3); font-size: 11px; }
 .tools-dialog-foot { display: flex; align-items: center; gap: 8px; margin-top: 22px; padding: 15px 24px; border-top: 1px solid var(--rule); background: var(--surface-2); }
 .tools-dialog-foot-spacer { flex: 1; }
+.tools-dialog-mcp[open] { display: flex; flex-direction: column; }
+.tools-dialog-mcp .tools-dialog-head { flex: none; }
+.tools-dialog-mcp .tools-dialog-form { max-height: none; min-height: 0; }
+.tools-dialog-mcp .tools-dialog-foot { flex: none; flex-wrap: wrap; }
+.tools-dialog-mcp .tools-dialog-status:not(:empty) { flex: 1 0 100%; max-width: none; font-size: 12px; }
 .tools-dialog-status { max-width: 300px; color: var(--ink-3); font-size: 11px; overflow-wrap: anywhere; }
 .tools-dialog-status[data-state="error"] { color: var(--danger); }
 .tools-dialog-status[data-state="ok"] { color: var(--down); }
@@ -2468,6 +2473,7 @@ body.tools-center-view .tools-page {
   .tools-dialog-form > .tools-form-section { padding-inline: 17px; }
   .tools-plugin-help { margin-inline: 17px; }
   .tools-dialog-foot { padding: 12px 17px; }
+  .tools-dialog-mcp .tools-dialog-foot button { min-height: 42px; }
 }
 @media (max-width: 500px) {
   .tools-resource-card { min-height: 0; }

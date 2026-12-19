@@ -2074,7 +2074,7 @@ function openToolsFallback(kind, cause) {
 globalThis.openToolsFallback = openToolsFallback;
 
 /* Only counts and fixed descriptions are safe to copy into a review. */
-window.McpDraftReview = (form,transport,timeout,env,token,grants) => {
+window.McpDraftReview = (form,transport,timeout,env,token,grants,status) => {
   const section = text(form,'section','','tools-form-section');
   const label = text(section,'label','','tools-switch');
   const toggle = document.createElement('input');
@@ -2102,6 +2102,15 @@ window.McpDraftReview = (form,transport,timeout,env,token,grants) => {
   form.addEventListener('input',render);
   form.addEventListener('change',render);
   render();
+  status.tabIndex = -1;
+  status.setAttribute('role','status');
+  return message => {
+    if (!status.closest('dialog[open]')) return;
+    status.dataset.state = 'error';
+    status.textContent = message;
+    status.focus({preventScroll:true});
+    status.parentElement.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  };
 };
 
 /* Keep source forecasts immutable while editing their supporting facts. */
@@ -21827,6 +21836,12 @@ window.WorkflowChat = (() => {
     const upgrade = window.WorkflowNodeUpgrade.needsUpgrade(item.graph);
     flows.set(item.id, upgrade ? {...item, runnable:false, reason:'在画布保存新版节点后即可从这里运行。', upgrade} : item);
   }
+  function acceptSave(saved) {
+    // A pending GET may have read the previous revision before this write.
+    catalogRequest = null;
+    failedCatalog = '';
+    storeFlow({...saved, runnable:!saved.draft});
+  }
   const active = () => root && !root.hidden;
   const directoryActive = () => directoryRoot && !directoryRoot.hidden;
   const flow = () => flows.get(current);
@@ -22308,7 +22323,7 @@ window.WorkflowChat = (() => {
       try {
         const saved = await api(path(item.id), 'PUT', values, undefined, context);
         if (!AnalysisMode.sameOwner(context)) return;
-        storeFlow({...saved,runnable:!saved.draft});
+        acceptSave(saved);
         if (AnalysisMode.current(context) && layer.open) { layer.close(); renderDirectory(); }
         else if (directoryActive()) loadCatalog({reload:true});
       } catch (error) {
@@ -23260,7 +23275,7 @@ window.WorkflowChat = (() => {
             ...(editing ? {base_revision:editing.revision} : {})}, undefined, context);
         if (!AnalysisMode.sameOwner(context)) return false;
         const applied = window.DesktopWorkbench.savedDefinition(saved,snapshot);
-        storeFlow({...saved, runnable:!saved.draft});
+        acceptSave(saved);
         if (applied && canvasVisible()) {
           write('selected', saved.id,context);
           current = saved.id;

@@ -1,5 +1,5 @@
 /* Only counts and fixed descriptions are safe to copy into a review. */
-window.McpDraftReview = (form,transport,timeout,env,token,grants) => {
+window.McpDraftReview = (form,transport,timeout,env,token,grants,status) => {
   const section = text(form,'section','','tools-form-section');
   const label = text(section,'label','','tools-switch');
   const toggle = document.createElement('input');
@@ -27,4 +27,13 @@ window.McpDraftReview = (form,transport,timeout,env,token,grants) => {
   form.addEventListener('input',render);
   form.addEventListener('change',render);
   render();
+  status.tabIndex = -1;
+  status.setAttribute('role','status');
+  return message => {
+    if (!status.closest('dialog[open]')) return;
+    status.dataset.state = 'error';
+    status.textContent = message;
+    status.focus({preventScroll:true});
+    status.parentElement.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+  };
 };

@@ -1025,6 +1025,26 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("复核窗口超出窄屏宽度")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "mcp-save-failed" and scenario.name == "standard-tools":
+                    for size in ("1600x1000", "1280x720", "768x1024", "390x844", "320x640"):
+                        browser("viewport", size)
+                        visible = browser("js", """(() => {
+                            const dlg=document.querySelector('.tools-dialog-mcp[open]');
+                            const foot=dlg.querySelector('footer'), status=foot.querySelector('[role=status]');
+                            foot.scrollIntoView({block:'center',behavior:'instant'});
+                            const frame=dlg.getBoundingClientRect(), form=foot.closest('form');
+                            return document.activeElement===status && form.scrollWidth<=form.clientWidth+1 &&
+                                status.textContent.includes('模拟保存错误') &&
+                                [status,...foot.querySelectorAll('button')].every(el=>{
+                                    const rect=el.getBoundingClientRect();
+                                    return rect.width>0 && rect.height>0 && rect.top>=frame.top && rect.bottom<=frame.bottom &&
+                                        rect.left>=frame.left && rect.right<=frame.right;
+                                });
+                        })()""")
+                        if visible.strip() != "true":
+                            raise RuntimeError(f"{size} MCP 保存失败提示或操作区不可见")
+                        browser("screenshot", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":
                     browser("viewport", "390x844")
                     fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")
