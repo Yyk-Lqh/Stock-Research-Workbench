@@ -45,12 +45,13 @@ CASES = {
     "33-observation": "test_forecast_journey.ForecastJourneyTests.test_structured_observation",
     "34-forecast-access": "test_forecast_journey.ForecastJourneyTests.test_replays_and_access",
     "35-forecast-stats": "test_forecast_journey.ForecastJourneyTests.test_paired_statistics",
+    "36-market-observation": "test_market_observation.MarketObservationTests.test_approved_day_only_preview_confirm_and_replay",
     "08-owners": "test_mode_isolation.ModeIsolationTests.test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode",
 }
 
 
 PRIVATE = ("secret", "token", "password", "key", "cookie", "authorization", "reasoning_content",
-           "recipient", "preview_id", "_path", "__rendered_content", "owner")
+           "recipient", "preview_id", "candidate_id", "_path", "__rendered_content", "owner")
 ADDRESS = re.compile(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+")
 
 
@@ -72,7 +73,8 @@ def forecast_receipt(request, response):
     body = response.json()
     if request.url.path == "/api/forecasts":
         return {"filter": dict(request.url.params), "result": body}
-    fields = ("state", "persisted", "forecast_id", "forecast_record_id", "observation_id", "as_of", "metrics")
+    fields = ("state", "persisted", "forecast_id", "forecast_record_id", "observation_id", "as_of", "metrics",
+              "quality", "collected_at", "fallback")
     receipt = {key: body[key] for key in fields if key in body}
     if "record" in body:
         receipt["forecast_id"] = body["record"]["forecast_id"]
@@ -101,7 +103,7 @@ def collect(case, folder):
         tool_read = path == "/api/memory/tools/history" and request.method == "GET"
         preview = path == "/api/memory/tools/preview" and request.method == "POST"
         forecast = path == "/api/forecasts" or path.startswith("/api/tasks/") and path.endswith((
-            "/forecast", "/forecast/preview", "/forecast/evaluate"))
+            "/forecast", "/forecast/preview", "/forecast/evaluate", "/forecast/market-observation"))
         if request.url.host != "127.0.0.1" or not (forecast or preview or tool_read or path.startswith((
                 "/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist"))):
             return response

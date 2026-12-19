@@ -918,7 +918,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     mode = self.request_mode()
                     if len(parts) >= 3 and mode is not None:
                         require_mode(task_mode(store.task(parts[2])), mode)
-                    if method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "evaluate"]:
+                    if method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "market-observation"]:
+                        from .market_observation import query as market_observation
+
+                        if urlsplit(self.path).query:
+                            raise ServiceError("INVALID_INPUT", "行情授权须通过 JSON 请求体提供")
+                        self.output(market_observation(store, parts[2], self.body(), scope=(owner, mode)))
+                    elif method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "evaluate"]:
                         require_mode(task_mode(store.task(parts[2])), self.request_mode(write=True))
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "评估参数须通过 JSON 请求体提供")
@@ -930,7 +936,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     elif method == "GET" and len(parts) == 4 and parts[3] == "forecast":
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "任务预测详情不接受查询参数")
-                        self.output(forecast_detail(store, parts[2], scope=(owner, mode)))
+                        view = forecast_detail(store, parts[2], scope=(owner, mode))
+                        if owner and mode == STANDARD:
+                            from ..agent_service.contracts import instant
+                            from .market_observation import eligible
+
+                            view["market_observation"] = eligible(view["record"], instant(view["as_of"]))
+                        self.output(view)
                     elif method == "POST" and len(parts) == 2:
                         from .workflow_values import dataflow, needs_knowledge
                         from .workflow_wiring import ancestor_graph, draft_graph
@@ -1192,7 +1204,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     raise ServiceError("NOT_FOUND", "配置接口不存在")
             except ServiceError as exc:
                 statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "NOT_FOUND": 404,
-                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409,
+                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409, "MARKET_CANDIDATE_EXPIRED": 409,
                             "LABEL_SOURCE_CHANGED": 409, "LABEL_VERSION_PENDING": 409}
                 status = statuses.get(exc.code, 400)
                 if guarded_console_mutation and status in (403, 404):

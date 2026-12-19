@@ -119,6 +119,8 @@ class Store:
             con.execute(SCOPE_EVENT_INDEX)
         self.forecast_cache = {}
         self.forecast_lock = threading.Lock()
+        # Unconfirmed provider observations are short-lived and never backed up.
+        self.market_candidates = {}
 
     def history_reader(self):
         """One read-only SELECT with its own SQLite snapshot, independent of other readers."""

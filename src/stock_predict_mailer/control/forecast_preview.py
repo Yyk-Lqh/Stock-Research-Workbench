@@ -20,7 +20,17 @@ def preview(store, tid, request, *, scope=None):
     record = view["record"]
     # Validate even a not-yet-due observation; never hide malformed inputs
     # behind a maturity state or substitute the reference for actual data.
-    imported = parse(request, record)
+    from . import market_observation
+
+    if isinstance(request, dict) and "candidate_id" in request:
+        actual = market_observation.resolve(store, tid, scope, record["integrity_id"], request)
+        imported = parse({"observation": actual}, record)
+        imported["input"]["format"] = "market"
+        imported["input"]["query_id"] = fingerprint(request["candidate_id"])
+    else:
+        imported = parse(request, record)
+        if imported["observation"]["source"].startswith(market_observation.SOURCE_PREFIX):
+            fail("INVALID_INPUT", "请通过授权日线查询采用该观测，手动录入须注明自己的来源")
     at = instant(request["as_of"]) if "as_of" in request else reader.now
     if at > reader.now:
         fail("INVALID_INPUT", "预览截止不能晚于现在")
@@ -54,6 +64,8 @@ def evaluate(store, tid, request, *, scope=None):
     if receipt["state"] != "ready":
         fail("NOT_READY", "目标尚未到期或观测在预览时点不可用")
     history = None
+    if "candidate_id" in request["preview"] and "preview_id" not in request:
+        fail("INVALID_INPUT", "采用行情观测必须确认本次预览")
     if "preview_id" in request:
         token = request["preview_id"]
         binding, _, history = token.partition(".") if isinstance(token, str) else ("", "", "")
@@ -68,6 +80,10 @@ def evaluate(store, tid, request, *, scope=None):
         if key != receipt["forecast_id"]:
             fail("FORECAST_CONFLICT", "关联预测已变化，请重新打开详情")
         reader.bind(key, receipt["forecast_record_id"])
+        if "candidate_id" in request["preview"]:
+            from .market_observation import resolve
+
+            resolve(store, tid, scope, receipt["forecast_record_id"], request["preview"])
         return bounded(reader.archive.evaluate(
             key, receipt["observation"], as_of=receipt["as_of"], expected_record_id=receipt["forecast_record_id"],
             expected_history_id=history))
