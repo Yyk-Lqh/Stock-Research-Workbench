@@ -312,8 +312,10 @@ window.ForecastUI = (() => {
         text(evidence,'summary','核对回执标识和时间');
         text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
         text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
-        text(section, 'p', `实际观测 · ${receipt.observation.value} ${m.unit} · ${receipt.observation.source}`);
-        window.ObservationPreview.metrics(section, m, receipt.observation);
+        const kind = receipt.observation.synthetic ? '合成数据' : '来源声明真实';
+        text(section, 'p', `${kind} · ${receipt.observation.source}`);
+        window.ObservationPreview.metrics(section, m, receipt.observation, r);
+        window.ObservationPreview.marketEvidence(section, evidence, receipt.market_evidence, true);
         section.append(evidence);
       }
       text(host, 'p', '已保存的档案与回执只读。来源与日历未独立认证，摘要仅用于核对一致性。单次评价不代表历史准确率或交易收益。', 'hint mt-14');

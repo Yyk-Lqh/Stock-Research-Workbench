@@ -37,6 +37,14 @@
   padding:clamp(10px,1.4vw,18px); background:var(--surface-2); border-radius:12px; margin-top:14px
 }
 #forecast-detail p { margin:6px 0; line-height:1.65 }
+.review-values {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:12px 0; padding:12px 0;
+  border-block:1px solid var(--rule); font-variant-numeric:tabular-nums
+}
+.review-values dt { font-size:13px; color:var(--ink-2) }
+.review-values dd { font-size:clamp(16px,1.6vw,21px); font-weight:600; margin:3px 0 0 }
+.review-values small { font-size:12px; font-weight:400 }
+.review-values div:nth-child(2) dd { color:var(--accent) }
 .forecast-receipt:focus { outline:2px solid var(--accent); outline-offset:2px }
 #forecast-detail :is(input,select) { min-height:42px }
 #forecast-records, #forecast-detail, .observation-preview, #observation-result, .forecast-receipt { scroll-margin-top:100px }

@@ -9780,8 +9780,23 @@ window.ObservationPreview = (() => {
   function clear() { if (active) { ++active.version; active.root.remove(); active = null; } }
   // Receipts and previews share the same archived score. The unchanged
   // reference is the only baseline assumed for a single observation.
-  function metrics(host, m, actual) {
-    text(host, 'p', `实际方向：${{up:'上涨', down:'下跌', flat:'持平'}[m.realized_direction]} · 方向匹配：${m.direction_correct == null ? '未提供方向预测' : m.direction_correct ? '是' : '否'}`);
+  function metrics(container, m, actual, record) {
+    const host = text(container,'div','','review-score');
+    const values = text(host,'dl','','review-values');
+    values.setAttribute('aria-label','预测与到期观测对照');
+    const p = record.prediction, directions = {up:'上涨', down:'下跌', flat:'持平'};
+    const cell = (label, value, numeric=true) => {
+      const group = text(values,'div','');
+      text(group,'dt',label);
+      const dd = text(group,'dd',String(value));
+      if (numeric) text(dd,'small',' '+m.unit);
+    };
+    if (p.value != null) cell('预测值',p.value);
+    else cell('预测方向',directions[p.direction],false);
+    cell('实际观测',actual.value);
+    cell('事前基准',record.definition.reference.value);
+    const direction = p.direction ? '预测方向：'+directions[p.direction]+' · ' : '';
+    text(host, 'p', `${direction}实际方向：${directions[m.realized_direction]} · 方向匹配：${m.direction_correct == null ? '未提供方向预测' : m.direction_correct ? '是' : '否'}`);
     text(host, 'p', `相对事前基准的变动：${m.change_from_reference} ${m.unit}`);
     if (m.absolute_error == null) {
       text(host, 'p', '未提供数值预测，无法比较数值误差。', 'hint');
@@ -9791,6 +9806,13 @@ window.ObservationPreview = (() => {
     const percent = m.absolute_error / Math.abs(actual.value) * 100;
     const relative = actual.value === 0 ? '实际值为零，无法计算' : Number.isFinite(percent) ? `${Number(percent.toPrecision(5))}%` : '超出数值范围';
     text(host, 'p', `绝对相对误差：${relative} · 假设基准值不变时的绝对误差：${Math.abs(m.change_from_reference)} ${m.unit}`);
+  }
+  function marketEvidence(host, details, trace, saved) {
+    if (!trace) return;
+    const source = trace.fallback ? '备用来源' : '首选来源';
+    text(host, 'p', `${saved ? '首次保存的日线查询' : '本次日线查询'} · ${source} · ${trace.provider}`, 'hint');
+    text(host, 'p', '采集时间 '+ForecastReview.stamp(trace.collected_at), 'hint');
+    text(details, 'p', `来源编号 ${trace.source_id} · 发起查询 ${trace.queried_at} · 采集 ${trace.collected_at}`, 'hint');
   }
   function mount(host, tid, view, current, saved) {
     clear();
@@ -9976,14 +9998,18 @@ window.ObservationPreview = (() => {
         output.replaceChildren(); output.hidden = false;
         const label = {ready:'评分预览（未保存）',not_due:'目标尚未到期，未评分',awaiting_observation:'观测在截止时点尚不可用，未评分'}[result.state];
         text(output, 'h4', label);
-        text(output, 'p', '观测字段与事前定义匹配；来源仍为提供方声明。', 'hint');
-        const actual = result.observation, dl = document.createElement('dl'); dl.className = 'kv'; output.append(dl);
+        const actual = result.observation;
+        text(output, 'p', (actual.synthetic ? '合成数据' : '来源声明真实')+' · 观测字段与事前定义匹配，来源仍为提供方声明。', 'hint');
+        if (result.metrics) metrics(output, result.metrics, actual, r);
+        const dl = document.createElement('dl'); dl.className = 'kv'; output.append(dl);
         for (const [name, value] of [['标的与口径', `${actual.subject} · ${ForecastReview.metric(actual.metric)} (${actual.unit})`],['观测值', `${actual.value} ${actual.unit}`],
-          ['来源声明', actual.source],['数据标记', actual.synthetic ? '合成数据' : '真实数据'],['观测时点', ForecastReview.stamp(actual.observed_at)],
+          ['来源声明', actual.source],['数据标记', actual.synthetic ? '合成数据' : '来源声明真实'],['观测时点', ForecastReview.stamp(actual.observed_at)],
           ['可用时点', ForecastReview.stamp(actual.available_at)],['评价截止',ForecastReview.stamp(result.as_of)]]) { text(dl, 'dt', name); text(dl, 'dd', value); }
-        if (result.metrics) metrics(output, result.metrics, actual);
-        const hashes = document.createElement('details'); hashes.className = 'advanced mt-14'; output.append(hashes); text(hashes, 'summary', '核对内容摘要与原始时间');
+        const hashes = document.createElement('details'); hashes.className = 'advanced mt-14';
+        text(hashes, 'summary', '核对内容摘要与原始时间');
         text(hashes, 'p', `观测 ${actual.observed_at} · 可用 ${actual.available_at} · 评价截止 ${result.as_of}`, 'hint');
+        marketEvidence(output, hashes, result.input.market_evidence, false);
+        output.append(hashes);
         for (const [name, value] of [['录入内容',result.input.content_sha256],['标准观测',result.observation_id],['预测与定义',result.forecast_content_id]]) text(hashes, 'p', `${name}：${value}`, 'mono');
         for (const note of result.limitations) text(output, 'p', note, 'hint mt-14');
         if (result.state === 'ready' && ['standard','professional'].includes(view.mode)) {
@@ -10031,7 +10057,7 @@ window.ObservationPreview = (() => {
       finally { state.busy = false; if (live()) button.disabled = state.loading; }
     };
   }
-  return {mount, clear, metrics};
+  return {mount, clear, metrics, marketEvidence};
 })();
 
 /* Personal queries share the existing archive detail and observation lifecycle. */
@@ -10494,8 +10520,10 @@ window.ForecastUI = (() => {
         text(evidence,'summary','核对回执标识和时间');
         text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
         text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
-        text(section, 'p', `实际观测 · ${receipt.observation.value} ${m.unit} · ${receipt.observation.source}`);
-        window.ObservationPreview.metrics(section, m, receipt.observation);
+        const kind = receipt.observation.synthetic ? '合成数据' : '来源声明真实';
+        text(section, 'p', `${kind} · ${receipt.observation.source}`);
+        window.ObservationPreview.metrics(section, m, receipt.observation, r);
+        window.ObservationPreview.marketEvidence(section, evidence, receipt.market_evidence, true);
         section.append(evidence);
       }
       text(host, 'p', '已保存的档案与回执只读。来源与日历未独立认证，摘要仅用于核对一致性。单次评价不代表历史准确率或交易收益。', 'hint mt-14');
@@ -19821,7 +19849,8 @@ window.DesktopLibrary = (() => {
       // Both times are canonical UTC from the API. Date.parse would discard microseconds.
       list.append(make('dt',label), make('dd',`${wanted===value ? '一致' : '不一致'} · ${display(value)}`));
     }
-    root.append(list); output.querySelector('h4').after(root);
+    root.append(list);
+    (output.querySelector('.review-score') || output.querySelector('h4')).after(root);
   }
   function records() {
     const host = $('record-list'); host.querySelectorAll('.desktop-record-date').forEach(node => node.remove());

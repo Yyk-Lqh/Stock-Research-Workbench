@@ -33,7 +33,8 @@
     const target = {
       'review-home':'.home-review','review-list':'#forecast-records','review-form':'.observation-preview',
       'review-preview':'#observation-result','review-receipt':'.forecast-receipt','review-stats':'#review-search',
-      'review-market':'#observation-market'
+      'review-market':'#observation-market','review-daily-preview':'#observation-result',
+      'review-daily-receipt':'.forecast-receipt'
     }[s.stage];
     const section=q(target);
     const host=s.stage==='review-stats'?$('forecast-records'):section;
@@ -46,11 +47,24 @@
         !node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) blocked.push(node.id||node.textContent);
     }
     section.scrollIntoView({block:s.stage==='review-home'?'center':'start',behavior:'instant'});
+    if (['review-preview','review-receipt','review-daily-preview','review-daily-receipt'].includes(s.stage)) {
+      const strip=section.querySelector('.review-values');
+      const data=[...strip.querySelectorAll('dd')].map(node=>node.textContent.trim());
+      const expected=['110 CNY',s.stage.includes('daily')?'130 CNY':'112 CNY','100 CNY'];
+      assert(data.join('|')===expected.join('|'),'数值与事前口径或本次观测不符');
+      for (const cell of strip.querySelectorAll('dd')) {
+        const box=cell.getBoundingClientRect();
+        if (box.top<0 || box.bottom>innerHeight || cell.scrollWidth>cell.clientWidth+1) blocked.push('预测与观测对照');
+      }
+      const checklist=section.querySelector('.desktop-observation-check');
+      if (checklist) assert(checklist.getBoundingClientRect().top>=strip.getBoundingClientRect().bottom,'首屏评分被重复核对清单遮挡');
+    }
     return JSON.stringify({blocked,controls:controls.length,overflow:document.documentElement.scrollWidth-innerWidth,
       width:innerWidth,theme:document.documentElement.dataset.theme});
   };
   const original=window.fetch;
   let drop=false,fail=false,hold=false,release,conflict=false,progress=0,queries=0;
+  let firstPreview;
   window.fetch=async (path,...args) => {
     if (String(path).endsWith('/forecast/market-observation')) {
       const body=JSON.parse(args[0].body);
@@ -69,7 +83,13 @@
       assert(request.preview_id && request.preview.as_of,'保存没有绑定原始预览和截止时点');
       if (conflict) {
         conflict=false;
-        return Response.json({error:{code:'FORECAST_CONFLICT',message:'其他页面已新增回执'}},{status:409});
+        assert(firstPreview && firstPreview!==request.preview_id,'未取得修改前的真实预览标识');
+        const stale={...request,preview_id:firstPreview};
+        const rejected=await original(path,{...args[0],body:JSON.stringify(stale)});
+        const payload=await rejected.clone().json();
+        assert(rejected.status===400 && payload.error?.code==='FORECAST_CONFLICT','服务端未拒绝失效预览');
+        s.conflict={status:rejected.status,code:payload.error.code};
+        return rejected;
       }
     }
     const response=await original(path,...args);
@@ -77,7 +97,10 @@
       hold=false;
       await new Promise(resolve=>{release=resolve;});
     }
-    if (String(path).endsWith('/forecast/preview')) s.previews++;
+    if (String(path).endsWith('/forecast/preview')) {
+      s.previews++;
+      if (!firstPreview && response.ok) firstPreview=(await response.clone().json()).preview_id;
+    }
     if (String(path).endsWith('/forecast/evaluate')) {
       s.saves++;
       if (drop) {drop=false; throw TypeError('已落盘后丢失响应');}
@@ -187,6 +210,7 @@
     $('observation-save').click();
     await wait(()=>$('observation-status').textContent.includes('重新预览'),'历史冲突提示');
     assert(!$('observation-save') && $('observation-value').value==='112','冲突后保留旧的保存入口或丢失输入');
+    assert(s.conflict && !(await apiRead('tasks/browser-due/forecast')).evaluations.length,'过期预览写入了回执');
     $('observation-preview').click(); await wait(()=>$('observation-save'),'冲突后重试预览');
     drop=true;
     const save=$('observation-save');
@@ -250,12 +274,25 @@
     await wait(()=>$('observation-save'),'行情预览');
     assert($('observation-result').textContent.includes('绝对误差：20 CNY') &&
       (await apiRead('tasks/browser-due/forecast')).evaluations.length===1,'候选预览误写归档或评分不符');
+    assert($('observation-result').textContent.includes('本次日线查询') &&
+      $('observation-result').textContent.includes('采集时间'),'行情预览缺少采集依据');
+    await shot('review-daily-preview');
     $('observation-save').click();
     await wait(()=>detail.querySelectorAll('.forecast-receipt').length===2 && !$('forecast-refresh').disabled,'正式追加行情回执');
     const history=(await apiRead('tasks/browser-due/forecast')).evaluations;
     assert(history.length===2 && history[0].evaluation_id===s.receipt && history[1].observation.value===130 &&
       history[1].observation.source.includes('授权日线核对') && queries===1,'行情核对覆盖手工回执或重复查询');
-    s.checks.push('显式行情授权、采用、预览、确认和两条回执并存');
+    assert(history[0].schema_version==='1' && !history[0].market_evidence &&
+      history[1].schema_version==='2' && history[1].market_evidence?.source_id==='market_tencent',
+      '手动观测与授权行情回执没有按来源区分');
+    const price=q('.forecast-receipt'), proof=history[1].market_evidence;
+    price.querySelector('summary').click();
+    assert(price.textContent.includes('首次保存的日线查询') && price.textContent.includes('首选来源') &&
+      price.textContent.includes(proof.collected_at) && price.textContent.includes(proof.queried_at) &&
+      price.textContent.includes(ForecastReview.stamp(proof.collected_at)) && price.querySelector('.mono').checkVisibility(),
+      '日线回执缺少来源与原始采集时点');
+    await shot('review-daily-receipt');
+    s.checks.push('显式行情授权、采用、预览、确认、采集依据和两条回执并存');
     enter();
     await wait(()=>counts()==='1,20,3','回到首页');
     hold=true; $('home-refresh').click(); await wait(()=>release,'挂起汇总');

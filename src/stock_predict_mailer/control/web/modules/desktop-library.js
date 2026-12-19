@@ -131,7 +131,8 @@ window.DesktopLibrary = (() => {
       // Both times are canonical UTC from the API. Date.parse would discard microseconds.
       list.append(make('dt',label), make('dd',`${wanted===value ? '一致' : '不一致'} · ${display(value)}`));
     }
-    root.append(list); output.querySelector('h4').after(root);
+    root.append(list);
+    (output.querySelector('.review-score') || output.querySelector('h4')).after(root);
   }
   function records() {
     const host = $('record-list'); host.querySelectorAll('.desktop-record-date').forEach(node => node.remove());
