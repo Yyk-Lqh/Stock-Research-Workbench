@@ -79,7 +79,7 @@ def main(argv=None) -> int:
     export.add_argument("snapshot_id")
     exporter = export.add_mutually_exclusive_group()
     exporter.add_argument("--format", default="csv", choices=("csv", "json", "parquet"))
-    exporter.add_argument("--plugin", help="已添加的 GitHub 导出插件 id")
+    exporter.add_argument("--plugin", help="已安装的本地或 GitHub 声明式导出插件 id")
     export.add_argument("--plugin-workspace", type=Path, help="插件所在的控制台工作区，默认使用快照工作区")
     export.add_argument("--output", type=Path, required=True)
     sub.add_parser("update-history", help="List recorded incremental updates")
@@ -204,19 +204,13 @@ def main(argv=None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["ok"] else 2
     elif args.command == "dataset-export":
-        from .data import load_snapshot
-        from .plugins import github, registry
+        from .plugins.export_guard import export_snapshot
 
-        _, rows = load_snapshot(cfg, args.snapshot_id)
         try:
-            if args.plugin:
-                result = github.export(args.plugin_workspace or cfg.workspace, args.plugin, rows, args.output)
-            else:
-                result = registry.exporter(args.format).export(rows, args.output)
+            result = export_snapshot(cfg, args)
         except (PluginError, ServiceError) as exc:
             print(json.dumps(exc.as_dict(), ensure_ascii=False), file=sys.stderr)
             return 2
-        result["snapshot_id"] = args.snapshot_id
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     elif args.command == "update-history":

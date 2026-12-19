@@ -5,7 +5,7 @@ import base64
 import binascii
 import re
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -18,6 +18,7 @@ from . import registry
 from .builtin.export import DeclarativeExporter
 from .contract import PLUGIN_ID, PluginManifest, validate_manifest
 from .errors import PluginError, PluginIncompatible, PluginNotFound
+from .export_guard import publish
 
 MANIFEST_NAME = "stock-predict-mailer-plugin.json"
 MAX_MANIFEST_BYTES = 8192
@@ -90,6 +91,15 @@ def _parse(raw: bytes) -> DeclarativeExporter:
     if any(adapter.manifest.id == plugin_id for kind in registry.KINDS for adapter in registry.select(kind)):
         raise PluginIncompatible(f"插件 id 已由内置插件使用：{plugin_id}")
     return DeclarativeExporter(manifest, settings)
+
+
+def _stored(pid, raw):
+    if not isinstance(raw, bytes):
+        raise PluginIncompatible("已安装的插件声明无法读取")
+    plugin = _parse(raw)
+    if plugin.manifest.id != pid:
+        raise PluginIncompatible("已安装的插件标识与声明不一致，请核对插件库")
+    return plugin
 
 
 def _database(root: Path) -> Path:
@@ -181,6 +191,7 @@ def change(root: Path, body: dict, *, apply: bool) -> dict:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             snapshot = _snapshot(db, pid)
     repository, current, enabled, previous = snapshot
+    active = _stored(pid, current) if current is not None else None
     if local and repository:
         raise PluginIncompatible("本地清单不能覆盖 GitHub 来源的插件")
     if not local:
@@ -195,15 +206,13 @@ def change(root: Path, body: dict, *, apply: bool) -> dict:
             if not previous:
                 raise PluginError("没有可回退的版本")
             raw = previous
-        plugin = _parse(raw)
-        if plugin.manifest.id != pid:
-            raise PluginIncompatible("候选插件标识与当前插件不一致")
+        plugin = active if raw == current else _stored(pid, raw)
     target = action == "enable" if action in ("enable", "disable") else bool(enabled)
     expected = {"repository": repository, "current": digest(current) if current else None, "candidate": digest(raw),
                 "enabled": bool(enabled), "action": action, "previous": digest(previous) if previous else None}
     changed = raw != current or target != bool(enabled)
     result = {"expected": expected, "changed": changed, "id": pid, "label": plugin.manifest.label, "enabled": target,
-              "before": _parse(current).settings if current else None, "after": plugin.settings}
+              "before": active.settings if active else None, "after": plugin.settings}
     result["impact"] = _export_impact(result["before"], result["after"], enabled, target)
     if not apply:
         return result
@@ -252,25 +261,44 @@ def describe(root: Path) -> list[dict]:
         return []
     with _open(path) as db:
         if _has_state(db):
-            records = db.execute("""SELECT repository,manifest,coalesce(enabled,1),previous
+            records = db.execute("""SELECT id,repository,manifest,coalesce(enabled,1),previous
                                     FROM plugins LEFT JOIN plugin_state USING(id) ORDER BY id""").fetchall()
         else:
-            records = db.execute("SELECT repository,manifest,1,NULL FROM plugins ORDER BY id").fetchall()
-    return [_row(_parse(raw), repository, raw, enabled, previous) for repository, raw, enabled, previous in records]
+            records = db.execute("SELECT id,repository,manifest,1,NULL FROM plugins ORDER BY id").fetchall()
+    result = []
+    for pid, repository, raw, enabled, previous in records:
+        try:
+            result.append(_row(_stored(pid, raw), repository, raw, enabled, previous))
+        except (PluginError, ServiceError):
+            # One broken entry must not hide healthy plugins or borrow another one's identity.
+            result.append({"id": pid, "kind": "exporter", "label": "插件声明异常", "capabilities": [],
+                           "requires": [], "extra": "", "available": False, "source": "github" if repository else "local",
+                           "api_version": None, "workflow_nodes": [], "permission": "不可导出",
+                           "problems": ["插件声明校验失败，请核对插件库"],
+                           "manifest_sha256": digest(raw) if isinstance(raw, bytes) else None, "previous_sha256": None})
+    return result
 
 
-def export(root: Path, plugin_id: str, rows: list[dict], output: Path) -> dict:
+def export(root: Path, plugin_id: str, rows: list[dict], output: Path, *, authorize=nullcontext) -> dict:
     path = _database(root)
     if path.is_file():
         with _open(path) as db:
             db.execute("BEGIN")
-            repository, raw, enabled, _ = _snapshot(db, plugin_id)
+            snapshot = _snapshot(db, plugin_id)
+            repository, raw, enabled, _ = snapshot
         if raw:
             if not enabled:
                 raise PluginError("插件已停用，请在插件管理中启用后再导出")
-            if output.resolve() == path.resolve():
-                raise PluginError("导出路径不能覆盖插件库")
-            result = _parse(raw).export(rows, output)
+
+            @contextmanager
+            def verify():
+                with authorize(), closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if _snapshot(db, plugin_id) != snapshot:
+                        raise PluginError("准备期间导出插件已变化，请核对插件状态与版本")
+                    yield
+
+            result = publish(_stored(plugin_id, raw), rows, output, root, verify)
             return {**result, "plugin_id": plugin_id, **_source(repository),
                     "manifest_sha256": digest(raw)}
     raise PluginNotFound(f"未添加的声明式插件：{plugin_id}")
