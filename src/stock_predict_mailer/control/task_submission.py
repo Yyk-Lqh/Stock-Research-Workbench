@@ -95,7 +95,12 @@ def replay(store, mode, owner, conversation, scope, fingerprint):
         if not row or row[1] != owner or (owner and row[2] != (conversation or "")):
             raise _conflict(mode)
         saved = json.loads(row[0])
+        saved_scope, saved_fingerprint = _scope(saved, mode)
         if (saved.get("contextId") != marker[0] or task_mode(saved) != mode
-                or _scope(saved, mode) != (scope, fingerprint)):
+                or saved_scope != scope or not isinstance(saved_fingerprint, str) or not saved_fingerprint):
             raise _conflict(mode)
+        if saved_fingerprint != fingerprint:
+            if mode == "standard":
+                raise ServiceError("TASK_CONFLICT", "此提交标识已用于其他输入，请核对历史后再提交")
+            raise ServiceError("WORKFLOW_CONFLICT", "此提交标识已用于其他输入或流程版本")
         return saved
