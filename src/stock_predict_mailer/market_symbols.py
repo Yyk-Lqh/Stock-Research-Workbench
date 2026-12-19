@@ -3,9 +3,25 @@ from __future__ import annotations
 
 import re
 
-from .control.market_quality import is_a_share
-
+# Keep the board segments from 数据面（大股池）/相对市场跌涨/验证/板块验证.py
+# scoped to their exchange. This is a candidate filter, not a listing check.
+A_SHARE_PREFIXES = {"SH": ("600", "601", "603", "605", "688"), "SZ": ("000", "001", "002", "003", "300", "301")}
 _QUALIFIED = re.compile(r"(sh|sz|bj)\.?([0-9]{6})|([0-9]{6})\.(sh|sz|bj)", re.ASCII | re.IGNORECASE)
+
+
+def canonical_symbol(value):
+    if isinstance(value, str) and value.isascii():
+        code = value.strip().upper()
+        if match := re.fullmatch(r"(SH|SZ|BJ)([0-9]{6})", code):
+            return f"{match[2]}.{match[1]}"
+        if re.fullmatch(r"[0-9]{6}[.](SH|SZ|BJ)", code):
+            return code
+    return None
+
+
+def is_a_share(symbol):
+    ticker = canonical_symbol(symbol)
+    return ticker is not None and ticker.startswith(A_SHARE_PREFIXES.get(ticker[-2:], ()))
 
 
 def security_key(value: str) -> str:

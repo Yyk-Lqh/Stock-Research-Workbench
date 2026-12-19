@@ -3,24 +3,18 @@ from datetime import date, datetime, time, timezone
 
 from ..agent_service import contracts
 from ..agent_service.contracts import ServiceError, instant
+from ..market_symbols import A_SHARE_PREFIXES as A_SHARE_PREFIXES
+from ..market_symbols import canonical_symbol
+from ..market_symbols import is_a_share as is_a_share
 from .market_feed import SHANGHAI
-from .personal_watchlist import canonical_symbol
 
 BASIS = {"none": "不复权", "qfq": "前复权", "hfq": "后复权", "unknown": "未确认复权口径"}
 ADJUSTMENTS = {**{label: key for key, label in BASIS.items()}, **{key: key for key in BASIS},
                "unadjusted": "none", "forward": "qfq", "backward": "hfq"}
-# Keep the board segments from 数据面（大股池）/相对市场跌涨/验证/板块验证.py
-# scoped to their exchange. This is a candidate filter, not a listing check.
-A_SHARE_PREFIXES = {"SH": ("600", "601", "603", "605", "688"), "SZ": ("000", "001", "002", "003", "300", "301")}
 
 
 class QualityError(ValueError):
     """Only a fixed code, never raw provider data, may be put into a fallback receipt."""
-
-
-def is_a_share(symbol):
-    ticker = canonical_symbol(symbol)
-    return ticker is not None and ticker.startswith(A_SHARE_PREFIXES.get(ticker[-2:], ()))
 
 
 def receipt_source(result):

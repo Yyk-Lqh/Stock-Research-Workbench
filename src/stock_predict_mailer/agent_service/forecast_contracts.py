@@ -1,10 +1,36 @@
 """Predeclared forecast targets and strictly matched, point-in-time observations."""
-from datetime import date, timedelta
+import re
+from datetime import date, time, timedelta, timezone
 from decimal import Decimal, localcontext
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ..market_symbols import canonical_symbol, is_a_share
 from .contracts import FieldError, ServiceError, decode, fail, instant, keys, number, prediction, string, utcnow
 from .input_evidence import canonical, fingerprint
+
+MARKET_PREFIX = "授权日线核对 · "
+
+
+def daily_source(provider, symbol, day):
+    return f"{MARKET_PREFIX}{string(provider)[:200]} · {symbol} · {day} · 不复权"
+
+
+def check_market_evidence(evidence, actual, evaluated_at):
+    """Recheck the original lookup without network access or a live authorization."""
+    keys(evidence, ("source_id", "provider", "fallback", "queried_at", "collected_at"))
+    provider = string(evidence["provider"])
+    target = instant(actual["observed_at"]).astimezone(timezone(timedelta(hours=8)))
+    symbol = canonical_symbol(actual["subject"])
+    if (not is_a_share(symbol) or target.weekday() >= 5 or target.time() != time(15)
+            or actual["metric"] != "close_unadjusted" or actual["unit"] != "CNY"
+            or not isinstance(evidence["source_id"], str) or not re.fullmatch(r"market_[a-z0-9_]{1,64}", evidence["source_id"])
+            or provider != evidence["provider"] or len(provider) > 200
+            or type(evidence["fallback"]) is not bool
+            or daily_source(provider, symbol, target.date()) != actual["source"]):
+        fail("行情核对记录与观测来源或口径不一致")
+    queried, collected = instant(evidence["queried_at"]), instant(evidence["collected_at"])
+    if not instant(actual["available_at"]) <= queried <= collected <= evaluated_at:
+        fail("行情可用、查询、采集和保存时间顺序不一致")
 
 
 def forecast_id(p):

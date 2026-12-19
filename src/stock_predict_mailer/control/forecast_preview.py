@@ -1,7 +1,7 @@
 """Validate observation previews and explicitly save matching evaluations."""
 from ..agent_service.contracts import instant
 from ..agent_service.forecast_archive import KEY, history_id
-from ..agent_service.forecast_contracts import score
+from ..agent_service.forecast_contracts import MARKET_PREFIX, score
 from ..agent_service.input_evidence import fingerprint
 from ..agent_service.observation_input import parse
 from .forecast_scope import begin_write
@@ -23,13 +23,13 @@ def preview(store, tid, request, *, scope=None):
     from . import market_observation
 
     if isinstance(request, dict) and "candidate_id" in request:
-        actual = market_observation.resolve(store, tid, scope, record["integrity_id"], request)
+        actual, evidence = market_observation.resolve(store, tid, scope, record["integrity_id"], request)
         imported = parse({"observation": actual}, record)
-        imported["input"]["format"] = "market"
+        imported["input"].update(format="market", market_evidence=evidence)
         imported["input"]["query_id"] = fingerprint(request["candidate_id"])
     else:
         imported = parse(request, record)
-        if imported["observation"]["source"].startswith(market_observation.SOURCE_PREFIX):
+        if imported["observation"]["source"].startswith(MARKET_PREFIX):
             fail("INVALID_INPUT", "请通过授权日线查询采用该观测，手动录入须注明自己的来源")
     at = instant(request["as_of"]) if "as_of" in request else reader.now
     if at > reader.now:
@@ -80,10 +80,13 @@ def evaluate(store, tid, request, *, scope=None):
         if key != receipt["forecast_id"]:
             fail("FORECAST_CONFLICT", "关联预测已变化，请重新打开详情")
         reader.bind(key, receipt["forecast_record_id"])
+        evidence = None
         if "candidate_id" in request["preview"]:
             from .market_observation import resolve
 
-            resolve(store, tid, scope, receipt["forecast_record_id"], request["preview"])
+            actual, evidence = resolve(store, tid, scope, receipt["forecast_record_id"], request["preview"])
+            if actual != receipt["observation"] or evidence != receipt["input"]["market_evidence"]:
+                fail("FORECAST_CONFLICT", "行情核对记录已变化，请重新查询并预览")
         return bounded(reader.archive.evaluate(
             key, receipt["observation"], as_of=receipt["as_of"], expected_record_id=receipt["forecast_record_id"],
-            expected_history_id=history))
+            expected_history_id=history, market_evidence=evidence))

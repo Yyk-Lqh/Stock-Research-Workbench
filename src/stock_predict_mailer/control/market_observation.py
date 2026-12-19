@@ -4,7 +4,7 @@ from datetime import time
 from time import monotonic
 
 from ..agent_service.contracts import instant, keys, string, utcnow
-from ..agent_service.forecast_contracts import observation
+from ..agent_service.forecast_contracts import check_market_evidence, daily_source, observation
 from . import analysis_tools, market_context, workflow_stock
 from .forecast_views import bounded, detail, fail
 from .market_feed import SHANGHAI, TIMEOUT_SECONDS
@@ -14,7 +14,6 @@ from .personal_watchlist import canonical_symbol
 
 LIFETIME = 900
 MAX_CANDIDATES = 128
-SOURCE_PREFIX = "授权日线核对 · "
 
 
 def _record(store, tid, scope, expected):
@@ -44,12 +43,17 @@ def _select(raw, record, target, cutoff):
     if not point["available_at"] or not target <= instant(point["available_at"]) <= cutoff:
         return None, "目标收盘价缺少有效可用时间，或当时尚未发布。"
     # A fresh fetch of an unchanged observation must retain its evaluation ID.
-    # Keep collection time in the query receipt, outside the identity of the price.
-    source = f"{SOURCE_PREFIX}{string(raw['source'])[:200]} · {symbol} · {point['at']} · 不复权"
+    source = daily_source(raw["source"], symbol, point["at"])
     return observation({"schema_version": "1", "subject": prediction["subject"], "metric": "close_unadjusted",
                         "unit": "CNY", "value": point["close"], "source": source,
                         "observed_at": point["observed_at"], "available_at": point["available_at"],
                         "synthetic": raw["synthetic"]}, record), None
+
+
+def _check_source(declaration, chain):
+    source_id = declaration.get("source_id")
+    if (not chain or source_id not in chain or declaration.get("fallback") is not (source_id != chain[0])):
+        fail("FORECAST_CONFLICT", "行情来源或备用顺序与本次授权不一致，请重新核对")
 
 
 def _expire(cache, now):
@@ -93,6 +97,13 @@ def query(store, tid, request, *, scope):
                "quality": raw.get("quality", {}), "as_of": cutoff.isoformat()}
     if reason:
         return bounded({**receipt, "state": "unavailable", "reason": reason})
+    _check_source(raw, chain)
+    reasons = raw["quality"].get("fallback_reasons")
+    if not isinstance(reasons, list) or len(reasons) != chain.index(raw["source_id"]):
+        fail("FORECAST_CONFLICT", "行情来源顺序与查询记录不一致，请重新核对")
+    evidence = {"source_id": raw["source_id"], "provider": raw["source"], "fallback": raw["fallback"],
+                "queried_at": cutoff.isoformat(), "collected_at": raw["collected_at"]}
+    check_market_evidence(evidence, actual, utcnow())
     token = secrets.token_hex(32)
     with store.forecast_lock:
         cache = store.market_candidates
@@ -100,9 +111,10 @@ def query(store, tid, request, *, scope):
         if len(cache) >= MAX_CANDIDATES:
             cache.pop(next(iter(cache)))
         cache[token] = {"scope": scope, "task": tid, "record": record["integrity_id"], "consent": consent,
-                        "expires": monotonic() + LIFETIME, "observation": actual}
+                        "expires": monotonic() + LIFETIME, "observation": actual, "market_evidence": evidence}
     return bounded({**receipt, "state": "candidate", "observation": actual, "candidate_id": token,
-                    "collected_at": raw["collected_at"], "source": raw["source"], "fallback": raw["fallback"],
+                    "source_id": evidence["source_id"], "collected_at": raw["collected_at"],
+                    "source": raw["source"], "fallback": raw["fallback"],
                     "expires_in": LIFETIME})
 
 
@@ -114,5 +126,6 @@ def resolve(store, tid, scope, record_id, request):
         item = store.market_candidates.get(token)
     if not item or (scope, tid, record_id) != (item["scope"], item["task"], item["record"]):
         fail("MARKET_CANDIDATE_EXPIRED", "本次查询已失效，请重新核对来源并查询")
-    analysis_tools.require_current(store, item["consent"], market_context.TOOL)
-    return item["observation"]
+    chain = analysis_tools.require_current(store, item["consent"], market_context.TOOL)
+    _check_source(item["market_evidence"], chain)
+    return dict(item["observation"]), dict(item["market_evidence"])

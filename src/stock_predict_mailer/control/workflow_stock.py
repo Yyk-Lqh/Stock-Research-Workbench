@@ -135,7 +135,8 @@ def daily_bars(root, symbol, timeout, *, as_of=None, approved_sources=None, thro
             if _chain(root) != sources:
                 raise ServiceError("PERMISSION_DENIED", "行情来源已变更，请重新授权")
             quality["fallback_reasons"] = failures
-            return {**result, "source": adapter.manifest.label, "collected_at": collected_at, "fallback": index > 0}
+            return {**result, "source": adapter.manifest.label, "source_id": plugin_id,
+                    "collected_at": collected_at, "fallback": index > 0}
         failures.append("insufficient_data")
     return {"status": "unavailable", "reason": "所配置的行情源未返回足够的可用日线",
             "quality": {"issues": [], **quality, "fallback_reasons": failures}}

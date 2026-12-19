@@ -9,7 +9,7 @@ from ..core import Config, atomic_create
 from ..delivery import process_lock
 from ..lock_files import UnsafeLockFile
 from .contracts import ServiceError, decode, instant, keys, prediction, utcnow
-from .forecast_contracts import definition, forecast_id, observation, registration, score
+from .forecast_contracts import MARKET_PREFIX, check_market_evidence, definition, forecast_id, observation, registration, score
 from .input_evidence import canonical, fingerprint
 
 KEY = re.compile("[a-f0-9]{64}")
@@ -200,10 +200,18 @@ class ForecastArchive:
     def _evaluation(self, path, record):
         value = self._read(path)
         try:
-            keys(value, ("schema_version", "evaluation_id", "forecast_id", "forecast_content_id", "observation", "metrics", "as_of", "evaluated_at", "integrity_id"))
+            fields = ("schema_version", "evaluation_id", "forecast_id", "forecast_content_id", "observation",
+                      "metrics", "as_of", "evaluated_at", "integrity_id")
+            if value.get("schema_version") == "2":
+                fields += ("market_evidence",)
+            elif value.get("schema_version") != "1":
+                raise ValueError()
+            keys(value, fields)
             actual = observation(value["observation"], record)
+            if "market_evidence" in value:
+                check_market_evidence(value["market_evidence"], actual, instant(value["evaluated_at"]))
             key = fingerprint({"forecast_content_id": record["content_id"], "observation": actual})
-            if (value["schema_version"] != "1" or value["forecast_id"] != record["forecast_id"] or value["forecast_content_id"] != record["content_id"]
+            if (value["forecast_id"] != record["forecast_id"] or value["forecast_content_id"] != record["content_id"]
                     or value["evaluation_id"] != key or path.stem != key
                     or canonical(value["metrics"]) != canonical(score(record, actual))
                     or not instant(record["registered_at"]) <= instant(value["as_of"]) <= instant(value["evaluated_at"])
@@ -239,7 +247,8 @@ class ForecastArchive:
         return {"as_of": at.isoformat(), "total": len(records), "returned": len(values), "records": values, "offset": offset,
                 "next_offset": offset + len(values) if offset + len(values) < len(records) else None}
 
-    def evaluate(self, key, raw_observation=None, *, as_of=None, now=None, dry_run=False, expected_record_id=None, expected_history_id=None):
+    def evaluate(self, key, raw_observation=None, *, as_of=None, now=None, dry_run=False,
+                 expected_record_id=None, expected_history_id=None, market_evidence=None):
         self.read_bytes = 0
         if type(dry_run) is not bool:
             fail("INVALID_INPUT", "dry_run 必须为布尔值")
@@ -259,10 +268,19 @@ class ForecastArchive:
         actual = observation(decode(canonical(raw_observation)), record)
         if instant(actual["available_at"]) > at:
             return {**result, "state": "awaiting_observation"}
+        # Collection time belongs to the first saved receipt, not to the
+        # identity of the price. A repeated lookup reuses the original file.
         evaluation_id = fingerprint({"forecast_content_id": record["content_id"], "observation": actual})
-        value = seal({"schema_version": "1", "evaluation_id": evaluation_id, "forecast_id": key,
-                      "forecast_content_id": record["content_id"], "as_of": at.isoformat(), "evaluated_at": now.isoformat(),
-                      "observation": actual, "metrics": score(record, actual)})
+        data = {"schema_version": "1", "evaluation_id": evaluation_id, "forecast_id": key,
+                "forecast_content_id": record["content_id"], "as_of": at.isoformat(), "evaluated_at": now.isoformat(),
+                "observation": actual, "metrics": score(record, actual)}
+        if market_evidence is not None:
+            evidence = decode(canonical(market_evidence))
+            check_market_evidence(evidence, actual, now)
+            data.update(schema_version="2", market_evidence=evidence)
+        elif actual["source"].startswith(MARKET_PREFIX):
+            fail("INVALID_INPUT", "授权日线须通过控制台核对并确认，手动录入须注明自己的来源")
+        value = seal(data)
         if dry_run:
             return {**result, "state": "evaluated", "evaluation": value}
         with self._writer():
