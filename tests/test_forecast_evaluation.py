@@ -147,6 +147,28 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(self.archive.evaluate(key, self.actual, now=self.target)["state"], "awaiting_observation")
         self.assertEqual(self.files(), before)
 
+    def test_submicrosecond_times_cannot_be_truncated_into_the_scoring_window(self):
+        key = self.register()["forecast_id"]
+        before = self.files()
+        for field, value in (("observed_at", "2026-11-16T10:00:00.0000001Z"),
+                             ("available_at", "2026-11-16T18:10:00.0000001+08:00"),
+                             ("available_at", "2026-11-16T10:10:00,000000001+00:00")):
+            with self.subTest(field=field, value=value):
+                self.code("INVALID_INPUT", self.archive.evaluate, key, {**self.actual, field: value}, now=self.end)
+        self.assertEqual(self.files(), before)
+
+    def test_submicrosecond_reference_cannot_be_treated_as_known_at_issue_time(self):
+        self.d["reference"]["available_at"] = "2026-11-16T09:00:00.0000009Z"
+        self.code("INVALID_INPUT", self.register)
+        self.assertEqual(self.files(), {})
+
+    def test_exact_times_with_trailing_fractional_zeroes_remain_compatible(self):
+        self.d["reference"]["available_at"] = "2026-11-16T09:00:00.000000000Z"
+        key = self.register()["forecast_id"]
+        self.actual.update(observed_at="2026-11-16T10:00:00.0000000Z", available_at="2026-11-16T10:09:59.999999000Z")
+        saved = self.archive.evaluate(key, self.actual, now=self.end)
+        self.assertEqual(saved["evaluation"]["observation"]["available_at"], "2026-11-16T10:09:59.999999+00:00")
+
     def test_observation_subject_metric_unit_synthetic_and_target_must_match(self):
         key = self.register()["forecast_id"]
         for changes in ({"subject": "OTHER.SZ"}, {"metric": "adjusted_close"}, {"unit": "USD"}, {"synthetic": False},

@@ -5,6 +5,8 @@ import json
 import math
 from datetime import datetime, timezone
 
+from ..core import timestamp
+
 
 class ServiceError(Exception):
     def __init__(self, code, message, retryable=False):
@@ -55,12 +57,9 @@ def number(value):
 
 def instant(value):
     try:
-        dt = datetime.fromisoformat(string(value))
-        if dt.tzinfo is None or dt.utcoffset() is None:
-            fail("时间必须含时区")
-        return dt.astimezone(timezone.utc)
+        return timestamp(string(value)).astimezone(timezone.utc)
     except (ValueError, OverflowError):
-        fail("无效时间")
+        fail("请提供有效时间，须含时区且小数秒能精确表示到微秒")
 
 
 def utcnow():

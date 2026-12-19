@@ -9,6 +9,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from stock_predict_mailer.core import timestamp as parse_timestamp
+
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 DEFAULT_CACHE_AGE = 300
 
@@ -68,12 +70,9 @@ def number(value):
 
 def timestamp(value):
     try:
-        at = datetime.fromisoformat(value)
-        if at.tzinfo is None or at.utcoffset() is None:
-            raise ValueError()
-        return at
+        return parse_timestamp(value)
     except (TypeError, ValueError) as exc:
-        raise DataQualityError("INVALID_DATA", "抓取时间必须包含时区") from exc
+        raise DataQualityError("INVALID_DATA", "时间须有效、包含时区且小数秒能精确表示到微秒") from exc
 
 
 def cache_state(metadata, max_age=DEFAULT_CACHE_AGE):

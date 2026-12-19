@@ -28,6 +28,12 @@ def fundamental(pub="2026-10-25", **updates):
 
 
 class QualityTests(unittest.TestCase):
+    def test_collection_times_cannot_drop_nonzero_submicroseconds(self):
+        with self.assertRaises(quality.DataQualityError) as caught:
+            quality.timestamp("2026-11-15T16:00:00.0000001+08:00")
+        self.assertEqual(caught.exception.code, "INVALID_DATA")
+        self.assertEqual(quality.timestamp("2026-11-15T16:00:00.0000000+08:00"), NOW)
+
     def test_shanghai_midnight_and_previous_quarter(self):
         with patch.object(quality, "utc_now", return_value=NOW.replace(hour=16)):
             self.assertEqual(quality.today(), "2026-11-16")

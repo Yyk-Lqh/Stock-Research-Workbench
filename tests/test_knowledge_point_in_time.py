@@ -95,6 +95,17 @@ class KnowledgePointInTimeTests(TestCase):
             embed.assert_called_once()
         self.assertEqual(self.hits(cutoff_at=ISSUED), [])
 
+    def test_submicrosecond_availability_is_rejected_before_import_or_search(self):
+        late = "2025-03-01T09:00:00.0000001+08:00"
+        with self.assertRaises(ServiceError) as caught:
+            self.kb.upload(self.owner, "future.txt", b"Synthetic", metadata(late))
+        self.assertEqual(caught.exception.code, "INVALID_INPUT")
+
+    def test_row_available_after_cutoff_is_not_rounded_back_into_view(self):
+        source = "date,available_at,text\n2025-02-28,2025-03-01T09:00:00.0000001+08:00,SyntheticFuture\n"
+        self.fixture.ready("precise.csv", source.encode(), metadata(EARLY))
+        self.assertEqual(self.kb.search(self.owner, "SyntheticFuture", cutoff_at=ISSUED, prior_day_only=True)["results"], [])
+
     def test_row_time_excludes_late_and_invalid_values_in_both_retrieval_modes(self):
         source = f"date,available_at,text\n2025-02-28,{ISSUED},SyntheticEarly\n2025-02-28,{LATE},SyntheticLate\n"
         source += "not-a-date,2025-02-28T12:00:00Z,SyntheticUnknown\n2025-02-28,invalid,SyntheticBadTime\n"
