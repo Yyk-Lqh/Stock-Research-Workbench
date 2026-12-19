@@ -236,6 +236,7 @@ globalThis.ToolsCenter = (() => {
       }
       form.append(section);
     }
+    window.McpDraftReview?.(form,transport,timeout,env,authToken,grants);
     const mcpStatus = statusLine();
     mcpStatus.setAttribute('role', 'status');
     const footer = dialogFooter(dialog, existing ? '保存更改' : '添加服务', mcpStatus);

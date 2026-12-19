@@ -290,6 +290,8 @@ window.Workbench = (() => {
       for (const id of ['conversation-message', 'remember-format', 'remember-text']) $(id).value = '';
       $('prediction-editor').open = false;
       $('task-data').value = '{}';
+      facts = [];
+      renderFacts();
       window.ForecastUI?.restore({});
       saveDraft();
       draftBanner(null);

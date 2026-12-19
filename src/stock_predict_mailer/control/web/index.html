@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="/forecast-review.css">
 <link rel="stylesheet" href="/market-settings.css">
 <link rel="stylesheet" href="/analysis-check.css">
+<link rel="stylesheet" href="/research-draft.css">
 <link rel="stylesheet" href="/common-tools.css">
 <link rel="stylesheet" href="/report-center.css">
 <link rel="stylesheet" href="/report-comparison.css">
@@ -522,8 +523,12 @@
           <span id="draft-text"></span>
           <button type="button" id="draft-clear" class="btn tiny">清空，从头填</button>
         </div>
+        <section id="research-guide" aria-label="本轮研究">
+          <div><strong id="research-title">本轮研究</strong><p id="research-help" class="hint"></p></div>
+          <button id="research-next" class="btn tiny" type="button">填写预测</button>
+        </section>
         <div class="card analysis-prediction">
-          <p class="hint">来自上游模型，本系统不复核数值。</p>
+          <p class="hint">预测模型给出方向或数值。分析模型负责解读证据，可在对话栏选择模型与专家。</p>
           <div class="analysis-prediction-fields">
             <label class="field"><span>标的代码</span><input id="p-subject" autocomplete="off" required></label>
             <label class="field"><span>上游模型版本</span><input id="p-model-version" autocomplete="off" required></label>
@@ -537,6 +542,11 @@
             </fieldset>
           </div>
           <p id="numeric-prediction" class="hint" hidden></p>
+          <div class="research-values">
+            <label class="field"><span>预测数值 <em>可留空</em></span><input id="p-value" type="number" step="any" placeholder="按上游预测填写"></label>
+            <label class="field"><span>数值单位</span><input id="p-unit" maxlength="1000" placeholder="例如 CNY"></label>
+            <button class="btn tiny" id="p-clear-direction" type="button">清除方向</button>
+          </div>
 
           <div class="analysis-prediction-fields analysis-prediction-meta">
             <label class="field"><span>周期长度</span><input id="p-horizon-value" type="number" min="1" max="365" value="5"></label>
@@ -551,7 +561,8 @@
             <label class="field analysis-expiry"><span>有效期至</span><input id="p-valid-until" type="datetime-local"></label>
           </div>
 
-          <p class="hint">置信度留空时，报告会标为「未提供」。有效期须晚于当前时间。</p>
+          <p class="hint" id="prediction-issued"></p>
+          <p class="hint">方向与数值至少填写一项。预测有效期须晚于现在，和复盘的目标时点分开填写。</p>
           <label class="check"><input id="p-synthetic" type="checkbox"> 这份预测来自 Mock 或合成数据（synthetic）</label>
           <div class="analysis-prediction-actions">
             <label class="analysis-data-import">
@@ -573,7 +584,7 @@
         <div class="card">
           <div class="section-head">
             <span class="hint" id="fact-count">0 条</span>
-            <span class="hint">填写每条事实的来源和观测时间。报告会注明所填来源。</span>
+            <span class="hint">填写来源及本机时区的观测、可用时间。归档只使用预测生成时已公开的事实。</span>
             <button type="button" id="fact-add" class="btn quiet">添加一条</button>
           </div>
           <div class="facts" id="facts"></div>
@@ -585,6 +596,12 @@
           <p class="hint mt-10">固定目标、口径与基准，之后才能核对结果。每轮单独启用；修改预测后需重新填写。</p>
           <fieldset id="evaluation-fields" class="plain-fieldset stack mt-14" hidden disabled>
             <legend>本轮评价定义</legend>
+            <div class="research-basis">
+              <button id="evaluation-close" type="button" class="btn tiny">按不复权收盘价补全空项</button>
+              <p class="hint">使用上海时间和 CNY。小时周期按生成时点推算，交易日周期请先给出日历。仍需核对交易日和基准来源。</p>
+              <label class="field"><span>本轮可用的数值事实</span><select id="evaluation-fact"></select></label>
+              <button id="evaluation-use-fact" type="button" class="btn tiny">用所选事实填写基准</button>
+            </div>
             <label class="field"><span>导入评价定义 JSON</span><input id="evaluation-import" type="file" accept=".json,application/json"></label>
             <div class="grid-2">
               <label class="field"><span>目标时点（含时区）</span><input id="evaluation-target" placeholder="2026-12-01T15:00:00+08:00"></label>

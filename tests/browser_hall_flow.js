@@ -3,7 +3,11 @@
   const assert=(ok,label)=>{if(!ok)throw Error(label);};
   assert(location.port==='8768','Use disposable fixture');window.__hallFlow={state:'running'};
   const wait=async fn=>{for(let i=0;i<220;i++){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Timed out');};
-  await wait(()=>window.PonyOffice?.hall&&window.AnalysisInput);document.querySelector('.rail-nav [data-view=analysis]').click();
+  await wait(()=>window.PonyOffice?.hall&&window.AnalysisInput&&window.DesktopWorkbench&&memoryKey);
+  await DesktopWorkbench.setMode('hall');
+  ConsoleNavigation.navigate('analysis',{analysisMode:'standard'});
+  await wait(()=>AnalysisMode.active()==='standard'&&!$('task-form').inert&&!$('new-analysis').disabled);
+  assert(document.querySelector('.market-wall').checkVisibility(),'行情大厅入口必须可见');
   const hall=PonyOffice.hall;
   assert(!hall.data.market.demo&&!hall.data.market.quotes.length&&!hall.data.market.as_of&&
     document.querySelector('.market-provenance').textContent.includes('未连接行情源'),
@@ -12,6 +16,12 @@
   document.querySelector('.market-ticker-toggle').click();
   document.querySelector('.market-palette').click();assert(document.querySelector('.securities-hall').dataset.marketPalette==='international','alternate price palette');document.querySelector('.market-palette').click();
   const live={source:'隔离验收数据源',as_of:new Date().toISOString(),timezone:'Asia/Shanghai',quotes:[{symbol:'FIXTURE',name:'仅用于验收',last:20,change_pct:1.5,industry:'测试行业'}],history:[{at:'2026-11-12',value:19},{at:'2026-11-13',value:20}]};
+  hall.receive({...live,session:'live',demo:true,fallback:true,history_source:'独立日线',history_stale:true});
+  assert(document.querySelector('.market-mode').textContent.includes('演示')&&
+    !document.querySelector('.market-mode').textContent.includes('实时'),'演示行情被误标成实时行情');
+  assert(document.querySelector('.market-provenance').textContent.includes('备用来源')&&
+    document.querySelector('.market-chart-note').textContent.includes('日线缓存已过期')&&
+    document.querySelector('.market-chart-note').textContent.includes('独立日线'),'日线混用报价来源或未注明过期');
   hall.receive(live);const snapshot=hall.data.market;
   hall.data.receivedAt-=91000;hall.tick(performance.now(),true);assert(document.querySelector('.market-mode').textContent.includes('暂未更新'),'stale snapshot has a visible age warning');
   hall.disconnect();assert(hall.data.market===snapshot&&document.querySelector('.market-mode').textContent.includes('中断'),'disconnect retains snapshot and warns');

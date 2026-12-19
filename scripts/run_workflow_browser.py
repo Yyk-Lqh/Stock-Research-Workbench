@@ -140,6 +140,12 @@ GROUPS = {
         Scenario("common-tools", "browser_common_tools.js", 19584, "commonQA", query="#home", viewport="375x812"),
         Scenario("forecast-review", "browser_forecast_review.js", 19586, "reviewQA", query="#home",
                  options=("--review-fixtures",)),
+        Scenario("research-journey", "browser_research_journey.js", 19589, "researchQA", query="#home",
+                 options=("--research-journey", "--mock-delay", "0.5")),
+        Scenario("analysis-data-layout", "browser_analysis_data_layout.js", 8991, "analysisDataLayoutQA", signal="state"),
+        Scenario("console-checkboxes", "browser_console_checkboxes.js", 8988, "checkboxQA", signal="state"),
+        Scenario("market-hall", "browser_hall_flow.js", 8768, "__hallFlow", query="#analysis",
+                 signal="state", success=("done",)),
         Scenario("forecast-archive", "browser_forecasts.js", 19587, "archiveQA", query="#analysis",
                  options=("--forecast-fixtures",)),
         Scenario("observation-preview", "browser_observation_preview.js", 19588, "observationQA", query="#analysis",
@@ -500,7 +506,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review") else 145)
+    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review", "research-journey") else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -535,7 +541,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name == "forecast-review":
+                if scenario.name in ("forecast-review", "research-journey"):
                     sizes = ("1920x1080", "1600x1000", "1440x900", "1366x768", "1280x720", "1024x768",
                              "768x1024", "430x932", "390x844", "375x812", "320x740")
                     for size in sizes:

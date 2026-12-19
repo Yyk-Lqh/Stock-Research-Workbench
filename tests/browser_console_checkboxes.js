@@ -46,6 +46,16 @@
     document.querySelector('[data-tools-action="mcp"]').click();
     const mcp = await wait(() => visible(document.querySelector('dialog[open] .tools-switch input')), 'MCP setup');
     checkBox(mcp, 'tools-center');
+    const mcpForm=mcp.form, summary=mcpForm.querySelector('[data-mcp-review]');
+    assert(summary.hidden,'默认不展开摘要');
+    const token=mcpForm.querySelector('input[type="password"]');
+    token.value='synthetic-marker-for-render-test';
+    mcp.click();
+    assert(!summary.hidden && summary.textContent.includes('本次填写凭据') && summary.textContent.includes('只读 0') &&
+      !summary.textContent.includes(token.value),'授权摘要遗漏条目或显示了凭据');
+    const transport=mcpForm.querySelector('[data-mcp-transport]');
+    transport.value='stdio'; transport.dispatchEvent(new Event('change',{bubbles:true}));
+    assert(summary.textContent.includes('本机进程')&&!summary.textContent.includes('本次填写凭据'),'切换传输方式后残留旧摘要');
     mcp.closest('dialog').close();
 
     await DesktopWorkbench.setMode('focus');

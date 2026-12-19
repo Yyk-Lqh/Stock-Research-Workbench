@@ -381,6 +381,7 @@ def main():
     parser.add_argument("--model-service-port", type=int)
     parser.add_argument("--model-service-evidence", type=Path)
     parser.add_argument("--review-fixtures", action="store_true")
+    parser.add_argument("--research-journey", action="store_true")
     parser.add_argument("--forecast-fixtures", action="store_true")
     parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
     parser.add_argument("--stock-stream-fixture", action="store_true", help="Use synthetic stock data with a delayed SSE model provider.")
@@ -467,6 +468,12 @@ def main():
             stock_patch.start()
         if args.review_fixtures:
             seed_private_review(server)
+        if args.research_journey:
+            model = server.store.put("models", {"name": "合成研究 · 本地模拟", "provider": "mock"})
+            settings = server.store.settings()
+            settings["default_model_id"] = model["id"]
+            settings["mail"]["transport"] = "file"
+            server.store.save_settings(settings)
         if args.forecast_fixtures:
             seed_forecasts(server)
         if args.record_fixtures:

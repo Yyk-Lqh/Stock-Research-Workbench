@@ -26,6 +26,12 @@
     await wait(() => button('保存并查看服务') && !button('保存并查看服务').disabled, '预览规范');
     expect(form.textContent.includes('demo_quote') && form.textContent.includes('GET /quotes/{symbol}'), '未展示接口名与路径');
     expect(form.textContent.includes('symbol（路径，必填）'), '缺少必填说明');
+    expect(form.textContent.includes('symbol（路径，必填） string') &&
+      form.textContent.includes('days（查询，可选） integer') &&
+      form.textContent.includes('X-Region（请求头，可选） string'), '未核对路径、查询及请求头的输入类型');
+    form.querySelector('details summary').click();
+    expect(form.querySelector('details').open && form.textContent.includes('data.close　number') &&
+      form.textContent.includes('data.symbol　string'),'未展示可映射的输出字段和类型');
     return form;
   }
   async function grantAndCall(form, local) {

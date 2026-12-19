@@ -98,21 +98,54 @@ window.ForecastUI = (() => {
     }
     if (Date.parse(d.target_at) <= Date.now()) return issue('target', '目标时点必须晚于现在，请核对本轮定义。');
     if (typeof d.reference?.source !== 'string' || !d.reference.source.trim()) return issue('source', '请填写基准来源。');
-    if (payload.prediction.horizon?.unit === 'trading_days' && (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return issue('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
+    const p = payload.prediction, h = p.horizon || {};
+    if (p.value !== undefined && p.value_unit !== d.unit) return issue('unit','评价单位须与预测数值单位一致。');
+    if (Date.parse(d.reference.observed_at) > Date.parse(d.reference.available_at))
+      return issue('observed','基准观测时间不能晚于可用时间。');
+    const generated = Date.parse(p.generated_at);
+    if (!(Date.parse(d.reference.available_at) <= generated)) return issue('available','基准须在预测生成时已经可用。');
+    let format;
+    try { format = new Intl.DateTimeFormat('sv-SE',{timeZone:d.timezone,year:'numeric',month:'2-digit',day:'2-digit'}); }
+    catch (_) { return issue('timezone','请填写有效的 IANA 时区，例如 Asia/Shanghai。'); }
+    const end = Date.parse(d.target_at);
+    if (h.unit !== 'trading_days' && d.calendar != null) return issue('target','非交易日周期请从定义中移除交易日历。');
+    if (h.unit === 'hours') {
+      if (end - generated !== h.value*3600000) return issue('target','目标时间须等于预测生成时间加上周期小时数。');
+      return;
+    }
+    const start = format.format(generated), target = format.format(end);
+    if (h.unit === 'calendar_days') {
+      if (Date.parse(target)-Date.parse(start) !== h.value*86400000) return issue('target','目标日期与所选时区的自然日周期不符。');
+      return;
+    }
+    if (h.unit !== 'trading_days') return issue('target','请重新核对预测的周期单位。');
+    if (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim()) return issue('calendar-source','请填写所用交易日历的来源。');
+    const sessions = d.calendar.sessions;
+    if (!Array.isArray(sessions) || sessions.length !== h.value) return issue('sessions','请填写与预测周期等长的后续交易日。');
+    let prior = start;
+    for (const date of sessions) {
+      if (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0,10) !== date || date <= prior)
+        return issue('sessions','交易日须晚于预测生成日且逐日递增，请每行填写一个有效日期 YYYY-MM-DD。');
+      prior = date;
+    }
+    if (target !== prior) return issue('target','所选时区的目标日期应为最后一个交易日。');
   }
   enabled.onchange = write;
-  fields.addEventListener('input', event => { if (event.target.id !== 'evaluation-import') write(); });
+  fields.addEventListener('input', event => { if (!['evaluation-import','evaluation-fact'].includes(event.target.id)) write(); });
   $('evaluation-import').onchange = async event => {
     const field = event.currentTarget, file = field.files[0];
     if (!file) return;
     const scope = AnalysisMode.capture();
     try {
-      const cid = $('conversation-id').value, prediction = JSON.stringify(input().prediction);
+      const cid = $('conversation-id').value, draft = $('task-data').value;
       if (file.size > 1024 * 1024) throw Error('评价定义文件须小于 1 MiB。');
       const d = JSON.parse(await file.text());
-      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value || prediction !== JSON.stringify(input().prediction)) return;
+      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value) return;
+      if (draft !== $('task-data').value) throw Error('读取期间资料已改变，已保留最新输入。请重新导入评价定义。');
       if (!d || d.schema_version !== '1' || !d.reference || Array.isArray(d)) throw Error('请选择完整的 v1 评价定义文件。');
       const payload = {...input(), evaluation_definition:d}; put(payload); restore(payload);
+      window.AnalysisInput?.update();
       notice('评价定义已导入，仅用于本轮归档。');
     } catch (error) { if (AnalysisMode.current(scope)) notice(error.message, true); } finally { field.value = ''; }
   };

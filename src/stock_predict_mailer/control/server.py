@@ -68,6 +68,7 @@ CONSOLE_ASSETS = {
     "/common-tools.css": ("common-tools.css", "text/css; charset=utf-8"),
     "/market-settings.css": ("market-settings.css", "text/css; charset=utf-8"),
     "/forecast-review.css": ("forecast-review.css", "text/css; charset=utf-8"),
+    "/research-draft.css": ("research-draft.css", "text/css; charset=utf-8"),
     "/research-home.css": ("research-home.css", "text/css; charset=utf-8"),
     "/report-center.css": ("report-center.css", "text/css; charset=utf-8"),
     "/workflow-templates.css": ("workflow-templates.css", "text/css; charset=utf-8"),

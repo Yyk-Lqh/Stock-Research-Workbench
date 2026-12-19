@@ -209,23 +209,32 @@ window.ModelDirectory = (() => {
     } catch (error) { if (AnalysisMode.current(scope)) status.textContent = error.message; }
   }
   predictionBox.ontoggle = readSnapshots;
+  let calculation = 0;
   predictionBox.append(action('生成并填入预测', async () => {
     const model = models().find(item => item.version === version.value);
     if (!model?.available || !snapshot.value || !target.value || !cutoff.value) {
       status.textContent = '请选择可用版本、快照、标的和截止日。'; return;
     }
     const scope = AnalysisMode.capture(), conversation = $('conversation-id').value;
+    const ticket = ++calculation;
+    const controls = [version,snapshot,target,cutoff,$('task-data')];
+    const request = controls.map(field => field.value);
+    const current = () => ticket === calculation && AnalysisMode.current(scope) && conversation === $('conversation-id').value;
     status.textContent = '正在用所选训练版本计算…';
     try {
       const result = await api('model-directory/predictions/run', 'POST', {version: model.version,
         snapshot: snapshot.value, subject: target.value, cutoff: cutoff.value, horizon: model.horizon}, undefined, scope);
-      if (!AnalysisMode.current(scope) || conversation !== $('conversation-id').value) return;
+      if (!current()) return;
+      if (controls.some((field,i) => field.value !== request[i])) {
+        status.textContent = '计算期间选择或资料已改变，已保留最新输入。请重新生成预测。'; return;
+      }
       const previous = JSON.parse($('task-data').value || '{}');
-      const context = previous.context?.subject === result.prediction.subject ? previous.context : null;
+      const context = previous.context?.subject === result.prediction.subject &&
+        previous.prediction?.synthetic === result.prediction.synthetic ? previous.context : null;
       $('task-data').value = JSON.stringify({prediction: result.prediction, context}, null, 2);
       syncForm(true); draftSchedule(); window.AnalysisInput?.update();
       status.textContent = '已填入排序分数 · 版本 ' + model.version.slice(0, 12) + ' · 特征日期 ' + result.source.data_date;
-    } catch (error) { if (AnalysisMode.current(scope)) status.textContent = error.message; }
+    } catch (error) { if (current()) status.textContent = error.message; }
   }));
 
   return {refresh, identityChanged, entry, readiness, workflowItems, sources, filter, activeFilters, clearFilters, predictionItems: models,

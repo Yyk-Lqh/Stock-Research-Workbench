@@ -2073,6 +2073,237 @@ function openToolsFallback(kind, cause) {
 }
 globalThis.openToolsFallback = openToolsFallback;
 
+/* Only counts and fixed descriptions are safe to copy into a review. */
+window.McpDraftReview = (form,transport,timeout,env,token,grants) => {
+  const section = text(form,'section','','tools-form-section');
+  const label = text(section,'label','','tools-switch');
+  const toggle = document.createElement('input');
+  toggle.type = 'checkbox';
+  label.append(toggle,document.createTextNode('核对将保存的连接与工具授权'));
+  const summary = text(section,'p','','tools-field-hint');
+  summary.dataset.mcpReview = '';
+  summary.setAttribute('role','status');
+  function render() {
+    summary.hidden = !toggle.checked;
+    if (summary.hidden) { summary.textContent=''; return; }
+    const local = transport.value==='stdio';
+    const values = Array.from(grants.values(),item=>item.select.value);
+    const count = value=>values.filter(item=>item===value).length;
+    const delay = Number(timeout.value)||30;
+    summary.textContent = [
+      local?'本机进程 · 核对程序和参数来源':'HTTP 连接 · 核对服务端点',
+      Number.isInteger(delay)&&delay>=1&&delay<=120?'超时 '+delay+' 秒':'超时设置待核对',
+      local ? (env.value.trim()?'本次更新环境变量':'本次未填环境变量') :
+        (token.value?'本次填写凭据':'本次未填凭据'),
+      '只读 '+count('read')+' 项，邮件投递 '+count('email')+' 项，拒绝 '+count('deny')+' 项',
+      '此处只核对草稿。使用工具前仍需检查已保存的契约和角色权限。'
+    ].join('。');
+  }
+  form.addEventListener('input',render);
+  form.addEventListener('change',render);
+  render();
+};
+
+/* Keep source forecasts immutable while editing their supporting facts. */
+window.ResearchDraft = (() => {
+  const raw = $('task-data'), select = $('evaluation-fact');
+  const field = name => $('evaluation-' + name);
+  const finite = value => typeof value === 'number' && Number.isFinite(value);
+  const timestamp = value => typeof value === 'string' && /(Z|[+-]\d\d:\d\d)$/i.test(value) ? Date.parse(value) : NaN;
+  const local = value => {
+    const d = new Date(timestamp(value));
+    return finite(d.getTime()) ? new Date(+d - d.getTimezoneOffset()*60000).toISOString().slice(0,-1) : '';
+  };
+  function read() {
+    try {
+      const data = JSON.parse(raw.value || '{}');
+      if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+    } catch (_) { /* Preserve incomplete edits in the raw editor. */ }
+    notice('请先修正原始 JSON，再回填表单。原文已保留。', true);
+  }
+  function put(data) {
+    raw.value = JSON.stringify(data, null, 2);
+    draftSchedule();
+    window.AnalysisInput?.update();
+  }
+  function context(data, subject, demo) {
+    if (!facts.length) return null;
+    const prior = data.context;
+    return {schema_version:'1',context_id:'console-ctx',...prior,
+      subject:demo ? subject : prior?.subject || subject, facts};
+  }
+  function sync(target) {
+    const prior = read();
+    if (!prior) return;
+    const prediction = numericPrediction || readPrediction();
+    const p = prior.prediction;
+    if (p && p.synthetic !== prediction.synthetic && (facts.length || prior.chart_data)) {
+      $('p-synthetic').checked = Boolean(p.synthetic);
+      notice('已有事实或图表与原数据标记绑定。请新建研究或导入同一来源的资料。',true);
+      return;
+    }
+    const demo = prior.context?.context_id === 'console-demo' && p?.synthetic && prediction.synthetic;
+    const changed = target === $('p-subject') && p?.subject && p.subject !== prediction.subject;
+    if (changed) {
+      // Never relabel a numeric target or confidence as a forecast for another security.
+      $('p-value').value = $('p-unit').value = $('p-confidence').value = '';
+      delete prediction.value;
+      delete prediction.value_unit;
+      prediction.confidence = null;
+      if (!p.synthetic) { setDirection(''); delete prediction.direction; }
+      if (p.value !== undefined || p.confidence != null || (!p.synthetic && p.direction))
+        notice('标的已改变。请按新标的重新填写预测结果，并核对来源。');
+    }
+    const payload = {prediction,context:context(prior,prediction.subject,demo)};
+    if (prior.chart_data) {
+      if (demo || (p?.subject === prediction.subject && p?.model_version === prediction.model_version &&
+          p?.value === prediction.value && p?.value_unit === prediction.value_unit &&
+          p?.direction === prediction.direction && p?.horizon?.unit === prediction.horizon.unit &&
+          p?.horizon?.value === prediction.horizon.value)) payload.chart_data = prior.chart_data;
+      else notice('预测已改变，原图表不再适用。请重新核对数据来源。');
+    }
+    if (!changed && prior.evaluation_definition) notice('预测已更新。本轮如需归档，请重新核对评价定义。');
+    put(payload);
+    window.ForecastUI?.restore(payload);
+    return true;
+  }
+  function changeFacts(edit, refresh = false) {
+    const data = read();
+    if (!data) return false;
+    const p = data.prediction || window.AnalysisInput?.currentPrediction();
+    edit();
+    data.context = context(data, p?.subject || $('p-subject').value.trim());
+    if (refresh) renderFacts();
+    put(data);
+    return true;
+  }
+  function factRow(fact, index) {
+    const row = document.createElement('div');
+    row.className = 'fact-row';
+    row.dataset.index = index;
+    text(row,'span',fact.id,'fid').title = '事实编号，报告里用它引用';
+    const make = (key,label,date = false) => {
+      const host = text(row,'label','','field');
+      text(host,'span',label);
+      const input = document.createElement('input');
+      input.dataset.factField = key;
+      if (date) { input.type = 'datetime-local'; input.step = 'any'; }
+      input.value = date ? local(fact[key]) : fact[key] ?? '';
+      input.oninput = () => changeFacts(() => {
+        const v = input.value;
+        if (date) fact[key] = isoFromLocal(v) || '';
+        else if (key === 'value' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim()) && finite(Number(v))) fact[key] = Number(v);
+        else fact[key] = v;
+      });
+      if (date) input.onchange = input.oninput;
+      host.append(input);
+    };
+    make('name','名称'); make('value','数值'); make('unit','单位'); make('source','来源');
+    make('observed_at','观测时间',true); make('available_at','数据可用时间',true);
+    const drop = text(row,'button','×','drop');
+    drop.type = 'button';
+    drop.title = '删除这条事实';
+    drop.setAttribute('aria-label','删除事实 ' + fact.id);
+    drop.onclick = () => {
+      if (changeFacts(() => facts.splice(index,1),true))
+        ($('facts').children[index]?.querySelector('.drop') || $('fact-add')).focus();
+    };
+    return row;
+  }
+  function renderFacts() {
+    const host = $('facts');
+    host.replaceChildren();
+    if (!facts.length) text(host,'p','还没有客观事实。分析会明确写出「缺少客观事实」。','facts-empty');
+    else for (const [i,fact] of facts.entries()) host.append(factRow(fact,i));
+    $('fact-count').textContent = facts.length+' 条';
+  }
+  $('fact-add').onclick = () => {
+    const ids = new Set(facts.map(f => f.id));
+    let n = 1, id;
+    do { id = 'F-' + String(n++).padStart(2,'0'); } while (ids.has(id));
+    if (changeFacts(() => facts.push({id,name:'',value:'',unit:'',source:'',observed_at:'',available_at:''}),true))
+      $('facts').lastElementChild.querySelector('input').focus();
+  };
+  $('p-clear-direction').onclick = () => { setDirection(''); sync(); };
+  function eligible(data) {
+    const p = data?.prediction, ctx = data?.context;
+    if (!p || p.subject !== ctx?.subject || !Array.isArray(ctx?.facts)) return [];
+    const unit = field('unit').value.trim() || p.value_unit;
+    const valid = s => typeof s === 'string' && s.trim();
+    return ctx.facts.filter(f => valid(f?.id) && valid(f.name) && valid(f.source) && finite(f.value) &&
+      valid(f.unit) && (!unit || f.unit === unit) &&
+      timestamp(f.observed_at) <= timestamp(f.available_at) && timestamp(f.available_at) <= timestamp(p.generated_at));
+  }
+  function choices(data) {
+    const rows = eligible(data), prior = select.value;
+    const items = rows.map(f => [f.id, f.id+' · '+f.name+' · '+f.value+' '+f.unit+' · '+f.source]);
+    items.unshift(['',rows.length ? '选择一条事前事实' : '没有时点与单位均符合的数值事实']);
+    if (items.some(([id,label],i) => select.options[i]?.value !== id || select.options[i]?.text !== label) ||
+        select.options.length !== items.length) {
+      select.replaceChildren(...items.map(([id,label]) => new Option(label,id)));
+      select.value = rows.some(f => f.id === prior) ? prior : '';
+    }
+    field('use-fact').disabled = select.disabled = !rows.length;
+  }
+  function written(message) {
+    field('target').dispatchEvent(new Event('input',{bubbles:true}));
+    field('status').textContent = message;
+  }
+  field('use-fact').onclick = () => {
+    const matches = eligible(read()).filter(f => f.id === select.value);
+    if (matches.length !== 1) {
+      field('status').textContent = '请选择一条编号唯一、单位和时点一致的数值事实。';
+      select.focus(); return;
+    }
+    const f = matches[0], entries = {reference:f.value,observed:f.observed_at,available:f.available_at,source:f.source,unit:f.unit};
+    if (Object.entries(entries).some(([k,v]) => field(k).value && field(k).value !== String(v)) &&
+        !confirm('用所选事实替换已填的基准值、时点和来源？')) return;
+    for (const [k,v] of Object.entries(entries)) field(k).value = v;
+    written('已从 '+f.id+' 复制基准及来源。请核对指标口径，后续修改事实不会自动改写基准。');
+  };
+  function closeTarget(p) {
+    const {value:n,unit} = p.horizon || {}, t = timestamp(p.generated_at);
+    if (!Number.isInteger(n) || n < 1 || n > 365 || !finite(t)) return '';
+    if (unit === 'hours') {
+      const subms = p.generated_at.match(/\.\d{3}(\d+)/)?.[1] || '';
+      return new Date(t+n*3600000).toISOString().replace('Z',subms+'Z');
+    }
+    const sessions = lines(field('sessions').value);
+    const day = unit === 'calendar_days' ? new Date(t+8*3600000+n*86400000).toISOString().slice(0,10) :
+      unit === 'trading_days' && sessions.length === n ? sessions.at(-1) : '';
+    return /^\d{4}-\d\d-\d\d$/.test(day) ? day+'T15:00:00+08:00' : '';
+  }
+  field('close').onclick = () => {
+    const p = read()?.prediction;
+    if (!p) { field('status').textContent = '请先填写本轮预测。'; return; }
+    const preset = {unit:'CNY',timezone:'Asia/Shanghai',metric:'close_unadjusted'};
+    if ((p.value_unit && p.value_unit !== 'CNY') || Object.entries(preset).some(([k,v]) => field(k).value && field(k).value !== v)) {
+      field('status').textContent = '本轮指标、单位或时区与不复权收盘价不符。请核对后手动填写。'; return;
+    }
+    for (const [k,v] of Object.entries({...preset,target:closeTarget(p)})) if (!field(k).value) field(k).value = v;
+    written(field('target').value ? '请核对目标时间和交易日，补充平盘阈值及事前基准。' :
+      '请先填写与周期等长的后续交易日，再补全目标。不会猜测交易日。');
+  };
+  function update(result) {
+    const {input,prediction:p,issues} = result;
+    choices(input);
+    $('p-clear-direction').disabled = Boolean(numericPrediction) || !currentDirection();
+    $('prediction-issued').textContent = input?.prediction?.generated_at ?
+      '生成时间 '+fmt(p.generated_at)+'。修改预测会生成新编号，编辑事实保留原预测。' : '';
+    const issue = issues[0], def = input && window.ForecastUI?.definitionIssue(input);
+    $('research-title').textContent = p?.subject ? p.subject+' · '+(input?.evaluation_definition ? '预测归档' : '研究分析') : '准备本轮研究';
+    $('research-help').textContent = issue?.message || def?.message ||
+      (input?.evaluation_definition ? '请核对资料和授权，发送后生成报告并保留本轮预测。' :
+        '如需到期复盘，请先启用事前评价。检查资料不会发起任务。');
+    $('research-next').textContent = issue ? '补充资料' : def ? '核对定义' : '分析前检查';
+    $('research-next').onclick = () => {
+      if (issue || def) AnalysisInput.locate(issue?.field || field(def.id));
+      else AnalysisCheck.open();
+    };
+  }
+  return {renderFacts,sync,update};
+})();
+
 /* Conversation workbench. Uses the existing task, memory and report contracts. */
 window.Workbench = (() => {
   let selected = '', displayed = null, targetTask = null, sessionCursor = null, turnCursor = null;
@@ -2365,6 +2596,8 @@ window.Workbench = (() => {
       for (const id of ['conversation-message', 'remember-format', 'remember-text']) $(id).value = '';
       $('prediction-editor').open = false;
       $('task-data').value = '{}';
+      facts = [];
+      renderFacts();
       window.ForecastUI?.restore({});
       saveDraft();
       draftBanner(null);
@@ -4992,13 +5225,16 @@ globalThis.PonyScreenMarket = (() => {
     if (!snapshot?.as_of || snapshot.demo) {
       return {markup:text(5, 29, '暂无行情快照', ink, 7) + text(5, 42, '等待行情更新', hint, 5.6), title:mode + ' · 暂无行情快照'};
     }
-    const label = statusLabel(status, snapshot.session);
-    const timeLabel = timestamp(snapshot);
+    const history = ['历史走势','价格区间','区间表现','成交量走势','收盘均线'].includes(mode);
+    const label = history && snapshot.history_stale ? '过期' : statusLabel(status, snapshot.session);
+    const as_of = history ? snapshot.candles?.at(-1)?.at || snapshot.history?.at(-1)?.at : snapshot.oldest_at;
+    const timeLabel = timestamp(as_of ? {...snapshot,as_of} : snapshot);
+    const source = history && snapshot.history_source || snapshot.source;
     const markup = views.get(mode)({snapshot, time, seed, palette, ...helpers});
     return {
       markup:markup + text(4, 55, label, ['过期','离线'].includes(label) ? '#ffd397' : hint, 5.4) +
         right(text(92, 55, timeLabel.short, hint, 5.4)),
-      title:`${mode} · ${label} · ${snapshot.source} · ${timeLabel.full} ${snapshot.timezone || ''}`.trim(),
+      title:`${mode} · ${label} · ${source} · ${timeLabel.full} ${snapshot.timezone || ''}`.trim(),
     };
   }
 
@@ -5565,12 +5801,17 @@ globalThis.PonyHallData=(()=>{
   const horizon=p=>p&&Number.isFinite(p.value)?`${p.value} ${units[p.unit]||p.unit||''}`:'未提供周期';
   const number=value=>finite(value)?value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
   const demo=()=>({demo:false,source:'未连接行情源',as_of:null,timezone:null,quotes:[],history:[],candles:[]});
+  function stamp(value){
+    if(typeof value!=='string'||!/(?:Z|[+-]\d\d:\d\d)$/i.test(value)||!Number.isFinite(Date.parse(value)))throw Error('行情来源时间必须包含时区');
+    return new Date(value).toISOString();
+  }
   function normalize(raw){
     if(!raw||typeof raw.source!=='string'||!raw.source.trim()||!Number.isFinite(Date.parse(raw.as_of)))throw Error('行情必须提供来源与有效更新时间');
     if(!Array.isArray(raw.quotes)||raw.quotes.length<1||raw.quotes.length>50)throw Error('行情须包含1至50个标的');
     const quotes=raw.quotes.map(q=>{
       if(!q||typeof q.symbol!=='string'||typeof q.name!=='string'||!finite(q.last)||q.last<0||!finite(q.change_pct))throw Error('行情价格或涨跌幅无效');
-      return{symbol:q.symbol.slice(0,40),name:q.name.slice(0,60),last:q.last,change_pct:q.change_pct,...typeof q.industry==='string'?{industry:q.industry.slice(0,60)}:{}};
+      return{symbol:q.symbol.slice(0,40),name:q.name.slice(0,60),last:q.last,change_pct:q.change_pct,
+        ...q.observed_at!=null?{observed_at:stamp(q.observed_at)}:{},...typeof q.industry==='string'?{industry:q.industry.slice(0,60)}:{}};
     });
     if(new Set(quotes.map(q=>q.symbol)).size!==quotes.length)throw Error('行情标的重复');
     const history=(raw.history||[]).map(p=>{if(!finite(p.value)||!Number.isFinite(Date.parse(p.at)))throw Error('历史价格序列无效');return{at:new Date(p.at).toISOString(),value:p.value};}).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
@@ -5582,12 +5823,27 @@ globalThis.PonyHallData=(()=>{
     if(raw.timezone){try{new Intl.DateTimeFormat('zh-CN',{timeZone:raw.timezone});}catch{throw Error('行情时区无效');}}
     const session=['live','delayed'].includes(raw.session)?raw.session:null;
     const omitted=Number.isInteger(raw.omitted)&&raw.omitted>0?Math.min(raw.omitted,50):0;
-    return{demo:false,source:raw.source.trim().slice(0,100),as_of:new Date(raw.as_of).toISOString(),timezone:raw.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone,quotes,history,candles,...session?{session}:{},...omitted?{omitted}:{}};
+    const detail={demo:false};
+    for(const key of ['demo','fallback','history_stale'])if(Object.hasOwn(raw,key)){
+      if(typeof raw[key]!=='boolean')throw Error('演示、备用及日线过期标记须为布尔值');
+      detail[key]=raw[key];
+    }
+    for(const key of ['oldest_at','collected_at','history_collected_at'])if(raw[key]!=null)detail[key]=stamp(raw[key]);
+    if(raw.history_source!=null){
+      if(typeof raw.history_source!=='string'||!raw.history_source.trim())throw Error('请核对日线来源');
+      detail.history_source=raw.history_source.trim().slice(0,100);
+    }
+    const end=stamp(raw.as_of),observed=quotes.filter(q=>q.observed_at).map(q=>q.observed_at).sort();
+    if(detail.oldest_at>end||observed.length&&(observed.at(-1)>end||observed[0]<detail.oldest_at))
+      throw Error('行情观测时间与披露范围不一致');
+    return{...detail,source:raw.source.trim().slice(0,100),as_of:end,timezone:raw.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone,
+      quotes,history,candles,...session?{session}:{},...omitted?{omitted}:{}};
   }
   class Feed{
     constructor(){this.market=demo();this.connection='down';this.resetTask();}
     receive(raw){const snapshot=normalize(raw);this.market=snapshot;this.connection='connected';this.receivedAt=Date.now();return snapshot;}
-    disconnect(){if(!this.market.demo)this.connection='disconnected';}
+    unavailable(){this.market=demo();this.connection='down';this.receivedAt=null;}
+    disconnect(){this.connection='disconnected';}
     stale(){if(this.connection==='connected')this.connection='stale';}
     status(now=Date.now()){return this.connection==='connected'&&now-this.receivedAt>90000?'stale':this.connection;}
     resetTask(){this.task=null;this.analysis=null;this.preview={};this.stage='等待分析任务';this.chart=null;this.mail=null;}
@@ -5647,14 +5903,20 @@ globalThis.PonyHall=(()=>{
     const trend=value=>value>0?'market-up':value<0?'market-down':'market-flat';
     function renderMarket(){
       const snapshot=data.market,status=data.status();
-      const mode=snapshot.demo?'演示行情':status==='connected'?(snapshot.session==='live'?'实时行情':'最近快照'):status==='stale'?'行情暂未更新':'行情连接中断';
-      find('.market-mode').textContent=globalThis.PonyMarketFeed?.autoRefresh()===false?'自动刷新已暂停':mode;
+      const mode=status==='connected'?(snapshot.demo?'演示行情':snapshot.session==='live'?'实时行情':'最近快照'):status==='stale'?'行情暂未更新':'行情连接中断';
+      const paused=globalThis.PonyMarketFeed?.autoRefresh()===false;
+      find('.market-mode').textContent=(snapshot.demo&&(paused||status!=='connected')?'演示 · ':'')+(paused?'自动刷新已暂停':mode);
       wall.dataset.marketState=status;
-      const stamp=snapshot.as_of?new Date(snapshot.as_of).toLocaleString('zh-CN',{hour12:false,timeZone:snapshot.timezone}):'未获取实时快照 · 不显示模拟行情';
-      find('.market-provenance').textContent=`${snapshot.source} · ${stamp}${snapshot.timezone?' · '+snapshot.timezone:''}${snapshot.omitted?' · '+snapshot.omitted+' 个标的未返回':''}`;
+      const time=at=>new Date(at).toLocaleString('zh-CN',{hour12:false,timeZone:snapshot.timezone});
+      const range=snapshot.oldest_at&&snapshot.as_of!==snapshot.oldest_at?time(snapshot.oldest_at)+' 至 ':'';
+      const stamp=snapshot.as_of?range+time(snapshot.as_of):'未获取实时快照 · 不显示模拟行情';
+      const source=find('.market-provenance');
+      source.title=source.textContent=[snapshot.fallback?'备用来源':'',snapshot.source,stamp,snapshot.timezone,
+        snapshot.omitted?snapshot.omitted+' 个标的未返回':'',snapshot.collected_at?'采集 '+time(snapshot.collected_at):''].filter(Boolean).join(' · ');
       const quotes=find('.market-quotes');quotes.replaceChildren();
       for(const q of snapshot.quotes.slice(0,5)){
         const card=document.createElement('div');card.className='market-quote '+trend(q.change_pct);
+        card.title=[q.symbol,q.name,q.observed_at?'观测 '+time(q.observed_at):'',snapshot.timezone].filter(Boolean).join(' · ');
         const name=document.createElement('span');name.textContent=q.name;const value=document.createElement('strong');value.textContent=PonyHallData.number(q.last);
         if(prices.has(q.symbol)&&prices.get(q.symbol)!==q.last)value.className='market-value-changed';prices.set(q.symbol,q.last);
         const change=document.createElement('small');change.textContent=signed(q.change_pct);card.append(name,value,change);quotes.append(card);
@@ -5669,6 +5931,7 @@ globalThis.PonyHall=(()=>{
     function renderChart(){
       const summary=data.summary(actors),subject=find('select').value==='subject',target=find('.market-chart-image');
       const key=[subject,data.market.as_of,data.connection,data.task?.id,data.chart,summary.subject].join('|');if(key===lastChart)return;lastChart=key;target.replaceChildren();
+      const note=find('.market-chart-note');note.removeAttribute('title');
       find('select option[value=overview]').textContent=data.market.demo?'市场概览 · 演示':'市场概览';
       if(subject&&data.chart){const image=new Image();image.alt=summary.subject+' · 任务图表';image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(data.chart);target.append(image);find('.market-chart-note').textContent='任务图表 · 历史与预测按产出标注';return;}
       let observed=subject?data.task?.input?.chart_data?.series?.observed?.points:data.market.history;
@@ -5687,7 +5950,10 @@ globalThis.PonyHall=(()=>{
       else paths+=`<path d="${line(observed)}" fill="none" stroke="var(--accent)" stroke-width="1.8"/>`;
       if(predicted.length){const interval=predicted.filter(p=>Number.isFinite(p.lower)&&Number.isFinite(p.upper));if(interval.length>1)paths+=`<path d="${line(interval.map(p=>({...p,value:p.upper})))} ${line(interval.slice().reverse().map(p=>({...p,value:p.lower}))).replace(/^M/,'L')}Z" fill="var(--warn-soft)"/>`;paths+=`<path d="${line(predicted)}" fill="none" stroke="var(--warn)" stroke-dasharray="5 4" stroke-width="1.8"/>`;}
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 690 76');svg.setAttribute('role','img');svg.setAttribute('aria-label',subject?'上游历史实线与预测虚线':data.market.demo?'演示走势，非真实行情':'来源提供的历史行情');svg.innerHTML=paths;target.append(svg);
-      find('.market-chart-note').textContent=subject?'历史实线 · 预测虚线 · 区间仅取上游数据':data.market.demo?'演示走势 · 非实时行情':candles.length?`K线 · ${data.market.source} 日线`:`历史收盘 · ${data.market.source}`;
+      const m=data.market;
+      note.textContent=subject?'历史实线 · 预测虚线 · 区间仅取上游数据':
+        [m.demo?'演示走势':'',m.history_stale?'日线缓存已过期':'',candles.length?'K线':'历史收盘',m.history_source||m.source].filter(Boolean).join(' · ');
+      note.title=note.textContent+(!subject&&m.history_collected_at?' · 采集 '+m.history_collected_at:'');
     }
     function tick(now,force=false){
       if(!force&&now-last<1000)return;last=now;
@@ -5706,7 +5972,8 @@ globalThis.PonyHall=(()=>{
     tick(performance.now(),true);
     const relay=globalThis.PonyMarketFeed;
     if(relay)relay.attach({snapshot:value=>{try{receive(value);}catch(error){wall.dataset.marketError=error.message;}},
-      stale:value=>{try{if(value)data.receive(value);data.stale();marketDirty=true;tick(performance.now(),true);}catch(error){wall.dataset.marketError=error.message;}},down:disconnect});
+      stale:value=>{try{if(value)data.receive(value);data.stale();marketDirty=true;tick(performance.now(),true);}catch(error){wall.dataset.marketError=error.message;}},
+      down:()=>{if(relay.current().status==='unavailable'){prices.clear();data.unavailable();}disconnect();}});
     return{wall,data,receive,disconnect,tick,capture:input=>{pendingInput=structuredClone(input);},reset:()=>{data.resetTask();lastChart='';tick(performance.now(),true);},
       sync(task,events,allActors){actors=allActors;taskConnected=true;const input=data.task?.id===task.id?data.task.input:pendingInput;
         const subject=task.metadata?.request?.subject;if(input?.prediction?.subject===subject){task={...task,input};pendingInput=null;}data.sync(task,events);tick(performance.now(),true);},
@@ -6679,6 +6946,7 @@ window.AnalysisInput = (() => {
   const toolbar = document.createElement('div'); toolbar.className = 'analysis-data-toolbar';
   const status = document.createElement('p'); status.id = 'analysis-data-status'; status.className = 'analysis-data-status'; status.setAttribute('role', 'status');
   const sampleAction = action('准备离线示例', () => $('try-sample').onclick());
+  sampleAction.id = 'analysis-prepare-sample';
   sampleAction.title = '填入示例资料并准备 Mock 模型';
   const watch = action('自选股', () => window.PersonalWatchlist.open());
   watch.id = 'watch-open';
@@ -6757,7 +7025,10 @@ window.AnalysisInput = (() => {
     if (!filled(p.subject)) add('p-subject', '请先填写本轮分析的标的代码。');
     if (!filled(p.model_version)) add('p-model-version', '请填写上游模型版本。');
     if (p.direction !== undefined ? !['up','down','flat'].includes(p.direction) : !Number.isFinite(p.value))
-      add('p-direction-up', '请按上游预测选择本轮方向。');
+      add('p-direction-up', '请按上游预测选择本轮方向或填写数值。');
+    if ('value' in Object(p) && !Number.isFinite(p.value)) add('p-value', '预测数值须为有限数字。');
+    if (Number.isFinite(p.value) && !filled(p.value_unit)) add('p-unit', '请填写预测数值的单位。');
+    if (p.value === undefined && p.value_unit !== undefined) add('p-value', '已有预测单位，请核对预测数值。');
     const days = p.horizon?.value;
     if (!Number.isInteger(days) || days < 1 || days > 365) add('p-horizon-value', '预测周期须为 1 至 365 的整数。');
     const now = Date.now(), generated = instant(p.generated_at), until = instant(p.valid_until);
@@ -6772,14 +7043,21 @@ window.AnalysisInput = (() => {
     if (Array.isArray(facts) && filled(p.subject) && filled(input.context.subject) !== p.subject.trim())
       add('task-data', '事实标的与本轮预测不一致，请核对原始 JSON。', '客观事实');
     if (Array.isArray(facts)) {
-      const names = {source:'来源', name:'名称', value:'数值', unit:'单位'};
+      const names = {source:'来源', name:'名称', value:'数值', unit:'单位'}, ids = new Set();
       for (const [i, fact] of facts.entries()) {
         const observed = instant(fact?.observed_at), available = instant(fact?.available_at);
         let key = Object.keys(names).find(k => !filled(fact?.[k]) && !(k==='value' && Number.isFinite(fact?.value)));
         let reason = key && '缺少'+names[key];
+        if (!filled(fact?.id) || ids.has(fact.id.trim())) {
+          key = 'id';
+          reason = '编号为空或重复，请核对原始 JSON 或重新添加';
+        } else ids.add(fact.id.trim());
         if (!reason && !(observed <= available && available <= now)) {
-          key = 'observed_at';
+          key = Number.isFinite(observed) && observed <= now ? 'available_at' : 'observed_at';
           reason = '的时间无效，请核对观测时间、可用时间与时区';
+        } else if (!reason && input.evaluation_definition && available > generated) {
+          key = 'available_at';
+          reason = '在预测生成后才可用，不能用于事前归档';
         } else if (!reason && now-observed > day) {
           key = 'observed_at';
           reason = '的观测时间已超过 24 小时，请更新资料';
@@ -6812,7 +7090,8 @@ window.AnalysisInput = (() => {
     window.PonyOffice?.hall?.capture(input);
   }
   function update() {
-    const {prediction, issues} = inspect();
+    const result = inspect(), {prediction, issues} = result;
+    window.ResearchDraft?.update(result);
     const ready = !issues.length;
     const label = ready ? '资料已准备' : prediction?.subject ? '有信息需要修正' : '填写分析资料';
     data.textContent = label; status.dataset.state = ready ? 'ready' : prediction?.subject ? 'review' : 'empty';
@@ -9855,21 +10134,54 @@ window.ForecastUI = (() => {
     }
     if (Date.parse(d.target_at) <= Date.now()) return issue('target', '目标时点必须晚于现在，请核对本轮定义。');
     if (typeof d.reference?.source !== 'string' || !d.reference.source.trim()) return issue('source', '请填写基准来源。');
-    if (payload.prediction.horizon?.unit === 'trading_days' && (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return issue('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
+    const p = payload.prediction, h = p.horizon || {};
+    if (p.value !== undefined && p.value_unit !== d.unit) return issue('unit','评价单位须与预测数值单位一致。');
+    if (Date.parse(d.reference.observed_at) > Date.parse(d.reference.available_at))
+      return issue('observed','基准观测时间不能晚于可用时间。');
+    const generated = Date.parse(p.generated_at);
+    if (!(Date.parse(d.reference.available_at) <= generated)) return issue('available','基准须在预测生成时已经可用。');
+    let format;
+    try { format = new Intl.DateTimeFormat('sv-SE',{timeZone:d.timezone,year:'numeric',month:'2-digit',day:'2-digit'}); }
+    catch (_) { return issue('timezone','请填写有效的 IANA 时区，例如 Asia/Shanghai。'); }
+    const end = Date.parse(d.target_at);
+    if (h.unit !== 'trading_days' && d.calendar != null) return issue('target','非交易日周期请从定义中移除交易日历。');
+    if (h.unit === 'hours') {
+      if (end - generated !== h.value*3600000) return issue('target','目标时间须等于预测生成时间加上周期小时数。');
+      return;
+    }
+    const start = format.format(generated), target = format.format(end);
+    if (h.unit === 'calendar_days') {
+      if (Date.parse(target)-Date.parse(start) !== h.value*86400000) return issue('target','目标日期与所选时区的自然日周期不符。');
+      return;
+    }
+    if (h.unit !== 'trading_days') return issue('target','请重新核对预测的周期单位。');
+    if (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim()) return issue('calendar-source','请填写所用交易日历的来源。');
+    const sessions = d.calendar.sessions;
+    if (!Array.isArray(sessions) || sessions.length !== h.value) return issue('sessions','请填写与预测周期等长的后续交易日。');
+    let prior = start;
+    for (const date of sessions) {
+      if (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0,10) !== date || date <= prior)
+        return issue('sessions','交易日须晚于预测生成日且逐日递增，请每行填写一个有效日期 YYYY-MM-DD。');
+      prior = date;
+    }
+    if (target !== prior) return issue('target','所选时区的目标日期应为最后一个交易日。');
   }
   enabled.onchange = write;
-  fields.addEventListener('input', event => { if (event.target.id !== 'evaluation-import') write(); });
+  fields.addEventListener('input', event => { if (!['evaluation-import','evaluation-fact'].includes(event.target.id)) write(); });
   $('evaluation-import').onchange = async event => {
     const field = event.currentTarget, file = field.files[0];
     if (!file) return;
     const scope = AnalysisMode.capture();
     try {
-      const cid = $('conversation-id').value, prediction = JSON.stringify(input().prediction);
+      const cid = $('conversation-id').value, draft = $('task-data').value;
       if (file.size > 1024 * 1024) throw Error('评价定义文件须小于 1 MiB。');
       const d = JSON.parse(await file.text());
-      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value || prediction !== JSON.stringify(input().prediction)) return;
+      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value) return;
+      if (draft !== $('task-data').value) throw Error('读取期间资料已改变，已保留最新输入。请重新导入评价定义。');
       if (!d || d.schema_version !== '1' || !d.reference || Array.isArray(d)) throw Error('请选择完整的 v1 评价定义文件。');
       const payload = {...input(), evaluation_definition:d}; put(payload); restore(payload);
+      window.AnalysisInput?.update();
       notice('评价定义已导入，仅用于本轮归档。');
     } catch (error) { if (AnalysisMode.current(scope)) notice(error.message, true); } finally { field.value = ''; }
   };

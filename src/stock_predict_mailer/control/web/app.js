@@ -1098,65 +1098,7 @@ window.addEventListener('beforeunload', event => {
    模型看 default_model_id，预测看表单当前值，报告看最近一次任务。 */
 /* ---------- facts editor ---------- */
 let facts = [];
-function factRow(fact, index) {
-  const row = document.createElement('div');
-  row.className = 'fact-row';
-  row.dataset.index = index;
-  const id = text(row, 'span', fact.id, 'fid');
-  id.title = '事实编号，报告里用它引用';
-  const make = (key, label, type = 'text', placeholder = '') => {
-    const field = text(row, 'label', '', 'field');
-    text(field, 'span', label);
-    const input = document.createElement('input');
-    input.value = fact[key] ?? '';
-    input.type = type;
-    input.placeholder = placeholder;
-    input.dataset.factField = key;
-    input.oninput = () => { fact[key] = input.value; syncJSON(); };
-    field.append(input);
-    return input;
-  };
-  make('name', '名称', 'text', '例如收盘价');
-  make('value', '数值');
-  make('unit', '单位');
-  make('source', '来源', 'text', '例如行情快照');
-  const time = make('observed_at', '观测时间', 'datetime-local');
-  time.value = localInput(new Date(fact.observed_at || Date.now()));
-  time.onchange = () => {
-    fact.observed_at = isoFromLocal(time.value);
-    fact.available_at = fact.observed_at;
-    syncJSON();
-  };
-  const drop = document.createElement('button');
-  drop.type = 'button';
-  drop.className = 'drop';
-  drop.title = '删除这条事实';
-  drop.setAttribute('aria-label', '删除事实 ' + fact.id);
-  drop.textContent = '×';
-  drop.onclick = () => {
-    facts = facts.filter(f => f !== fact);
-    renderFacts();
-    syncJSON();
-  };
-  row.append(drop);
-  return row;
-}
-function renderFacts() {
-  const host = $('facts');
-  host.replaceChildren();
-  if (!facts.length) {
-    text(host, 'p', '还没有客观事实。分析会明确写出「缺少客观事实」。', 'facts-empty');
-  } else {
-    for (const [i, fact] of facts.entries()) host.append(factRow(fact, i));
-  }
-  $('fact-count').textContent = `${facts.length} 条`;
-}
-$('fact-add').onclick = () => {
-  const now = new Date().toISOString();
-  facts.push({id: `F-${String(facts.length + 1).padStart(2, '0')}`, name: '', value: '', unit: '', source: '', observed_at: now, available_at: now});
-  renderFacts();
-  syncJSON();
-};
+function renderFacts() { ResearchDraft.renderFacts(); }
 
 /* ---------- task form ---------- */
 function currentDirection() {
@@ -1213,6 +1155,8 @@ function sample() {
 function applySample() {
   setNumericPrediction(null);
   const data = sample();
+  $('p-value').value = data.prediction.value;
+  $('p-unit').value = data.prediction.value_unit;
   $('p-subject').value = data.prediction.subject;
   $('p-model-version').value = data.prediction.model_version;
   setDirection(data.prediction.direction);
@@ -1225,20 +1169,22 @@ function applySample() {
   renderFacts();
   $('task-data').value = JSON.stringify(data, null, 2);
   window.ForecastUI?.restore(data);
+  window.AnalysisInput?.update();
+  draftSchedule();
 }
 function readPrediction() {
   const subject = $('p-subject').value.trim();
   const confidence = $('p-confidence').value;
   const value = Number($('p-horizon-value').value);
   const generated = new Date();
-  generated.setSeconds(0, 0);
   return {
     schema_version: '1',
-    prediction_id: 'console-' + generated.toISOString(),
+    prediction_id: 'console-' + crypto.randomUUID(),
     subject,
     generated_at: generated.toISOString(),
     valid_until: isoFromLocal($('p-valid-until').value) || new Date(generated.getTime() + 2 * 86400000).toISOString(),
-    horizon: {value: Number.isInteger(value) ? value : parseInt(value, 10) || 5, unit: $('p-horizon-unit').value},
+    horizon: {value, unit: $('p-horizon-unit').value},
+    ...($('p-value').value !== '' ? {value:$('p-value').valueAsNumber, value_unit:$('p-unit').value.trim()} : {}),
     direction: currentDirection(),
     confidence: confidence === '' ? null : Number(confidence),
     model_version: $('p-model-version').value.trim(),
@@ -1256,27 +1202,8 @@ function setNumericPrediction(prediction) {
     if (field.matches('input, select')) field.disabled = Boolean(numericPrediction);
   });
 }
-function syncJSON() {
-  let chart = null;
-  try {
-    const previous = JSON.parse($('task-data').value || '{}');
-    chart = previous.chart_data || null;
-  } catch (error) { chart = null; }
-  const prediction = numericPrediction || readPrediction();
-  const payload = {prediction, context: facts.length ? {
-    schema_version: '1',
-    context_id: 'console-ctx',
-    subject: prediction.subject,
-    facts: facts.map(f => ({
-      id: f.id, name: f.name, value: Number.isNaN(Number(f.value)) || f.value === '' ? String(f.value) : Number(f.value),
-      unit: f.unit, source: f.source,
-      observed_at: f.observed_at || new Date().toISOString(),
-      available_at: f.available_at || f.observed_at || new Date().toISOString()
-    }))
-  } : null};
-  if (chart) payload.chart_data = chart;
-  $('task-data').value = JSON.stringify(payload, null, 2);
-  window.ForecastUI?.restore(payload);
+function syncJSON(event) {
+  return ResearchDraft.sync(event?.target);
 }
 function syncForm(quiet = false) {
   let data;
@@ -1285,6 +1212,8 @@ function syncForm(quiet = false) {
   if (!p) throw new Error('JSON 里没有 prediction 对象');
   $('p-subject').value = p.subject ?? '';
   $('p-model-version').value = p.model_version ?? '';
+  $('p-value').value = p.value ?? '';
+  $('p-unit').value = p.value_unit ?? '';
   setDirection(p.direction || '');
   $('p-horizon-value').value = p.horizon?.value ?? 5;
   $('p-horizon-unit').value = p.horizon?.unit ?? 'trading_days';
@@ -1295,33 +1224,34 @@ function syncForm(quiet = false) {
   renderFacts();
   setNumericPrediction(p);
   window.ForecastUI?.restore(data);
-  if (!quiet) notice('已按 JSON 回填表单。');
+  window.AnalysisInput?.update();
+  if (!quiet) { draftSchedule(); notice('已按 JSON 回填表单。'); }
 }
 document.querySelectorAll('#task-form input, #task-form select').forEach(el => {
   if (!el.id.startsWith('p-') && el.name !== 'p-dir') return;
-  el.addEventListener('change', syncJSON);
-  el.addEventListener('input', event => {
-    if (event.target.type === 'number' || event.target.type === 'text' || event.target.type === 'email') syncJSON();
-  });
+  const edit = el.type === 'radio' || el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+  el.addEventListener(edit, syncJSON);
 });
-$('form-to-json').onclick = () => { syncJSON(); notice('已用表单内容覆盖 JSON。'); };
+$('form-to-json').onclick = () => { if (syncJSON()) notice('已用表单内容更新 JSON。'); };
 $('json-to-form').onclick = () => { try { syncForm(); } catch (error) { notice(error.message, true); } };
 $('prediction-import').onchange = async event => {
   const field = event.currentTarget, file = field.files[0];
   if (!file) return;
-  const selected = $('conversation-id').value;
+  const selected = $('conversation-id').value, draft = $('task-data').value;
   const scope = AnalysisMode.capture();
   try {
     if (file.size > 1024 * 1024) throw new Error('预测文件须小于 1 MiB。');
     const prediction = JSON.parse(await file.text());
     if (!AnalysisMode.current(scope) || selected !== $('conversation-id').value) return;
+    if (draft !== $('task-data').value) throw Error('读取期间资料已改变，保留最新草稿。请重新导入。');
     if (prediction?.schema_version !== '1' || typeof prediction.subject !== 'string' || !prediction.subject.trim() ||
         !prediction.horizon || !(Date.parse(prediction.valid_until) > Date.now()) ||
         (!Number.isFinite(prediction.value) && !['up', 'down', 'flat'].includes(prediction.direction))) {
       throw new Error('请选择有效期内的 v1 预测文件。');
     }
     const previous = JSON.parse($('task-data').value || '{}');
-    const context = previous.context?.subject === prediction.subject ? previous.context : null;
+    const context = previous.context?.subject === prediction.subject &&
+      previous.prediction?.synthetic === prediction.synthetic ? previous.context : null;
     $('task-data').value = JSON.stringify({prediction, context}, null, 2);
     syncForm(true);
     draftSchedule();
@@ -1392,6 +1322,7 @@ function resetPredictionInput() {
   setNumericPrediction(null);
   for (const [id, value] of Object.entries(updatePredictionTemplate())) $(id).value = value;
   $('p-subject').value = '';
+  $('p-value').value = $('p-unit').value = '';
   setDirection('');
   $('p-confidence').value = '';
   $('p-synthetic').checked = false;
@@ -1409,7 +1340,7 @@ const DRAFT_KEY = 'stock_predict_mailer.console.draft.v1';
 const draftKey = (id = $('conversation-id').value) => 'draft.' + (id || 'new');
 let draftTimer = null;
 const draftWrite = (value, id, mode) => AnalysisMode.write(draftKey(id), value, mode);
-const predictionFields = ['p-subject', 'p-model-version', 'p-horizon-value', 'p-horizon-unit', 'p-confidence', 'p-valid-until'];
+const predictionFields = ['p-subject', 'p-model-version', 'p-value', 'p-unit', 'p-horizon-value', 'p-horizon-unit', 'p-confidence', 'p-valid-until'];
 function draftSnapshot() {
   return {
     data: $('task-data').value,
@@ -1458,6 +1389,10 @@ function draftRestore() {
   $('task-data').value = stored.data;
   if (stored.form) {
     for (const id of predictionFields) $(id).value = stored.form[id] ?? '';
+    if (!Object.hasOwn(stored.form,'p-value')) {
+      $('p-value').value = payload.prediction?.value ?? '';
+      $('p-unit').value = payload.prediction?.value_unit ?? '';
+    }
     setDirection(stored.direction);
     $('p-synthetic').checked = Boolean(stored.synthetic);
     facts = stored.facts || [];

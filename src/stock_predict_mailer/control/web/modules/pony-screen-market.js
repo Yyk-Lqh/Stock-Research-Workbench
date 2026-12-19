@@ -227,13 +227,16 @@ globalThis.PonyScreenMarket = (() => {
     if (!snapshot?.as_of || snapshot.demo) {
       return {markup:text(5, 29, '暂无行情快照', ink, 7) + text(5, 42, '等待行情更新', hint, 5.6), title:mode + ' · 暂无行情快照'};
     }
-    const label = statusLabel(status, snapshot.session);
-    const timeLabel = timestamp(snapshot);
+    const history = ['历史走势','价格区间','区间表现','成交量走势','收盘均线'].includes(mode);
+    const label = history && snapshot.history_stale ? '过期' : statusLabel(status, snapshot.session);
+    const as_of = history ? snapshot.candles?.at(-1)?.at || snapshot.history?.at(-1)?.at : snapshot.oldest_at;
+    const timeLabel = timestamp(as_of ? {...snapshot,as_of} : snapshot);
+    const source = history && snapshot.history_source || snapshot.source;
     const markup = views.get(mode)({snapshot, time, seed, palette, ...helpers});
     return {
       markup:markup + text(4, 55, label, ['过期','离线'].includes(label) ? '#ffd397' : hint, 5.4) +
         right(text(92, 55, timeLabel.short, hint, 5.4)),
-      title:`${mode} · ${label} · ${snapshot.source} · ${timeLabel.full} ${snapshot.timezone || ''}`.trim(),
+      title:`${mode} · ${label} · ${source} · ${timeLabel.full} ${snapshot.timezone || ''}`.trim(),
     };
   }
 

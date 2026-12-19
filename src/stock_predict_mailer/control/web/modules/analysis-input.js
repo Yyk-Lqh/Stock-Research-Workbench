@@ -14,6 +14,7 @@ window.AnalysisInput = (() => {
   const toolbar = document.createElement('div'); toolbar.className = 'analysis-data-toolbar';
   const status = document.createElement('p'); status.id = 'analysis-data-status'; status.className = 'analysis-data-status'; status.setAttribute('role', 'status');
   const sampleAction = action('准备离线示例', () => $('try-sample').onclick());
+  sampleAction.id = 'analysis-prepare-sample';
   sampleAction.title = '填入示例资料并准备 Mock 模型';
   const watch = action('自选股', () => window.PersonalWatchlist.open());
   watch.id = 'watch-open';
@@ -92,7 +93,10 @@ window.AnalysisInput = (() => {
     if (!filled(p.subject)) add('p-subject', '请先填写本轮分析的标的代码。');
     if (!filled(p.model_version)) add('p-model-version', '请填写上游模型版本。');
     if (p.direction !== undefined ? !['up','down','flat'].includes(p.direction) : !Number.isFinite(p.value))
-      add('p-direction-up', '请按上游预测选择本轮方向。');
+      add('p-direction-up', '请按上游预测选择本轮方向或填写数值。');
+    if ('value' in Object(p) && !Number.isFinite(p.value)) add('p-value', '预测数值须为有限数字。');
+    if (Number.isFinite(p.value) && !filled(p.value_unit)) add('p-unit', '请填写预测数值的单位。');
+    if (p.value === undefined && p.value_unit !== undefined) add('p-value', '已有预测单位，请核对预测数值。');
     const days = p.horizon?.value;
     if (!Number.isInteger(days) || days < 1 || days > 365) add('p-horizon-value', '预测周期须为 1 至 365 的整数。');
     const now = Date.now(), generated = instant(p.generated_at), until = instant(p.valid_until);
@@ -107,14 +111,21 @@ window.AnalysisInput = (() => {
     if (Array.isArray(facts) && filled(p.subject) && filled(input.context.subject) !== p.subject.trim())
       add('task-data', '事实标的与本轮预测不一致，请核对原始 JSON。', '客观事实');
     if (Array.isArray(facts)) {
-      const names = {source:'来源', name:'名称', value:'数值', unit:'单位'};
+      const names = {source:'来源', name:'名称', value:'数值', unit:'单位'}, ids = new Set();
       for (const [i, fact] of facts.entries()) {
         const observed = instant(fact?.observed_at), available = instant(fact?.available_at);
         let key = Object.keys(names).find(k => !filled(fact?.[k]) && !(k==='value' && Number.isFinite(fact?.value)));
         let reason = key && '缺少'+names[key];
+        if (!filled(fact?.id) || ids.has(fact.id.trim())) {
+          key = 'id';
+          reason = '编号为空或重复，请核对原始 JSON 或重新添加';
+        } else ids.add(fact.id.trim());
         if (!reason && !(observed <= available && available <= now)) {
-          key = 'observed_at';
+          key = Number.isFinite(observed) && observed <= now ? 'available_at' : 'observed_at';
           reason = '的时间无效，请核对观测时间、可用时间与时区';
+        } else if (!reason && input.evaluation_definition && available > generated) {
+          key = 'available_at';
+          reason = '在预测生成后才可用，不能用于事前归档';
         } else if (!reason && now-observed > day) {
           key = 'observed_at';
           reason = '的观测时间已超过 24 小时，请更新资料';
@@ -147,7 +158,8 @@ window.AnalysisInput = (() => {
     window.PonyOffice?.hall?.capture(input);
   }
   function update() {
-    const {prediction, issues} = inspect();
+    const result = inspect(), {prediction, issues} = result;
+    window.ResearchDraft?.update(result);
     const ready = !issues.length;
     const label = ready ? '资料已准备' : prediction?.subject ? '有信息需要修正' : '填写分析资料';
     data.textContent = label; status.dataset.state = ready ? 'ready' : prediction?.subject ? 'review' : 'empty';
