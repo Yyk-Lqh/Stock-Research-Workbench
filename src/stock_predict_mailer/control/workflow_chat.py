@@ -10,7 +10,7 @@ from . import prediction_review, workflow_contract_history, workflow_entry, work
 from .execution import PRESETS
 from .images import IMAGE_LIMIT, IMAGE_TYPES, image_value
 from .memory import LOCAL_KNOWLEDGE_OWNER
-from .modes import PROFESSIONAL, TASK_MODE_SQL, TASK_OWNER_SQL
+from .modes import INDEXED_TASK_SQL, PROFESSIONAL, TASK_MODE_SQL
 from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
 from .workflow_annotations import canvas_details
 from .workflow_report import SAVED_REPLY_SQL, report_kind
@@ -435,7 +435,7 @@ class WorkflowChat:
                                  AND CASE WHEN json_valid(e.body) THEN {SAVED_REPLY_SQL} END)
                     ELSE 0 END
                 FROM tasks t JOIN memory_tasks m ON m.task=t.id
-                WHERE t.rowid<? AND m.owner=? {task_filter} AND {TASK_OWNER_SQL}
+                WHERE t.rowid<? AND m.owner=? {task_filter} AND {INDEXED_TASK_SQL}
                   AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}='professional'
                   AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL
                   AND json_extract(t.body,'$.contextId')=t.id AND json_extract(t.body,'$.id')=t.id

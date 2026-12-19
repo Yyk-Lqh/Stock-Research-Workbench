@@ -42,7 +42,7 @@ class Reader:
             fail("FORECAST_LIMIT", "预测任务查询超过读取预算，请缩小分页")
 
     def key(self, con, tid, *, scope=None):
-        row = con.execute(f"""SELECT substr(CAST(t.body AS BLOB),1,?),m.owner FROM tasks t
+        row = con.execute(f"""SELECT substr(CAST(t.body AS BLOB),1,?),m.owner,{TASK_SHAPE_SQL} FROM tasks t
                              LEFT JOIN memory_tasks m ON m.task=t.id WHERE t.id=? AND {TASK_OWNER_SQL}""",
                           (MAX_BODY + 1, tid)).fetchone()
         if row is None:
@@ -50,6 +50,8 @@ class Reader:
         if scope is not None and row[1] != scope[0]:
             fail("FORBIDDEN", "关联任务的归属已变化，请重新打开预测")
         task = self.body(row[0])
+        if not row[2] or task.get("id") != tid:
+            fail("FORECAST_CORRUPT", "关联任务编号或任务结构异常，请核对原任务")
         mode = task_mode(task)
         if scope is not None:
             require_mode(mode, scope[1])

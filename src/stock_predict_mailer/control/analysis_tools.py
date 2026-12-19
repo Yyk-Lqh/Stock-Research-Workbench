@@ -446,7 +446,7 @@ def record_dispatch(progress, request, binding, step):
 
 def history(store, owner, binding, mode):
     """Bounded event projection for the current identity, without private task payloads."""
-    from .modes import MODES, TASK_MODE_SQL, TASK_OWNER_SQL
+    from .modes import MODES, TOOL_TASK_SQL
 
     if mode not in MODES or not binding or len(binding) > 161:
         raise ServiceError("INVALID_INPUT", "请选择当前模式与工具")
@@ -454,7 +454,7 @@ def history(store, owner, binding, mode):
         rows = con.execute(f"""
             WITH recent AS (
                 SELECT t.id FROM tasks t JOIN memory_tasks m ON m.task=t.id
-                WHERE m.owner=? AND {TASK_OWNER_SQL} AND CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}=? END
+                WHERE m.owner=? AND {TOOL_TASK_SQL}
                 ORDER BY t.rowid DESC LIMIT 100
             )
             SELECT e.task_id, json_extract(e.body,'$.timestamp'), json_extract(e.body,'$.step'),

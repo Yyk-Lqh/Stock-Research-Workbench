@@ -65,6 +65,18 @@ SCOPE_EVENT_INDEX = """CREATE INDEX IF NOT EXISTS forecast_scope_event ON task_e
     json_extract(body,'$.forecast_id'),task_id)
     WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END"""
 
+# Mirror modes.TASK_SHAPE_SQL for the static schema catalogue. INDEXED BY in
+# modes.INDEXED_TASK_SQL requires the two predicates to stay equivalent.
+INVALID_TASK_INDEX = """CREATE INDEX IF NOT EXISTS invalid_task_shape ON tasks(id)
+    WHERE (CASE WHEN json_valid(body) THEN
+    json_type(body,'$.id')='text' AND json_extract(body,'$.id')=id AND id<>''
+    AND json_type(body,'$.status.state')='text'
+    AND coalesce(json_type(body,'$.metadata'),'object')='object'
+    AND (json_type(body,'$.metadata.mode') IS NULL OR json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy'))
+    AND coalesce(json_type(body,'$.metadata.request'),'object')='object'
+    AND coalesce(json_type(body,'$.metadata.workflow'),'object')='object'
+    AND coalesce(json_type(body,'$.contextId'),'text')='text' ELSE 0 END) IS NOT 1"""
+
 TYPES = {"models": ModelProfile, "mcp": MCPProfile, "agents": AgentEndpoint}
 SECRETS = {"models": {"api_key"}, "mcp": {"auth_token", "env"}, "agents": {"auth_token"}}
 
@@ -118,6 +130,7 @@ class Store:
             con.execute(FORECAST_EVENT_INDEX)
             con.execute(SCOPE_TASK_INDEX)
             con.execute(SCOPE_EVENT_INDEX)
+            con.execute(INVALID_TASK_INDEX)
         self.forecast_cache = {}
         self.forecast_lock = threading.Lock()
         # Unconfirmed provider observations are short-lived and never backed up.

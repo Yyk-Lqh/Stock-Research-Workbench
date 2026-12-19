@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, ValidationError, model_validator
 
 from ..agent_service.contracts import ServiceError, instant, utcnow
-from .modes import PROFESSIONAL, STANDARD, migrate, require_mode
+from .modes import PROFESSIONAL, STANDARD, TASK_SHAPE_SQL, migrate, require_mode
 from .schemas import Closed
 from .task_submission import PRIVATE, forget, identified, register
 
@@ -331,12 +331,21 @@ class Memory:
                         (self.seal(state), utcnow().isoformat(), owner, cid))
 
     def task_owner(self, tid):
+        # Check binding, durable owner and damaged identity in one snapshot,
+        # including requests that do not send an analysis-mode header.
         with self.store.db() as con:
-            row = con.execute("SELECT owner FROM memory_tasks WHERE task=?", (tid,)).fetchone()
-            expected = con.execute("SELECT body FROM state WHERE id=?||?", (PRIVATE, tid)).fetchone()
-            if expected and row != expected:
-                raise ServiceError("FORBIDDEN", "任务归属记录异常，无法打开")
-        return row[0] if row else None
+            owner, private, expected, invalid = con.execute(f"""
+                SELECT m.owner,p.id IS NOT NULL,p.body,t.rowid IS NOT NULL
+                  FROM (SELECT ? AS tid) r
+                  LEFT JOIN memory_tasks m ON m.task=r.tid
+                  LEFT JOIN state p ON p.id=?||r.tid
+                  LEFT JOIN tasks t INDEXED BY invalid_task_shape ON t.id=r.tid AND ({TASK_SHAPE_SQL}) IS NOT 1
+            """, (tid, PRIVATE)).fetchone()
+        if invalid:
+            raise ServiceError("NOT_FOUND", "任务记录无法读取")
+        if private and (not owner or owner != expected):
+            raise ServiceError("FORBIDDEN", "任务归属记录异常，无法打开")
+        return owner
 
     def begin(self, owner, cid, tid, request, task):
         task = identified(tid, task)

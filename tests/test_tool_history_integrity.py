@@ -13,6 +13,19 @@ class ToolHistoryIntegrityTests(unittest.TestCase):
     log = history.ToolHistoryTests.log
     page = history.ToolHistoryTests.page
 
+    def test_statusless_event_requires_original_task_identity_and_mode(self):
+        tid = self.task(self.owner())
+        self.log(tid)
+        self.assertEqual([item["task"] for item in self.page()["items"]], [tid])
+        with self.server.store.db() as con:
+            raw = con.execute("SELECT body FROM tasks WHERE id=?", (tid,)).fetchone()[0]
+        for path, value in (("$.id", "other"), ("$.status", "{}"), ("$.metadata.mode", "corrupt")):
+            with self.subTest(path=path):
+                with self.server.store.db() as con:
+                    con.execute("UPDATE tasks SET body=json_set(?,?,?) WHERE id=?", (raw, path, value, tid))
+                self.assertEqual(self.page()["items"], [])
+                self.assertEqual(self.page(view="usage")["items"], [])
+
     def test_only_string_bindings_are_visible_in_pages_and_usage(self):
         tid = self.task(self.owner())
         self.log(tid)

@@ -6,7 +6,7 @@ from ..agent_service.contracts import ServiceError
 from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.forecast_contracts import forecast_id
 from ..agent_service.input_evidence import fingerprint
-from .modes import TASK_MODE_SQL, TASK_OWNER_SQL
+from .modes import TASK_MODE_SQL, TASK_READABLE_SQL
 
 PREFIX = "forecast-scope:"
 # Before scope markers, persisted forecast events survived failed/canceled tasks.
@@ -30,8 +30,8 @@ HISTORICAL = f"""
     )
     SELECT 1 FROM linked l JOIN tasks t ON t.id=l.task LEFT JOIN memory_tasks m ON m.task=l.task
     WHERE (?2 OR l.k IN (SELECT k FROM linked GROUP BY k HAVING count(*)>1))
-      AND (m.owner IS NOT ?3 OR NOT {TASK_OWNER_SQL} OR
-           CASE WHEN json_valid(t.body) THEN {TASK_MODE_SQL}!=?4 ELSE 1 END)
+      AND (m.owner IS NOT ?3 OR
+           CASE WHEN {TASK_READABLE_SQL} THEN {TASK_MODE_SQL}!=?4 ELSE 1 END)
     UNION ALL
     SELECT 1 FROM events GROUP BY k
     HAVING max(created='false')=1 AND max(created='true')=0
@@ -76,7 +76,7 @@ def register(store, tid, predicted, definition):
     with store.db() as con:
         begin_write(con)
         row = con.execute(f"""SELECT m.owner,{TASK_MODE_SQL} FROM tasks t
-                              LEFT JOIN memory_tasks m ON m.task=t.id WHERE t.id=?""", (tid,)).fetchone()
+                              LEFT JOIN memory_tasks m ON m.task=t.id WHERE t.id=? AND {TASK_READABLE_SQL}""", (tid,)).fetchone()
         if not row:
             raise ServiceError("NOT_FOUND", "归档任务不存在")
         owner, mode = row

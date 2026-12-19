@@ -76,14 +76,14 @@ def build():
     group("mail.archive", "stock_predict_mailer/mail_core/migration.py")
     control_module = "stock_predict_mailer/control/store.py"
     indexes = ("task_execution_history", "personal_report_time", "personal_forecast_task", "personal_forecast_event",
-               "forecast_scope_task", "forecast_scope_event")
+               "forecast_scope_task", "forecast_scope_event", "invalid_task_shape")
     base_sql = {object_name(sql): sql for sql in ddl(control_module)}
     group("control.base", control_module, exclude_objects=indexes, additions=[
         {"id": "control." + name, "object": "index:" + name, "sql": base_sql[name],
          "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True}
         for name in indexes
     ])
-    groups["control.base"]["target_revision"] = "4"
+    groups["control.base"]["target_revision"] = "5"
     memory_module = "stock_predict_mailer/control/memory.py"
     workflow_objects = {"workflow_conversations", "workflow_conversation_id"}
     memory_mode_index = "memory_owner_mode"
@@ -149,7 +149,7 @@ def build():
     version_tree = ast.parse((ROOT / "src/stock_predict_mailer/__init__.py").read_text(encoding="utf-8"))
     version = next(node.value.value for node in version_tree.body if isinstance(node, ast.Assign) and
                    any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets))
-    return {"schema_version": "1", "catalogue_revision": "8", "app_version": version,
+    return {"schema_version": "1", "catalogue_revision": "9", "app_version": version,
             "database_markers": {"application_id": 0x53504D31, "user_version": 1}, "groups": groups,
             "stores": {
                 "mail": {"required": ["mail.core"], "groups": ["mail.core", "mail.bindings", "mail.archive"]},

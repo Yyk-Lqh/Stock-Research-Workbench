@@ -3,7 +3,7 @@ import json
 import re
 
 from ..agent_service.contracts import ServiceError, instant, number
-from .modes import TASK_OWNER_SQL
+from .modes import INDEXED_TASK_SQL
 from .personal_watchlist import canonical_symbol
 from .recent_research import ELIGIBLE, PREDICTION, REPORT_TIME
 
@@ -79,7 +79,7 @@ def compare(memory, owner, query):
             SELECT t.id, {REPORT_TIME}, json_extract(t.body,'{ANALYSIS}.status'),
                    json_extract(t.body,'{ANALYSIS}.analysis_model.name'), json_extract(t.body,'{PREDICTION}')
             FROM tasks t JOIN memory_tasks m ON m.task=t.id
-            WHERE t.id IN (?,?) AND m.owner=? AND {TASK_OWNER_SQL} AND {ELIGIBLE}
+            WHERE t.id IN (?,?) AND m.owner=? AND {INDEXED_TASK_SQL} AND {ELIGIBLE}
         """, (*ids, owner)).fetchall()
     if len(rows) != 2:
         raise ServiceError("NOT_FOUND", "报告已删除或不可用，请刷新历史记录")

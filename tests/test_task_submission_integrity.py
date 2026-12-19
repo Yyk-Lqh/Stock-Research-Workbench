@@ -71,6 +71,21 @@ class AdmissionTests(unittest.TestCase):
         with self.assertRaises(ServiceError):
             self.server.engine.submit(payload, owner)
 
+    def test_malformed_task_does_not_open_by_id_with_or_without_a_mode_header(self):
+        tid, _, _ = self.submit(mode.STANDARD, "shape")
+        self.server.store.append_event(tid, {"kind": "evidence", "text": "损坏任务的事件"})
+        raw = json.dumps(self.server.store.task(tid))
+        for path, value in (("$.status.state", None), ("$.metadata.request", 22), ("$.metadata.mode", "bad-mode"),
+                            ("$.metadata", "not-an-object")):
+            with self.subTest(path=path):
+                with self.server.store.db() as con:
+                    con.execute("UPDATE tasks SET body=json_set(?,?,?) WHERE id=?", (raw, path, value, tid))
+                for headers in (mode.STANDARD, {}):
+                    for suffix in ("", "/events", "/report", "/analysis"):
+                        response = self.client.get("/api/tasks/" + tid + suffix, headers=headers)
+                        self.assertEqual(response.status_code, 404, (path, suffix, response.status_code))
+                        self.assertNotIn("损坏任务的事件", response.text)
+
     def test_reassigned_binding_is_hidden_from_reports_and_tools(self):
         tid, _, _ = self.submit(mode.STANDARD, "reports")
         self.server.store.append_event(tid, {"kind": "tool", "step": "read", "tool": "demo:price",

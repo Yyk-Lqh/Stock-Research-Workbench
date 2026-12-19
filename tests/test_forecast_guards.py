@@ -37,6 +37,43 @@ class ForecastGuardTests(unittest.TestCase):
     def detail(self, tid):
         return self.client.get(f"/api/tasks/{tid}/forecast", headers=modes.STANDARD)
 
+    def test_bad_task_never_contributes_to_review_or_authorizes_a_save(self):
+        owner = self.owner()
+        record = self.seed(owner, "123")
+        payload = self.prepare("123", record)
+        with self.f.store.db() as con:
+            raw = con.execute("SELECT body FROM tasks WHERE id='123'").fetchone()[0]
+        # The first request warms the review cache. The report, event and
+        # archive remain intact while the task changes underneath the preview.
+        def page(kind):
+            return self.client.get("/api/forecasts?review=" + kind, headers=modes.STANDARD).raise_for_status().json()
+
+        self.assertEqual(len(page("1")["items"]), 1)
+        for path, value in (("$.id", "someone-else"), ("$.id", 123), ("$.status.state", None),
+                            ("$.metadata.request", 123), ("$.metadata.workflow", False), ("$.contextId", 123)):
+            with self.subTest(path=path, value=value):
+                with self.f.store.db() as con:
+                    con.execute("UPDATE tasks SET body=json_set(?,?,?) WHERE id='123'", (raw, path, value))
+                self.assertEqual(page("1")["items"], [])
+                self.assertEqual(sum(page("summary")["counts"].values()), 0)
+                self.assertEqual(page("stats")["total"], 0)
+                for response in (self.detail("123"), self.client.get("/api/tasks/123/forecast"),
+                                 self.post("123", "preview", payload["preview"]), self.post("123", "evaluate", payload)):
+                    self.assertIn(response.status_code, (400, 403, 404), response.text)
+                    self.assertNotIn(record["forecast_id"], response.text)
+        with self.f.store.db() as con:
+            con.execute("UPDATE tasks SET body=? WHERE id='123'", (raw,))
+        self.assertEqual(self.detail("123").raise_for_status().json()["evaluations"], [])
+        self.assertEqual(len(page("1")["items"]), 1)
+
+    def test_event_fallback_cannot_resurrect_a_mismatched_task(self):
+        owner = self.owner()
+        self.seed(owner, "failed", state="failed")
+        self.assertEqual(len(review.ForecastReviewTests.read(self)["items"]), 1)
+        with self.f.store.db() as con:
+            con.execute("UPDATE tasks SET body=json_set(body,'$.id','foreign') WHERE id='failed'")
+        self.assertEqual(review.ForecastReviewTests.read(self)["items"], [])
+
     def test_cutoff_input_and_task_pin_survive_valid_recalculation(self):
         owner = self.owner()
         record = self.seed(owner, "target")
