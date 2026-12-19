@@ -75,6 +75,8 @@ def smoke(folder: Path, *, offline: bool, upgrade: bool = False) -> None:
         for cycle, state in enumerate(("upgrade_available", "current"), start=1):
             subprocess.run([*verifier, "verify", state], cwd=history, env=env, check=True, input=checkpoint)
             print(f"升级检查通过 · {UPGRADE_BASE[:7]} · 第 {cycle} 次打开历史库")
+        for action in ("adopt", "reopen"):
+            subprocess.run([*verifier, action], cwd=history, env=env, check=True, input=checkpoint)
 
     def output(command, *args, code=0):
         completed = subprocess.run([scripts / (command + suffix), *args], cwd=demo, env=env,

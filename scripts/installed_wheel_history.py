@@ -4,14 +4,13 @@ import importlib.util
 import json
 import sys
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 import stock_predict_mailer
 from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
 from stock_predict_mailer.agent_service.config import load
-from stock_predict_mailer.agent_service.contracts import utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
 from stock_predict_mailer.control.orchestrator import Orchestrator, a2a_task
 from stock_predict_mailer.control.store import Store
@@ -29,7 +28,8 @@ def files(folder):
 
 
 def record(store, owner):
-    issued = utcnow().replace(microsecond=0) - timedelta(hours=3)
+    # A fixed synthetic Friday with a 15:00 Shanghai target, also used after upgrade.
+    issued = datetime(2025, 3, 14, 6, tzinfo=timezone.utc)
     target = (issued + timedelta(hours=1)).isoformat()
     prediction = {"schema_version": "1", "prediction_id": "wheel-archive", "subject": "600519.SH",
                   "generated_at": issued.isoformat(), "valid_until": (issued + timedelta(minutes=30)).isoformat(),
@@ -127,6 +127,48 @@ def verify(data, expected):
     print(f"结构预演 {plan['state']} · 源写入 0 · 身份 2 · 任务 3 · 旧评价 1 · 追加执行 0 · 完整性通过")
 
 
+def daily_receipt(data, *, adopt):
+    """Append one synthetic close after both upgrade checks. Reopen without a live provider."""
+    from stock_predict_mailer.control import analysis_tools, forecast_preview, forecast_views, market_context, market_observation
+    from stock_predict_mailer.core import write_json
+    from stock_predict_mailer.plugins.builtin.market import TencentSource
+
+    store = Store(APP)
+    tid, owner = "wheel-history", data["owner"]["owner"]
+    scope = (owner, "standard")
+    if adopt:
+        assert files(APP / "forecasts") == data["archives"]
+        write_json(APP / "market.json", {"sources": ["market_tencent"]})
+        tools = analysis_tools.install(store, owner, market_context.TOOL, True)["tools"]
+        revision = next(row["market_revision"] for row in tools if row["id"] == market_context.TOOL)
+        rows = [{"at": f"2025-03-{day}", "symbol": "sh600519", "unit": "CNY", "close": price,
+                 "synthetic": True, "adjustment": "none", "available_at": f"2025-03-{day}T15:05:00+08:00"}
+                for day, price in ((12, 101), (13, 100), (14, 114))]
+        request = {"subject": "600519.SH", "market_revision": revision, "forecast_record_id": data["integrity"]}
+        with patch.object(TencentSource, "bars", return_value=rows) as provider:
+            candidate = market_observation.query(store, tid, request, scope=scope)
+            provider.assert_called_once()
+        selected = {"candidate_id": candidate["candidate_id"]}
+        preview = forecast_preview.preview(store, tid, selected, scope=scope)
+        assert not preview["persisted"] and files(APP / "forecasts") == data["archives"]
+        body = {field: preview[field] for field in ("forecast_record_id", "observation_id", "preview_id")}
+        body["preview"] = {**selected, "as_of": preview["as_of"]}
+        saved = forecast_preview.evaluate(store, tid, body, scope=scope)
+        again = forecast_preview.evaluate(store, tid, body, scope=scope)
+        assert again["evaluation"] == saved["evaluation"] and saved["persisted"]
+        assert saved["evaluation"]["market_evidence"]["collected_at"] == candidate["collected_at"]
+        analysis_tools.install(store, owner, market_context.TOOL, False)
+
+    current = files(APP / "forecasts")
+    assert data["archives"].items() <= current.items() and len(current) == len(data["archives"]) + 1
+    old, new = forecast_views.detail(store, tid, scope=scope)["evaluations"]
+    assert old["schema_version"] == "1" and old["evaluation_id"] == data["evaluation"]
+    assert new["schema_version"] == "2" and new["market_evidence"]["source_id"] == "market_tencent"
+    assert new["observation"]["synthetic"] and new["metrics"]["absolute_error"] == 4
+    assert current == files(APP / "forecasts")
+    print("升级后采用日线" if adopt else "撤权后新进程回看", "· 原回执 1 · 新回执 1 · 旧文件摘要未变")
+
+
 if __name__ == "__main__":
     if (not __debug__ or not sys.flags.isolated or ROOT.name != "history" or
             not ROOT.parent.name.startswith("workbench-wheel-") or sys.stdout.isatty() and sys.argv[1:] == ["seed"]):
@@ -136,5 +178,8 @@ if __name__ == "__main__":
         sys.stdout.buffer.write(json.dumps(seed(), allow_nan=False).encode("utf-8"))
     elif len(sys.argv) == 3 and sys.argv[1] == "verify":
         verify(json.load(sys.stdin.buffer), sys.argv[2])
+    elif sys.argv[1:] in (["adopt"], ["reopen"]):
+        with patch("socket.socket.connect", side_effect=AssertionError("禁止访问外部行情")):
+            daily_receipt(json.load(sys.stdin.buffer), adopt=sys.argv[1] == "adopt")
     else:
         raise SystemExit(2)
