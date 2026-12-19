@@ -4,14 +4,17 @@
 """
 import csv
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import time
-from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
+
+from . import quality
 
 
 def _src_root() -> Path:
@@ -102,7 +105,8 @@ def _date(value, name):
     if value is None:
         return None
     try:
-        datetime.strptime(value, "%Y-%m-%d")
+        if date.fromisoformat(value).isoformat() != value:
+            raise ValueError()
     except (TypeError, ValueError):
         raise ValueError(f"{name} 须为 YYYY-MM-DD") from None
     return value
@@ -123,13 +127,77 @@ def _num(text):
             return text
 
 
-def _bare(code):
-    return code.strip().removeprefix("sh.").removeprefix("sz.").removeprefix("SH.").removeprefix("SZ.")
+_SYMBOL = re.compile(r"(?:(sh|sz|bj)\.?)?([0-9]{1,6})(?:\.(sh|sz|bj))?")
+# These are downstream training targets in this project's weekly/monthly exports.
+_TARGET_FIELDS = {"下月收益", "下周收益", "下周间隔", "涨", "涨_相对"}
+
+
+def _security(code):
+    """CSV numeric inference sometimes removes leading zeroes. Never infer an exchange."""
+    match = _SYMBOL.fullmatch(code.strip().lower()) if isinstance(code, str) else None
+    if not match or (match[1] and match[3]):
+        raise ValueError("证券代码须为数字，可带 sh.、sz.、bj. 前缀或对应后缀")
+    return match[2].zfill(6), match[1] or match[3] or ""
+
+
+def _series_row(row, identity, day):
+    code, venue = identity
+    result = {"股票代码": f"{venue}.{code}" if venue else code, "日期": day}
+    for field, raw in row.items():
+        if field in ("股票代码", "日期"):
+            continue
+        if not field:
+            raise ValueError("数据列与表头不一致")
+        value = _num(raw)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{field} 必须是有限值")
+        result[field] = value
+    return result
 
 
 def _rows(path):
     with Path(path).open("r", encoding="utf-8-sig", newline="") as stream:
         yield from csv.DictReader(stream)
+
+
+def _series_rows(path):
+    with Path(path).open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        fields = reader.fieldnames or []
+        if not {"日期", "股票代码"}.issubset(fields) or len(set(fields)) != len(fields) or "" in fields:
+            raise ValueError("序列表头重复或者缺少代码及日期")
+        labels = set(fields) & _TARGET_FIELDS
+        for row in reader:
+            if None in row or None in row.values():
+                raise ValueError("序列数据列数与表头不一致")
+            for field in labels:
+                del row[field]
+            yield row
+
+
+def _series_cutoff(end):
+    now = quality.utc_now()
+    day = now.astimezone(quality.SHANGHAI).date().isoformat()
+    if end and end < day:
+        return end, datetime.fromisoformat(end + "T23:59:59.999999+08:00")
+    return day, now
+
+
+def _available(row, day, cutoff):
+    """Legacy date-only rows stay unverified. Never ignore a supplied availability."""
+    if "available_at" not in row and "可用时间" not in row:
+        return True
+    declared = {quality.timestamp(row[key]) for key in ("available_at", "可用时间") if key in row}
+    if len(declared) != 1:
+        raise ValueError("数据可用时间冲突")
+    at = declared.pop()
+    try:
+        local_day = at.astimezone(quality.SHANGHAI).date().isoformat()
+    except OverflowError:
+        raise ValueError("数据可用时间超出范围") from None
+    if local_day < day:
+        raise ValueError("数据可用时间早于观测日")
+    return at <= cutoff
 
 
 def status(dataset: Dataset, count_rows: bool = False) -> str:
@@ -183,27 +251,42 @@ def read_bars(dataset: Dataset, code: str, artifact: str = "features",
     """读取单只证券的日线或特征序列；不给区间时返回最近 limit 条。"""
     try:
         limit, start, end = _int(limit, "limit", 1, MAX_LIMIT), _date(start, "start"), _date(end, "end")
+        wanted, exchange = _security(code)
+        if start and end and start > end:
+            raise ValueError("start 不能晚于 end")
     except ValueError as exc:
         return _fail("INVALID_ARGUMENT", str(exc))
     if artifact not in SERIES_ARTIFACTS:
         return _fail("INVALID_ARGUMENT", f"artifact 仅支持 {'、'.join(SERIES_ARTIFACTS)}")
-    if not isinstance(code, str) or not code.strip():
-        return _fail("INVALID_ARGUMENT", "code 必填")
     path = data_dir(dataset) / ARTIFACTS[artifact][0]
     if not path.exists():
         return _fail("ARTIFACT_MISSING", "数据文件不存在", dataset=dataset.key, file=str(path))
-    wanted, rows, matched, latest = _bare(code), deque(maxlen=limit), 0, None
-    for row in _rows(path):
-        if _bare(row.get("股票代码") or "") != wanted:
-            continue
-        day = (row.get("日期") or "").strip()
-        if (start and day < start) or (end and day > end):
-            continue
-        matched += 1
-        latest = day
-        rows.append({k: (v if k in ("日期", "股票代码") else _num(v)) for k, v in row.items()})
+    last_day, cutoff = _series_cutoff(end)
+    bars, venues = {}, set()
+    try:
+        for row in _series_rows(path):
+            identity = _security(row.get("股票代码"))
+            if identity[0] != wanted:
+                continue
+            day = _date((row.get("日期") or "").strip(), "日期")
+            if (start and day < start) or day > last_day or not _available(row, day, cutoff):
+                continue
+            venues.add(identity[1])
+            if len(venues) > 1 and (not exchange or "" in venues):
+                return _fail("AMBIGUOUS_SECURITY", "同一代码存在多个市场标识，请确认证券及来源")
+            if exchange and identity[1] and exchange != identity[1]:
+                continue
+            if day in bars and bars[day] != row:
+                return _fail("DATA_CONFLICT", "同一证券同一交易日存在冲突记录", date=day, security=code)
+            bars[day] = row
+        days = sorted(bars)
+        venue = exchange if exchange in venues else next(iter(venues), "")
+        rows = [_series_row(bars[day], (wanted, venue), day) for day in days[-limit:]]
+    except (ValueError, csv.Error) as exc:
+        return _fail("INVALID_DATA", str(exc), dataset=dataset.key)
     return json.dumps({"ok": True, "dataset": dataset.key, "code": wanted, "artifact": artifact,
-                       "matched": matched, "latest": latest, "rows": list(rows)}, ensure_ascii=False)
+                       "matched": len(days), "latest": days[-1] if days else None, "rows": rows,
+                       "exchange_verified": bool(venue and rows), "point_in_time_verified": False}, ensure_ascii=False)
 
 
 def latest_cross_section(dataset: Dataset, artifact: str = "features", top: int = 0) -> str:
@@ -217,20 +300,35 @@ def latest_cross_section(dataset: Dataset, artifact: str = "features", top: int 
     path = data_dir(dataset) / ARTIFACTS[artifact][0]
     if not path.exists():
         return _fail("ARTIFACT_MISSING", "数据文件不存在", dataset=dataset.key, file=str(path))
-    latest, as_of = {}, ""
-    for row in _rows(path):
-        code, day = _bare(row.get("股票代码") or ""), (row.get("日期") or "").strip()
-        if not code or not day:
-            continue
-        as_of = max(as_of, day)
-        if code not in latest or day > latest[code][0]:
-            latest[code] = (day, row)
-    ordered = [row for _, row in sorted(latest.items())]
-    items = [{k: (v if k in ("日期", "股票代码") else _num(v)) for k, v in row.items()} for row in ordered]
+    latest, seen, as_of = {}, set(), ""
+    last_day, cutoff = _series_cutoff(None)
+    conflict = None
+    try:
+        for row in _series_rows(path):
+            day = _date((row.get("日期") or "").strip(), "日期")
+            if day > last_day or not _available(row, day, cutoff):
+                continue
+            identity = _security(row.get("股票代码"))
+            seen.add(identity)
+            if day > as_of:
+                latest, as_of, conflict = {}, day, None
+            if day == as_of:
+                if identity in latest and latest[identity] != row:
+                    conflict = row["股票代码"]
+                latest[identity] = row
+        if conflict:
+            return _fail("DATA_CONFLICT", "同一证券同一交易日存在冲突记录", date=as_of, security=conflict)
+        if any(venue and (code, "") in latest for code, venue in latest):
+            return _fail("AMBIGUOUS_SECURITY", "同一代码存在有市场与无市场标识的记录")
+        items = [_series_row(latest[key], key, as_of) for key in sorted(latest)]
+    except (ValueError, csv.Error) as exc:
+        return _fail("INVALID_DATA", str(exc), dataset=dataset.key)
     if top:
         items = items[:top]
     return json.dumps({"ok": True, "dataset": dataset.key, "as_of": as_of, "artifact": artifact,
-                       "total": len(ordered), "returned": len(items), "items": items}, ensure_ascii=False)
+                       "total": len(latest), "returned": len(items), "items": items,
+                       "missing_on_latest_date": len(seen) - len(latest),
+                       "historical_pool_verified": False, "point_in_time_verified": False}, ensure_ascii=False)
 
 
 def model_info(dataset: Dataset) -> str:

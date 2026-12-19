@@ -11,10 +11,11 @@ import os
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from mcp_server import datamart_core as core
+from mcp_server.quality import DataQualityError, number, today
 
 CACHE_FILE = "周度特征缓存.csv"
 MODEL_FILE = "周频模型_相对强弱.pkl"
@@ -44,28 +45,6 @@ def _int(value, name, low, high):
     if type(value) is not int or not low <= value <= high:
         raise ValueError(f"{name} 须为 {low} 至 {high} 的整数")
     return value
-
-
-def _date(value, name):
-    if value is None:
-        return None
-    try:
-        datetime.strptime(value, "%Y-%m-%d")
-    except (TypeError, ValueError):
-        raise ValueError(f"{name} 须为 YYYY-MM-DD") from None
-    return value
-
-
-def _number(text):
-    if text is None:
-        return None
-    text = str(text).strip()
-    if text in ("", "-", "--"):
-        return None
-    try:
-        return round(float(text), 6)
-    except ValueError:
-        return None
 
 
 def _files(pattern: str) -> list[Path]:
@@ -116,39 +95,45 @@ def status() -> str:
     return json.dumps(response, ensure_ascii=False)
 
 
-def _list_rows(path: Path) -> list[dict]:
-    rows = []
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            code = (row.get("股票代码") or "").strip()
-            if not code:
-                continue
-            rows.append({"code": code.zfill(6), "date": (row.get("日期") or "").strip()[:10],
-                         "probability": _number(row.get("概率")),
-                         "weekly_return": _number(row.get("周收益"))})
-    return rows
-
-
 def _week_rows(path: Path, as_of: str | None) -> list[dict]:
-    """从预测缓存里取 日期<=as_of 的最近一周；as_of 为空时取最后一整周。"""
-    best, bucket = None, []
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            day = (row.get("日期") or "").strip()[:10]
-            if not day or (as_of and day > as_of):
-                continue
-            try:
-                week = int(row.get("周序"))
-            except (TypeError, ValueError):
-                continue
-            if best is None or week > best:
-                best, bucket = week, []
-            elif week < best:
-                continue
-            bucket.append({"code": (row.get("股票代码") or "").strip().zfill(6), "date": day,
-                           "probability": _number(row.get("概率")),
-                           "weekly_return": _number(row.get("下周收益"))})
-    return [row for row in bucket if row["code"]]
+    """仅比较同一观测日的周频记录。下周收益是训练标签，不能用于回看。"""
+    last_day, cutoff = core._series_cutoff(as_of)
+    end = date.fromisoformat(last_day)
+    monday = (end - timedelta(days=end.weekday())).isoformat()
+    sunday = (end + timedelta(days=6 - end.weekday())).isoformat()
+    # Neither a midweek halt nor CSV order can make a completed weekly
+    # aggregate available before the latest observation contributing to it.
+    prior, current = [], []
+    incomplete = set()
+    for row in core._series_rows(path):
+        day = core._date((row.get("日期") or "").strip(), "日期")
+        if day > sunday:
+            continue
+        if day > last_day or not core._available(row, day, cutoff):
+            incomplete.add(date.fromisoformat(day).isocalendar()[:2])
+            continue
+        row["日期"] = day
+        bucket = current if day >= monday else prior
+        if bucket and day < bucket[0]["日期"]:
+            continue
+        if bucket and day > bucket[0]["日期"]:
+            bucket.clear()
+        bucket.append(row)
+    result = {}
+    bucket = prior if end.isocalendar()[:2] in incomplete or not current else current
+    if bucket and date.fromisoformat(bucket[0]["日期"]).isocalendar()[:2] in incomplete:
+        raise DataQualityError("INCOMPLETE_WEEK", "所选周仍有未到可用时间的资料，无法计算完整排名")
+    for row in bucket:
+        code, venue = core._security(row.get("股票代码"))
+        code = f"{venue}.{code}" if venue else code
+        probability, weekly = number(row.get("概率")), number(row.get("周收益"))
+        if probability is None or not 0 <= probability <= 1:
+            raise ValueError("概率缺失或超出 0 到 1 的范围")
+        item = {"code": code, "date": row["日期"], "probability": probability, "weekly_return": weekly}
+        if code in result and result[code] != item:
+            raise ValueError("同一证券同一周存在互相冲突的预测")
+        result[code] = item
+    return list(result.values())
 
 
 def _names() -> dict[str, str]:
@@ -161,10 +146,13 @@ def _names() -> dict[str, str]:
 
 
 def _ranked(rows, with_names: bool) -> list[dict]:
-    ordered = sorted(rows, key=lambda row: (row["probability"] is None, -(row["probability"] or 0.0)))
+    ordered = sorted(rows, key=lambda row: (-row["probability"], row["code"]))
     names = _names() if with_names else {}
     for position, row in enumerate(ordered, 1):
         row["rank"] = position
+        row["probability"] = round(row["probability"], 6)
+        if row["weekly_return"] is not None:
+            row["weekly_return"] = round(row["weekly_return"], 6)
         if with_names:
             row["name"] = names.get(row["code"], "")
     return ordered
@@ -181,7 +169,9 @@ def listing(side: str = "both", top: int = 35, as_of: str | None = None,
     if side not in SIDES:
         return _fail("INVALID_ARGUMENT", f"side 仅支持 {'、'.join(SIDES)}（另接受 top/bottom 别名）")
     try:
-        top, limit, as_of = _int(top, "top", 1, MAX_TOP), _int(limit, "limit", 0, MAX_LIMIT), _date(as_of, "as_of")
+        top, limit, as_of = _int(top, "top", 1, MAX_TOP), _int(limit, "limit", 0, MAX_LIMIT), core._date(as_of, "as_of")
+        if as_of and as_of > today():
+            raise ValueError("as_of 不能晚于上海时区当天")
     except ValueError as exc:
         return _fail("INVALID_ARGUMENT", str(exc))
     root = relative_dir()
@@ -189,18 +179,26 @@ def listing(side: str = "both", top: int = 35, as_of: str | None = None,
     if as_of:
         if not predictions:
             return _fail("ARTIFACT_MISSING", "没有预测缓存，无法按 as_of 回看", dir=str(root))
-        source, rows = predictions[-1], _week_rows(predictions[-1], as_of)
+        source = predictions[-1]
     elif lists:
-        source, rows = lists[-1], _list_rows(lists[-1])
+        source = lists[-1]
     elif predictions:
-        source, rows = predictions[-1], _week_rows(predictions[-1], None)
+        source = predictions[-1]
     else:
         return _fail("ARTIFACT_MISSING", "没有名单也没有预测缓存，先跑 stage=list", dir=str(root))
+    try:
+        rows = _week_rows(source, as_of)
+    except DataQualityError as exc:
+        return _fail(exc.code, str(exc), file=source.name)
+    except (ValueError, csv.Error) as exc:
+        return _fail("INVALID_DATA", str(exc), file=source.name)
     if not rows:
         return _fail("ARTIFACT_MISSING", "没有可用记录", file=str(source), as_of=as_of)
-    ordered = _ranked(rows, with_names)
+    ordered = _ranked(rows, with_names and as_of is None)
     response = {"ok": True, "dataset": "big", "source": source.name, "dir": str(root),
                 "side": side, "as_of": as_of or max(row["date"] for row in ordered),
+                "observed_date": ordered[0]["date"], "historical_pool_verified": False,
+                "point_in_time_verified": False,
                 "total": len(ordered), "top": top}
     if side == "both":
         response["buy"] = _block(ordered[:top])
