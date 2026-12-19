@@ -215,6 +215,36 @@ def normalize(root, files):
         _normalize(root, files, Path(folder))
 
 
+def _snapshot_identity(path):
+    info = path.lstat()
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or reparse:
+        fail("BACKUP_DATABASE", "隔离快照文件类型异常")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _replace_snapshot(output, path):
+    """Retry only a short Windows sharing conflict between two private copies."""
+    delays = iter((.02, .05, .1, .2, .4))
+    expected = None
+    while True:
+        try:
+            current = _snapshot_identity(output), _snapshot_identity(path)
+        except OSError:
+            fail("BACKUP_DATABASE", "无法确认隔离快照文件状态")
+        if expected is not None and current != expected:
+            fail("BACKUP_DATABASE", "等待替换时隔离快照文件发生变化")
+        expected = current
+        try:
+            os.replace(output, path)
+            return
+        except OSError as exc:
+            delay = next(delays, None)
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                fail("BACKUP_DATABASE", "无法替换隔离数据库快照")
+            time.sleep(delay)
+
+
 def _normalize(root, files, scratch):
     for item in files:
         if item["kind"] != "database":
@@ -242,7 +272,7 @@ def _normalize(root, files, scratch):
                 target.close()
         for suffix in ("-wal", "-shm"):
             path.with_name(path.name + suffix).unlink(missing_ok=True)
-        os.replace(output, path)
+        _replace_snapshot(output, path)
 
 
 def validate_vaults(root):
