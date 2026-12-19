@@ -18,10 +18,11 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .calendar import has_trading_bar
+from .contracts import FEATURE_ORDER, daily_features, open_return
 from .core import Config, atomic_write, digest, now, timestamp, write_json
 from .data import asof_rows, load_snapshot
 
-FEATURES = ("return_1", "return_5", "return_20", "volatility_20", "relative_volume")
+FEATURES = FEATURE_ORDER
 
 
 def feature_rows(rows: list[dict], cfg: Config) -> list[dict]:
@@ -41,11 +42,7 @@ def feature_rows(rows: list[dict], cfg: Config) -> list[dict]:
             window = bars[i - 20:i + 1]
             if any(timestamp(r["available_at"]) > cutoff for r in window):
                 continue
-            close = np.array([r["close"] for r in window], dtype=float)
-            volume = np.array([r["volume"] for r in window], dtype=float)
-            x = [close[-1] / close[-2] - 1, close[-1] / close[-6] - 1,
-                 close[-1] / close[0] - 1, np.std(np.diff(np.log(close))),
-                 volume[-1] / max(float(np.mean(volume[:-1])), 1.0)]
+            x = daily_features(window)
             result.append({"date": bars[i]["date"], "security_id": security,
                            "cutoff": cutoff.isoformat(), "x": x})
     return sorted(result, key=lambda r: (r["date"], r["security_id"]))
@@ -66,13 +63,16 @@ def label_rows(rows: list[dict], features: list[dict], horizon: int) -> list[dic
         if not has_trading_bar(entry) or not has_trading_bar(exit_bar):
             continue
         result.append({**feature, "entry_date": entry_day, "label_end": exit_day,
-                       "gross_return": exit_bar["open"] / entry["open"] - 1})
+                       "gross_return": open_return(entry, exit_bar)})
     # Synthetic equal-weight benchmark. Not an externally licensed index.
     grouped = defaultdict(list)
     for row in result:
         grouped[row["date"]].append(row)
     for group in grouped.values():
-        benchmark = float(np.mean([r["gross_return"] for r in group]))
+        with np.errstate(over="ignore"):
+            benchmark = float(np.mean([r["gross_return"] for r in group]))
+        if not np.isfinite(benchmark):
+            raise ValueError("模拟基准收益超出可计算范围")
         for row in group:
             row["benchmark_return"] = benchmark
             row["y"] = row["gross_return"] - benchmark

@@ -21,6 +21,7 @@ from datetime import date
 from pathlib import Path
 
 from .core import Config, connect, now
+from .market_symbols import security_key
 
 CALENDAR_FIELDS = ("date",)
 ACTION_FIELDS = ("security_id", "ex_date", "kind", "price_factor")
@@ -163,15 +164,31 @@ def import_actions(cfg: Config, path: Path, source: str = "owner-import") -> dic
             "start": min(row[1] for row in clean), "end": max(row[1] for row in clean), "source": source}
 
 
-def action_map(cfg: Config) -> dict[str, list[tuple[str, float]]]:
-    """security -> [(ex_date, price_factor)] sorted by ex_date."""
+def action_map(cfg: Config, *, symbols: set[str] | None = None) -> dict[str, list[tuple[str, float]]]:
+    """Keep stored IDs by default. A contract resolves explicit aliases before compounding."""
     with connect(cfg) as con:
         schema(con)
-        rows = con.execute("""SELECT security_id, ex_date, price_factor FROM corporate_actions
-            ORDER BY security_id, ex_date, kind""").fetchall()
-    grouped: dict[str, list[tuple[str, float]]] = defaultdict(list)
+        rows = con.execute("SELECT security_id, ex_date, kind, price_factor FROM corporate_actions").fetchall()
+    aliases = {security_key(symbol): symbol for symbol in symbols} if symbols is not None else None
+    if aliases is not None and len(aliases) != len(symbols):
+        raise ValueError("契约包含同一证券的多个代码写法，无法确定公司行动归属")
+    events = {}
     for row in rows:
-        grouped[row["security_id"]].append((row["ex_date"], float(row["price_factor"])))
+        symbol = row["security_id"]
+        if aliases is not None:
+            symbol = aliases.get(security_key(symbol))
+            if symbol is None:
+                continue
+        # A split and cash dividend may share a date. Only repeated declarations
+        # of the same event are idempotent, and only if their factors agree.
+        key = (symbol, row["ex_date"], row["kind"])
+        factor = float(row["price_factor"])
+        if key in events and events[key] != factor:
+            raise ValueError("同一证券不同代码写法对应的公司行动因子冲突，请先核对")
+        events[key] = factor
+    grouped: dict[str, list[tuple[str, float]]] = defaultdict(list)
+    for (symbol, day, _), factor in sorted(events.items()):
+        grouped[symbol].append((day, factor))
     return dict(grouped)
 
 
@@ -240,7 +257,7 @@ def market_context(cfg: Config, contract: dict, manifest: dict | None = None) ->
     if target != "backward_adjusted":
         raise ValueError("该价格口径需直接导入已按相同口径处理的行情")
     symbols = {*contract["universe"], contract["benchmark_id"]}
-    actions = {key: value for key, value in action_map(cfg).items() if key in symbols} or None
+    actions = action_map(cfg, symbols=symbols) or None
     if manifest is not None and not actions:
         raise ValueError("未导入公司行动，无法将不复权行情转换为契约要求的价格")
     return sessions, actions

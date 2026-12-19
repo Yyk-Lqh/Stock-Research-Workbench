@@ -11,9 +11,26 @@ from pathlib import Path
 
 from . import dataset_auth
 from .core import Config, atomic_write, digest, now, timestamp, write_json
+from .market_symbols import security_key
 
 FIELDS = ("date", "security_id", "open", "high", "low", "close", "volume", "available_at", "source")
 NUMERIC = ("open", "high", "low", "close", "volume")
+
+
+def csv_rows(contents: bytes) -> list[dict]:
+    """Parse the same CSV structure for audits, direct imports and updates."""
+    reader = csv.DictReader(io.StringIO(contents.decode("utf-8-sig"), newline=""), strict=True)
+    try:
+        if reader.fieldnames is None or not set(FIELDS) <= set(reader.fieldnames):
+            raise ValueError("CSV 缺少数据契约要求的字段")
+        if len(set(reader.fieldnames)) != len(reader.fieldnames):
+            raise ValueError("CSV 列名重复，请核对日线字段")
+        rows = list(reader)
+        if any(None in row for row in rows):
+            raise ValueError("CSV 行包含多余字段，请核对列数和引号")
+        return rows
+    except csv.Error:
+        raise ValueError("CSV 行格式或字段长度无效") from None
 
 
 def validate_rows(rows: list[dict]) -> list[dict]:
@@ -22,20 +39,25 @@ def validate_rows(rows: list[dict]) -> list[dict]:
     seen = set()
     clean = []
     for raw in rows:
-        if not set(FIELDS) <= raw.keys():
+        if not isinstance(raw, dict) or not set(FIELDS) <= raw.keys():
             raise ValueError("missing required bar fields")
         row = {key: raw[key] for key in FIELDS}
         day = date.fromisoformat(str(row["date"]))
         if day.isoformat() != row["date"]:
             raise ValueError("date must be YYYY-MM-DD")
-        if not row["security_id"] or not row["source"]:
+        if any(not isinstance(row[k], str) or not row[k].strip() for k in ("security_id", "source")):
             raise ValueError("security_id and source required")
-        key = (row["date"], row["security_id"])
+        key = (row["date"], security_key(row["security_id"]))
         if key in seen:
             raise ValueError(f"duplicate daily bar: {key}")
         seen.add(key)
         for field in NUMERIC:
-            row[field] = float(row[field])
+            if isinstance(row[field], bool):
+                raise ValueError("invalid bar number")
+            try:
+                row[field] = float(row[field])
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("invalid bar number") from None
             if not math.isfinite(row[field]):
                 raise ValueError("nonfinite bar")
         if min(row[k] for k in ("open", "high", "low", "close")) <= 0 or row["volume"] < 0:
@@ -60,7 +82,7 @@ def import_csv(cfg: Config, path: Path, *, synthetic: bool = False, provenance: 
     import pyarrow.parquet as pq
 
     raw_bytes = path.read_bytes()
-    rows = validate_rows(list(csv.DictReader(io.StringIO(raw_bytes.decode("utf-8-sig")))))
+    rows = validate_rows(csv_rows(raw_bytes))
     identity = {"synthetic": synthetic, "rows": rows}
     if provenance is not None:
         identity["provenance"] = provenance

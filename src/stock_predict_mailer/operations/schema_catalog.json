@@ -405,7 +405,7 @@
     },
     "legacy.calendar": {
       "source": "stock_predict_mailer/calendar.py",
-      "source_id": "0d9fd3bc0bcee69e587b2ca3d2c0fc0760b2a75e09eeec97a264d4295c622afc",
+      "source_id": "ab06ad1640c9af203736b6bfcbf77dde0c56a34325837a52f3c4f5e2ec0b9051",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS exchange_calendars (\n        market TEXT NOT NULL, session TEXT NOT NULL, source TEXT NOT NULL,\n        certified_at TEXT NOT NULL, PRIMARY KEY (market, session));",
         "CREATE TABLE IF NOT EXISTS corporate_actions (\n        security_id TEXT NOT NULL, ex_date TEXT NOT NULL, kind TEXT NOT NULL,\n        price_factor REAL NOT NULL, source TEXT NOT NULL, recorded_at TEXT NOT NULL,\n        PRIMARY KEY (security_id, ex_date, kind));"
@@ -416,7 +416,7 @@
     },
     "legacy.updates": {
       "source": "stock_predict_mailer/marketdata.py",
-      "source_id": "ecba043434fca7a5d001ea632d54cfcf4bc20d012adf8434f2a242eb1aef329d",
+      "source_id": "dba81b177d8b8a995914c255c048e2aa1fe7e308e6627fc5601384f95f14de81",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS data_updates (\n        update_id TEXT PRIMARY KEY, owner TEXT NOT NULL, base_snapshot TEXT,\n        result_snapshot TEXT NOT NULL, files TEXT NOT NULL, latest_session TEXT NOT NULL,\n        cutoff TEXT NOT NULL, stale_days INTEGER NOT NULL, verdict TEXT NOT NULL,\n        created_at TEXT NOT NULL);"
       ],

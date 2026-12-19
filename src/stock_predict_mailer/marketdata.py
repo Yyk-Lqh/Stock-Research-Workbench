@@ -11,9 +11,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import dataset_auth
-from .bars_audit import csv_rows
 from .core import Config, atomic_write, connect, digest, now, timestamp, write_json
-from .data import FIELDS, load_snapshot, validate_rows
+from .data import FIELDS, csv_rows, load_snapshot, validate_rows
+from .market_symbols import security_key
 
 DEFAULT_MAX_STALENESS_DAYS = 5
 SNAPSHOT_ID = re.compile("[0-9a-f]{64}")
@@ -116,7 +116,7 @@ def _available(row, point):
 
 
 def _bar_key(row: dict) -> tuple[str, str]:
-    return (row["date"], row["security_id"])
+    return row["date"], security_key(row["security_id"])
 
 
 def _same_bar(left: dict, right: dict) -> bool:
@@ -181,6 +181,11 @@ def _publish_update(cfg, rows, synthetic, provenance):
         with connect(cfg) as con:
             schema(con)
             dataset_auth.schema(con)
+            # This private connection holds only schema initialization. Adding
+            # replay_enabled can open an implicit transaction on first use.
+            # Finish it before taking the publication lock for grant and receipt.
+            if con.in_transaction:
+                con.commit()
             con.execute("BEGIN IMMEDIATE")
             if base is not None and not con.execute("""SELECT 1 FROM dataset_authorizations
                     WHERE snapshot_id=? AND owner=? AND personal_training=1""", (base, cfg.principal)).fetchone():
@@ -235,6 +240,8 @@ def update_bars(cfg: Config, paths: list[Path], *, base: str | None = None, cuto
     if any(not _available(row, point) for batch in (base_rows, incoming.values()) for row in batch):
         raise UpdateError("基础快照或增量含截止时点之后的交易日或尚不可用的日线，请核对可用时间")
     base_lookup = {_bar_key(row): row for row in base_rows}
+    if len(base_lookup) != len(base_rows):
+        raise UpdateError("基础快照中同一证券同一交易日存在多个代码写法，请先核对原始行情")
     conflicts = [key for key, row in incoming.items()
                  if key in base_lookup and not _same_bar(base_lookup[key], row)]
     if conflicts:
@@ -246,7 +253,8 @@ def update_bars(cfg: Config, paths: list[Path], *, base: str | None = None, cuto
         return {"status": "no_change", "base_snapshot": base_snapshot, "snapshot_id": base_snapshot,
                 "added_rows": 0, "files": files, "synthetic": synthetic,
                 "message": "every incoming bar was already present with identical values"}
-    merged = sorted(base_rows + added, key=_bar_key)
+    # Keep the exact submitted IDs and original raw ordering in snapshot hashes.
+    merged = sorted(base_rows + added, key=lambda row: (row["date"], row["security_id"]))
     latest = merged[-1]["date"]
     stale_days = (point.date() - date.fromisoformat(latest)).days
     if stale_days > max_staleness_days and not allow_stale:
