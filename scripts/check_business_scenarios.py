@@ -33,6 +33,7 @@ CASES = {
     "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
     "23-watchlist": "test_personal_watchlist.WatchlistTests.test_restart_conflict_and_isolation",
     "24-research": "test_recent_research.RecentResearchTests.test_report_replay_conversation_removal_and_fallback",
+    "30-common-tools": "test_tool_history.ToolHistoryTests.test_common_tools_receipts",
     "29-sources": "test_market_sources.MarketSourceTests.test_source_receipts",
     "28-home": "test_report_center.ReportCenterTests.test_research_home_receipts",
     "27-compare": "test_report_comparison.ComparisonTests.test_comparison_receipts",
@@ -67,18 +68,23 @@ def collect(case, folder):
     def capture(client, request, **options):
         response = original(client, request, **options)
         path = request.url.path
-        if request.url.host != "127.0.0.1" or not path.startswith(("/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist")):
+        tool_read = path == "/api/memory/tools/history" and request.method == "GET"
+        if request.url.host != "127.0.0.1" or not (tool_read or path.startswith((
+                "/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist"))):
             return response
         item = {"port": request.url.port, "path": path, "method": request.method, "status": response.status_code, "mode": request.headers.get("X-Analysis-Mode")}
         if request.method == "POST" and (path == "/api/tasks" or path.endswith(("/runs", "/continue"))):
             item["input"] = request.read().decode("utf8")
             item["input"] = json.loads(item["input"])
+        if tool_read and response.is_success:
+            item["filter"] = dict(request.url.params)
+            item["history"] = response.json()
         if path == "/api/memory/watchlist" and response.is_success:
             item["watchlist"] = response.json()
         summaries = ("/api/tasks/research", "/api/tasks/reports", "/api/tasks/stock", "/api/tasks/compare")
         if path in summaries and response.is_success:
             item[path.rsplit("/", 1)[-1]] = response.json()
-        if request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", *summaries) or path.endswith("/report"):
+        if tool_read or request.method != "GET" or not response.is_success or path in ("/api/memory/watchlist", *summaries) or path.endswith("/report"):
             calls.append(item)
         if response.status_code == 202 and not path.endswith("/continue"):
             item["id"] = response.json().get("id")

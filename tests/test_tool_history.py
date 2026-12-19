@@ -6,6 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import test_control
+import test_mode_isolation as modes
+from stock_predict_mailer.agent_service.adapters import MockPredictionAdapter
+from stock_predict_mailer.control import finance_tools
 from test_workflow_chat import MODE
 
 PATH = "/api/memory/tools/history"
@@ -88,6 +91,44 @@ class ToolHistoryTests(unittest.TestCase):
             {"binding": "demo:other", "count": 1, "recent": "2026-12-12T09:00:00+00:00"},
         ])
         self.assertEqual(sum(row["count"] for row in usage["items"]), len(self.page()["items"]))
+
+    def test_exact_recent_attempts_ignore_similar_names_and_running_events(self):
+        owner = self.owner()
+        task = self.task(owner)
+        for attempt in range(1, 5):
+            self.log(task, attempt=attempt)
+        self.log(task, tool="demo:price_extra")
+        self.log(task, status="running")
+        self.log(self.task(owner, "professional"))
+        items = self.page(modes.STANDARD, binding="demo:price", limit=3)["items"]
+        self.assertEqual([item["attempt"] for item in items], [4, 3, 2])
+        self.assertTrue(all(item["task"] == task and item["binding"] == "demo:price" for item in items))
+
+    def test_common_tools_receipts(self):
+        self.owner()
+        headers = modes.STANDARD
+        first, last = finance_tools.PERFORMANCE, finance_tools.AVERAGES
+        for key in (first, last):
+            self.client.put("/api/memory/tools/" + key, headers=headers).raise_for_status()
+        ids = []
+        for index, key in enumerate((first, first, last)):
+            prediction = {**MockPredictionAdapter().fetch(), "prediction_id": f"common-{index}"}
+            cid = modes.ModeIsolationTests.new(self, headers)
+            tid = modes.ModeIsolationTests.run_task(self, cid, headers, prediction=prediction,
+                                                    tools=[key], tool_selection="installed", message="合成工具验收")
+            modes.ModeIsolationTests.terminal(self, tid, headers)
+            ids.append(tid)
+        self.client.delete("/api/memory/tools/" + first, headers=headers).raise_for_status()
+        usage = self.page(headers, view="usage")["items"]
+        self.assertEqual([(row["binding"], row["count"]) for row in usage], [(last, 1), (first, 2)])
+        catalog = self.client.get("/api/memory/tools", headers=headers).raise_for_status().json()["tools"]
+        self.assertEqual([entry["id"] for entry in catalog if entry["installed"]], [last])
+        items = self.page(headers, binding=first, limit=3)["items"]
+        self.assertEqual([row["task"] for row in items], ids[1::-1])
+        self.assertFalse(self.page(modes.PROFESSIONAL, view="usage")["items"])
+        self.owner()
+        self.assertFalse(self.page(headers, view="usage")["items"])
+        self.assertFalse(self.page(headers, binding=first, limit=3)["items"])
 
     def test_history_reader_cannot_write_and_sees_only_committed_events(self):
         from stock_predict_mailer.control.tool_history import page
