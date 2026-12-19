@@ -315,7 +315,8 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(plan["state"], "upgrade_available", plan)
         self.assertEqual([op["id"] for op in plan["databases"][0]["operations"]], [
             "control.personal_report_time", "control.personal_forecast_task", "control.personal_forecast_event",
-            "control.forecast_scope_task", "control.forecast_scope_event", "control.invalid_task_shape"])
+            "control.forecast_scope_task", "control.forecast_scope_event", "control.invalid_task_shape",
+            "control.task_standard_submission", "control.task_workflow_submission"])
         self.assertTrue(self.rehearse("control")["rehearsal"][0]["target_verified"])
         self.assertEqual(before, self.files())
 
@@ -329,7 +330,8 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual([op["id"] for op in plan["databases"][0]["operations"]],
                          ["control.task_execution_history", "control.personal_report_time",
                           "control.personal_forecast_task", "control.personal_forecast_event",
-                          "control.forecast_scope_task", "control.forecast_scope_event", "control.invalid_task_shape"])
+                          "control.forecast_scope_task", "control.forecast_scope_event", "control.invalid_task_shape",
+                          "control.task_standard_submission", "control.task_workflow_submission"])
         self.assertTrue(self.rehearse("control")["rehearsal"][0]["target_verified"])
         self.assertEqual(before, self.files())
 

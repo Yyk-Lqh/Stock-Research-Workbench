@@ -77,6 +77,15 @@ INVALID_TASK_INDEX = """CREATE INDEX IF NOT EXISTS invalid_task_shape ON tasks(i
     AND coalesce(json_type(body,'$.metadata.workflow'),'object')='object'
     AND coalesce(json_type(body,'$.contextId'),'text')='text' ELSE 0 END) IS NOT 1"""
 
+# Expression indexes for pre-receipt tasks. Only scoped digests of the
+# expected length belong in these indexes, never the full request or report.
+STANDARD_SUBMISSION_INDEX = """CREATE INDEX IF NOT EXISTS task_standard_submission ON tasks(
+    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END,id)
+    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END)=64"""
+WORKFLOW_SUBMISSION_INDEX = """CREATE INDEX IF NOT EXISTS task_workflow_submission ON tasks(
+    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END,id)
+    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END)=64"""
+
 TYPES = {"models": ModelProfile, "mcp": MCPProfile, "agents": AgentEndpoint}
 SECRETS = {"models": {"api_key"}, "mcp": {"auth_token", "env"}, "agents": {"auth_token"}}
 
@@ -131,6 +140,8 @@ class Store:
             con.execute(SCOPE_TASK_INDEX)
             con.execute(SCOPE_EVENT_INDEX)
             con.execute(INVALID_TASK_INDEX)
+            con.execute(STANDARD_SUBMISSION_INDEX)
+            con.execute(WORKFLOW_SUBMISSION_INDEX)
         self.forecast_cache = {}
         self.forecast_lock = threading.Lock()
         # Unconfirmed provider observations are short-lived and never backed up.

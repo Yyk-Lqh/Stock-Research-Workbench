@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "catalogue_revision": "9",
+  "catalogue_revision": "10",
   "app_version": "0.6.0",
   "database_markers": {
     "application_id": 1397771569,
@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "c2f52542ac60f972b2aa8fc83def16b7186518312f271a4ae2dc714b04825992",
+      "source_id": "2a77b3e075dbe99a1b81bdd9fbb31bfa29ada1124e07ec721889d0518db328c5",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -107,10 +107,26 @@
           "data_sql": [],
           "data_effect": "creates_index",
           "registered_upgrade": true
+        },
+        {
+          "id": "control.task_standard_submission",
+          "object": "index:task_standard_submission",
+          "sql": "CREATE INDEX IF NOT EXISTS task_standard_submission ON tasks(\n    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END,id)\n    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END)=64;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.task_workflow_submission",
+          "object": "index:task_workflow_submission",
+          "sql": "CREATE INDEX IF NOT EXISTS task_workflow_submission ON tasks(\n    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END,id)\n    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END)=64;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
         }
       ],
       "initialize_when_absent": false,
-      "target_revision": "5"
+      "target_revision": "6"
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",

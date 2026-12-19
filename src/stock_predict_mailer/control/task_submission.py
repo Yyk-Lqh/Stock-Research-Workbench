@@ -6,6 +6,9 @@ from ..agent_service.contracts import ServiceError
 
 SUBMIT = "task-submit:v1:"
 PRIVATE = "task-owner:v1:"
+# Match the two partial indexes in store.py. Only static JSON paths are SQL.
+STANDARD_SCOPE = "CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END"
+WORKFLOW_SCOPE = "CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END"
 
 
 def identified(tid, task):
@@ -20,11 +23,10 @@ def index_previous(con):
     marker = SUBMIT + "indexed"
     if con.execute("SELECT 1 FROM state WHERE id=?", (marker,)).fetchone():
         return
-    con.execute("""WITH seen AS (
-        SELECT id, CASE WHEN json_valid(body) THEN
-          coalesce(json_extract(body,'$.metadata.workflow.submission'),
-                   json_extract(body,'$.metadata.request.submission.scope')) END AS scope
-        FROM tasks
+    con.execute(f"""WITH seen AS (
+        SELECT id,{STANDARD_SCOPE} AS scope FROM tasks WHERE length({STANDARD_SCOPE})=64
+        UNION
+        SELECT id,{WORKFLOW_SCOPE} AS scope FROM tasks WHERE length({WORKFLOW_SCOPE})=64
     )
     INSERT OR IGNORE INTO state(id,body)
     SELECT ?||scope, CASE WHEN count(*)=1 THEN min(id) ELSE '' END
@@ -85,10 +87,9 @@ def replay(store, mode, owner, conversation, scope, fingerprint):
         if marker is None:
             # Older workspaces have the scoped key only inside the task. Never pick
             # a winner from duplicate historical admissions.
-            path = "$.metadata.request.submission.scope" if mode == "standard" else "$.metadata.workflow.submission"
-            matches = con.execute("""SELECT id FROM tasks
-                WHERE CASE WHEN json_valid(body) THEN json_extract(body,?)=? END LIMIT 2""",
-                                  (path, scope)).fetchall()
+            key = STANDARD_SCOPE if mode == "standard" else WORKFLOW_SCOPE
+            matches = con.execute(f"SELECT id FROM tasks WHERE length({key})=64 AND {key}=? LIMIT 2",
+                                  (scope,)).fetchall()
             if not matches:
                 return None
             if len(matches) != 1:
