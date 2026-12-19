@@ -74,6 +74,11 @@ def excluded(name):
             or name.endswith(("-shm", ".log", ".pyc", ".spmbak")))
 
 
+def _scan_failed(_error):
+    # os.walk skips an unreadable subtree unless an error callback raises.
+    fail("BACKUP_SOURCE", "无法读取备份来源目录，请检查访问权限和文件状态后重新预演")
+
+
 def inventory(app, crawler, config, port):
     app, crawler, config = Path(app).resolve(), Path(crawler).resolve(), Path(config).resolve()
     if any(str(root).startswith(("\\\\", "//")) or any(ord(c) < 32 for c in str(root)) for root in (app, crawler)):
@@ -88,7 +93,7 @@ def inventory(app, crawler, config, port):
     for scope, root in (("app", app), ("crawler", crawler)):
         if not root.exists():
             continue
-        for parent, dirs, files in os.walk(root, followlinks=False):
+        for parent, dirs, files in os.walk(root, followlinks=False, onerror=_scan_failed):
             parent = Path(parent)
             dirs[:] = sorted(d for d in dirs if d.casefold() not in EXCLUDED_DIRS and not d.casefold().startswith((".backup-", ".restore-")))
             for name in dirs:
@@ -188,6 +193,9 @@ def copy_sources(plan, target):
 
 
 def connect(path, readonly=False):
+    # Path.as_uri() would encode the extended local drive prefix as a remote URI authority.
+    if os.name == "nt" and len(path.drive) == 6 and path.drive.startswith("\\\\?\\"):
+        path = Path(str(path)[4:])
     con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.2) if readonly else sqlite3.connect(path, timeout=.2)
     try:
         con.execute("PRAGMA trusted_schema=OFF")
