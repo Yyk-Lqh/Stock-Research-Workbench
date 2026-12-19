@@ -104,12 +104,14 @@ BACKUP_AUTH 表示备份密钥不匹配或包受损；BACKUP_VAULT_KEY 表示内
 
 `b1593c2` 在写入首字节或加锁前核对锁文件类型、链接数和已打开文件的身份。只读检查不会创建锁。应用、知识库或采集目录的锁是共享硬链接、符号链接、重解析点或无法安全读取时，探测结果为 `unknown`，预演以 `BACKUP_WRITER_BUSY` 阻止继续。先确认写入进程、文件权限和目录状态，保留现场并重新预演。不要删除锁或修改链接目标来绕过检查。
 
+在 Windows 上，如果系统短时占用的是备份流程中的私有 SQLite 快照，`18f4607` 会在替换失败后重新核对两端的文件标识、大小、类型和时间戳，最多重试 5 次。只有 Windows 错误 5、32 或 33 进入这条路径。文件变化或持续拒绝访问会中止该次快照。此处理不用于替换源库或已有的恢复目录。
+
 | 错误 | 处理方式 |
 | --- | --- |
 | `BACKUP_SOURCE` | 检查来源目录读取权限和文件状态。扫描失败会中止整次预演，避免遗漏子目录。 |
 | `BACKUP_VERSION` | 核对程序、平台与数据库版本。部分标记、外部应用或未来版本需用匹配的程序核验。 |
 | `BACKUP_SCHEMA` | 核对必需的表和列，包括已有的触发入口表。 |
-| `BACKUP_DATABASE` | 数据库或隔离检查未通过，检查备份来源并重新预演。恢复中有任务仍活动时不会生成可用副本。 |
+| `BACKUP_DATABASE` | 先查看阻断信息。若提示无法替换隔离快照，核对临时目录的占用和访问权限，释放占用后重新预演。如果提示结构或完整性失败，保留现场，检查源库和备份版本。不要删除 WAL、清空数据或拿暂存文件替换源库。恢复中有任务仍活动时不会生成可用副本。 |
 | `BACKUP_TARGET` | 使用与来源分离、尚不存在的较短目标路径。Windows 暂存目录支持长路径，但副本须能通过普通路径读取。 |
 
-本轮只使用临时合成数据。可在独立克隆配置 `PYTHONPATH=src;tests` 后运行 `python -m unittest -v test_workspace_backup_recovery`。详见[第 51 阶段验证记录](workbench-51.md)。
+本轮只使用临时合成数据。可在独立克隆配置 `PYTHONPATH=src;tests` 后运行 `python -m unittest -v test_workspace_backup test_workspace_backup_recovery test_migration_preflight`。详见[第 51 阶段验证记录](workbench-51.md)。
