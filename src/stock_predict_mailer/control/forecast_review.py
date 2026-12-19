@@ -215,11 +215,17 @@ def _items(reader, rows, home):
     store = reader.store
     with store.forecast_lock:
         cache = {key: store.forecast_cache.get(key) for _, _, key, _ in rows}
-    if home and sum(value is None for value in cache.values()) > HOME_READS:
+    pending = [key for key, value in cache.items() if value is None]
+    if home and len(pending) > HOME_READS:
         return [], {"needs_sync": True}
-    signatures = _signatures(reader, cache)
+    # While a complete response is impossible, inspect only the next batch.
+    # "synced" is provisional coverage, never a score or a verified count.
+    # The final request always rechecks every link, record and receipt.
+    staging = len(pending) > COLD_RECORDS
+    keys = dict.fromkeys(pending[:COLD_RECORDS]) if staging else cache
+    signatures = _signatures(reader, keys)
     loaded, missing = {}, {}
-    for key, previous in cache.items():
+    for key, previous in keys.items():
         signature = signatures[key]
         if previous and previous[0] == signature and previous[1].valid_at(reader.now):
             loaded[key] = previous[1]
@@ -243,7 +249,10 @@ def _items(reader, rows, home):
         batch[key] = missing[key]
         budget -= required
     refreshed = _hydrate(reader, batch)
-    if batch != _signatures(reader, batch):
+    partial = staging or len(batch) != len(missing)
+    # A receipt for a cache hit may also change during other file reads.
+    recheck = batch if partial else signatures
+    if batch and recheck != _signatures(reader, recheck):
         fail("FORECAST_BUSY", "读取期间归档有更新，请刷新复盘")
     loaded.update(refreshed)
     for _, _, key, receipt in rows:
@@ -254,8 +263,9 @@ def _items(reader, rows, home):
             if key not in store.forecast_cache and len(store.forecast_cache) >= forecast_archive.MAX_RECORDS:
                 store.forecast_cache.pop(next(iter(store.forecast_cache)))
             store.forecast_cache[key] = (missing[key], projection)
-    if len(batch) != len(missing):
-        return [], {"needs_sync": True, "synced": len(loaded), "total_records": len(rows)}
+    if partial:
+        covered = len(rows) - len(pending) + len(batch) if staging else len(loaded)
+        return [], {"needs_sync": True, "synced": covered, "total_records": len(rows)}
     result = []
     for position, tid, key, _ in rows:
         item = loaded[key].item

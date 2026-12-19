@@ -249,6 +249,49 @@ class ForecastReviewTests(unittest.TestCase):
             self.assertEqual(self.read()["total"], 7)
             self.assertEqual(self.read("summary")["counts"]["due"], 7)
 
+    def test_progress_reads_only_the_next_batch_and_revalidates_before_publication(self):
+        owner = self.owner()
+        records = [self.seed(owner, str(i), value=112) for i in range(7)]
+        touched = []
+        signatures = forecast_review._signatures
+
+        def measure(reader, keys):
+            touched.append(set(keys))
+            return signatures(reader, keys)
+
+        with patch.object(forecast_review, "COLD_RECORDS", 3), patch.object(forecast_review, "_signatures", measure):
+            for batch, count in ((records[4:], 3), (records[1:4], 6)):
+                touched.clear()
+                result = self.read("stats")
+                self.assertEqual(set(result), {"as_of", "needs_sync", "synced", "total_records"})
+                self.assertEqual(result["synced"], count)
+                self.assertEqual(set.union(*touched), {record["forecast_id"] for record in batch})
+            # An old file can change between batches. No scores may escape
+            # until even the earliest batch has passed a complete check.
+            receipt, = (self.f.root / "forecasts" / "evaluations" / records[-1]["forecast_id"]).glob("*.json")
+            receipt.write_text("{}", encoding="utf-8")
+            result = self.client.get(PATH+"?review=stats", headers=modes.STANDARD).json()
+            self.assertEqual(result["error"]["code"], "FORECAST_CORRUPT")
+            self.assertNotIn("groups", result)
+
+    def test_warm_receipt_changed_during_final_hydration_is_never_published_stale(self):
+        owner = self.owner()
+        old = self.seed(owner, "old")
+        self.assertEqual(self.read()["items"][0]["state"], "due")
+        self.seed(owner, "new")
+        hydrate = forecast_review._hydrate
+
+        def concurrent_evaluation(reader, keys):
+            result = hydrate(reader, keys)
+            ForecastArchive(self.f.root).evaluate(old["forecast_id"], actual(old))
+            return result
+
+        with patch.object(forecast_review, "_hydrate", concurrent_evaluation):
+            reply = self.client.get(PATH+"?review=1", headers=modes.STANDARD).json()
+        self.assertEqual(reply.get("error", {}).get("code"), "FORECAST_BUSY", reply.keys())
+        self.assertNotIn("items", reply)
+        self.assertEqual(self.read("summary")["counts"]["evaluated"], 1)
+
     def test_budget_exposes_only_progress_and_expires_at_future_receipt(self):
         owner = self.owner()
         self.seed(owner, "first")
