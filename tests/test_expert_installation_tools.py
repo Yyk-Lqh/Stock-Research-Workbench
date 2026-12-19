@@ -54,6 +54,9 @@ class ExpertInstallationTests(unittest.TestCase):
                 analysis_tools.freeze(store, owner["owner"], [binding], {"prediction": bad})
             missing, = client.post(endpoint, headers=header, json={"subject": "DEMO.SZ"}).json()["checks"]
             self.assertIn("需要有效的预测截止时间", missing["reason"])
+            self.assertEqual(client.post(endpoint, headers=header, json={**valid, "message": "不应提交草稿"}).status_code, 400)
+            with store.db() as con:
+                self.assertEqual(con.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
             self.assertEqual(client.post(endpoint, json=valid).status_code, 403)
             self.assertEqual(client.post(endpoint, headers={**header, "X-Memory-Key": other["key"]}, json=valid).json(), {"checks": []})
             self.assertEqual(client.post(endpoint, headers={**header, "X-Analysis-Mode": "professional"}, json=valid).status_code, 403)

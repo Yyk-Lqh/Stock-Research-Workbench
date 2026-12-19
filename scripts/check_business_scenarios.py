@@ -33,6 +33,7 @@ CASES = {
     "22-daily-review": "test_workflow_library.TemplateLibraryTests.test_daily_review_copy_coverage_and_replay",
     "23-watchlist": "test_personal_watchlist.WatchlistTests.test_restart_conflict_and_isolation",
     "24-research": "test_recent_research.RecentResearchTests.test_report_replay_conversation_removal_and_fallback",
+    "31-analysis-check": "test_expert_installation_tools.ExpertInstallationTests.test_preview_uses_the_same_contract_as_submission_without_discovering_or_calling",
     "30-common-tools": "test_tool_history.ToolHistoryTests.test_common_tools_receipts",
     "29-sources": "test_market_sources.MarketSourceTests.test_source_receipts",
     "28-home": "test_report_center.ReportCenterTests.test_research_home_receipts",
@@ -69,13 +70,16 @@ def collect(case, folder):
         response = original(client, request, **options)
         path = request.url.path
         tool_read = path == "/api/memory/tools/history" and request.method == "GET"
-        if request.url.host != "127.0.0.1" or not (tool_read or path.startswith((
+        preview = path == "/api/memory/tools/preview" and request.method == "POST"
+        if request.url.host != "127.0.0.1" or not (preview or tool_read or path.startswith((
                 "/api/tasks", "/api/workflows/", "/api/mcp/", "/api/memory/watchlist"))):
             return response
         item = {"port": request.url.port, "path": path, "method": request.method, "status": response.status_code, "mode": request.headers.get("X-Analysis-Mode")}
         if request.method == "POST" and (path == "/api/tasks" or path.endswith(("/runs", "/continue"))):
             item["input"] = request.read().decode("utf8")
             item["input"] = json.loads(item["input"])
+        if preview and response.is_success:
+            item["checks"] = response.json()["checks"]
         if tool_read and response.is_success:
             item["filter"] = dict(request.url.params)
             item["history"] = response.json()
