@@ -127,6 +127,31 @@ class AdmissionTests(unittest.TestCase):
                 engine.submit(payload, owner)
             launch.assert_not_called()
 
+    def test_legacy_status_writes_use_only_the_outer_id_and_mismatches_roll_back(self):
+        owner = self.owner()
+        cid = self.new(mode.STANDARD)
+        memory = self.server.engine.memory
+        request = {"goal": "合成会话", "prediction": MockPredictionAdapter().fetch()}
+        status = {"status": {"state": "completed"}}
+        bad = {**status, "id": "other"}
+        for action in (lambda: memory.begin(owner, cid, "unsafe", request, bad),
+                       lambda: memory.bind_child(owner, cid, "unsafe", task=bad),
+                       lambda: self.server.store.task("unsafe", bad)):
+            with self.assertRaises(ServiceError) as exc:
+                action()
+            self.assertEqual(exc.exception.code, "INVALID_INPUT")
+            with self.server.store.db() as con:
+                self.assertIsNone(con.execute("SELECT 1 FROM tasks WHERE id='unsafe'").fetchone())
+                self.assertIsNone(con.execute("SELECT 1 FROM memory_tasks WHERE task='unsafe'").fetchone())
+                self.assertIsNone(con.execute("SELECT 1 FROM state WHERE id='task-owner:v1:unsafe'").fetchone())
+                self.assertEqual(con.execute("SELECT count(*) FROM conversation_turns").fetchone()[0], 0)
+        memory.begin(owner, cid, "turn", request, status)
+        memory.bind_child(owner, cid, "child", task=status)
+        self.server.store.task("local", status)
+        for tid in ("turn", "child", "local"):
+            self.assertEqual(self.server.store.task(tid), {"id": tid, **status})
+        self.assertNotIn("id", status)
+
     def test_duplicate_claim_rolls_back_task_turn_and_conversation(self):
         owner = self.owner()
         cid = self.new(mode.STANDARD)

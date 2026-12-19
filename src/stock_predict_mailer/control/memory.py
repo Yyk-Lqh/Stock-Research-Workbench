@@ -19,7 +19,7 @@ from pydantic import Field, ValidationError, model_validator
 from ..agent_service.contracts import ServiceError, instant, utcnow
 from .modes import PROFESSIONAL, STANDARD, migrate, require_mode
 from .schemas import Closed
-from .task_submission import PRIVATE, forget, register
+from .task_submission import PRIVATE, forget, identified, register
 
 Kind = Literal["user_statement", "preference", "watchlist", "constraint", "prediction", "inference"]
 MEMORY_KINDS = get_args(Kind)
@@ -339,6 +339,7 @@ class Memory:
         return row[0] if row else None
 
     def begin(self, owner, cid, tid, request, task):
+        task = identified(tid, task)
         mode = request.get("_mode", STANDARD)
         state = self.state(owner, cid, mode)
         if state.get("task"):
@@ -369,6 +370,8 @@ class Memory:
         self.save(owner, cid, state)
 
     def bind_child(self, owner, cid, tid, *, task=None):
+        if task is not None:
+            task = identified(tid, task)
         with self.store.db() as con:
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
             register(con, task, owner=owner, tid=tid)

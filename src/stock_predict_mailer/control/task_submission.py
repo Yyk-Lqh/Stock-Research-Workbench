@@ -8,6 +8,13 @@ SUBMIT = "task-submit:v1:"
 PRIVATE = "task-owner:v1:"
 
 
+def identified(tid, task):
+    """Status-only writes carry their ID separately. Never repair conflicting IDs or stored history."""
+    if not isinstance(tid, str) or not tid or not isinstance(task, dict) or task.get("id", tid) != tid:
+        raise ServiceError("INVALID_INPUT", "任务编号与写入记录不一致")
+    return task if "id" in task else {"id": tid, **task}
+
+
 def index_previous(con):
     """Remember readable pre-upgrade submissions before a later task edit or deletion."""
     marker = SUBMIT + "indexed"

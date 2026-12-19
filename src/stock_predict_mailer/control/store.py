@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from ..agent_service.contracts import ServiceError
 from ..naming import env, env_key
 from .schemas import AgentEndpoint, MCPProfile, ModelProfile, Settings
+from .task_submission import identified, register
 
 # Frozen DDL for the offline schema catalogue. archive() uses INDEXED BY to verify
 # SQLite can still match its eligibility predicates against this partial index.
@@ -286,8 +287,8 @@ class Store:
     def task(self, tid, value=None, *, keep_terminal=False):
         with self.db() as con:
             if value is not None:
+                value = identified(tid, value)
                 if value.get("status", {}).get("state") == "submitted" and value.get("contextId") == tid:
-                    from .task_submission import register
                     register(con, value)
                 # Task pagination uses rowid as the submission-order cursor.
                 con.execute("""INSERT INTO tasks (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
