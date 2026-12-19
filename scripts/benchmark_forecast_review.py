@@ -58,7 +58,7 @@ class FixtureArchive(forecast_archive.ForecastArchive):
         return super()._entries(folder, limit)
 
 
-def seed(store, owner, count, *, legacy_links=False):
+def seed(store, owner, count, *, legacy_links=False, progress=None):
     archive = FixtureArchive(store.root)
     now = utcnow().replace(microsecond=0) - timedelta(minutes=3)
     rows = []
@@ -100,6 +100,8 @@ def seed(store, owner, count, *, legacy_links=False):
             event = {"kind": "forecast", "forecast_id": key, "created": True}
             con.execute("INSERT INTO task_events(task_id,body) VALUES (?,?)", (tid, json.dumps(event)))
             rows.append((tid, state, subject, generated.astimezone(SHANGHAI).date()))
+            if progress is not None and len(rows) % 100 == 0:
+                progress(len(rows))
     return rows[::-1]
 
 

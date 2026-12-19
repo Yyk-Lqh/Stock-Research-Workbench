@@ -228,6 +228,18 @@ def wait_ready(process: subprocess.Popen, description: str, ready):
     raise RuntimeError(f"{description} did not become ready; see its log")
 
 
+def wait_console_fixture(process, origin, options, read_log):
+    """Check each disk-heavy setup batch, then require the actual server on the requested port."""
+    if "--review-load" in options:
+        total = int(options[options.index("--review-load") + 1])
+        if total not in (100, 1000):
+            raise ValueError("Unknown review load size")
+        for done in range(100, total + 1, 100):
+            marker = f"Review archives prepared: {done}/{total}"
+            wait_ready(process, marker, lambda marker=marker: marker in read_log().splitlines())
+    wait_ready(process, "Console fixture", lambda: f"Disposable browser fixture: {origin} " in read_log())
+
+
 def terminate_process(process: subprocess.Popen) -> None:
     if process.poll() is None:
         if os.name == "nt":
@@ -1122,8 +1134,7 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
         opened = False
         failure = None
         try:
-            wait_ready(fixture, "Console fixture",
-                       lambda: f"Disposable browser fixture: {origin} " in log.read_text(encoding="utf-8", errors="replace"))
+            wait_console_fixture(fixture, origin, options, lambda: log.read_text(encoding="utf-8", errors="replace"))
             opened = True
             result = run_checks(scenario, origin, folder, browse, env)
             browser_command(browse, env, "screenshot", str(screenshot))

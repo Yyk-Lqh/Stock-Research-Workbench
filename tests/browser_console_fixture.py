@@ -80,7 +80,11 @@ def seed_review_load(server, size):
         sys.path.pop(0)
     create = server.engine.memory.create_owner
     identity = create()
-    if len(seed(server.store, identity["owner"], size)) != size:
+
+    def progress(completed):
+        print(f"Review archives prepared: {completed}/{size}", flush=True)
+
+    if len(seed(server.store, identity["owner"], size, progress=progress)) != size:
         raise RuntimeError("合成归档数量错误")
 
     def initial_owner():
