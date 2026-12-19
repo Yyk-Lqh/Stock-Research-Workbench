@@ -31,11 +31,9 @@ window.ForecastReview = (() => {
     ForecastUI.query();
   }
   function open(filter, tid) {
-    if (AnalysisMode.active()!=='standard') return;
-    ConsoleNavigation.navigate('records',{analysisMode:'standard'});
-    DesktopRecords.useRange('standard');
+    if (AnalysisMode.active()!=='standard' || !AnalysisMode.capture().owner) return;
+    DesktopRecords.openReview();
     if (!available()) return;
-    DesktopRecords.selectTab('forecasts',false);
     view = {...empty(),active:true};
     state.value = filter;
     apply();

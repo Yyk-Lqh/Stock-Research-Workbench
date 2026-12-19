@@ -140,6 +140,10 @@ GROUPS = {
         Scenario("common-tools", "browser_common_tools.js", 19584, "commonQA", query="#home", viewport="375x812"),
         Scenario("forecast-review", "browser_forecast_review.js", 19586, "reviewQA", query="#home",
                  options=("--review-fixtures",)),
+        Scenario("review-load-100", "browser_review_load.js", 19594, "loadQA", query="#home",
+                 options=("--review-load", "100")),
+        Scenario("review-load-1000", "browser_review_load.js", 19595, "loadQA", query="#home",
+                 options=("--review-load", "1000")),
         Scenario("research-journey", "browser_research_journey.js", 19589, "researchQA", query="#home",
                  options=("--research-journey", "--mock-delay", "0.5")),
         Scenario("knowledge-time", "browser_knowledge_time.js", 19591, "publicationQA", query="#knowledge"),
@@ -510,7 +514,8 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
     review_layout = scenario.name in ("forecast-review", "research-journey", "knowledge-time", "joint-review", "workflow-replay")
-    extended = review_layout or scenario.name in ("viewports", "prediction-analysis", "finance-context-mcp")
+    extended = review_layout or scenario.name in ("viewports", "prediction-analysis", "finance-context-mcp",
+                                                 "review-load-100", "review-load-1000")
     deadline = time.monotonic() + (480 if extended else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))

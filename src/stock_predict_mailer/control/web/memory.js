@@ -10056,11 +10056,9 @@ window.ForecastReview = (() => {
     ForecastUI.query();
   }
   function open(filter, tid) {
-    if (AnalysisMode.active()!=='standard') return;
-    ConsoleNavigation.navigate('records',{analysisMode:'standard'});
-    DesktopRecords.useRange('standard');
+    if (AnalysisMode.active()!=='standard' || !AnalysisMode.capture().owner) return;
+    DesktopRecords.openReview();
     if (!available()) return;
-    DesktopRecords.selectTab('forecasts',false);
     view = {...empty(),active:true};
     state.value = filter;
     apply();
@@ -20426,6 +20424,7 @@ window.DesktopRecords = (() => {
   const host=$('record-list'),cache=new Map(),dates=new Map(),headings=new Map();
   let stage='idle',epoch=0,counts=null,filterTimer, restoreDetail=null, linkedRead=null;
   let tab='tasks', selected=null, lastRow=null;
+  let openingReview=false;
   const scrolls={tasks:0, forecasts:0};
   const detailHost=$('record-detail'), taskPanel=$('task-records'), archivePanel=$('forecast-records');
   const range=$('record-mode');
@@ -20571,12 +20570,26 @@ window.DesktopRecords = (() => {
     archivePanel.hidden=tab!=='forecasts';
     for(const control of $('records-tabs').querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.recordTab===tab));
     $('record-refresh').disabled=tab==='tasks'?recordBusy:false;
-    if(tab==='forecasts')window.ForecastUI?.enter({restoreDetail:restore});
+    if(tab==='forecasts'){
+      if(!openingReview)window.ForecastUI?.enter({restoreDetail:restore});
+    }
     else if(!recordLoaded)loadRecords(true);else{renderRecords();activity.redraw();schedule();}
     if(restore)restoreScroll();
     persist();
   }
+  function openReview(){
+    // The home shortcut supplies its own filters. Do not restore the previous archive or task first.
+    openingReview=true;
+    try {ConsoleNavigation.navigate('records',{analysisMode:'standard'});}
+    finally {openingReview=false;}
+  }
   function view(restore){
+    if(openingReview){
+      clearDetail();
+      useRange('standard');
+      selectTab('forecasts',false);
+      return;
+    }
     const link=window.ConsoleNavigation.recordRoute();
     if(link){
       useRange(link.legacy?'legacy':AnalysisMode.active());
@@ -20810,7 +20823,7 @@ window.DesktopRecords = (() => {
     taskPanel.hidden=tab!=='tasks';
     window.ForecastUI?.identityChanged();
     filterChanged();
-    if(tab==='forecasts')window.ForecastUI?.enter();
+    if(tab==='forecasts'&&!openingReview)window.ForecastUI?.enter();
     return true;
   }
   range.onchange=()=>{
@@ -20844,7 +20857,7 @@ window.DesktopRecords = (() => {
     if(viewing())view(true);
   }
   window.addEventListener('pagehide',remember);
-  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,inspectRun,refresh,schedule,filterChanged,
+  return {active:()=>true,revision:()=>epoch,context,query,useRange,identityChanged,render,page,selectTab,view,remember,openDetail,openReview,inspectRun,refresh,schedule,filterChanged,
     setActivitySupport(value){activitySupported=value;resetActivity();},
     returnToTasks(){if(selected||window.ConsoleNavigation.recordRoute())closeDetail();else selectTab('tasks');},
     forecastCount(count){if(tab==='forecasts')put($('record-count'),count);},

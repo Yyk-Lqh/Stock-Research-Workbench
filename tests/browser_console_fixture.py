@@ -71,6 +71,27 @@ def seed_forecasts(server, *, personal=False):
                 "value": 112 if name == "evaluated" else 106, "observed_at": d["target_at"], "available_at": d["target_at"], "source": "browser synthetic observation", "synthetic": True})
 
 
+def seed_review_load(server, size):
+    # Use the HTTP benchmark's synthetic archives. All reads go through the real console.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    try:
+        from benchmark_forecast_review import seed
+    finally:
+        sys.path.pop(0)
+    if len(seed(server.store, "review-load", size)) != size:
+        raise RuntimeError("合成归档数量错误")
+    create = server.engine.memory.create_owner
+
+    def initial_owner():
+        identity = create()
+        server.engine.memory.create_owner = create
+        with server.store.db() as con:
+            con.execute("UPDATE memory_tasks SET owner=? WHERE owner='review-load'", (identity["owner"],))
+        return identity
+
+    server.engine.memory.create_owner = initial_owner
+
+
 def seed_replay(server):
     """Give only the first isolated owner two valid revisions and a damaged head."""
     from stock_predict_mailer.control.workflow_chat import WorkflowChat
@@ -420,6 +441,7 @@ def main():
     parser.add_argument("--model-service-port", type=int)
     parser.add_argument("--model-service-evidence", type=Path)
     parser.add_argument("--review-fixtures", action="store_true")
+    parser.add_argument("--review-load", type=int, choices=(100, 1000))
     parser.add_argument("--research-journey", action="store_true")
     parser.add_argument("--forecast-fixtures", action="store_true")
     parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
@@ -510,6 +532,8 @@ def main():
             stock_patch.start()
         if args.review_fixtures:
             seed_private_review(server)
+        if args.review_load:
+            seed_review_load(server, args.review_load)
         if args.replay_fixture:
             seed_replay(server)
         if args.research_journey:
