@@ -2,7 +2,7 @@
 
 ## 2026-12-19 本机开发与验证
 
-[最新验收 · 常用工具](workbench-48-common-tools.md) · [开发交接](development-handoff.md)
+[最新验收 · 分析前检查](workbench-48-analysis-check.md) · [常用工具](workbench-48-common-tools.md) · [开发交接](development-handoff.md)
 
 ## 2026-12-18 本机开发与验证
 

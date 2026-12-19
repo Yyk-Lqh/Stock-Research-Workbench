@@ -2,6 +2,8 @@
 
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 359ebb7 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
+第 31 组[分析前检查](workbench-48-analysis-check.md)验证参数预检在未复核、标的不符、缺少时间、额外字段及身份和模式变化时的响应。预检未创建任务或打开 MCP 会话。
+
 第 30 组[常用工具](workbench-48-common-tools.md)核对最近使用顺序、次数、卸载后回看、普通与专业模式隔离和跨身份访问。
 
 第 29 组[数据源设置](workbench-48-sources.md)核对来源变化、卸载重装、重新授权、无数据回退和身份隔离。

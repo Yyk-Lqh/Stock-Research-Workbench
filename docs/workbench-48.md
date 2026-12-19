@@ -16,4 +16,4 @@ composer-controls.js 在可用的已安装行情工具旁提供代码填写操�
 
 ## 限制和下一步
 
-[个人自选股](workbench-48-watchlist.md)已支持普通模式手动增删和标的预填。[最近研究与历史报告](workbench-48-research.md)已支持按标的归并、从自选股回看和原会话续接。[个人报告中心](workbench-48-reports.md)可按标的、上海日期和分析状态逐份查询，保留本标签页的翻页位置。[快速股票查询](workbench-48-lookup.md)把个人历史、自选和新会话预填接到同一个入口。[历史报告对比](workbench-48-comparison.md)可从任一历史入口跨页选择两份同一证券的报告。[研究首页](workbench-48-home.md)整合查询、最近五份报告、自选及模型和行情授权入口。[数据源设置](workbench-48-sources.md)支持核对来源、暂停大厅自动刷新和移除草稿中的行情工具。工作区来源顺序仍由本机配置决定。[常用工具](workbench-48-common-tools.md)支持按最近使用、次数和安装状态查看工具，精确回看调用并返回原草稿。
+[个人自选股](workbench-48-watchlist.md)已支持普通模式手动增删和标的预填。[最近研究与历史报告](workbench-48-research.md)已支持按标的归并、从自选股回看和原会话续接。[个人报告中心](workbench-48-reports.md)可按标的、上海日期和分析状态逐份查询，保留本标签页的翻页位置。[快速股票查询](workbench-48-lookup.md)把个人历史、自选和新会话预填接到同一个入口。[历史报告对比](workbench-48-comparison.md)可从任一历史入口跨页选择两份同一证券的报告。[研究首页](workbench-48-home.md)整合查询、最近五份报告、自选及模型和行情授权入口。[数据源设置](workbench-48-sources.md)支持核对来源、暂停大厅自动刷新和移除草稿中的行情工具。工作区来源顺序仍由本机配置决定。[常用工具](workbench-48-common-tools.md)支持按最近使用、次数和安装状态查看工具，精确回看调用并返回原草稿。[分析前检查](workbench-48-analysis-check.md)整合资料、模型和本轮工具的校验，可从问题直接返回修正。
