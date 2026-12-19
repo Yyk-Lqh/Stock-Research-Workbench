@@ -12,6 +12,7 @@ from ..plugins.errors import PluginError
 from . import workflow_stock
 from .finance_tools import price_points
 from .market_feed import TIMEOUT_SECONDS, _settings, _sources
+from .market_quality import for_prediction, receipt_source
 
 TOOL = "stock:market_context"
 LABEL = "沪深收盘行情"
@@ -71,7 +72,7 @@ def _observed(request, raw, series, cutoff):
     points = [point for point in points if instant(point["at"]) <= cutoff][-20:]
     if len(points) < 2:
         return None
-    source = raw["source"]
+    source = receipt_source(raw)
     unit = series["unit"] if series else "CNY"
     observed = {"observed": {"source": source, "points": points}}
     merged = chart_data({"unit": unit, "series": {**(series or {}).get("series", {}), **observed}}, request["prediction"])
@@ -102,30 +103,43 @@ async def prefetch(engine, request, facts, series, budget, notes, receipts):
                 budget.check()
                 record_dispatch(budget.progress, request, TOOL, "tools")
             timeout = min(TIMEOUT_SECONDS, max(0, budget.deadline - monotonic()))
+
+            def recheck():
+                budget.check()
+                return require_current(engine.store, request, TOOL)
+
             try:
                 raw = await asyncio.to_thread(workflow_stock.daily_bars, engine.store.root, symbol, timeout,
-                                              as_of=cutoff, approved_sources=approved)
+                                              as_of=cutoff, approved_sources=approved, recheck=recheck)
             except ValueError:
                 raise ServiceError("MARKET_CONFIG", "工作区行情源配置无效") from None
             budget.check()
             require_current(engine.store, request, TOOL)
+            if raw["status"] == "ok":
+                raw = for_prediction(raw, request["prediction"])
+            workflow_stock.record_market(budget.progress, "tools", symbol, raw)
             observed = _observed(request, raw, series, cutoff) if raw["status"] == "ok" else None
             if observed:
                 merged, points = observed
                 last = points[-1]
-                stamp = cutoff.isoformat()
                 source = merged["series"]["observed"]["source"]
+                if warning := raw.get("warning"):
+                    notes.append(f"{warning}：日线过期或缺少完整声明，仅供合成图表和区间计算，未加入本轮收盘价事实。")
+                    counts.update(fact_count=0, point_count=len(points))
+                    request["_market_context_synthetic"] = True
+                    finish("returned", source=source, as_of=last["at"], synthetic=True, code=warning)
+                    return merged
                 result = context({"schema_version": "1", "context_id": TOOL, "subject": request["prediction"]["subject"],
-                                  "facts": [{"id": TOOL + ":close", "name": "预测时点前最后一个交易日收盘价",
+                                  "facts": [{"id": TOOL + ":close", "name": "预测时点前最近可用的不复权收盘价",
                                              "value": last["value"], "unit": merged["unit"],
-                                             "source": f"{source[:150]} · {last['at'][:10]}", "observed_at": stamp,
-                                             "available_at": stamp}]}, request["prediction"]["subject"])
+                                             "source": f"{source[:150]} · {last['at'][:10]}", "observed_at": last["at"],
+                                             "available_at": raw["available_at"]}]}, request["prediction"]["subject"])
                 incoming, = result["facts"]
                 if incoming["id"] in {fact["id"] for fact in facts}:
                     raise ServiceError("INVALID_TOOL_DATA", "收盘行情事实标识与本轮既有事实重复")
                 counts.update(fact_count=1, point_count=len(points))
                 facts.append(incoming)
-                synthetic = bool(raw.get("synthetic", False))
+                synthetic = raw["synthetic"]
                 request["_market_context_synthetic"] = synthetic
                 finish("returned", source=source, as_of=last["at"], synthetic=synthetic, evidence_ids=[incoming["id"]])
                 return merged
