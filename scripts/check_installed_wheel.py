@@ -6,10 +6,12 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
+UPGRADE_BASE = "1b7fd5eca3e1ef6559c07858f7e55552d705d1d7"
 INSTALLED_ASSETS = """
 import sys
 from pathlib import Path
@@ -29,7 +31,21 @@ assert catalogue()
 """
 
 
-def smoke(folder: Path, *, offline: bool) -> None:
+def previous_wheel(folder, uv, env):
+    """Build only the reviewed local commit. Never switch branches or fetch repositories."""
+    previous, wheels, archive = folder / "source", folder / "previous", folder / "source.zip"
+    subprocess.run(["git", "archive", "--format=zip", f"--output={archive}", UPGRADE_BASE],
+                   cwd=ROOT, check=True, env=env)
+    with zipfile.ZipFile(archive) as files:
+        files.extractall(previous)
+    if (previous / "uv.lock").read_bytes().replace(b"\r\n", b"\n") != (ROOT / "uv.lock").read_bytes().replace(b"\r\n", b"\n"):
+        raise RuntimeError("两版依赖锁不同，需单独核对依赖升级")
+    subprocess.run([*uv, "build", "--wheel", "--no-sources", "--out-dir", wheels], cwd=previous, env=env, check=True)
+    wheel, = wheels.glob("*.whl")
+    return wheel
+
+
+def smoke(folder: Path, *, offline: bool, upgrade: bool = False) -> None:
     excluded = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"}
     env = {name: value for name, value in os.environ.items()
            if name.upper() not in excluded and not name.upper().startswith(("STOCK_PREDICT_MAILER_", "SPM_"))}
@@ -44,7 +60,21 @@ def smoke(folder: Path, *, offline: bool) -> None:
     scripts = install / ("Scripts" if os.name == "nt" else "bin")
     suffix = ".exe" if os.name == "nt" else ""
     python = scripts / f"python{suffix}"
-    subprocess.run([*uv, "pip", "install", "--no-deps", "--python", python, wheel], cwd=demo, env=env, check=True)
+    installer = [*uv, "pip", "install", "--no-deps", "--python", python]
+    if upgrade:
+        old = previous_wheel(folder, uv, env)
+        history = folder / "history"
+        history.mkdir()
+        verifier = [python, "-I", "-X", "utf8", ROOT / "scripts" / "installed_wheel_history.py"]
+        subprocess.run([*installer, old], cwd=demo, env=env, check=True)
+        # Pass the synthetic owners between isolated processes via pipes only.
+        checkpoint = subprocess.run([*verifier, "seed"], cwd=history, env=env, check=True, stdout=subprocess.PIPE).stdout
+        installer.append("--reinstall")
+    subprocess.run([*installer, wheel], cwd=demo, env=env, check=True)
+    if upgrade:
+        for cycle, state in enumerate(("upgrade_available", "current"), start=1):
+            subprocess.run([*verifier, "verify", state], cwd=history, env=env, check=True, input=checkpoint)
+            print(f"升级检查通过 · {UPGRADE_BASE[:7]} · 第 {cycle} 次打开历史库")
 
     def output(command, *args, code=0):
         completed = subprocess.run([scripts / (command + suffix), *args], cwd=demo, env=env,
@@ -80,9 +110,10 @@ def smoke(folder: Path, *, offline: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="Use the local uv cache")
+    parser.add_argument("--upgrade", action="store_true", help="从本地已核验主线 1b7fd5e 的安装包升级合成历史库")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="workbench-wheel-") as folder:
-        smoke(Path(folder), offline=args.offline)
+        smoke(Path(folder), offline=args.offline, upgrade=args.upgrade)
 
 
 if __name__ == "__main__":
