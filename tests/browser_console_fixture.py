@@ -24,7 +24,7 @@ from stock_predict_mailer.agent_service.adapters import MockContextAdapter
 from stock_predict_mailer.agent_service.analysis import AnalysisAgent
 from stock_predict_mailer.agent_service.contracts import ServiceError, utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
-from stock_predict_mailer.control.market_feed import MarketFeed
+from stock_predict_mailer.control.market_feed import SHANGHAI, MarketFeed
 from stock_predict_mailer.control.models import response_usage
 from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
@@ -44,6 +44,10 @@ def seed_forecasts(server, *, personal=False):
         examples.append(("monthly", 24 * 45))
     for name, hours in examples:
         generated = now - timedelta(hours=hours, minutes=1)
+        if personal and name == "due":
+            generated = (now.astimezone(SHANGHAI) - timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
+            while generated.weekday() >= 5:
+                generated -= timedelta(days=1)
         p = {"schema_version": "1", "prediction_id": "browser-" + name, "subject": "DEMO.SZ", "generated_at": generated.isoformat(),
              "valid_until": (now + timedelta(hours=1)).isoformat(), "horizon": {"value": 1, "unit": "hours"},
              "model_version": "browser-synthetic", "synthetic": True, "direction": "up", "value": 110, "value_unit": "CNY"}
@@ -67,12 +71,15 @@ def seed_forecasts(server, *, personal=False):
 
 
 def seed_private_review(server):
+    from stock_predict_mailer.control import analysis_tools, market_context
+
     seed_forecasts(server, personal=True)
     create = server.engine.memory.create_owner
 
     def initial_owner():
         identity = create()
         server.engine.memory.create_owner = create
+        analysis_tools.install(server.store, identity["owner"], market_context.TOOL, True)
         with server.store.db() as con:
             con.execute("""INSERT INTO memory_tasks SELECT id,?,? FROM tasks WHERE id LIKE 'browser-%'""",
                         (identity["owner"], "review-fixture"))
@@ -340,7 +347,6 @@ def market_context_fixture(server):
     from unittest.mock import patch
 
     from stock_predict_mailer.control import workflow_stock
-    from stock_predict_mailer.control.market_feed import SHANGHAI
     from stock_predict_mailer.core import write_json
 
     oracle = workflow_stock.daily_bars
@@ -351,8 +357,14 @@ def market_context_fixture(server):
         if symbol == "sz000001":
             return []
         today = utcnow().astimezone(SHANGHAI).date()
-        prices = [{"at": (today - timedelta(days=index)).isoformat(), "close": 131 - index}
-                  for index in range(11, 0, -1)]
+        day = min(today - timedelta(days=1), end)
+        prices = []
+        while len(prices) < 11:
+            if day.weekday() < 5:
+                prices.append({"at": day.isoformat(), "symbol": symbol, "close": 130 - len(prices), "unit": "CNY",
+                               "synthetic": True, "adjustment": "none", "available_at": f"{day}T15:05:00+08:00"})
+            day -= timedelta(days=1)
+        prices.reverse()
         return [*prices, {"at": (today + timedelta(days=1)).isoformat(), "close": 9999}]
 
     def synthetic(*args, **kwargs):
@@ -410,7 +422,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
                              require_embeddings=args.knowledge_embeddings)
-        market_patches = market_context_fixture(server) if args.market_context_fixture else ()
+        market_patches = market_context_fixture(server) if args.market_context_fixture or args.review_fixtures else ()
         quotes = None
         if args.port == 19621:
             from test_openapi_get import PORT_KEY, start_quotes

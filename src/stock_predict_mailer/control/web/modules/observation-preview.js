@@ -30,6 +30,8 @@ window.ObservationPreview = (() => {
     };
     const method = field('录入方式', 'select', 'observation-method');
     method.add(new Option('填写观测表单', 'form')); method.add(new Option('导入或粘贴 JSON / CSV', 'import'));
+    if (view.market_observation) method.add(new Option('从授权行情核对收盘价', 'market'));
+    const market = text(form, 'div', '', 'stack'); market.id='observation-market';
     const manual = text(form, 'div', '', 'stack');
     text(manual, 'strong', `${p.subject} · ${ForecastReview.metric(d.metric)}（${d.unit}） · ${p.synthetic ? '仅限合成数据' : '仅限真实数据'}`);
     text(manual, 'p', `观测时点已锁定为目标时间 ${d.target_at}。参考值 ${d.reference.value} ${d.unit}（${d.reference.source}）。`, 'hint');
@@ -65,11 +67,82 @@ window.ObservationPreview = (() => {
       ++state.version; output.replaceChildren(); output.hidden = true;
       message(state.busy ? '输入已变化；当前请求结束后可重新预览。' : '输入已变化，请重新校验并预览。');
     }
+    let queryEpoch=0, candidate=null;
+    const queryStatus=text(market,'p','','hint');
+    queryStatus.setAttribute('role','status');
+    const choices=text(market,'div','','stack');
+    function describeQuality(result) {
+      const quality=result.quality || {};
+      const notes = [[quality.excluded_suspended,'停牌'],[quality.excluded_unavailable,'未发布'],
+        [quality.excluded_future,'晚于目标日'],[quality.duplicate_rows,'重复']].filter(([n])=>n);
+      return notes.length ? '已排除或合并'+notes.map(([n,label])=>label+' '+n+' 条').join('、')+'。' : '';
+    }
+    async function readSources() {
+      const epoch=++queryEpoch;
+      const current=()=>epoch===queryEpoch && live() && method.value==='market';
+      candidate=null; choices.replaceChildren(); invalidate();
+      queryStatus.textContent='正在核对已安装的工具和来源…';
+      try {
+        const catalog=await api('memory/tools','GET',undefined,undefined,scope);
+        if (!current()) return;
+        const tool=catalog.tools.find(item=>item.id==='stock:market_context');
+        if (!tool?.installed) throw Error('请先在常用工具中安装「沪深收盘行情」，也可改用手动录入。');
+        if (!tool.available || !tool.market_revision) throw Error(tool.reason || '没有可用的日线来源。');
+        const providers=catalog.market.sources.filter(item=>item.bars).map(item=>item.label);
+        if (!providers.length) throw Error('当前来源不提供历史收盘价。');
+        text(choices,'strong',p.subject+' · 不复权收盘价（CNY）');
+        text(choices,'p','目标时点 '+d.target_at+'。仅接受'+(p.synthetic?'合成':'声明真实的')+'数据。','hint');
+        queryStatus.textContent='确认后将向以下来源按顺序查询该证券截至目标日的日线。'+providers.join(' → ');
+        const query=action('授权本次查询',async()=>{
+          if (!current() || state.busy) return;
+          invalidate();
+          queryStatus.textContent='正在查询日线并核对目标时点…';
+          try {
+            const result=await api('tasks/'+encodeURIComponent(tid)+'/forecast/market-observation','POST',
+              {subject:p.subject,market_revision:tool.market_revision,forecast_record_id:r.integrity_id},undefined,scope);
+            if (!current()) return;
+            if (result.forecast_record_id!==r.integrity_id) throw Error('原预测已变化，请重新打开详情。');
+            if (result.state!=='candidate') throw Error(result.reason+describeQuality(result));
+            const point=result.observation;
+            choices.replaceChildren();
+            queryStatus.textContent='已取得候选观测，请核对来源和时间。尚未采用或保存。';
+            text(choices,'strong',point.subject+' · '+point.value+' '+point.unit+' · '+(point.synthetic?'合成数据':'来源声明真实'));
+            text(choices,'p',point.source+(result.fallback?'（备用来源）':''));
+            const shanghai=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium',hour12:false});
+            for (const [name,stamp] of [['观测',point.observed_at],['可用',point.available_at],['采集',result.collected_at]]) {
+              text(choices,'p',name+'时间 '+shanghai.format(new Date(stamp))+'（上海）','hint').title=stamp;
+            }
+            text(choices,'p',describeQuality(result)+'来源声明未经独立认证。候选仅在本机临时保留 '+result.expires_in/60+' 分钟。','hint');
+            const use=action('采用这条观测',()=>{
+              if (!current() || state.busy) return;
+              candidate=result.candidate_id;
+              invalidate(); use.remove();
+              queryStatus.textContent='已采用本次行情。下一步请校验并预览。';
+              button.focus();
+            });
+            use.id='observation-adopt'; choices.append(use,action('重新核对来源',readSources)); use.focus();
+          } catch (error) { failed(error); }
+        });
+        query.id='observation-query'; choices.append(query);
+      } catch (error) { failed(error); }
+      function failed(error) {
+        if (!current()) return;
+        candidate=null; queryStatus.textContent=error.message;
+        const retry=action('重新核对来源',readSources);
+        choices.replaceChildren(retry); retry.focus();
+      }
+    }
     function showMethod() {
-      manual.hidden = method.value !== 'form'; imports.hidden = !manual.hidden;
+      manual.hidden = method.value !== 'form'; imports.hidden = method.value !== 'import';
+      market.hidden=method.value!=='market';
+      if (market.hidden) { ++queryEpoch; candidate=null; choices.replaceChildren(); }
+      else readSources();
     }
     showMethod();
-    for (const event of ['input','change']) method.addEventListener(event, () => { showMethod(); invalidate(); });
+    for (const event of ['input','change']) method.addEventListener(event, () => {
+      if (market.hidden !== (method.value!=='market') || manual.hidden !== (method.value!=='form')) showMethod();
+      invalidate();
+    });
     function useImport() { method.value = 'import'; showMethod(); invalidate(); }
     raw.addEventListener('input', () => { state.imported = null; useImport(); });
     for (const node of [cutoff, format, value, available, source]) node.addEventListener('input', invalidate);
@@ -96,6 +169,10 @@ window.ObservationPreview = (() => {
       finally { file.value = ''; if (live() && importVersion === state.importVersion) { state.loading = false; button.disabled = state.busy; } }
     };
     function readObservation() {
+      if (method.value === 'market') {
+        if (!candidate) throw Error('请先授权查询并明确采用一条候选观测。');
+        return {candidate_id:candidate};
+      }
       if (method.value === 'form') {
         const invalid = (node, reason) => { node.focus(); throw Error(reason); };
         if (!Number.isFinite(value.valueAsNumber)) invalid(value, '请填写有效的实际观测值。');
@@ -143,7 +220,7 @@ window.ObservationPreview = (() => {
             if (cutoff.value.trim()) currentRequest.as_of = cutoff.value.trim();
             if (JSON.stringify(currentRequest)!==JSON.stringify(request)) return invalidate();
             state.busy = true;
-            const controls = form.querySelectorAll('input, select, textarea, #observation-preview, #observation-at-target');
+            const controls = form.querySelectorAll('input, select, textarea, button');
             for (const node of controls) node.disabled = true;
             message('正在保存评估…');
             try {
@@ -157,7 +234,9 @@ window.ObservationPreview = (() => {
               message('评估已保存。'); await saved?.(receipt.evaluation.evaluation_id);
             } catch (error) {
               if (!live() || version !== state.version) return;
-              if (error.code==='FORECAST_CONFLICT') {
+              if (request.candidate_id && ['MARKET_CANDIDATE_EXPIRED','PERMISSION_DENIED','MARKET_DISABLED','MARKET_CONFIG'].includes(error.code)) {
+                candidate=null; invalidate(); message(error.message+' 请重新核对行情来源。',true);
+              } else if (error.code==='FORECAST_CONFLICT') {
                 invalidate();
                 message('预测或历史回执已变化。请核对最新记录，重新预览后再确认。',true);
               } else message(`未确认保存结果 · ${error.message} 可重新查看回执或重试同一份观测。`,true);
