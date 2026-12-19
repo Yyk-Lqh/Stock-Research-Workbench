@@ -22,6 +22,10 @@ ZONE = ZoneInfo("Asia/Shanghai")
 # A horizon is a duration or a local day count, not a single target timestamp.
 GROUP_FIELDS = ("metric", "unit", "synthetic", "flat_tolerance", "model_version", "timezone")
 HOME_READS = 20
+# Byte limits alone allow thousands of tiny files to block one cold request.
+# A normal workspace (at most 1,000 records) needs up to three batches for
+# small records. Large receipts are also subject to the stricter byte budget.
+COLD_RECORDS = 384
 WORKERS = 8
 # Shared by all requests and workspaces. Threads start on first use only.
 POOL = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="forecast-review")
@@ -229,6 +233,8 @@ def _items(reader, rows, home):
     budget = min(forecast_views.MAX_READ, forecast_archive.MAX_READ) - reader.bytes
     batch = {}
     for key, (record, receipts) in missing.items():
+        if len(batch) >= COLD_RECORDS:
+            break
         required = record[0] + sum(info[0] for _, info in receipts)
         if required > budget:
             if not batch:

@@ -18,6 +18,21 @@ window.ForecastUI = (() => {
     else listScroll = scrollY;
     persistView();
   }
+  function leave() {
+    if (archive.hidden) return;
+    if (busy) {
+      ++epoch; listRequest?.abort();
+      pages=0; busy=false;
+      $('forecast-refresh').disabled=$('forecast-more').disabled=false;
+    }
+    if (!archive.dataset.detail) return;
+    ++detailEpoch; detailRequest?.abort();
+    window.ObservationPreview?.clear();
+    window.DesktopLibrary?.forecastClosed();
+    $('forecast-detail').replaceChildren();
+    $('forecast-detail').hidden=true;
+    delete archive.dataset.detail;
+  }
   const input = () => JSON.parse($('task-data').value || '{}');
   const put = value => { $('task-data').value = JSON.stringify(value, null, 2); draftSchedule(); };
   const value = id => $('evaluation-' + id).value.trim();
@@ -154,14 +169,21 @@ window.ForecastUI = (() => {
     $('forecast-refresh').disabled = true; $('forecast-more').disabled = true; $('forecast-list-status').textContent = personal ? '正在核验个人预测和评价回执，首次同步历史数据可能需要一些时间…' : '正在读取可访问任务的预测…';
     try {
       if (personal) {
-        const page = await api(filter,'GET',undefined,controller.signal,context);
-        if (!live()) return;
-        if (page.needs_sync) {
+        let page, synced=0;
+        for (let attempt=0; ; ++attempt) {
+          page = await api(filter,'GET',undefined,controller.signal,context);
+          if (!live()) return;
+          if (!page.needs_sync) break;
           rows.clear();
           renderRows();
           window.DesktopRecords?.forecastCount('正在核验归档');
-          $('forecast-list-status').textContent = '已核验 '+page.synced+' / '+page.total_records+' 条归档。请点击刷新预测继续，完成后显示筛选结果。';
-          return;
+          const status = '已核验 '+page.synced+' / '+page.total_records+' 条归档。';
+          if (!(page.synced>synced) || attempt>=7 || archive.hidden || document.body.dataset.view!=='records') {
+            $('forecast-list-status').textContent = status+'请点击刷新预测继续，完成后显示筛选结果。';
+            return;
+          }
+          synced=page.synced;
+          $('forecast-list-status').textContent = status+'正在继续核验，完成后显示筛选结果。';
         }
         rows = new Map((page.items || []).map(item=>[item.forecast_id,item]));
         pages = 1;
@@ -293,7 +315,7 @@ window.ForecastUI = (() => {
     if (ForecastReview.active()) return ForecastReview.search();
     if (archive.dataset.detail) close(); persistView(); load(true); };
   restore(input());
-  return {restore, reset, validate, definitionIssue, load, openTask, close, remember, identityChanged:clearList,
+  return {restore, reset, validate, definitionIssue, load, openTask, close, remember, leave, identityChanged:clearList,
     query(){
       selected=null; listScroll=0; detailScroll=0;
       persistView();

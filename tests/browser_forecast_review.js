@@ -49,11 +49,14 @@
       width:innerWidth,theme:document.documentElement.dataset.theme});
   };
   const original=window.fetch;
-  let drop=false,fail=false,hold=false,release,conflict=false;
+  let drop=false,fail=false,hold=false,release,conflict=false,progress=0;
   window.fetch=async (path,...args) => {
     if (String(path).includes('/forecasts?review=1') && fail) {
       fail=false;
       throw TypeError('受控回环中断');
+    }
+    if (String(path).includes('/forecasts?review=1') && progress) {
+      return Response.json({needs_sync:true,synced:8*(3-progress--),total_records:24});
     }
     if (String(path).endsWith('/forecast/evaluate')) {
       const request=JSON.parse(args[0].body);
@@ -80,7 +83,10 @@
     const scope=AnalysisMode.capture();
     const apiRead=path=>api(path,'GET',undefined,undefined,scope);
     assert($('home-summary-status').textContent.includes('同步') && !summary.childElementCount,'冷启动出现不完整统计');
+    progress=2;
     $('home-review').click();
+    await wait(()=>progress<1 || !$('forecast-refresh').disabled,'分批核验未继续');
+    assert(progress===0,'首次核验要求逐批手工点击');
     await page(20);
     assert($('forecast-list-status').textContent.includes('共 24 条'),'总数随页变化');
     $('review-next').click(); await page(4);
@@ -136,6 +142,13 @@
     click($('record-detail'),'查看预测归档');
     await wait(()=>$('observation-method') && !$('forecast-records').hidden,'原任务回看归档');
     s.checks.push('回看隔离原报告、原任务和关联归档');
+    q('.observation-preview').open=true;
+    set('observation-value','9876');
+    enter();
+    assert(!$('observation-value') && !detail.childElementCount,'离开记录页后观测仍留在 DOM');
+    q('button[data-view="records"]').click();
+    await wait(()=>$('observation-method') && !detail.hidden,'恢复记录页');
+    assert(!$('observation-value').value && $('review-subject').value==='600519','返回后残留观测或筛选丢失');
     q('.observation-preview').open=true;
     $('observation-preview').click();
     await wait(()=>$('observation-status').textContent.includes('实际观测值'),'空值校验');

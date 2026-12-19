@@ -12,7 +12,7 @@ from unittest.mock import patch
 import test_mode_isolation as modes
 from stock_predict_mailer.agent_service.contracts import ServiceError, instant, utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive, check_entry, seal
-from stock_predict_mailer.control import forecast_views
+from stock_predict_mailer.control import forecast_review, forecast_views
 from stock_predict_mailer.control.orchestrator import a2a_task
 from test_forecast_tasks import inputs
 from test_observation_preview import actual
@@ -236,6 +236,18 @@ class ForecastReviewTests(unittest.TestCase):
         response = self.client.get(PATH+"?review=stats", headers=modes.STANDARD)
         self.assertEqual(response.json()["error"]["code"], "FORECAST_CONFLICT")
         self.assertNotIn("groups", response.json())
+
+    def test_cold_list_limits_files_per_request_even_for_small_records(self):
+        owner = self.owner()
+        for i in range(7):
+            self.seed(owner, str(i))
+        with patch.object(forecast_review, "COLD_RECORDS", 3):
+            for count in (3, 6):
+                page = self.read("stats")
+                self.assertEqual(set(page), {"as_of", "needs_sync", "synced", "total_records"})
+                self.assertEqual((page["synced"], page["total_records"]), (count, 7))
+            self.assertEqual(self.read()["total"], 7)
+            self.assertEqual(self.read("summary")["counts"]["due"], 7)
 
     def test_budget_exposes_only_progress_and_expires_at_future_receipt(self):
         owner = self.owner()

@@ -142,7 +142,7 @@ window.DesktopRecords = (() => {
     requestAnimationFrame(()=>{if(viewing()&&revision===epoch&&AnalysisMode.current(scope))scrollTo(0,y||0);});
   }
   function selectTab(value,restore=true){
-    if(value!==tab){remember();tab=value;}
+    if(value!==tab){remember();if(tab==='forecasts')window.ForecastUI?.leave();tab=value;}
     taskPanel.hidden=tab!=='tasks'||Boolean(selected);
     detailHost.hidden=tab!=='tasks'||!selected;
     archivePanel.hidden=tab!=='forecasts';
