@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/workflow-templates.css">
 <link rel="stylesheet" href="/research-home.css">
+<link rel="stylesheet" href="/forecast-review.css">
 <link rel="stylesheet" href="/market-settings.css">
 <link rel="stylesheet" href="/analysis-check.css">
 <link rel="stylesheet" href="/common-tools.css">
@@ -215,6 +216,14 @@
         <button id="home-sources" class="home-config-link" type="button" aria-haspopup="dialog"><span>数据源设置</span><strong id="home-feed"></strong><span aria-hidden="true">›</span></button>
       </div>
     </div>
+    <section class="home-card home-review" aria-labelledby="home-review-title">
+      <header><h2 id="home-review-title">预测复盘</h2>
+        <button type="button" id="home-review" class="home-link">查看个人预测 ›</button>
+      </header>
+      <div id="home-summary"></div>
+      <p class="hint" role="status" id="home-summary-status"></p>
+      <button type="button" id="home-summary-retry" class="btn" hidden>重新加载复盘</button>
+    </section>
     <div class="home-columns">
       <section class="home-card" aria-labelledby="home-latest-title">
         <header><h2 id="home-latest-title">最近报告</h2>
@@ -802,11 +811,28 @@
     </section>
     <section id="record-detail" class="card" tabindex="-1" aria-label="任务详情" hidden></section>
     <section id="forecast-records" class="forecast-records" aria-labelledby="forecast-records-title" hidden>
-      <div class="section-head"><h2 id="forecast-records-title">预测归档</h2><button id="forecast-refresh" type="button" class="btn quiet">刷新预测</button></div>
-      <p class="hint">到期后提交匹配的观测数据即可评估。</p>
+      <div class="section-head">
+        <h2 id="forecast-records-title">预测归档</h2>
+        <button id="forecast-refresh" type="button" class="btn quiet">刷新预测</button>
+        <button id="review-toggle" type="button" class="btn" hidden>个人预测复盘</button>
+      </div>
+      <p class="hint">到期后打开详情，填写或导入观测数据。预览后确认保存。</p>
+      <form id="review-search" role="search" aria-label="筛选个人预测" hidden>
+        <label class="field"><span>证券代码</span><input type="search" id="review-subject" maxlength="64" placeholder="全部证券"></label>
+        <label class="field"><span>预测日期从（上海）</span><input type="date" id="review-start"></label>
+        <label class="field"><span>至（含当日）</span><input type="date" id="review-end"></label>
+        <button class="btn primary" type="submit">查询</button>
+        <button class="btn" type="button" id="review-clear">重置</button>
+        <button class="btn" type="button" id="review-stats" aria-pressed="false">历史表现</button>
+      </form>
       <label class="field forecast-filter"><span>评价状态</span><select id="forecast-state"><option value="all">全部状态</option><option value="pending">待到期</option><option value="due">已到期，待观测</option><option value="evaluated">已评估</option></select></label>
-      <p id="forecast-list-status" class="hint" role="status">尚未读取</p>
+      <p id="forecast-list-status" class="hint" tabindex="-1" role="status">尚未读取</p>
       <div id="forecast-list" class="task-list"></div>
+      <div id="review-pages" hidden>
+        <button type="button" class="btn" id="review-prev">上一页</button>
+        <span id="review-page"></span>
+        <button type="button" class="btn" id="review-next">下一页</button>
+      </div>
       <button id="forecast-more" type="button" class="btn tiny mt-16" hidden>载入更早任务的预测</button>
       <section id="forecast-detail" class="card mt-16" aria-label="预测归档详情" tabindex="-1" hidden></section>
     </section>

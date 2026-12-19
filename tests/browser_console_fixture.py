@@ -32,11 +32,17 @@ from test_knowledge_sources import SyntheticSources
 from test_workflow_llm import Provider
 
 
-def seed_forecasts(server):
-    """Synthetic historical receipts for read-only browser state checks."""
+def seed_forecasts(server, *, personal=False):
+    """Reproduce synthetic historical analyses at each registration time."""
+    from unittest.mock import patch
+
     archive = ForecastArchive(server.engine.store.root)
     now = utcnow()
-    for name, hours in (("pending", 0), ("due", 2), ("evaluated", 3)):
+    examples = [("pending", 0), ("due", 2), ("evaluated", 3)]
+    if personal:
+        examples.extend((f"older-{n}", 24 * (n + 1)) for n in range(20))
+        examples.append(("monthly", 24 * 45))
+    for name, hours in examples:
         generated = now - timedelta(hours=hours, minutes=1)
         p = {"schema_version": "1", "prediction_id": "browser-" + name, "subject": "DEMO.SZ", "generated_at": generated.isoformat(),
              "valid_until": (now + timedelta(hours=1)).isoformat(), "horizon": {"value": 1, "unit": "hours"},
@@ -44,15 +50,35 @@ def seed_forecasts(server):
         d = {"schema_version": "1", "target_at": (generated + timedelta(hours=1)).isoformat(), "timezone": "Asia/Shanghai", "metric": "close_unadjusted",
              "unit": "CNY", "flat_tolerance": .1, "reference": {"value": 100, "observed_at": generated.isoformat(),
              "available_at": generated.isoformat(), "source": "<img src=x onerror=alert(1)>", "synthetic": True}}
+        if personal:
+            p["subject"] = "600519.SH" if not name.startswith("older") else "000001.SZ"
+            p["valid_until"] = (generated + timedelta(minutes=30)).isoformat()
+            d["reference"]["source"] = "复盘演练 · 合成基准"
         record = archive.register(p, d, now=generated + timedelta(seconds=10))["record"]
-        analysis = AnalysisAgent().analyze(p, forecast_record=record)
+        with patch("stock_predict_mailer.agent_service.contracts.utcnow", return_value=generated + timedelta(seconds=10)):
+            analysis = AnalysisAgent().analyze(p, forecast_record=record)
         tid = "browser-" + name
         task = a2a_task(tid, "completed", result={"analysis": analysis, "children": [], "mail": None, "usage": {"calls": 0}})
         task.setdefault("metadata", {})["mode"] = "standard"
         server.engine.store.task(tid, task)
-        if name == "evaluated":
+        if name in {"evaluated", "monthly"}:
             archive.evaluate(record["forecast_id"], {"schema_version": "1", "subject": p["subject"], "metric": d["metric"], "unit": d["unit"],
-                "value": 112, "observed_at": d["target_at"], "available_at": d["target_at"], "source": "browser synthetic observation", "synthetic": True})
+                "value": 112 if name == "evaluated" else 106, "observed_at": d["target_at"], "available_at": d["target_at"], "source": "browser synthetic observation", "synthetic": True})
+
+
+def seed_private_review(server):
+    seed_forecasts(server, personal=True)
+    create = server.engine.memory.create_owner
+
+    def initial_owner():
+        identity = create()
+        server.engine.memory.create_owner = create
+        with server.store.db() as con:
+            con.execute("""INSERT INTO memory_tasks SELECT id,?,? FROM tasks WHERE id LIKE 'browser-%'""",
+                        (identity["owner"], "review-fixture"))
+        return identity
+
+    server.engine.memory.create_owner = initial_owner
 
 
 def seed_records(server):
@@ -342,6 +368,7 @@ def main():
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--model-service-port", type=int)
     parser.add_argument("--model-service-evidence", type=Path)
+    parser.add_argument("--review-fixtures", action="store_true")
     parser.add_argument("--forecast-fixtures", action="store_true")
     parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
     parser.add_argument("--stock-stream-fixture", action="store_true", help="Use synthetic stock data with a delayed SSE model provider.")
@@ -426,6 +453,8 @@ def main():
 
             stock_patch = patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=stock_bars)
             stock_patch.start()
+        if args.review_fixtures:
+            seed_private_review(server)
         if args.forecast_fixtures:
             seed_forecasts(server)
         if args.record_fixtures:

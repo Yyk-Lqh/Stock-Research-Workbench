@@ -92,7 +92,9 @@ window.DesktopLibrary = (() => {
   function openObservation() {
     const details = $('forecast-detail').querySelector('.observation-preview');
     if (!details) return;
-    details.open = true; $('observation-content').focus(); $('observation-content').scrollIntoView({block:'center'});
+    details.open = true;
+    const field = $('observation-method')?.value === 'form' ? $('observation-value') : $('observation-content');
+    field.focus(); field.scrollIntoView({block:'center'});
   }
   function renderForecastDetail() {
     if (!desktop.matches || !forecastItem?.view || $('forecast-detail').hidden) return;

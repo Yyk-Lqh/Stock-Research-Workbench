@@ -1,4 +1,5 @@
 /* Use gstack browse eval against browser_console_fixture.py --forecast-fixtures. */
+window.archiveQA = {stage:"running"};
 (async () => {
   const $ = id => document.getElementById(id), checks = [];
   const assert = (ok, message) => { if (!ok) throw Error(message); };
@@ -66,5 +67,6 @@
   set('p-subject','OTHER.SZ');
   assert(!$('evaluation-enabled').checked && !JSON.parse($('task-data').value).evaluation_definition,'new prediction retained old definition');
   checks.push('raw JSON round-trip and prediction replacement reset');
-  document.body.dataset.forecastCheck=JSON.stringify({checks,forecast_id:result.analysis.forecast_evidence.forecast_id});
-})().catch(error=>{document.body.dataset.forecastCheck=JSON.stringify({error:error.message});});
+  window.archiveQA={stage:"passed",checks};
+    document.body.dataset.forecastCheck=JSON.stringify({checks,forecast_id:result.analysis.forecast_evidence.forecast_id});
+})().catch(error=>{window.archiveQA={stage:"failed",error:error.message,stack:error.stack};document.body.dataset.forecastCheck=JSON.stringify({error:error.message});});

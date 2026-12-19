@@ -138,6 +138,12 @@ GROUPS = {
         Scenario("analysis-check", "browser_analysis_check.js", 19585, "checkQA", query="#analysis",
                  options=("--market-context-fixture", "--expert-fixture")),
         Scenario("common-tools", "browser_common_tools.js", 19584, "commonQA", query="#home", viewport="375x812"),
+        Scenario("forecast-review", "browser_forecast_review.js", 19586, "reviewQA", query="#home",
+                 options=("--review-fixtures",)),
+        Scenario("forecast-archive", "browser_forecasts.js", 19587, "archiveQA", query="#analysis",
+                 options=("--forecast-fixtures",)),
+        Scenario("observation-preview", "browser_observation_preview.js", 19588, "observationQA", query="#analysis",
+                 options=("--forecast-fixtures",)),
         Scenario("research-home", "browser_research_home.js", 19579, "homeQA", viewport="375x812"),
         Scenario("stock-lookup", "browser_stock_lookup.js", 19577, "lookupQA", query="#analysis", viewport="375x812"),
         Scenario("report-comparison", "browser_report_comparison.js", 19578, "comparisonQA", query="#reports"),
@@ -494,7 +500,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis") else 145)
+    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis", "forecast-review") else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -529,7 +535,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
+                if scenario.name == "forecast-review":
+                    sizes = ("1920x1080", "1600x1000", "1440x900", "1366x768", "1280x720", "1024x768",
+                             "768x1024", "430x932", "390x844", "375x812", "320x740")
+                    for size in sizes:
+                        browser("viewport", size)
+                        layout = read_object(browser("js", "window.measureReview()"))
+                        save_json(folder / f"{stage}-{size}.json", layout)
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if layout["overflow"] > 1 or layout["blocked"] or not layout["controls"]:
+                            raise RuntimeError(f"{stage} {size} 复盘操作异常 {layout}")
+                    browser("viewport", "1600x1000")
+                elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
                                  "1280x800", "1280x720", "1024x768", "768x1024", "430x932", "390x844", "375x812")
                     for size in viewports:

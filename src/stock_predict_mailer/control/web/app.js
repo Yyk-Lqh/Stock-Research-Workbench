@@ -368,7 +368,7 @@ async function api(path, method = 'GET', body, signal, context) {
     if (signal?.aborted || error.name === 'AbortError') throw error;
     throw Object.assign(new Error(`无法读取控制台响应（HTTP ${response.status}）。`), {status: response.status});
   }
-  if (!response.ok) throw Object.assign(new Error(`${data?.error?.code || response.status} · ${data?.error?.message || '请求失败'}`), {status:response.status, issues:data?.error?.issues, field:data?.error?.field});
+  if (!response.ok) throw Object.assign(new Error(`${data?.error?.code || response.status} · ${data?.error?.message || '请求失败'}`), {code:data?.error?.code, status:response.status, issues:data?.error?.issues, field:data?.error?.field});
   return data;
 }
 function action(label, fn) {

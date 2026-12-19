@@ -1,4 +1,4 @@
-/* Standard-mode landing page. Only the two private lists are fetched on entry. */
+/* Standard-mode landing page. Independent owner-scoped requests share the page lifetime. */
 window.ResearchHome = (() => {
   const reports = $('home-reports'), watch = $('home-watch'), error = $('home-error');
   const clock = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', month:'2-digit', day:'2-digit',
@@ -77,10 +77,32 @@ window.ResearchHome = (() => {
       text(button,'span','›').setAttribute('aria-hidden','true');
     }
   }
+  function showSummary(s, page) {
+    const host = $('home-summary');
+    host.replaceChildren();
+    $('home-summary-status').textContent = page.needs_sync ? '打开个人预测，同步历史归档后即可查看统计。' : '';
+    if (page.needs_sync) return;
+    const enter = (state,tid) => { if (current(s)) ForecastReview.open(state,tid); };
+    for (const [key,label] of [['pending','尚未到期'],['due','到期待观测'],['evaluated','已完成评价']]) {
+      const button = link(host,label,() => enter(key));
+      button.dataset.reviewState = key;
+      text(button,'strong',page.counts[key]);
+    }
+    if (page.recent.length) {
+      const latest = text(host,'div','','review-recent');
+      text(latest,'span','最近评价 · 上海时间','hint');
+      for (const item of page.recent.slice(0,3)) {
+        const when = clock.format(new Date(item.evaluated_at));
+        const target = clock.format(new Date(item.target_at));
+        const row = link(latest,item.subject+' · '+when,() => enter('evaluated',item.task_id));
+        text(row,'span','目标 '+target+' · '+(item.synthetic?'合成':'声明真实'),'hint');
+      }
+    }
+  }
   async function load(s, kind) {
     if (!current(s) || s.loading.has(kind)) return;
     s.loading.add(kind);
-    const isWatch = kind === 'watch', list = isWatch ? watch : reports;
+    const isWatch = kind === 'watch', list = $('home-'+kind);
     const status = $('home-'+kind+'-status'), retry = $('home-'+kind+'-retry');
     const revision = s.revision;
     retry.hidden = true;
@@ -88,9 +110,10 @@ window.ResearchHome = (() => {
     status.textContent = '加载中…';
     try {
       const signal = AbortSignal.any([s.controller.signal, AbortSignal.timeout(10000)]);
-      const result = await api(isWatch ? 'memory/watchlist' : 'tasks/reports?limit=5', 'GET', undefined, signal, s.scope);
+      const result = await api(isWatch ? 'memory/watchlist' : kind==='summary' ? 'forecasts?review=summary' : 'tasks/reports?limit=5', 'GET', undefined, signal, s.scope);
       if (!current(s)) return;
       if (isWatch) watchChanged(result, s.scope);
+      else if (kind==='summary') showSummary(s,result);
       else showReports(s,result);
     } catch (_) {
       if (!current(s) || (isWatch && s.revision !== revision)) return;
@@ -106,6 +129,7 @@ window.ResearchHome = (() => {
     settingsSummary();
     load(session,'reports');
     load(session,'watch');
+    load(session,'summary');
   }
   function leave() {
     if (!session) return;
@@ -118,6 +142,9 @@ window.ResearchHome = (() => {
     PersonalWatchlist.reset();
     reports.replaceChildren();
     watch.replaceChildren();
+    $('home-summary').replaceChildren();
+    $('home-summary-retry').hidden = true;
+    $('home-summary-status').textContent = '';
     $('home-code').value = '';
     for (const id of ['reports-status','watch-status','total','model-name','consent','feed','error']) $('home-'+id).textContent = '';
     for (const id of ['reports-retry','watch-retry','add','guide','error']) $('home-'+id).hidden = true;
@@ -153,6 +180,8 @@ window.ResearchHome = (() => {
     } finally { if (current(s)) s.creating = $('home-new').disabled = false; }
   };
   $('home-refresh').onclick = refresh;
+  $('home-review').onclick = () => { if (current(session)) ForecastReview.open('all'); };
+  $('home-summary-retry').onclick = () => load(session,'summary');
   $('home-reports-retry').onclick = () => load(session,'reports');
   $('home-watch-retry').onclick = () => load(session,'watch');
   $('home-manage').onclick = $('home-add').onclick = () => PersonalWatchlist.open();
