@@ -171,13 +171,15 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
             "base_url": f"http://127.0.0.1:{self.provider.server_port}/v1", "api_key": "fixture",
             "workflow_capabilities": ["tool_calls"], "input_usd_per_million": 0, "output_usd_per_million": 0,
         })
-        self.mcp = self.f.mcp()
+        # The child can start after the hour changes. Its facts belong to the
+        # same synthetic snapshot as the prediction in this process.
+        self.prediction = MockPredictionAdapter().fetch()
+        self.mcp = self.f.mcp(context_at=self.prediction["generated_at"])
         self.binding = self.mcp["id"] + ":get_context"
         self.settings = self.f.store.settings()
         self.settings["default_model_id"] = model["id"]
         self.settings["agents"]["main"]["tools"] = [self.binding]
         self.f.store.save_settings(self.settings)
-        self.prediction = MockPredictionAdapter().fetch()
         self.question = "某公司利润上涨，但经营现金流下降，怎么看？"
         self.action = "context_1"
         self.invalid = False
@@ -307,6 +309,15 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
         local.assert_awaited_once()
         self.assertEqual(len(duplicate["expert_tools"]), 1)
 
+    async def test_real_stdio_facts_after_the_prediction_hour_are_rejected(self):
+        issued = instant(self.prediction["generated_at"]) - timedelta(hours=1)
+        self.prediction["generated_at"] = issued.isoformat()
+        self.prediction["valid_until"] = (issued + timedelta(days=1)).isoformat()
+        result = await self.run_case("mcp-next-hour", "research-notes")
+        receipt, = result["expert_tools"]
+        self.assertEqual((receipt["status"], receipt["code"]), ("failed", "TOOL_FUTURE_DATA"))
+        self.assertNotIn("mcp-close", str(self.provider.requests))
+
     async def test_real_stdio_lookup_then_direct_answer(self):
         result = await self.run_case("mcp-lookup", "research-notes")
         self.lookup_result = result
@@ -314,6 +325,7 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["status"], "returned")
         self.assertEqual(receipt["source"], "mock")
         self.assertTrue(receipt["synthetic"] and receipt["as_of"])
+        self.assertEqual(instant(receipt["as_of"]), instant(self.prediction["generated_at"]))
         self.assertEqual(result["expert_review"]["findings"][0]["evidence_ids"], [receipt["id"]])
         event, = [event for event in self.f.store.events("mcp-lookup") if event["kind"] == "expert_tool"]
         for field in ("id", "tool", "status", "source", "as_of", "synthetic"):
