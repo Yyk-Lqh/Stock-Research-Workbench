@@ -84,6 +84,7 @@ CONSOLE_ASSETS = {
     "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
     "/workflow-revisions.css": ("workflow-revisions.css", "text/css; charset=utf-8"),
     "/workflow-nodes.css": ("workflow-nodes.css", "text/css; charset=utf-8"),
+    "/workflow-fields.css": ("workflow-fields.css", "text/css; charset=utf-8"),
     "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
     "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
     "/openapi-mock.js": ("openapi-mock.js", "text/javascript; charset=utf-8"),

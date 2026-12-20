@@ -559,7 +559,10 @@ window.DesktopWorkbench = (() => {
     selected = id;
     if(moveFocus) showCanvasPanel('inspector',true);
     renderCanvas();renderInspector();persistUI();
-    if (moveFocus) nodeElement(id)?.focus({preventScroll:true});
+    if (moveFocus) {
+      keepCardVisible(id);
+      nodeElement(id)?.focus({preventScroll:true});
+    }
     if (inspectorOpen && inspectorTab==='runtime' && !showingRun()) loadLastRun();
   }
   function selectionFor(id) {
@@ -1787,7 +1790,6 @@ window.DesktopWorkbench = (() => {
     const node=nodeById(id);
     if(!node)return;
     selectNode(id,true);
-    keepCardVisible(id);
     $('desktop-node-config').querySelector('[name="label"]')?.focus({preventScroll:true});
   }
   function nodeSection(host,title) {
@@ -1833,7 +1835,7 @@ window.DesktopWorkbench = (() => {
       if(!error)error=text(label,'small','','warn workflow-field-error');
       error.textContent=message;error.id ||= 'workflow-field-error-'+crypto.randomUUID();field.setAttribute('aria-describedby',error.id);
       field.addEventListener('input',()=>{error.remove();field.removeAttribute('aria-describedby');field.removeAttribute('aria-invalid');},{once:true});
-    }
+    }else field.addEventListener('input',()=>field.removeAttribute('aria-invalid'),{once:true});
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'nearest',inline:'nearest'});
   }
@@ -2709,6 +2711,13 @@ window.DesktopWorkbench = (() => {
       agentRunData(host,'输出',result ?? (failure?{error:failure}:{}),variant!=='agent');
     }
     const summary=nodeSection(host,'执行摘要');
+    if(node?.data.type==='answer'){
+      const replies=record.events.filter(event=>event.kind==='workflow_reply');
+      const order=replies.findIndex(event=>event.step===node.id);
+      const status=workflow?.debug?'调试预览 · 未发送正式回复':order>=0?'第 '+(order+1)+' 条回复 · 已生成回复事件':
+        state==='skipped'?'此路径未执行':state==='failed'?'本步失败 · 未发送':'未记录回复事件';
+      text(summary,'p',status,'hint').dataset.replyStatus='';
+    }
     const trigger=workflow?.flow?.trigger;
     summary.append(terms([['流程版本',version || '旧任务 · 无快照版本'],['节点状态',STATUS_LABEL[state] || '未执行'],
       ['运行入口',NodeUI.triggerLabel(trigger) || (workflow?.debug?'单节点调试':
@@ -4039,7 +4048,7 @@ window.DesktopWorkbench = (() => {
   function keepCardVisible(id) {
     const card=nodeElement(id)?.getBoundingClientRect();
     const board=$('desktop-workflow-canvas')?.getBoundingClientRect();
-    if(!card || !board?.width || narrowCanvas.matches && inspectorOpen)return;
+    if(!card || !board?.width)return;
     const palette=focus.querySelector('.desktop-flow-palette').getBoundingClientRect();
     const rail=focus.querySelector('.workflow-canvas-rail').getBoundingClientRect();
     const inspector=$('desktop-workflow-inspector').getBoundingClientRect();
@@ -4047,6 +4056,7 @@ window.DesktopWorkbench = (() => {
     const left=Math.max(board.left,rail.right,palette.right)+24;
     const top=Math.max(board.top,focus.querySelector('.desktop-flow-toolbar').getBoundingClientRect().bottom)+20;
     const right=Math.min(inspector.width?inspector.left:board.right,board.right)-24;
+    if(right-left<Math.min(card.width,150))return;
     const bottom=Math.min(composer.top>top+100?composer.top:board.bottom,board.bottom)-20;
     const shift=(a,b,min,max)=>b-a>=max-min?min-a:Math.max(min-a,Math.min(0,max-b));
     const dx=shift(card.left,card.right,left,right), dy=shift(card.top,card.bottom,top,bottom);
