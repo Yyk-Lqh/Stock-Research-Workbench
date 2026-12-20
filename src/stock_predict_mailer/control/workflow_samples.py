@@ -3,12 +3,26 @@ import csv
 import re
 from io import StringIO
 
+from ..core import timestamp
+from .market_feed import SHANGHAI
+
 SYMBOL = re.compile(r"[0-9]{6}[.](?:SH|SZ|BJ)")
 MISSING = {"", "-", "--", "—", "NA", "N/A", "NULL", "未知", "缺失"}
 MAX_ROWS = 16
+LOCAL_TIME = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})")
 
 
-def sample_rows(samples, header, limits, invalid):
+def sample_time(value):
+    """Read an explicit offset without rounding evidence past a cutoff."""
+    if not LOCAL_TIME.fullmatch(value):
+        return None
+    try:
+        return timestamp(value).astimezone(SHANGHAI)
+    except (ValueError, OverflowError):
+        return None
+
+
+def sample_rows(samples, header, limits, invalid, *, timed_headers=()):
     text = samples.strip(" \r\n").lstrip("\ufeff")
     if not text or len(text) > 4000:
         invalid("请粘贴不超过 4000 字的样本表")
@@ -16,8 +30,12 @@ def sample_rows(samples, header, limits, invalid):
     reader = csv.reader(StringIO(text, newline=""), delimiter=separator, strict=True)
     rows = []
     try:
-        if [v.strip() for v in next(reader, [])] != header.split(","):
-            invalid("请保留表头「" + header + "」，使用英文逗号或制表符分隔")
+        columns = [v.strip() for v in next(reader, [])]
+        if any(columns == entry.split(",") for entry in timed_headers):
+            limits = (*limits, 40, 40)
+        elif columns != header.split(","):
+            expected = "」或「".join((header, *timed_headers))
+            invalid(f"请保留表头「{expected}」，使用英文逗号或制表符分隔")
         for fields in reader:
             if not fields:
                 continue
