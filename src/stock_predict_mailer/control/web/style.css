@@ -3361,7 +3361,7 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .workflow-llm-message-role { flex: 1; color: var(--ink-2); font-size: 11px; }
 .workflow-llm-message-count { margin-inline-start: auto; color: var(--ink-3); }
 #desktop-focus .workflow-llm-message-tools :is(select, button) { width: auto; padding: 2px; border: 0; background: transparent; color: var(--ink-2); }
-#desktop-focus .workflow-llm-message-tools select[data-reference] { width: 28px; appearance: none; cursor: pointer; }
+#desktop-focus .workflow-llm-message-tools label > select[data-reference] { width: 28px; appearance: none; cursor: pointer; }
 #desktop-focus .workflow-llm-message-tools > label > select[aria-label="消息角色"] { font-weight: 650; }
 #desktop-focus .workflow-llm-messages .workflow-config-row[open] > summary,
 #desktop-focus .workflow-llm-messages .workflow-config-rows > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -3437,7 +3437,7 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-workflow-inspector :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .workflow-next-port { padding: 6px; display: grid; gap: 4px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface-2); }
 .workflow-next-port > small { color: var(--ink-2); }
-.workflow-node-section .desktop-flow-connection { display: flex; align-items: center; gap: 4px; padding: 2px; }
+.workflow-node-section .desktop-flow-connection { display: flex; min-width: 0; align-items: center; gap: 4px; padding: 2px; }
 .workflow-node-section .desktop-flow-connection select { max-width: 37%; }
 .workflow-node-section .workflow-next-node { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; text-align: left; }
 .workflow-node-section :is(button,select) { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; color: var(--ink); padding: 4px 6px; }

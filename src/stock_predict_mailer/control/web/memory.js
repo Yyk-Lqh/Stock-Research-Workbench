@@ -18655,12 +18655,14 @@ window.DesktopWorkbench = (() => {
     commit({edges:graph.edges.filter(edge=>edge.id!==id)},'连线已删除，可撤销');
   }
 
+  let measureWhenVisible=false;
   function renderEdges(moved) {
     const layer = $('desktop-workflow-edge-paths');
     if (!layer) return;
     const focused=layer.contains(document.activeElement) && document.activeElement.dataset.edgeId;
     const paths = [];
     const view=shownGraph(), route=canvasRoutes(view);
+    measureWhenVisible=Boolean(view.edges.length && !$('desktop-workflow-nodes').firstElementChild?.offsetWidth);
     const changes=[];
     for (const edge of view.edges) {
       const source = nodeById(edge.source), target = nodeById(edge.target);
@@ -21164,6 +21166,10 @@ window.DesktopWorkbench = (() => {
     CanvasUI.decorate($('desktop-workflow-undo'),'↶','撤销','Ctrl/Cmd + Z');
     CanvasUI.decorate(redoButton,'↷','重做','Ctrl/Cmd + Shift + Z');
     const board=$('desktop-workflow-canvas');
+    // Replace temporary anchors after opening a graph from a hidden directory view.
+    new ResizeObserver(()=>{
+      if(measureWhenVisible && board.clientWidth)renderEdges(true);
+    }).observe(board);
     canvasUI=CanvasUI.install({board,rail,panel:host,button:makeButton,
       data:()=>showingRun()?null:graph,node:nodeById,selected:()=>nodeById(selected),
       owner:()=>JSON.stringify([AnalysisMode.capture().key,canvasKey('workflow')]),
@@ -21648,6 +21654,7 @@ window.DesktopWorkbench = (() => {
     const {nodes,canvas:details}=view?{nodes:[view]}:shownGraph();
     const markers=[...(details?.notes || []),...(details?.comments || [])];
     if (!canvas.clientWidth || !canvas.clientHeight || !(nodes.length || markers.length)) return;
+    if(measureWhenVisible)renderEdges(true);
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     for (const node of nodes) {
       const {x, y} = node.position, element = nodeElement(node.id);
@@ -21665,7 +21672,7 @@ window.DesktopWorkbench = (() => {
     const composerTop = $('analysis-composer').getBoundingClientRect().top - rect.top;
     const palette=focus.querySelector('.desktop-flow-palette').getBoundingClientRect();
     const rail=focus.querySelector('.workflow-canvas-rail').getBoundingClientRect();
-    const viewLeft = desktop.matches ? Math.max(20,Math.max(palette.right,rail.right)-rect.left+12) : 24;
+    const viewLeft = Math.max(20,Math.max(desktop.matches?palette.right:0,rail.right)-rect.left+12);
     const viewTop = Math.max(20, toolbarBottom + 16);
     const viewRight = desktop.matches && inspectorLeft > 120 ? inspectorLeft - 16 : canvas.clientWidth - 20;
     const viewBottom = composerTop > viewTop + 100 ? composerTop - 16 : canvas.clientHeight - 20;
