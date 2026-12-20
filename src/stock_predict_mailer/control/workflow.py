@@ -33,7 +33,7 @@ NODES = {
     "chart": ("analysis", "analysis", "图表", "仅使用已校验序列生成图表", "任务时间序列"),
     "report": ("analysis", "report", "报告", "校验分析并生成可阅读报告", "报告渲染器"),
     "delivery": ("report", "receipt", "邮件交付", "仅在启用通知并获得授权时投递已生成报告", "邮件策略与回执"),
-    "database": ("context", "context", "数据库", "只读查询本机 SQLite 文件或项目任务库", "本机 SQLite"),
+    "database": ("context", "context", "数据库", "只读查询本机 SQLite 文件或项目任务库", "只读数据库"),
     "tool": ("context", "context", "内置工具", "调用只读检查或查询工具，结果写入运行记录", "工作流内置工具"),
     **{kind: ("value", None if kind == "output" else "value", label, detail, "变量流程")
        for kind, (label, detail) in workflow_values.KINDS.items()},
@@ -162,7 +162,7 @@ def validate_node(item, engine, settings, dataflow, *, definitions=None):
         try:
             config = workflow_database.config_for(config, engine.store, enabled=enabled)
         except ServiceError as exc:
-            raise ServiceError(exc.code, f"{key} · {exc.message}") from None
+            workflow_values.error(key, exc.message, exc.code, field=getattr(exc, "field", "path"))
     if kind == "tool" and not dataflow:
         try:
             config = workflow_tools.validate(config)

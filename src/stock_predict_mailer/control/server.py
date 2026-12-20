@@ -493,13 +493,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                                               node_id=node, node_type=kind))
                         elif len(route) == 2 and route[1] == "runs" and method == "POST":
                             body = self.body()
-                            self.output(workflow_chat.submit(owner, route[0], body, knowledge_owner=self.knowledge_owner), 202)
+                            self.output(public_task(workflow_chat.submit(owner, route[0], body, knowledge_owner=self.knowledge_owner)), 202)
                         elif route[1:] == ["schedule"] and method == "GET":
                             self.output(schedules.status(owner, route[0]))
                         elif route[1:] == ["schedule"] and method == "PUT":
                             self.output(schedules.set(owner, route[0], self.body()))
                         elif route[1:] == ["schedule", "test"] and method == "POST":
-                            self.output(schedules.test(owner, route[0], self.body()), 202)
+                            self.output(public_task(schedules.test(owner, route[0], self.body())), 202)
                         elif len(route) >= 2 and route[1] in signed_triggers:
                             trigger, action = signed_triggers[route[1]], route[2:]
                             if not action and method == "GET":
@@ -509,7 +509,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             elif action == ["rotate"] and method == "POST":
                                 self.output(trigger.rotate(owner, route[0], self.body()))
                             elif action == ["test"] and method == "POST":
-                                self.output(trigger.test(owner, route[0], self.body()), 202)
+                                self.output(public_task(trigger.test(owner, route[0], self.body())), 202)
                             else:
                                 raise ServiceError("NOT_FOUND", "触发管理接口不存在")
                         else:
@@ -970,7 +970,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         if needs_knowledge(graph) and isinstance(workflow.get("debug"), str):
                             knowledge_graph = ancestor_graph(draft_graph(graph), workflow["debug"])
                         knowledge_owner = self.knowledge_owner() if payload.get("knowledge_query") or needs_knowledge(knowledge_graph) else None
-                        self.output(engine.submit(payload, owner, knowledge_owner=knowledge_owner, mode=mode), 202)
+                        self.output(public_task(engine.submit(payload, owner, knowledge_owner=knowledge_owner, mode=mode)), 202)
                     elif method == "GET" and len(parts) == 2:
                         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         order = query.get("order", ["asc"])[0]
@@ -994,7 +994,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 "AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL END "
                                 f"ORDER BY t.rowid {order} LIMIT ?", (cursor, owner, mode, mode, limit + 1)
                             ).fetchall()
-                        body = {"items": [with_task_mode(json.loads(r[1])) for r in rows[:limit]]}
+                        body = {"items": [public_task(with_task_mode(json.loads(r[1]))) for r in rows[:limit]]}
                         body["next_before" if order == "desc" else "next_after"] = rows[limit - 1][0] if len(rows) > limit else None
                         self.output(body)
                     elif method == "GET" and len(parts) == 4 and parts[3] == "delivery-review":
@@ -1049,11 +1049,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             raise ServiceError("INVALID_INPUT", "进度游标无效") from None
                         self.output({"events": [public_event(event) for event in store.events(parts[2], after)]})
                     elif method == "POST" and len(parts) == 4 and parts[3] == "cancel":
-                        self.output(engine.cancel(parts[2], self.request_mode(write=True)))
+                        self.output(public_task(engine.cancel(parts[2], self.request_mode(write=True))))
                     elif method == "POST" and len(parts) == 4 and parts[3] == "continue":
                         require_mode(PROFESSIONAL, self.request_mode(write=True))
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
-                        self.output(engine.continue_workflow(parts[2], owner, self.body()), 202)
+                        self.output(public_task(engine.continue_workflow(parts[2], owner, self.body())), 202)
                     elif method == "DELETE" and len(parts) == 3:
                         self.output(engine.delete_task(parts[2], self.request_mode(write=True)))
                     else:

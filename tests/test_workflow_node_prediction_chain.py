@@ -354,6 +354,9 @@ class PredictionChainTests(unittest.TestCase):
             with self.subTest(symbol=symbol):
                 task = self.run_flow(flow, "核查记录", prediction={**self.p, "subject": symbol})
                 analysis = completed(task)["analysis"]
+                self.assertNotIn(database.name, str(task))
+                self.assertIn(database.name, str(self.store.task(task["id"])["metadata"]["workflow"]))
+                self.assertNotIn(database.name, self.client.get("/api/tasks", headers=MODE).raise_for_status().text)
                 row = next(e["summary"] for e in self.events(task) if e["kind"] == "node_result" and e["step"] == "lookup")
                 self.assertEqual((row["row_count"], row["has_more"]), (expected, bool(expected)))
                 self.assertEqual([f["value"] for f in analysis["facts"]], [expected])
@@ -365,6 +368,7 @@ class PredictionChainTests(unittest.TestCase):
         denied = self.client.post("/api/tasks", headers=MODE, json={"workflow": spec, "prediction": self.p})
         self.assertEqual(denied.status_code, 400)
         self.assertEqual(denied.json()["error"]["code"], "INVALID_WORKFLOW")
+        self.assertEqual(denied.json()["error"]["issues"][0]["field"], "source")
         self.assertEqual(database.read_bytes(), original)
 
     @unittest.skipIf(prediction_catalog.dependencies(), "需要本地训练依赖")

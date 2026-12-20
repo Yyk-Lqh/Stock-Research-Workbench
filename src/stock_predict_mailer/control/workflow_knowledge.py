@@ -6,6 +6,7 @@ from itertools import zip_longest
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
 from ..private_knowledge.service import stock_codes
+from .workflow_database import public_snapshot
 
 KIND = "knowledge-retrieval-v2"
 MAX_LIBRARIES = 10
@@ -43,13 +44,14 @@ def public_event(event):
 
 
 def public_task(task):
-    """Filter old debug receipts only. Formal user outputs have their own delivery contract."""
+    """Filter local locations and old debug receipts without rewriting the frozen task."""
     def safe_part(part):
         data = part.get("data") if isinstance(part, dict) else None
         if isinstance(data, dict) and data.get("workflow_debug") and "summary" in data:
             return {**part, "data": {**data, "summary": receipt_preview(data["summary"])}}
         return part
 
+    task = public_snapshot(task)
     if not task.get("artifacts"):
         return task
     return {**task, "artifacts": [

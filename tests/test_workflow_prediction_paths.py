@@ -61,6 +61,23 @@ class PredictionPathTests(unittest.TestCase):
         result = workflow_database.discover(self.store, scope="directory", directory=str(private.parent))
         self.assertEqual(result["files"], [])
 
+    def test_internal_databases_and_aliases_cannot_be_queried_as_business_files(self):
+        for name in ("state.sqlite3", "github-plugins.sqlite3", "agent-mail.sqlite3"):
+            with self.subTest(name=name):
+                original = self.store.root / name
+                original.touch(exist_ok=True)
+                alias = self.store.root / ("alias-" + name)
+                alias.hardlink_to(original)
+                for file in (original, alias):
+                    with self.assertRaises(ServiceError) as denied:
+                        workflow_database.inspect(self.store, str(file))
+                    self.assertEqual(denied.exception.code, "PERMISSION_DENIED")
+
+    def test_snapshot_redaction_ignores_incomplete_legacy_graphs(self):
+        for graph in (None, "v1", {"nodes": {}}, {"nodes": [None, {"data": 3}]}):
+            task = {"metadata": {"workflow": {"graph": graph}}}
+            self.assertIs(workflow_database.public_snapshot(task), task)
+
     def test_database_join_is_valid_only_when_query_does_not_add_facts(self):
         graph = path(node("count", "database", include_fact=False),
                      node("writer", "analysis"), node("out", "report"))

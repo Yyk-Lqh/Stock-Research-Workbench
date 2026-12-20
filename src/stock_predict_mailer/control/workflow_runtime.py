@@ -12,6 +12,7 @@ from . import prediction_review, workflow_agent, workflow_tools
 from .execution import LABELS
 from .forecast_scope import register as register_forecast
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
+from .workflow_database import SOURCES as DATABASE_SOURCES
 from .workflow_database import query as database_query
 from .workflow_tools import call as call_tool
 
@@ -352,7 +353,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
         if upstream is None:
             progress.emit("step", step=key, status="failed", label=label, code="WORKFLOW_AMBIGUOUS_INPUT")
             raise ServiceError("WORKFLOW_AMBIGUOUS_INPUT", f"{key} · 多条分支同时提供不同输出，请使用互斥条件")
-        source = NODES[kind][4]
+        source = DATABASE_SOURCES[data["config"].get("source", "tasks")] if kind == "database" else NODES[kind][4]
         reason = _reason(kind, request, settings, debug) if data["enabled"] else "节点已停用"
         if reason:
             progress.emit("step", step=key, status="skipped", label=label, source=source, reason=reason)
