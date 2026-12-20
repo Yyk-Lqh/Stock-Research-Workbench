@@ -1376,7 +1376,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         from .prediction_catalog import run
 
         budget.reserve()
-        result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg)
+        result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg, persist=not spec.get("debug"))
         budget.check()
         progress.emit("trained_prediction", step=key, label="训练模型已生成评分", **result["source"])
         return {"value": result["prediction"], "score": result["prediction"]["value"], **result}

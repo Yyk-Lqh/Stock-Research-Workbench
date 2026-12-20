@@ -184,7 +184,8 @@ def validate_run(store, owner, raw):
     return cfg, manifest, row, point
 
 
-def run(store, owner, raw):
+def run(store, owner, raw, *, persist=True):
+    """Run the same authorized inference for previews, without registering a reusable receipt."""
     cfg, manifest, row, point = validate_run(store, owner, raw)
 
     from ..model_registry import predict_snapshot
@@ -215,8 +216,9 @@ def run(store, owner, raw):
                                               "contract_id", "synthetic", "training_performed")}
     provenance.update(algorithm=manifest["algorithm"], horizon=generated["horizon"])
     answer = {"prediction": generated, "source": provenance}
-    with store.db() as con:
-        con.execute("INSERT INTO state VALUES (?,?)", (owner + ":" + generated["prediction_id"], json.dumps(answer)))
+    if persist:
+        with store.db() as con:
+            con.execute("INSERT INTO state VALUES (?,?)", (owner + ":" + generated["prediction_id"], json.dumps(answer)))
     return answer
 
 

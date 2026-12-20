@@ -74,8 +74,9 @@ async def send(engine, values, config, request, budget, progress, key):
     reply = resolve(values, config["source"], key)
     text = f"本轮问题\n{request['message']}\n\n研究回答\n{reply}"
     with engine.store.db() as con:
-        synthetic = con.execute("""SELECT 1 FROM task_events WHERE task_id=?
-            AND json_extract(body,'$.kind')='model' AND json_extract(body,'$.provider')='mock' LIMIT 1""",
+        synthetic = con.execute("""SELECT 1 FROM task_events WHERE task_id=? AND (
+            (json_extract(body,'$.kind')='model' AND json_extract(body,'$.provider')='mock') OR
+            (json_extract(body,'$.kind')='trained_prediction' AND json_extract(body,'$.synthetic')=1)) LIMIT 1""",
                                 (progress.tid,)).fetchone() is not None
     try:
         receipt = await engine.notify_workflow(progress.tid, recipient, text, synthetic, budget, progress, step=key)
