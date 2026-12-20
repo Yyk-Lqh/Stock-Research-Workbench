@@ -755,7 +755,10 @@ window.WorkflowChat = (() => {
     el('edit').hidden = !item || (item.runnable && !data.issues?.length);
     el('edit').textContent='定位流程问题';
     el('edit').onclick=()=>{
-      if(item && enterCanvas(item))window.DesktopWorkbench?.checkWorkflow({show:true});
+      if(!item || !enterCanvas(item))return;
+      if(data.issues?.some(issue=>issue.chatScope && issue.revision===item.revision))
+        window.DesktopWorkbench?.showWorkflowIssues(data.issues);
+      else window.DesktopWorkbench?.checkWorkflow({show:true});
     };
     el('live').hidden = !data.viewing;
     el('form').hidden = Boolean(data.viewing);
@@ -890,7 +893,14 @@ window.WorkflowChat = (() => {
       if (error.status && error.status < 500) data.pending = null;
       data.error = error.message;
       const inputIssue=error.issues?.find(issue=>issue.node===item.start && issue.code!=='INVALID_WORKFLOW' && issue.field);
-      data.issues=inputIssue?null:error.issues;
+      data.issues=inputIssue?null:error.issues?.map(issue=>{
+        if(!['libraries','library'].includes(issue.field))return issue;
+        const label=context.knowledgeScope==='private'?'旧版私有资料':'本机资料';
+        const scopeHint='本轮对话使用“'+label+'”。画布的资料范围独立设置。请返回对话切换“本轮资料库”，或改选可访问的知识库。';
+        return {...issue,chatScope:label,revision:item.revision,message:issue.message+'。'+scopeHint};
+      });
+      const scopeIssue=data.issues?.find(issue=>issue.chatScope);
+      if(scopeIssue)data.error=scopeIssue.message;
       if(AnalysisMode.current(context) && matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
       if(data.issues?.length && AnalysisMode.current(context) && matches(id) && enterCanvas(item))
         window.DesktopWorkbench?.showWorkflowIssues(data.issues);

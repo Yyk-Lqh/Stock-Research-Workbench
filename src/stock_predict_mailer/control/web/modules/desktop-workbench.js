@@ -366,7 +366,7 @@ window.DesktopWorkbench = (() => {
     if(issuesDialog?.open)issuesDialog.close();
     const dialog=document.createElement('dialog');dialog.className='plugin-dialog workflow-run-dialog workflow-issues';
     dialog.setAttribute('aria-label','流程校验结果');
-    text(dialog,'h3','流程校验');
+    text(dialog,'h3',items.some(item=>item.chatScope)?'本轮对话的资料范围':'流程校验');
     if(items.length)dialog.append(...items.map(issueButton));
     else text(dialog,'p',dependencies.some(item=>item.binding)?'当前流程校验通过。工具参数将在调用时核对。':'校验通过，可以运行。');
     const source=graph;
@@ -1660,7 +1660,8 @@ window.DesktopWorkbench = (() => {
     const transform=variables && ['template','code','list',...NodeUI.repeatKinds].includes(node.data.type);
     const dataNode=variables && NodeUI.variableEditors.includes(node.data.type);
     const requestNode=variables && NodeUI.requestKinds.includes(node.data.type);
-    if(variables && node.data.type==='output' && node.data.config.fields && !node.data.config.fields.some(item=>!item.source && item.template===undefined))return;
+    if(variables && node.data.type==='output' && !node.data.config.continue_flow && !outgoing.length &&
+        node.data.config.fields && !node.data.config.fields.some(item=>!item.source && item.template===undefined))return;
     if(incoming.length && !prediction && !agent && !classifier && !logic && !knowledge && !human && !transform && !dataNode && !requestNode) {
       const sources=nodeSection(host,'上游连线');
       for(const edge of incoming)connectionRow(sources,edge,edge.source,variables);
@@ -2383,9 +2384,10 @@ window.DesktopWorkbench = (() => {
       help.textContent=knowledge || review?'◫':'▣';
       const helpNode=review?({human:'human-input',document:'doc-extractor',aggregate:'variable-aggregator',assign:'variable-assigner',
         extract:'parameter-extractor',http:'http-request',list:'list-operator'}[node.data.type] || node.data.type):
-        agent?'agent':classifier?'question-classifier':logic?'ifelse':knowledge?'knowledge-retrieval':'llm';
+        agent?'agent':classifier?'question-classifier':logic?'ifelse':knowledge?
+          node.data.type==='knowledge-retrieval-v2'?'knowledge-retrieval-v2':'knowledge-retrieval':'llm';
       help.href='https://docs.dify.ai/zh/cloud/use-dify/nodes/'+helpNode;
-      help.title=help.ariaLabel=(review?NodeUI.label(node.data.type):agent?'Agent':classifier?'问题分类器':logic?'条件分支':knowledge?'知识检索':'LLM')+' 节点说明';
+      help.title=help.ariaLabel=(review || knowledge?NodeUI.label(node.data.type):agent?'Agent':classifier?'问题分类器':logic?'条件分支':'LLM')+' 节点说明';
       menu.open=false;extras.hidden=!compactModel;
       const actionsHost=compactModel?menu.querySelector('div'):actions;
       host.querySelectorAll('[data-branch-action]').forEach(item=>item.remove());
