@@ -250,6 +250,8 @@
     check($('desktop-workflow-inspector').dataset.node===id&&document.activeElement===editor&&
       editor.getAttribute('aria-invalid')==='true'&&editor.value===broken,labels[id]+'原文保留，校验定位到 '+key+' · '+detail);
     const selected=editor.value.slice(editor.selectionStart,editor.selectionEnd);
+    check(all('.workflow-field-error,.workflow-node-feedback',panel()).filter(el=>el.checkVisibility()&&
+      el.textContent.includes(detail)).length===1,'错误仅显示在定位的编辑器旁 · '+detail);
     if(id==='calc')check(selected.trim()==='positive = unknown > 0','诊断自动选中原代码第 3 行的内容');
     else{
       check(selected==='missing_flag','诊断精确选中模板未绑定变量');

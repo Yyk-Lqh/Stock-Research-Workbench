@@ -1828,7 +1828,7 @@ window.DesktopWorkbench = (() => {
     $('desktop-node-description').oninput=()=>form.oninput?.();
     form.addEventListener('input',event=>{
       if(event.target.validity?.valid && !event.target.matches('[data-reference],[data-model-validation],[data-path-error]'))event.target.removeAttribute('aria-invalid');
-      if(feedback.textContent && !form.querySelector('[aria-invalid="true"]:not(:disabled)')) {
+      if(feedback.hidden || feedback.textContent && !form.querySelector('[aria-invalid="true"]:not(:disabled)')) {
         feedback.textContent='';
         feedback.hidden=false;
       }
@@ -1865,6 +1865,13 @@ window.DesktopWorkbench = (() => {
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'nearest',inline:'nearest'});
     if(message)NodeUI.locateText(field,message);
+  }
+
+  function showFieldError(form,field,message) {
+    revealField(field,message);
+    const feedback=form.querySelector('.workflow-node-feedback');
+    feedback.textContent=message;
+    feedback.hidden=[...form.querySelectorAll('.workflow-field-error')].some(el=>el.textContent===message && el.getClientRects().length);
   }
 
   async function modelDraft(model,description,format) {
@@ -1980,7 +1987,7 @@ window.DesktopWorkbench = (() => {
         if(!data.label){feedback.textContent='请填写节点名称。';return;}
         document.activeElement?.blur();
         commit({...graph,nodes:graph.nodes.map(item=>item.id===node.id?{...item,data}:item)},'节点配置已更新',node.id);
-      } catch(error) {feedback.textContent=error.message;revealField(error.field,error.message);}
+      } catch(error) {showFieldError(form,error.field,error.message);}
     };
   }
   function variableEditor(host,node) {
@@ -2132,7 +2139,7 @@ window.DesktopWorkbench = (() => {
         document.activeElement?.blur();
         commit({nodes:graph.nodes.map(item=>item.id===node.id?{...item,data}:item),edges:graph.edges.filter(edge=>!affected.includes(edge))},
           affected.length?`节点已更新，移除 ${affected.length} 条连线`:'节点配置已更新',node.id);
-      } catch (error) { feedback.textContent=error.message;revealField(error.field,error.message); }
+      } catch (error) {showFieldError(form,error.field,error.message);}
     };
     const result=Object.entries(NodeUI.outputs({...node,data:{...node.data,config:saved?.config||original}},true));
     if(kind==='llm')NodeUI.llmOutputList(sections.output,result,configured);
@@ -2501,6 +2508,26 @@ window.DesktopWorkbench = (() => {
     const step=workflow?.mode==='system'?(node.data.actualKey || Object.keys(STEP_TO_KEY).find(key=>STEP_TO_KEY[key]===node.id)):node.id;
     return record.events.filter(event=>event.step===step);
   }
+  function toolAttempts(events,state) {
+    const rows=[], pending=new Map();
+    for(const event of events){
+      if(event.kind!=='tool')continue;
+      const id=JSON.stringify([event.step,event.transport,event.provider,event.tool || event.label,event.method,event.attempt]);
+      const starts=pending.get(id) || [];
+      if(event.status==='running'){
+        starts.push(rows.length);
+        pending.set(id,starts);
+      }else if(starts.length){
+        rows[starts.shift()]=event;
+        continue;
+      }
+      rows.push(event);
+    }
+    if(!['submitted','working','running'].includes(state))for(const starts of pending.values()){
+      for(const index of starts)rows[index]={...rows[index],status:state==='canceled'?'canceled':'未记录结束状态'};
+    }
+    return rows;
+  }
   function showRouteChecks(host,node,evaluation,branch){
     const selected=evaluation?.selected ?? branch?.selected?.[0], cases=node.data.config?.cases || [];
     let checks=evaluation?.checks || [], skipped=evaluation?.skipped_cases || [];
@@ -2687,7 +2714,18 @@ window.DesktopWorkbench = (() => {
       if(reviewRun) {
         agentRunData(host,'输入',input ?? {},true);
         const document=events.findLast(event=>event.kind==='workflow_document');
-        if(document)agentRunData(host,'提取记录',{files:document.files},true);
+        if(document){
+          if(document.extracted_bytes){
+            const section=nodeSection(host,'提取记录');
+            section.classList.add('workflow-document-receipt');
+            text(section,'p',document.files.length?
+              `${document.encoding} · 每份上限 ${document.per_file_limit} 字节 · 以下为读取量 / 解析后总量`:'本次文件列表为空。','hint');
+            section.append(terms(document.files.map((file,index)=>{
+              const total=document.extracted_bytes[index];
+              return [file.name,`${file.bytes} / ${total} 字节 · ${total>file.bytes?'已截断':'完整读取'}`];
+            })));
+          }else agentRunData(host,'提取记录',{files:document.files},true);
+        }
         const aggregate=events.findLast(event=>event.kind==='workflow_aggregate');
         if(aggregate)agentRunData(host,'各组命中来源',aggregate.selected,true);
         const list=events.findLast(event=>event.kind==='workflow_list');
@@ -2871,9 +2909,14 @@ window.DesktopWorkbench = (() => {
     }
     const receipts=events.map(WorkflowToolFields.receipt).filter(Boolean);
     if(receipts.length)agentRunData(host,node?.data.type==='analysis'?'Agent 回执':'工具回执',receipts,true);
-    const tools=events.filter(event=>event.kind==='tool');
-    if(tools.length)nodeSection(host,'工具调用').append(terms(tools.map(event=>[
-      {http:'HTTP 请求',mcp:'MCP 工具'}[event.transport] || '工具',NodeUI.toolEvent(event)])));
+    const tools=toolAttempts(events,taskStatus);
+    if(tools.length){
+      const section=nodeSection(host,'工具调用');
+      section.classList.add('workflow-tool-attempts');
+      section.append(terms(tools.map(event=>[
+        ({http:'HTTP 请求',mcp:'MCP 工具'}[event.transport] || '工具')+(event.attempt?' · 第 '+event.attempt+' 次':''),
+        NodeUI.toolEvent(event)])));
+    }
     if(archive) {
       const resultData=record.value.artifacts?.[0]?.parts?.[0]?.data;
       const outputs=[...(resultData?.workflow_replies || []),...(resultData?.workflow_outputs || [])];
@@ -3273,11 +3316,8 @@ window.DesktopWorkbench = (() => {
     const namedField=fieldName && [...form.querySelectorAll('[data-config-key="fields"]')].find(item=>item.value===fieldName);
     const namedCase=[...form.querySelectorAll('.workflow-config-row')].find(row=>message.split(' · ').slice(1,-1).includes(row.querySelector('[data-config-key="cases"]')?.value));
     const matchingField=selector && [...form.querySelectorAll(selector)].find(item=>!item.disabled && !item.closest('[hidden]'));
-    revealField(pathField || (namedField && selector && namedField.closest('details')?.querySelector(selector)) ||
+    showFieldError(form,pathField || (namedField && selector && namedField.closest('details')?.querySelector(selector)) ||
       namedField || fieldKey || (namedCase && selector && namedCase.querySelector(selector)) || field || matchingField,message);
-    const feedback=form.querySelector('.workflow-node-feedback');
-    feedback.textContent=message;
-    feedback.hidden=[...form.querySelectorAll('.workflow-field-error')].some(el=>el.textContent===message);
   }
   async function previewWorkflow() {
     const scope = AnalysisMode.capture(), source=graph;

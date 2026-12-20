@@ -2209,7 +2209,8 @@ window.WorkflowNodeUI = (() => {
     const selected=wire && cfg.source_mode!=='variable'?'':cfg.source;
     const {field,update}=dataSource(host,'上游文件引用',available,selected,null,wired?'沿用已连接的文件':'选择文件变量');
     field.dataset.configKey='source';field.required=!wired;update();
-    text(host,'p','可读取已处理的 PDF、DOCX、XLSX、CSV、JSON、TXT 和 Markdown。','hint');
+    text(host,'p','读取当前资料范围内已处理的 PDF、DOCX、XLSX、CSV、JSON、TXT 和 Markdown。仅作模型附件的文件不可用。','hint');
+    text(host,'p','单文件或最多 5 份，提取文本按 UTF-8 共计 12,000 字节，多份按数量均分。超出部分截断。任一文件不可读时整组停止。','hint');
     return ()=>{
       const spec=available.find(item=>item.ref===(field.value || wired));
       const mode=spec?.type==='file_list' || !spec && cfg.mode==='list'?'list':'single';
@@ -3903,8 +3904,10 @@ window.WorkflowNodeUI = (() => {
         for(const source of sourceList.querySelectorAll('select[data-reference]')) {
           source.updateReferenceTypes(canGroup()?valueType.value:undefined);source.refreshPicker();
         }
-        hint.textContent=isGrouped()?'每组返回一个活动分支值，并提供独立的输出端口。':canGroup()?'读取本次激活分支的一个同类型值。':
-          mode.value==='object'?'按唯一键收集连接的上游结果。缺失值按所选规则处理。':'按配置或连线顺序收集本轮结果。';
+        hint.textContent=canGroup()?(isGrouped()?'每组提供一个独立输出端口。':'')+
+          '本次必须恰好命中一个同类型值。没有命中或同时命中多个都会报错，来源顺序不决定优先级。':
+          (mode.value==='object'?'按唯一键收集本轮结果。':'按配置或连线顺序收集本轮结果。')+
+          '未执行的来源按缺失规则处理。0、false 和空列表均保留。';
       };
       grouped.addEventListener('input',()=>{
         if(isGrouped())groupEditor.enable(sources[0](true).filter(Boolean));

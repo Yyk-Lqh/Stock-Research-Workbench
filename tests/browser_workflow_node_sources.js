@@ -255,6 +255,13 @@
     const heading=all('h3,h4,summary,dt,dd',runtime()).find(el=>el.textContent.includes(labels[0]));
     if(heading)reveal(heading);
     check(safe(runtime().innerText),stage+' 节点明细不含文件标识或凭据');
+    if(stage==='document-files')check(one('.workflow-document-receipt',runtime())?.innerText.includes('完整读取')&&
+      runtime().innerText.includes('UTF-8'),'回看标注实际读取量、文本编码和截断结果');
+    if(['http-failure','tool-result'].includes(stage)){
+      const attempts=one('.workflow-tool-attempts',runtime());
+      check(attempts?.innerText.includes(stage==='http-failure'?'失败':'已完成')&&!attempts.innerText.includes('执行中')&&
+        all('dd',attempts).length===1,'一次调用对应一条终态，保留耗时和实际错误 · '+stage);
+    }
     await shot(stage);
   }
   async function documentSuccess(flow,label,primary,members,points){
@@ -266,6 +273,8 @@
     };
     const files=parameters.sources.map(info),names=files.map(file=>'['+file.name+']').join('');
     const doc=step=>logs.find(e=>e.kind==='workflow_document'&&e.step===step);
+    check(doc('bundle')?.per_file_limit===Math.floor(12000/files.length)&&
+      eq(doc('bundle').extracted_bytes,files.map(item=>item.bytes)),label+' 每份已解析字节数与分摊限额可回查');
     check(eq(doc('read')?.files,[info(parameters.report)])&&eq(doc('bundle')?.files,files)&&
       !logs.some(e=>['model','tool','mail'].includes(e.kind)),label+' 单文件及文件列表按选择顺序读取，名称与字节数一致');
     check(eq(extraction?.extracted,['change','verified'])&&eq(extraction?.defaulted,['unit'])&&
