@@ -34,22 +34,29 @@ window.WorkflowGraphEdit=(()=>{
     return '';
   }
   const labels={
-    input:'开始 手动 入口 webhook 定时 github 触发器 start user input',
-    llm:'大语言模型 文本生成 提示词 prompt',analysis:'智能体 代理 agent',classifier:'分类 路由 question classifier',
-    branch:'if else elif 条件 判断 分支',human:'人工 介入 审批 等待 超时 human input',
-    iteration:'遍历 并行 迭代 foreach',loop:'状态循环 while',aggregate:'汇合 合并 聚合 variable aggregator',
-    document:'文件 文档 提取 doc extractor',extract:'提取字段 参数提取 parameter extractor',
-    answer:'回答 回复 answer',output:'终点 结束 返回 end',assign:'变量赋值 variable assigner',
-    code:'受限代码 Python main',template:'模板 Jinja2',knowledge:'知识库 查询 检索 RAG',
-    'knowledge-retrieval-v2':'知识库 多库 召回 合并 检索 RAG',industry:'行业 同业 样本 营业收入',
-    market_breadth:'市场宽度 上涨 下跌 覆盖率',trained_prediction:'已训练模型 评分 推理 预测',
-    list:'列表 数组 排序 筛选 list operator',tool:'工具 plugin 插件 MCP',database:'查询 SQL 数据库 SQLite',
-    delivery:'邮件 交付 通知 email',retrieval:'检索 MCP 上下文',http:'HTTP API 请求'
+    input:'开始 手动 入口 start user input',
+    schedule:'每日 时间 定时器 daily schedule timer',webhook:'回调 外部请求 webhook trigger',
+    integration:'集成 仓库 推送 发布 github push release trigger',
+    llm:'大语言模型 大模型 文本生成 提示词 large language model prompt',analysis:'智能体 代理 agent 主分析',
+    classifier:'分类 意图 路由 question classifier',branch:'if else elif ifelse 条件 判断 分支',
+    human:'人工 介入 审批 等待 超时 human input in the loop approval',iteration:'遍历 并行 迭代 foreach for each',
+    loop:'状态循环 while',aggregate:'汇合 合并 聚合 variable aggregator',
+    document:'文件 文档 提取 doc extractor file',extract:'提取字段 参数提取 parameter extractor',
+    answer:'回答 回复 answer direct reply',output:'终点 结束 返回 end',assign:'变量赋值 variable assigner',
+    code:'受限代码 Python main',template:'模板 Jinja2',knowledge:'知识库 查询 检索 RAG knowledge retrieval',
+    'knowledge-retrieval-v2':'知识库 多库 召回 合并 检索 multi RAG',industry:'行业 同业 样本 营业收入 revenue peers',
+    market_breadth:'市场宽度 上涨 下跌 覆盖率',trained_prediction:'已训练模型 评分 推理 预测 inference score',
+    list:'列表 数组 排序 筛选 list operator array filter sort',tool:'只读 工具 plugin 插件 MCP',database:'查询 SQL 数据库 SQLite',
+    validation:'数据校验 资料检查 data validation',forecast:'预测存档 冻结 归档 archive',merge:'汇总复核 结果合并 review',
+    chart:'可视化 折线图 柱状图 图表',report:'研究报告 研报 报告渲染 HTML',delivery:'邮件 交付 通知 email',
+    retrieval:'检索 MCP 上下文 context',http:'HTTP API 请求 request'
   };
   function matches(query,kind,label,spec) {
+    if(!query)return true;
+    const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[-_/\s]+/g,' ').trim();
     const words=[kind,label,labels[kind],spec?.label,spec?.detail,spec?.variable_detail]
-      .filter(Boolean).join(' ').toLowerCase();
-    return query.toLowerCase().trim().split(/\s+/).every(word=>words.includes(word));
+      .filter(Boolean).map(normalize).join(' ');
+    return normalize(query).split(' ').every(word=>word==='if'?kind==='branch':words.includes(word));
   }
   // Legacy input.value is the user's message. A new data binding to a declared
   // "value" must be explicit. Moving an existing data edge preserves its meaning.

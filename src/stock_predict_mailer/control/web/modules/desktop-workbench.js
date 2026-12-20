@@ -4038,6 +4038,7 @@ window.DesktopWorkbench = (() => {
     selectingPort={...source,anchor,point:point || {x:rect.right,y:rect.top+rect.height/2}};
     palette.querySelector('input').value='';
     syncCanvasPanels();refreshLibrary();
+    palette.scrollTop=0;
     palette.querySelector('input').focus({preventScroll:true});
   }
   function closeNodePicker(restoreFocus=false) {
@@ -4082,6 +4083,7 @@ window.DesktopWorkbench = (() => {
     }
     addNode(kind,{},selectingPort,position);
   }
+  const libraryGroups=new Map();
   function refreshLibrary() {
     const palette=focus?.querySelector('.desktop-flow-palette');
     if(!palette?.querySelector('input'))return;
@@ -4107,8 +4109,12 @@ window.DesktopWorkbench = (() => {
     alternate.textContent=variables?'打开预测分析模板':'打开通用变量草稿';
     alternate.onclick=()=>switchCanvasContract(!variables);
     let count=0, mismatch=false;
-    for(const group of palette.querySelectorAll('section')) {
-      for(const button of group.querySelectorAll('[data-node-type]')) {
+    const recommendedGroup=palette.querySelector('[data-workflow-recommended]');
+    const field=source && NodeUI.edgeField(source,{output:selectingPort.port});
+    const actual=source && variables && NodeUI.outputs(source,true)[field];
+    const typeLabel=NodeUI.types[actual] || actual;
+    for(const [group,buttons] of libraryGroups) {
+      for(const [index,button] of buttons.entries()) {
         const kind=button.dataset.nodeType, spec=workflowCatalog?.nodes[kind];
         const label=variables && kind==='tool'?'只读工具':button.dataset.label;
         button.querySelector('span:not(.workflow-node-glyph)').textContent=label;
@@ -4129,19 +4135,37 @@ window.DesktopWorkbench = (() => {
         const reason=!spec?'版本不一致':kind==='input'&&!base?'入口已存在':
           analysisOnly?`分析流程 · 需要${inputLabel || '预测分析上游数据'}`:automaticReply?'需要手动入口':
           graph.nodes.length>=24?'达到节点上限':source && graph.edges.length>=64?'达到连线上限':'端口不兼容';
-        const field=source && NodeUI.edgeField(source,{output:selectingPort.port});
-        const actual=source && variables && NodeUI.outputs(source,true)[field];
-        const recommended=allowed && actual && !insertion && (kind==='output' || NodeUI.sourceTypes[kind]===actual ||
-          ['file','file_list'].includes(actual) && kind==='document');
+        const attachment=['file','file_list'].includes(actual), file=kind==='document' && attachment;
+        const textTarget=actual==='text' && ['llm','template','answer'].includes(kind);
+        const recommended=allowed && actual && !insertion && (file || !attachment && kind!=='document' &&
+          (kind==='output' || textTarget || NodeUI.sourceTypes[kind]===actual && actual!=='any'));
+        // Keep one button per node type so the tab order, shortcuts and
+        // displayed order agree, including after cancelling a port choice.
+        if(recommended && button.parentElement!==recommendedGroup)recommendedGroup.append(button);
+        if(!recommended && button.parentElement!==group){
+          group.insertBefore(button,buttons.slice(index+1).find(other=>other.parentElement===group) || null);
+        }
         button.toggleAttribute('data-recommended',Boolean(recommended));
         badge.hidden=allowed&&!separate&&!recommended;
-        badge.textContent=recommended?'可用'+(NodeUI.types[actual] || actual):allowed?'通用变量流程':reason;
+        badge.textContent=recommended?(file?'绑定':'可用')+typeLabel:allowed?'通用变量流程':reason;
         button.toggleAttribute('data-analysis-only',Boolean(analysisOnly));
-        button.title=allowed?(separate?'在通用变量流程中添加，保留当前草稿':label):reason;
+        const variable=(variables && !analysisOnly) || separate;
+        const detail=(variable && spec?.variable_detail) || spec?.detail;
+        const usage=variable?'通用变量流程':'预测分析流程';
+        const link=!allowed?reason:separate?'打开变量草稿，保留当前画布':insertion?'可接入这条连线':
+          recommended?(file?'自动绑定':'可引用')+' '+field+'（'+typeLabel+'）'+(file?'':'，请配置变量'):
+          context && variables?'先连接执行顺序，再设置输入':!variable && inputLabel?'需要'+inputLabel:'';
+        button.title=[usage,detail,link].filter(Boolean).join(' · ');
+        button.setAttribute('aria-description',button.title);
+        if(query && detail)button.dataset.purpose=detail;
+        else delete button.dataset.purpose;
         if(!button.hidden)count++;
       }
       group.hidden=!group.querySelector('[data-node-type]:not([hidden])');
     }
+    recommendedGroup.hidden=!recommendedGroup.querySelector('[data-node-type]:not([hidden])');
+    if(!recommendedGroup.hidden)recommendedGroup.querySelector('h4').textContent=
+      '匹配'+typeLabel+(['file','file_list'].includes(actual)?' · 自动绑定':' · 添加后配置变量');
     const triggerGroup=palette.querySelector('[data-workflow-trigger-group]');
     triggerGroup.replaceChildren();
     triggerGroup.hidden=Boolean(source || replacement && !changingEntry || !workflowCatalog?.triggers);
@@ -4151,7 +4175,7 @@ window.DesktopWorkbench = (() => {
       if(matches.length)text(triggerGroup,'h4','自动触发器');
       const entry=nodeById(replacement?.id);
       const entryKind=NodeUI.entryKind(entry?.data.config);
-      if(changingEntry && entryKind!=='manual' && (!query || '用户输入'.includes(query))) {
+      if(changingEntry && entryKind!=='manual' && GraphEdit.matches(query,'input','用户输入')) {
         triggerGroup.append(makeButton('用户输入',()=>changeEntry('manual')));
         triggerGroup.hidden=false;
         count++;
@@ -4345,6 +4369,9 @@ window.DesktopWorkbench = (() => {
     retry.dataset.catalogRetry='';retry.hidden=true;pickerHeading.append(retry);
     const alternate=makeButton('打开预测分析模板');
     alternate.dataset.workflowOtherContract='';alternate.hidden=true;pickerHeading.append(alternate);
+    const recommended=text(palette,'section','');
+    recommended.dataset.workflowRecommended='';recommended.hidden=true;text(recommended,'h4','');
+    libraryGroups.clear();
     for(const [label,,types] of NodeUI.groups) {
       const group=document.createElement('section');
       text(group,'h4',label);
@@ -4353,12 +4380,13 @@ window.DesktopWorkbench = (() => {
         item.append(NodeUI.icon(kind));text(item,'span',name);text(item,'small','不可用');
         group.append(item);
       }
+      libraryGroups.set(group,[...group.querySelectorAll('[data-node-type]')]);
       palette.append(group);
     }
     const triggers=document.createElement('section');
     triggers.dataset.workflowTriggerGroup='';triggers.hidden=true;
     palette.append(triggers);
-    search.oninput=refreshLibrary;
+    search.oninput=()=>{refreshLibrary();palette.scrollTop=0;};
     palette.onkeydown=event=>{
       if(event.key==='Escape') {
         if(selectingPort || replacement)closeNodePicker(true);
@@ -4366,7 +4394,7 @@ window.DesktopWorkbench = (() => {
         return;
       }
       if(!['ArrowDown','ArrowUp','Enter'].includes(event.key))return;
-      const rows=[...palette.querySelectorAll('[data-node-type]:not([hidden]):not(:disabled)')];
+      const rows=[...palette.querySelectorAll('[data-node-type]:not([hidden]):not(:disabled),[data-workflow-trigger-group]:not([hidden]) button:not(:disabled)')];
       if(!rows.length)return;
       if(event.key==='Enter') {
         if(event.target===search){event.preventDefault();rows[0].click();}

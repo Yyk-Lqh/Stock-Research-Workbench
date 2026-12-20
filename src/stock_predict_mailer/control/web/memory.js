@@ -15253,22 +15253,29 @@ window.WorkflowGraphEdit=(()=>{
     return '';
   }
   const labels={
-    input:'开始 手动 入口 webhook 定时 github 触发器 start user input',
-    llm:'大语言模型 文本生成 提示词 prompt',analysis:'智能体 代理 agent',classifier:'分类 路由 question classifier',
-    branch:'if else elif 条件 判断 分支',human:'人工 介入 审批 等待 超时 human input',
-    iteration:'遍历 并行 迭代 foreach',loop:'状态循环 while',aggregate:'汇合 合并 聚合 variable aggregator',
-    document:'文件 文档 提取 doc extractor',extract:'提取字段 参数提取 parameter extractor',
-    answer:'回答 回复 answer',output:'终点 结束 返回 end',assign:'变量赋值 variable assigner',
-    code:'受限代码 Python main',template:'模板 Jinja2',knowledge:'知识库 查询 检索 RAG',
-    'knowledge-retrieval-v2':'知识库 多库 召回 合并 检索 RAG',industry:'行业 同业 样本 营业收入',
-    market_breadth:'市场宽度 上涨 下跌 覆盖率',trained_prediction:'已训练模型 评分 推理 预测',
-    list:'列表 数组 排序 筛选 list operator',tool:'工具 plugin 插件 MCP',database:'查询 SQL 数据库 SQLite',
-    delivery:'邮件 交付 通知 email',retrieval:'检索 MCP 上下文',http:'HTTP API 请求'
+    input:'开始 手动 入口 start user input',
+    schedule:'每日 时间 定时器 daily schedule timer',webhook:'回调 外部请求 webhook trigger',
+    integration:'集成 仓库 推送 发布 github push release trigger',
+    llm:'大语言模型 大模型 文本生成 提示词 large language model prompt',analysis:'智能体 代理 agent 主分析',
+    classifier:'分类 意图 路由 question classifier',branch:'if else elif ifelse 条件 判断 分支',
+    human:'人工 介入 审批 等待 超时 human input in the loop approval',iteration:'遍历 并行 迭代 foreach for each',
+    loop:'状态循环 while',aggregate:'汇合 合并 聚合 variable aggregator',
+    document:'文件 文档 提取 doc extractor file',extract:'提取字段 参数提取 parameter extractor',
+    answer:'回答 回复 answer direct reply',output:'终点 结束 返回 end',assign:'变量赋值 variable assigner',
+    code:'受限代码 Python main',template:'模板 Jinja2',knowledge:'知识库 查询 检索 RAG knowledge retrieval',
+    'knowledge-retrieval-v2':'知识库 多库 召回 合并 检索 multi RAG',industry:'行业 同业 样本 营业收入 revenue peers',
+    market_breadth:'市场宽度 上涨 下跌 覆盖率',trained_prediction:'已训练模型 评分 推理 预测 inference score',
+    list:'列表 数组 排序 筛选 list operator array filter sort',tool:'只读 工具 plugin 插件 MCP',database:'查询 SQL 数据库 SQLite',
+    validation:'数据校验 资料检查 data validation',forecast:'预测存档 冻结 归档 archive',merge:'汇总复核 结果合并 review',
+    chart:'可视化 折线图 柱状图 图表',report:'研究报告 研报 报告渲染 HTML',delivery:'邮件 交付 通知 email',
+    retrieval:'检索 MCP 上下文 context',http:'HTTP API 请求 request'
   };
   function matches(query,kind,label,spec) {
+    if(!query)return true;
+    const normalize=s=>s.normalize('NFKC').toLowerCase().replace(/[-_/\s]+/g,' ').trim();
     const words=[kind,label,labels[kind],spec?.label,spec?.detail,spec?.variable_detail]
-      .filter(Boolean).join(' ').toLowerCase();
-    return query.toLowerCase().trim().split(/\s+/).every(word=>words.includes(word));
+      .filter(Boolean).map(normalize).join(' ');
+    return normalize(query).split(' ').every(word=>word==='if'?kind==='branch':words.includes(word));
   }
   // Legacy input.value is the user's message. A new data binding to a declared
   // "value" must be explicit. Moving an existing data edge preserves its meaning.
@@ -21206,6 +21213,7 @@ window.DesktopWorkbench = (() => {
     selectingPort={...source,anchor,point:point || {x:rect.right,y:rect.top+rect.height/2}};
     palette.querySelector('input').value='';
     syncCanvasPanels();refreshLibrary();
+    palette.scrollTop=0;
     palette.querySelector('input').focus({preventScroll:true});
   }
   function closeNodePicker(restoreFocus=false) {
@@ -21250,6 +21258,7 @@ window.DesktopWorkbench = (() => {
     }
     addNode(kind,{},selectingPort,position);
   }
+  const libraryGroups=new Map();
   function refreshLibrary() {
     const palette=focus?.querySelector('.desktop-flow-palette');
     if(!palette?.querySelector('input'))return;
@@ -21275,8 +21284,12 @@ window.DesktopWorkbench = (() => {
     alternate.textContent=variables?'打开预测分析模板':'打开通用变量草稿';
     alternate.onclick=()=>switchCanvasContract(!variables);
     let count=0, mismatch=false;
-    for(const group of palette.querySelectorAll('section')) {
-      for(const button of group.querySelectorAll('[data-node-type]')) {
+    const recommendedGroup=palette.querySelector('[data-workflow-recommended]');
+    const field=source && NodeUI.edgeField(source,{output:selectingPort.port});
+    const actual=source && variables && NodeUI.outputs(source,true)[field];
+    const typeLabel=NodeUI.types[actual] || actual;
+    for(const [group,buttons] of libraryGroups) {
+      for(const [index,button] of buttons.entries()) {
         const kind=button.dataset.nodeType, spec=workflowCatalog?.nodes[kind];
         const label=variables && kind==='tool'?'只读工具':button.dataset.label;
         button.querySelector('span:not(.workflow-node-glyph)').textContent=label;
@@ -21297,19 +21310,37 @@ window.DesktopWorkbench = (() => {
         const reason=!spec?'版本不一致':kind==='input'&&!base?'入口已存在':
           analysisOnly?`分析流程 · 需要${inputLabel || '预测分析上游数据'}`:automaticReply?'需要手动入口':
           graph.nodes.length>=24?'达到节点上限':source && graph.edges.length>=64?'达到连线上限':'端口不兼容';
-        const field=source && NodeUI.edgeField(source,{output:selectingPort.port});
-        const actual=source && variables && NodeUI.outputs(source,true)[field];
-        const recommended=allowed && actual && !insertion && (kind==='output' || NodeUI.sourceTypes[kind]===actual ||
-          ['file','file_list'].includes(actual) && kind==='document');
+        const attachment=['file','file_list'].includes(actual), file=kind==='document' && attachment;
+        const textTarget=actual==='text' && ['llm','template','answer'].includes(kind);
+        const recommended=allowed && actual && !insertion && (file || !attachment && kind!=='document' &&
+          (kind==='output' || textTarget || NodeUI.sourceTypes[kind]===actual && actual!=='any'));
+        // Keep one button per node type so the tab order, shortcuts and
+        // displayed order agree, including after cancelling a port choice.
+        if(recommended && button.parentElement!==recommendedGroup)recommendedGroup.append(button);
+        if(!recommended && button.parentElement!==group){
+          group.insertBefore(button,buttons.slice(index+1).find(other=>other.parentElement===group) || null);
+        }
         button.toggleAttribute('data-recommended',Boolean(recommended));
         badge.hidden=allowed&&!separate&&!recommended;
-        badge.textContent=recommended?'可用'+(NodeUI.types[actual] || actual):allowed?'通用变量流程':reason;
+        badge.textContent=recommended?(file?'绑定':'可用')+typeLabel:allowed?'通用变量流程':reason;
         button.toggleAttribute('data-analysis-only',Boolean(analysisOnly));
-        button.title=allowed?(separate?'在通用变量流程中添加，保留当前草稿':label):reason;
+        const variable=(variables && !analysisOnly) || separate;
+        const detail=(variable && spec?.variable_detail) || spec?.detail;
+        const usage=variable?'通用变量流程':'预测分析流程';
+        const link=!allowed?reason:separate?'打开变量草稿，保留当前画布':insertion?'可接入这条连线':
+          recommended?(file?'自动绑定':'可引用')+' '+field+'（'+typeLabel+'）'+(file?'':'，请配置变量'):
+          context && variables?'先连接执行顺序，再设置输入':!variable && inputLabel?'需要'+inputLabel:'';
+        button.title=[usage,detail,link].filter(Boolean).join(' · ');
+        button.setAttribute('aria-description',button.title);
+        if(query && detail)button.dataset.purpose=detail;
+        else delete button.dataset.purpose;
         if(!button.hidden)count++;
       }
       group.hidden=!group.querySelector('[data-node-type]:not([hidden])');
     }
+    recommendedGroup.hidden=!recommendedGroup.querySelector('[data-node-type]:not([hidden])');
+    if(!recommendedGroup.hidden)recommendedGroup.querySelector('h4').textContent=
+      '匹配'+typeLabel+(['file','file_list'].includes(actual)?' · 自动绑定':' · 添加后配置变量');
     const triggerGroup=palette.querySelector('[data-workflow-trigger-group]');
     triggerGroup.replaceChildren();
     triggerGroup.hidden=Boolean(source || replacement && !changingEntry || !workflowCatalog?.triggers);
@@ -21319,7 +21350,7 @@ window.DesktopWorkbench = (() => {
       if(matches.length)text(triggerGroup,'h4','自动触发器');
       const entry=nodeById(replacement?.id);
       const entryKind=NodeUI.entryKind(entry?.data.config);
-      if(changingEntry && entryKind!=='manual' && (!query || '用户输入'.includes(query))) {
+      if(changingEntry && entryKind!=='manual' && GraphEdit.matches(query,'input','用户输入')) {
         triggerGroup.append(makeButton('用户输入',()=>changeEntry('manual')));
         triggerGroup.hidden=false;
         count++;
@@ -21513,6 +21544,9 @@ window.DesktopWorkbench = (() => {
     retry.dataset.catalogRetry='';retry.hidden=true;pickerHeading.append(retry);
     const alternate=makeButton('打开预测分析模板');
     alternate.dataset.workflowOtherContract='';alternate.hidden=true;pickerHeading.append(alternate);
+    const recommended=text(palette,'section','');
+    recommended.dataset.workflowRecommended='';recommended.hidden=true;text(recommended,'h4','');
+    libraryGroups.clear();
     for(const [label,,types] of NodeUI.groups) {
       const group=document.createElement('section');
       text(group,'h4',label);
@@ -21521,12 +21555,13 @@ window.DesktopWorkbench = (() => {
         item.append(NodeUI.icon(kind));text(item,'span',name);text(item,'small','不可用');
         group.append(item);
       }
+      libraryGroups.set(group,[...group.querySelectorAll('[data-node-type]')]);
       palette.append(group);
     }
     const triggers=document.createElement('section');
     triggers.dataset.workflowTriggerGroup='';triggers.hidden=true;
     palette.append(triggers);
-    search.oninput=refreshLibrary;
+    search.oninput=()=>{refreshLibrary();palette.scrollTop=0;};
     palette.onkeydown=event=>{
       if(event.key==='Escape') {
         if(selectingPort || replacement)closeNodePicker(true);
@@ -21534,7 +21569,7 @@ window.DesktopWorkbench = (() => {
         return;
       }
       if(!['ArrowDown','ArrowUp','Enter'].includes(event.key))return;
-      const rows=[...palette.querySelectorAll('[data-node-type]:not([hidden]):not(:disabled)')];
+      const rows=[...palette.querySelectorAll('[data-node-type]:not([hidden]):not(:disabled),[data-workflow-trigger-group]:not([hidden]) button:not(:disabled)')];
       if(!rows.length)return;
       if(event.key==='Enter') {
         if(event.target===search){event.preventDefault();rows[0].click();}

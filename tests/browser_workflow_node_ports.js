@@ -89,6 +89,23 @@
     file.files=transfer.files;file.dispatchEvent(new Event('change',{bubbles:true}));
     await wait(()=>card('report')?.checkVisibility(),'端口图未导入');
     fit();
+    const before=state(), origin=port('entry','out','ticker');
+    click(origin);
+    const choices=()=>all('button[data-node-type]:not([hidden]):not(:disabled)',library());
+    const first=choices()[0];
+    check(first===byType('llm')&&first.hasAttribute('data-recommended')&&byType('knowledge').hasAttribute('data-recommended')&&
+      !byType('iteration').hasAttribute('data-recommended')&&!byType('document').hasAttribute('data-recommended')&&
+      first.getAttribute('aria-description').includes('文本'),'从文本字段优先推荐兼容节点并说明匹配类型');
+    const keyboard=(el,key)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    keyboard(search,'ArrowDown');
+    check(document.activeElement===first&&reachable(first),'键盘优先命中推荐节点');
+    await stage('recommendations');
+    keyboard(first,'Escape');
+    check(document.activeElement===origin&&state()===before,'取消推荐后焦点回到端口且连线和配置未变');
+    if(library().hidden)$('workflow-library-toggle').click();
+    check(!byType('knowledge').hasAttribute('data-recommended')&&byType('knowledge').closest('section').querySelector('h4').textContent==='基础节点'&&
+      all('[data-node-type]',library()).length===32,'退出推荐后恢复原始分组且无重复节点');
+    fit();
   }
   function matchesFields(edges){
     const legacy=edges.find(item=>item.input==='legacy');
