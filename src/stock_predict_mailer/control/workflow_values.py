@@ -1210,9 +1210,8 @@ async def extract_with_model(engine, config, source, request, values, settings, 
         options["attachments"] = attachments
     history_scope = workflow_llm.memory_scope(config, request, spec)
     if history_scope:
-        history = engine.memory.llm_history(*history_scope, key, config["memory_turns"])
+        history = workflow_knowledge.model_history(engine.memory, history_scope, key, config["memory_turns"], values, budget)
         options["messages"] = [{"role": "system", "content": system}, *history, {"role": "user", "content": prompt}]
-        budget.progress.emit("model_memory", step=key, turns=len(history) // 2)
     if tool:
         kinds = {"text": "string", "number": "number", "boolean": "boolean", "object": "object", "list": "array"}
         properties = {field["name"]: {
@@ -1269,7 +1268,8 @@ async def extract_fields(engine, config, source, request, values, settings, budg
         return {"__is_success": 0, "__reason": reason, "__usage": usage}
     history_scope = workflow_llm.memory_scope(config, request, spec)
     if history_scope and strategy == "model" and source.strip():
-        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, json_text({"text": source}), json_text(result))
+        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, json_text({"text": source}), json_text(result),
+                                   sources=workflow_knowledge.memory_sources(values))
     if config.get("diagnostics"):
         result.update(__is_success=1, __reason="", __usage=usage)
     return result

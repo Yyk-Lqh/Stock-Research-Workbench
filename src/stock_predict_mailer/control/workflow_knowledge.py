@@ -3,6 +3,7 @@ import asyncio
 import json
 from itertools import zip_longest
 
+from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
 from ..private_knowledge.service import stock_codes
 
@@ -177,6 +178,23 @@ class _ModelScope(dict):
 
 def send_options(scope):
     return {"before_send": scope.before_send} if isinstance(scope, _ModelScope) and scope.checked else {}
+
+
+def memory_sources(scope):
+    """Keep only identities of currently checked excerpts in the encrypted turn."""
+    if not isinstance(scope, _ModelScope):
+        return set()
+    # cutoff_at is generated afresh for a live search. The exact excerpt,
+    # owner, document version, metadata and as-of date must still match.
+    return {identity([scope.owner, {name: value for name, value in hit.items() if name != "cutoff_at"}])
+            for hits in scope.checked.values() for hit in hits}
+
+
+def model_history(memory, history_scope, key, limit, scope, budget):
+    audit = {}
+    history = memory.llm_history(*history_scope, key, limit, sources=memory_sources(scope), audit=audit)
+    budget.progress.emit("model_memory", step=key, turns=len(history) // 2, **audit)
+    return history
 
 
 async def model_scope(engine, request, values, budget, spec, key, kind, config):

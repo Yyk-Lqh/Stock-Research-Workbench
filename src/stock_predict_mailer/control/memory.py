@@ -176,23 +176,44 @@ class Memory:
     def open(self, value):
         return json.loads(self.store.cipher.decrypt(value))
 
-    def llm_history(self, owner, cid, node, limit):
+    def llm_history(self, owner, cid, node, limit, *, sources=(), audit=None):
+        from .workflow_values import KNOWLEDGE_KINDS
+
         with self.store.db() as con:
             rows = con.execute("""
-                SELECT n.body FROM workflow_llm_turns n
+                SELECT n.body, EXISTS (
+                    SELECT 1 FROM json_each(t.body,'$.metadata.workflow.graph.nodes') AS g
+                    WHERE json_extract(g.value,'$.data.type') IN (SELECT value FROM json_each(?)))
+                FROM workflow_llm_turns n
                 JOIN tasks t ON n.task=t.id AND json_extract(t.body,'$.status.state')='completed'
                 WHERE n.owner=? AND n.conversation=? AND n.node=? ORDER BY n.seq DESC LIMIT ?
-                """, (owner, cid, node, limit)).fetchall()
-        return [message for (body,) in reversed(rows) for message in self.open(body)]
+                """, (json.dumps(KNOWLEDGE_KINDS), owner, cid, node, limit)).fetchall()
+        history, discarded = [], 0
+        for body, had_retrieval in reversed(rows):
+            turn = self.open(body)
+            if isinstance(turn, list):
+                # Legacy turns have no provenance. Check the original graph,
+                # even if a newer revision removed the retrieval node.
+                if not had_retrieval:
+                    history.extend(turn)
+                    continue
+            elif set(turn["knowledge"]).issubset(sources):
+                history.extend(turn["messages"])
+                continue
+            discarded += 1
+        if discarded and audit is not None:
+            audit.update(discarded=discarded, reason="已跳过无法用本轮知识来源核验的历史对话")
+        return history
 
-    def llm_remember(self, owner, cid, node, task, user, assistant):
+    def llm_remember(self, owner, cid, node, task, user, assistant, *, sources=()):
         pair = [{"role": role, "content": value.encode()[:400].decode(errors="ignore")}
                 for role, value in (("user", user), ("assistant", assistant))]
+        turn = {"messages": pair, "knowledge": sorted(sources)}
         with self.store.db() as con:
             if not self._flow(con, owner, cid):
                 return
             con.execute("INSERT OR IGNORE INTO workflow_llm_turns(owner,conversation,node,task,body) VALUES (?,?,?,?,?)",
-                        (owner, cid, node, task, self.seal(pair)))
+                        (owner, cid, node, task, self.seal(turn)))
             con.execute("""
                 DELETE FROM workflow_llm_turns WHERE owner=? AND conversation=? AND node=?
                 AND seq IN (SELECT n.seq FROM workflow_llm_turns n JOIN tasks t ON n.task=t.id

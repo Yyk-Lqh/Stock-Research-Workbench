@@ -351,8 +351,7 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
         if messages is not None:
             next(item for item in reversed(messages) if item["role"] == "user")["content"] = prompt
     if history_scope:
-        history = engine.memory.llm_history(*history_scope, key, cfg["memory_turns"])
-        budget.progress.emit("model_memory", step=key, turns=len(history) // 2)
+        history = workflow_knowledge.model_history(engine.memory, history_scope, key, cfg["memory_turns"], scope, budget)
         if history:
             if messages is None:
                 messages = ([{"role": "system", "content": system}] if system else []) + (
@@ -394,7 +393,8 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
             return to_output(cfg, rule["value"], key, default=True), "value"
         output, response = await call({"model": rule["model"]}, fallback=True)
     if history_scope and current_user.strip() and response["text"].strip():
-        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, current_user, response["text"])
+        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, current_user, response["text"],
+                                   sources=workflow_knowledge.memory_sources(scope))
     return output, None
 
 
