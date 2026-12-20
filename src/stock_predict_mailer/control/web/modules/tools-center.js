@@ -4,9 +4,10 @@ globalThis.ToolsCenter = (() => {
   const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'options', 'head'];
   const state = {mcp: [], plugins: [], catalog: null, settings: null, custom: [], errors: {}, loaded: false};
   const reads = new Map();
+  const get = (path, scope) => api(path, 'GET', undefined, AbortSignal.timeout(10000), scope);
   function readCatalog(path) {
     if (reads.has(path)) return reads.get(path);
-    const request = api(path, 'GET', undefined, AbortSignal.timeout(10000))
+    const request = get(path)
       .finally(() => { if (reads.get(path) === request) reads.delete(path); });
     reads.set(path, request);
     return request;
@@ -47,7 +48,7 @@ globalThis.ToolsCenter = (() => {
     if (!force && catalogRead && AnalysisMode.sameOwner(catalogRead.scope)) return catalogRead.promise;
     const read = {scope};
     catalogRead = read;
-    read.promise = api('memory/tools', 'GET', undefined, AbortSignal.timeout(10000), scope).then(response => {
+    read.promise = get('memory/tools', scope).then(response => {
       if (catalogRead === read && AnalysisMode.sameOwner(scope)) {
         personal = {scope, tools: response.tools, market:response.market}; delete state.errors.installed; publishCatalog();
       }
@@ -122,7 +123,6 @@ globalThis.ToolsCenter = (() => {
     }
   };
   const safeText = value => typeof value === 'string' ? value.trim() : '';
-  const shortId = value => value ? value.slice(0, 10) : '—';
 
   function field(label, control, hint) {
     const wrapper = node('label', 'tools-field');
@@ -177,7 +177,7 @@ globalThis.ToolsCenter = (() => {
     const submit = node('button', 'tools-primary-button', submitText);
     submit.type = 'submit';
     append(footer, status, node('span', 'tools-dialog-foot-spacer'), cancel, submit);
-    return {footer, submit};
+    return {footer, submit, cancel};
   }
 
   function statusLine(className = '') {
@@ -237,7 +237,7 @@ globalThis.ToolsCenter = (() => {
       form.append(section);
     }
     const mcpStatus = statusLine();
-    mcpStatus.setAttribute('role', 'status');
+    const showError = window.McpDraftReview(form,transport,timeout,env,authToken,grants,mcpStatus);
     const footer = dialogFooter(dialog, existing ? '保存更改' : '添加服务', mcpStatus);
     form.append(footer.footer);
     dialog.append(form);
@@ -255,9 +255,10 @@ globalThis.ToolsCenter = (() => {
       event.preventDefault();
       if (footer.submit.disabled) return;
       mcpStatus.textContent = '';
+      delete mcpStatus.dataset.state;
       const stdio = transport.value === 'stdio';
       if (!safeText(name.value) || !(stdio ? safeText(command.value) : endpoint.checkValidity())) {
-        mcpStatus.textContent = stdio ? '请填写启动命令和服务名称。' : '请填写服务端点 URL 和名称。'; return;
+        return showError(stdio ? '请填写启动命令和服务名称。' : '请填写服务端点 URL 和名称。');
       }
       const allowed = new Set(existing?.allowed_tools);
       const effects = new Map(Object.entries(existing?.effects || {}));
@@ -266,7 +267,7 @@ globalThis.ToolsCenter = (() => {
         if (select.value === 'deny') allowed.delete(tool); else allowed.add(tool);
         effects.set(tool, select.value);
       }
-      if (allowed.size > 50) { mcpStatus.textContent = '每个服务最多授权 50 个工具。'; return; }
+      if (allowed.size > 50) return showError('每个服务最多授权 50 个工具。');
       const body = {...existing, name: safeText(name.value), transport: transport.value, timeout_seconds: Number(timeout.value) || 30,
         allowed_tools: [...allowed], effects: Object.fromEntries(effects)};
       if (stdio) {
@@ -290,21 +291,30 @@ globalThis.ToolsCenter = (() => {
       }
       footer.submit.disabled = true;
       mcpStatus.textContent = '正在保存…';
+      let saved = '';
       try {
         await api(`mcp${existing ? '/' + existing.id : ''}`, existing ? 'PUT' : 'POST', body);
+        authToken.value = env.value = '';
+        reads.delete('workflows/tools/mcp');
+        saved = '服务已保存。工具复核未完成，请重新测试与发现。';
         if (discoveryToken) {
           const names = discovered.map(tool => tool.name).filter(name => /^[\p{L}\p{N}_.-]{1,128}$/u.test(name) &&
             allowed.has(name) && effects.get(name) === 'read');
           if (names.length) await api(`mcp/${existing.id}/tool-review`, 'POST', {tools: names, discovery_token: discoveryToken});
         }
-        reads.delete('workflows/tools/mcp');
-        authToken.value = ''; env.value = '';
+        saved = '服务已保存。列表刷新失败。';
         await window.refreshConsole?.();
         await load(true);
         dialog.close();
       } catch (error) {
-        mcpStatus.textContent = `保存失败。${error.message}`;
-      } finally { footer.submit.disabled = false; }
+        if (saved) {
+          form.replaceChildren(footer.footer);
+          footer.submit.hidden = true;
+          footer.cancel.textContent = '关闭';
+          load(true);
+        }
+        showError(saved || '保存失败。' + error.message);
+      } finally { footer.submit.disabled = !!saved; }
     });
     return dialog;
   }
@@ -736,7 +746,6 @@ globalThis.ToolsCenter = (() => {
     if (!root) return;
     if (loading && !force) return loading;
     const request = (async () => {
-      const get = path => api(path, 'GET', undefined, AbortSignal.timeout(10000));
       const requests = await Promise.allSettled([
         get('mcp'), pluginRead || window.PonyPluginBoard?.catalog(true) || get('plugins'),
         loadWorkflowCatalog(), get('settings'), loadInstalled(force)

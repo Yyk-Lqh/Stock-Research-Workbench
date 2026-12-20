@@ -16,14 +16,20 @@ globalThis.PonyHall=(()=>{
     const trend=value=>value>0?'market-up':value<0?'market-down':'market-flat';
     function renderMarket(){
       const snapshot=data.market,status=data.status();
-      const mode=snapshot.demo?'演示行情':status==='connected'?(snapshot.session==='live'?'实时行情':'最近快照'):status==='stale'?'行情暂未更新':'行情连接中断';
-      find('.market-mode').textContent=globalThis.PonyMarketFeed?.autoRefresh()===false?'自动刷新已暂停':mode;
+      const mode=status==='connected'?(snapshot.demo?'演示行情':snapshot.session==='live'?'实时行情':'最近快照'):status==='stale'?'行情暂未更新':'行情连接中断';
+      const paused=globalThis.PonyMarketFeed?.autoRefresh()===false;
+      find('.market-mode').textContent=(snapshot.demo&&(paused||status!=='connected')?'演示 · ':'')+(paused?'自动刷新已暂停':mode);
       wall.dataset.marketState=status;
-      const stamp=snapshot.as_of?new Date(snapshot.as_of).toLocaleString('zh-CN',{hour12:false,timeZone:snapshot.timezone}):'未获取实时快照 · 不显示模拟行情';
-      find('.market-provenance').textContent=`${snapshot.source} · ${stamp}${snapshot.timezone?' · '+snapshot.timezone:''}${snapshot.omitted?' · '+snapshot.omitted+' 个标的未返回':''}`;
+      const time=at=>new Date(at).toLocaleString('zh-CN',{hour12:false,timeZone:snapshot.timezone});
+      const range=snapshot.oldest_at&&snapshot.as_of!==snapshot.oldest_at?time(snapshot.oldest_at)+' 至 ':'';
+      const stamp=snapshot.as_of?range+time(snapshot.as_of):'未获取实时快照 · 不显示模拟行情';
+      const source=find('.market-provenance');
+      source.title=source.textContent=[snapshot.fallback?'备用来源':'',snapshot.source,stamp,snapshot.timezone,
+        snapshot.omitted?snapshot.omitted+' 个标的未返回':'',snapshot.collected_at?'采集 '+time(snapshot.collected_at):''].filter(Boolean).join(' · ');
       const quotes=find('.market-quotes');quotes.replaceChildren();
       for(const q of snapshot.quotes.slice(0,5)){
         const card=document.createElement('div');card.className='market-quote '+trend(q.change_pct);
+        card.title=[q.symbol,q.name,q.observed_at?'观测 '+time(q.observed_at):'',snapshot.timezone].filter(Boolean).join(' · ');
         const name=document.createElement('span');name.textContent=q.name;const value=document.createElement('strong');value.textContent=PonyHallData.number(q.last);
         if(prices.has(q.symbol)&&prices.get(q.symbol)!==q.last)value.className='market-value-changed';prices.set(q.symbol,q.last);
         const change=document.createElement('small');change.textContent=signed(q.change_pct);card.append(name,value,change);quotes.append(card);
@@ -38,6 +44,7 @@ globalThis.PonyHall=(()=>{
     function renderChart(){
       const summary=data.summary(actors),subject=find('select').value==='subject',target=find('.market-chart-image');
       const key=[subject,data.market.as_of,data.connection,data.task?.id,data.chart,summary.subject].join('|');if(key===lastChart)return;lastChart=key;target.replaceChildren();
+      const note=find('.market-chart-note');note.removeAttribute('title');
       find('select option[value=overview]').textContent=data.market.demo?'市场概览 · 演示':'市场概览';
       if(subject&&data.chart){const image=new Image();image.alt=summary.subject+' · 任务图表';image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(data.chart);target.append(image);find('.market-chart-note').textContent='任务图表 · 历史与预测按产出标注';return;}
       let observed=subject?data.task?.input?.chart_data?.series?.observed?.points:data.market.history;
@@ -56,7 +63,10 @@ globalThis.PonyHall=(()=>{
       else paths+=`<path d="${line(observed)}" fill="none" stroke="var(--accent)" stroke-width="1.8"/>`;
       if(predicted.length){const interval=predicted.filter(p=>Number.isFinite(p.lower)&&Number.isFinite(p.upper));if(interval.length>1)paths+=`<path d="${line(interval.map(p=>({...p,value:p.upper})))} ${line(interval.slice().reverse().map(p=>({...p,value:p.lower}))).replace(/^M/,'L')}Z" fill="var(--warn-soft)"/>`;paths+=`<path d="${line(predicted)}" fill="none" stroke="var(--warn)" stroke-dasharray="5 4" stroke-width="1.8"/>`;}
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 690 76');svg.setAttribute('role','img');svg.setAttribute('aria-label',subject?'上游历史实线与预测虚线':data.market.demo?'演示走势，非真实行情':'来源提供的历史行情');svg.innerHTML=paths;target.append(svg);
-      find('.market-chart-note').textContent=subject?'历史实线 · 预测虚线 · 区间仅取上游数据':data.market.demo?'演示走势 · 非实时行情':candles.length?`K线 · ${data.market.source} 日线`:`历史收盘 · ${data.market.source}`;
+      const m=data.market;
+      note.textContent=subject?'历史实线 · 预测虚线 · 区间仅取上游数据':
+        [m.demo?'演示走势':'',m.history_stale?'日线缓存已过期':'',candles.length?'K线':'历史收盘',m.history_source||m.source].filter(Boolean).join(' · ');
+      note.title=note.textContent+(!subject&&m.history_collected_at?' · 采集 '+m.history_collected_at:'');
     }
     function tick(now,force=false){
       if(!force&&now-last<1000)return;last=now;
@@ -75,7 +85,8 @@ globalThis.PonyHall=(()=>{
     tick(performance.now(),true);
     const relay=globalThis.PonyMarketFeed;
     if(relay)relay.attach({snapshot:value=>{try{receive(value);}catch(error){wall.dataset.marketError=error.message;}},
-      stale:value=>{try{if(value)data.receive(value);data.stale();marketDirty=true;tick(performance.now(),true);}catch(error){wall.dataset.marketError=error.message;}},down:disconnect});
+      stale:value=>{try{if(value)data.receive(value);data.stale();marketDirty=true;tick(performance.now(),true);}catch(error){wall.dataset.marketError=error.message;}},
+      down:()=>{if(relay.current().status==='unavailable'){prices.clear();data.unavailable();}disconnect();}});
     return{wall,data,receive,disconnect,tick,capture:input=>{pendingInput=structuredClone(input);},reset:()=>{data.resetTask();lastChart='';tick(performance.now(),true);},
       sync(task,events,allActors){actors=allActors;taskConnected=true;const input=data.task?.id===task.id?data.task.input:pendingInput;
         const subject=task.metadata?.request?.subject;if(input?.prediction?.subject===subject){task={...task,input};pendingInput=null;}data.sync(task,events);tick(performance.now(),true);},

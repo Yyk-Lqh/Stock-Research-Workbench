@@ -8,6 +8,7 @@ globalThis.PonyMarketFeed=(()=>{
   let offline=false;
   const visible=()=>!offline&&autoRefresh()&&!document.hidden&&document.body.dataset.view==='analysis'&&AnalysisMode.active()==='standard';
   const schedule=()=>{if(!enabled||!visible())return;clearTimeout(timer);timer=setTimeout(pull,interval);};
+  function unavailable(){latest=null;state='unavailable';emit('down');}
   async function pull(){
     if(request||!enabled||!visible())return;
     const control=new AbortController();request=control;
@@ -15,14 +16,13 @@ globalThis.PonyMarketFeed=(()=>{
     try{
       const response=await fetch('/api/market/snapshot',{signal:control.signal,cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
       if(request!==control||!visible())return;
-      if(response.status===404||response.status===403){enabled=false;clearTimeout(timer);return;}
+      if(response.status===404||response.status===403){enabled=false;clearTimeout(timer);unavailable();return;}
       if(!response.ok)throw new Error(String(response.status));
       const body=await response.json();
       if(request!==control||!visible())return;
-      if(request!==control||!visible())return;
       if(Number.isFinite(body.refresh_seconds))interval=Math.min(60000,Math.max(5000,body.refresh_seconds*1000));
       failures=0;
-      if(body.status==='unavailable'||!body.snapshot){state='unavailable';emit('down');return;}
+      if(body.status==='unavailable'||!body.snapshot){unavailable();return;}
       latest=body.snapshot;
       if(body.status==='stale'){state='stale';emit('stale',latest);return;}
       state=body.status==='live'?'live':'delayed';emit('snapshot',latest);

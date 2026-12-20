@@ -1,0 +1,52 @@
+/* Research material stays inside the existing inspector on both layouts. */
+#research-guide, .research-basis {
+  padding: 14px;
+  border: 1px solid var(--rule);
+  background: var(--surface-2);
+  border-radius: 10px;
+  display: flex;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+#research-guide { margin-bottom: 12px; border-inline-start: 3px solid var(--accent); }
+#research-guide > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+#research-guide p { margin: 4px 0 0; }
+#research-guide button, .research-basis button { color: var(--accent); background: var(--accent-wash); }
+#research-guide button:hover, .research-basis button:hover { outline: 1px solid var(--accent); }
+.research-basis .field { flex: 1 1 230px; min-width: 0; max-width: 100%; }
+.research-basis .hint { flex: 1 1 100%; margin: 0; }
+.research-values { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; align-items: end; }
+#task-form .fact-row { grid-template-areas: "fid drop" "name value" "unit source" "time time" "available available"; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#task-form .fact-row .fid { overflow-wrap: anywhere; }
+#task-form .fact-row > :nth-child(7) { grid-area: available; }
+#task-form .fact-row input { min-width: 0; width: 100%; }
+#task-form .fact-row .drop { min-width: 36px; min-height: 36px; }
+#task-form .research-basis button, #research-next, #p-clear-direction { white-space: normal; min-height: 36px; }
+@container (min-width: 580px) {
+  .research-values { grid-template-columns: repeat(2,minmax(0,1fr)) auto; }
+  #task-form .fact-row { grid-template-areas: "fid fid fid drop" "name value unit source" "time time available available"; grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media (max-width: 480px) {
+  #research-guide button,.research-basis button { width: 100%; }
+  #task-form .research-basis button, #research-next, #p-clear-direction,#task-form .fact-row .drop { min-height: 44px; }
+}
+@container (max-width: 340px) {
+  .research-values { grid-template-columns: minmax(0,1fr); }
+  #task-form .fact-row { grid-template-areas: "fid drop" "name name" "value value" "unit unit" "source source" "time time" "available available"; }
+}
+@container (max-width: 540px) {
+  #evaluation-fields .grid-2 { grid-template-columns: minmax(0,1fr); }
+  #evaluation-fields input { min-width: 0; }
+  #p-clear-direction { grid-column: 1 / -1; }
+}
+#report-inspector:has(#analysis-pane-input:not([hidden])) {
+  scroll-padding-top: calc(var(--desktop-report-header,120px) + 34px);
+  scroll-padding-bottom: 12px;
+}
+@media (max-width: 760px) {
+  #report-inspector .inspector-head { padding-block: 8px; height: 68px; margin-bottom: 0; }
+  #report-inspector .analysis-tabs { top: 48px; padding: 0 0 8px; }
+  #report-inspector .analysis-tabs button { min-height: 44px; }
+  #report-inspector:has(#analysis-pane-input:not([hidden])) { scroll-padding-top: 128px; }
+}

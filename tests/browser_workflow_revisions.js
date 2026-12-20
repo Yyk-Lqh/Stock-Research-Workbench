@@ -133,6 +133,11 @@
     press(runs,'设为对照');
     choose(tasks.filing);
     await wait(()=>runs.querySelector('[data-diagnostic=quote]')?.textContent.includes('原为已完成'),'运行差异');
+    const diff=runs.querySelector('select[aria-label="筛选运行节点"]');
+    diff.value='changed';diff.dispatchEvent(new Event('change'));
+    assert(!runs.querySelector('[data-diagnostic=quote]').hidden && !runs.querySelector('[data-diagnostic=report]').hidden &&
+      runs.querySelector('[data-diagnostic=start]').hidden, '差异筛选应识别上游变化并忽略纯耗时波动');
+    diff.value='all';diff.dispatchEvent(new Event('change'));
     const search=runs.querySelector('input[type=search]');
     search.value=tasks.filing;
     search.dispatchEvent(new Event('input'));

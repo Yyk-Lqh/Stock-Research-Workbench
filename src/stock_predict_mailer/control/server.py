@@ -37,7 +37,7 @@ from .forecast_views import listing as forecast_listing
 from .knowledge_rag import generate_answer
 from .market_feed import MarketFeed
 from .memory import MEMORY_KINDS
-from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, require_mode, task_mode, with_task_mode
+from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, TASK_READABLE_SQL, require_mode, task_mode, with_task_mode
 from .orchestrator import Orchestrator
 from .recent_research import archive as report_archive
 from .recent_research import listing as recent_research
@@ -67,6 +67,9 @@ CONSOLE_ASSETS = {
     "/analysis-check.css": ("analysis-check.css", "text/css; charset=utf-8"),
     "/common-tools.css": ("common-tools.css", "text/css; charset=utf-8"),
     "/market-settings.css": ("market-settings.css", "text/css; charset=utf-8"),
+    "/forecast-review.css": ("forecast-review.css", "text/css; charset=utf-8"),
+    "/research-draft.css": ("research-draft.css", "text/css; charset=utf-8"),
+    "/knowledge.css": ("knowledge.css", "text/css; charset=utf-8"),
     "/research-home.css": ("research-home.css", "text/css; charset=utf-8"),
     "/report-center.css": ("report-center.css", "text/css; charset=utf-8"),
     "/workflow-templates.css": ("workflow-templates.css", "text/css; charset=utf-8"),
@@ -577,8 +580,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             rows = con.execute(
                                 "SELECT t.rowid,t.body FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id "
                                 "WHERE t.rowid<? AND (m.owner IS NULL OR m.owner=?) "
-                                f"AND {TASK_MODE_SQL}='professional' "
-                                "AND json_extract(t.body,'$.contextId')=t.id ORDER BY t.rowid DESC LIMIT 31",
+                                f"AND CASE WHEN {TASK_READABLE_SQL} THEN {TASK_MODE_SQL}='professional' "
+                                "AND json_extract(t.body,'$.contextId')=t.id END ORDER BY t.rowid DESC LIMIT 31",
                                 (before, owner),
                             ).fetchall()
                         items = []
@@ -596,6 +599,14 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     if method != "GET" or len(parts) != 2:
                         raise ServiceError("NOT_FOUND", "预测列表仅支持只读查询")
                     query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if "review" in query:
+                        from .forecast_review import review
+
+                        if self.request_mode() != STANDARD:
+                            raise ServiceError("FORBIDDEN", "个人预测复盘仅在普通模式可用")
+                        owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(review(store, owner, query))
+                        return
                     if set(query) - {"before", "limit", "state"} or any(len(values) != 1 for values in query.values()):
                         raise ServiceError("INVALID_INPUT", "预测列表参数无效")
                     try:
@@ -729,7 +740,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
                         found = operation(owner, **data)
                         if route == ["rag"]:
-                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id))
+                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id, owner=owner))
                         self.output(found)
                     elif len(route) == 2 and route[0] == "citations" and method == "GET":
                         self.output(kb.citation(owner, route[1]))
@@ -909,19 +920,31 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     mode = self.request_mode()
                     if len(parts) >= 3 and mode is not None:
                         require_mode(task_mode(store.task(parts[2])), mode)
-                    if method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "evaluate"]:
+                    if method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "market-observation"]:
+                        from .market_observation import query as market_observation
+
+                        if urlsplit(self.path).query:
+                            raise ServiceError("INVALID_INPUT", "行情授权须通过 JSON 请求体提供")
+                        self.output(market_observation(store, parts[2], self.body(), scope=(owner, mode)))
+                    elif method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "evaluate"]:
                         require_mode(task_mode(store.task(parts[2])), self.request_mode(write=True))
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "评估参数须通过 JSON 请求体提供")
-                        self.output(forecast_evaluate(store, parts[2], self.body()))
+                        self.output(forecast_evaluate(store, parts[2], self.body(), scope=(owner, self.request_mode(write=True))))
                     elif method == "POST" and len(parts) == 5 and parts[3:] == ["forecast", "preview"]:
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "预览参数须通过 JSON 请求体提供")
-                        self.output(forecast_preview(store, parts[2], self.body()))
+                        self.output(forecast_preview(store, parts[2], self.body(), scope=(owner, mode)))
                     elif method == "GET" and len(parts) == 4 and parts[3] == "forecast":
                         if urlsplit(self.path).query:
                             raise ServiceError("INVALID_INPUT", "任务预测详情不接受查询参数")
-                        self.output({**forecast_detail(store, parts[2]), "mode": task_mode(store.task(parts[2]))})
+                        view = forecast_detail(store, parts[2], scope=(owner, mode))
+                        if owner and mode == STANDARD:
+                            from ..agent_service.contracts import instant
+                            from .market_observation import eligible
+
+                            view["market_observation"] = eligible(view["record"], instant(view["as_of"]))
+                        self.output(view)
                     elif method == "POST" and len(parts) == 2:
                         from .workflow_values import dataflow, needs_knowledge
                         from .workflow_wiring import ancestor_graph, draft_graph
@@ -956,8 +979,8 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             rows = con.execute(
                                 "SELECT t.rowid,t.body FROM tasks t LEFT JOIN memory_tasks m ON m.task=t.id "
                                 f"WHERE t.rowid{compare}? AND (m.owner IS NULL OR m.owner=?) "
-                                f"AND (? IS NULL OR {TASK_MODE_SQL}=?) "
-                                "AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL "
+                                f"AND CASE WHEN {TASK_READABLE_SQL} THEN (? IS NULL OR {TASK_MODE_SQL}=?) "
+                                "AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL END "
                                 f"ORDER BY t.rowid {order} LIMIT ?", (cursor, owner, mode, mode, limit + 1)
                             ).fetchall()
                         body = {"items": [with_task_mode(json.loads(r[1])) for r in rows[:limit]]}
@@ -1183,7 +1206,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     raise ServiceError("NOT_FOUND", "配置接口不存在")
             except ServiceError as exc:
                 statuses = {"FORBIDDEN": 403, "PERMISSION_DENIED": 403, "NOT_FOUND": 404,
-                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409,
+                            "TASK_CONFLICT": 409, "MEMORY_CONFLICT": 409, "MARKET_CANDIDATE_EXPIRED": 409,
                             "LABEL_SOURCE_CHANGED": 409, "LABEL_VERSION_PENDING": 409}
                 status = statuses.get(exc.code, 400)
                 if guarded_console_mutation and status in (403, 404):

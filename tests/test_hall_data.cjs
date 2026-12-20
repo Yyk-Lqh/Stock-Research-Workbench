@@ -14,6 +14,25 @@ assert.equal(relayFeed.market.session,'delayed','relay session reaches the wall'
 const relaySnapshot=relayFeed.market;relayFeed.stale();assert.equal(relayFeed.status(),'stale','relay silence is visible');assert.equal(relayFeed.market,relaySnapshot,'stale keeps the last snapshot');
 assert.equal(new Feed().market.session,undefined,'missing data has no market session');
 assert.equal(normalize({...live,session:'invented'}).session,undefined,'unknown session values are dropped');
+const provenance={...live,demo:true,fallback:true,history_stale:true,history_source:'日线样例',
+  oldest_at:live.as_of,collected_at:live.as_of,history_collected_at:'2026-11-12T16:00:00Z',
+  quotes:[{...live.quotes[0],observed_at:live.as_of}]};
+const simulated=normalize(provenance);
+assert.equal(simulated.demo,true,'演示标记必须穿过展示层');
+assert.equal(simulated.fallback,true);
+assert.equal(simulated.history_stale,true);
+assert.equal(simulated.history_source,'日线样例');
+assert.equal(Date.parse(simulated.oldest_at),Date.parse(live.as_of));
+assert.equal(Date.parse(simulated.quotes[0].observed_at),Date.parse(live.as_of));
+assert.equal(Date.parse(simulated.collected_at),Date.parse(live.as_of));
+assert.equal(Date.parse(simulated.history_collected_at),Date.parse(provenance.history_collected_at));
+for (const bad of [{demo:'false'},{fallback:'false'},{history_stale:1},{collected_at:'yesterday'},
+  {oldest_at:'2026-11-14T00:00:00Z'},{quotes:[{...live.quotes[0],observed_at:'later'}]}])
+  assert.throws(()=>normalize({...provenance,...bad}));
+const cleared=new Feed();
+cleared.receive(provenance);cleared.unavailable();
+assert.equal(cleared.market.quotes.length,0,'停用行情源需要清理展示数据');
+assert.equal(cleared.market.as_of,null);
 feed.disconnect();assert.equal(feed.connection,'disconnected');assert.equal(feed.market,snapshot,'disconnect retains exact last quote snapshot and time');
 assert.throws(()=>feed.receive({...live,source:''}));assert.equal(feed.market,snapshot,'invalid update cannot replace last data');
 const task={id:'task1',metadata:{request:{subject:'FIXTURE',horizon:{value:5,unit:'trading_days'},direction:'up',value:11,confidence:.7}},status:{state:'working'}};

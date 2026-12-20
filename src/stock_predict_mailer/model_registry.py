@@ -9,8 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from . import dataset_auth
-from .calendar import market_context
-from .contracts import contract_id, dataset_compatible, prepare_rows, validate_contract
+from .contracts import contract_id, dataset_context, prepare_rows, validate_contract
 from .core import Config, atomic_write, connect, digest, now, write_json
 from .data import load_snapshot
 from .native_models import ARTIFACTS, LOADABLE, fit_native, native_predict
@@ -108,8 +107,7 @@ def train_platform(cfg: Config, snapshot: str, contract: dict, cutoff: str, algo
     if denied is not None:
         raise ValueError("snapshot is not authorized for platform training; uploaded user data is not auto-authorized "
                          "(the owner may grant it with dataset-authorize --platform)")
-    dataset_compatible(data_manifest, contract, allow_unverified_real)
-    sessions, actions = market_context(cfg, contract)
+    sessions, actions = dataset_context(cfg, data_manifest, contract, allow_unverified_real)
     _, rows = prepare_rows(raw, contract, cutoff, sessions=sessions, actions=actions)
     dates = {row["date"] for row in rows}
     if len(dates) < 60 or len({row["security_id"] for row in rows}) < 3:
@@ -145,8 +143,7 @@ def train_platform(cfg: Config, snapshot: str, contract: dict, cutoff: str, algo
 def evaluate_model(cfg: Config, model_version: str, snapshot: str, cutoff: str, *, allow_unverified_real: bool = False) -> dict:
     manifest, payload, _ = get_model(cfg, model_version)
     data_manifest, raw = load_snapshot(cfg, snapshot)
-    dataset_compatible(data_manifest, manifest["contract"], allow_unverified_real)
-    sessions, actions = market_context(cfg, manifest["contract"])
+    sessions, actions = dataset_context(cfg, data_manifest, manifest["contract"], allow_unverified_real)
     _, all_rows = prepare_rows(raw, manifest["contract"], cutoff, sessions=sessions, actions=actions)
     rows = [row for row in all_rows if row["date"] > manifest["train_label_end"]]
     if len({row["date"] for row in rows}) < 30:
@@ -308,8 +305,7 @@ def predict_snapshot(cfg: Config, snapshot: str, cutoff: str, model_version: str
             raise ValueError("prediction requires published model and explicit demo allowance")
         channel = state["channel"]
     data_manifest, raw = load_snapshot(cfg, snapshot)
-    dataset_compatible(data_manifest, manifest["contract"])
-    sessions, actions = market_context(cfg, manifest["contract"])
+    sessions, actions = dataset_context(cfg, data_manifest, manifest["contract"])
     features, _ = prepare_rows(raw, manifest["contract"], cutoff, sessions=sessions, actions=actions)
     if not features:
         raise ValueError("no feature-complete rows available at the requested cutoff")

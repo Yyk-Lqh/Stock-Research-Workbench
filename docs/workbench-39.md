@@ -1,5 +1,7 @@
 # 39 · 专业画布多选与定位
 
+**2026-12-19 补充**　修复保存后旧目录覆盖新卡片的问题。草稿连线修正后可从画布和对话运行同一版本，参见[专业工作流验收](workbench-round2-workflows.md)。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · 59a1f45 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 ## 本轮范围

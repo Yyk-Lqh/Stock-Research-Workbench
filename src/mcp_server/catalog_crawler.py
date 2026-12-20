@@ -8,6 +8,9 @@ import time
 
 import requests
 
+from stock_predict_mailer.control.market_quality import A_SHARE_PREFIXES
+from stock_predict_mailer.plugins.builtin.eastmoney import MARKET_ID
+
 from .paths import data_dir, workspace
 from .quality import (
     DEFAULT_CACHE_AGE,
@@ -35,6 +38,7 @@ PARAMS = {"timil": 1, "np": 1, "fltt": 2, "invt": 2, "fs": "b:bk0500+f:!50",
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/", "Accept": "application/json"}
 MAX_RETRY = 3
 PRICE_FIELDS = ("f2", "f15", "f16", "f17", "f18")
+PRICE_TRANSFORM = "legacy_divide_by_100"
 
 
 def _path(name):
@@ -49,6 +53,26 @@ def _build_params(pn=1):
     return dict(PARAMS, pn=pn, _=int(time.time() * 1000))
 
 
+def _market(row):
+    """Only check the stock catalog's known board prefixes, never infer an index venue."""
+    if "f13" not in row:
+        return "unverified"
+    for exchange, prefixes in A_SHARE_PREFIXES.items():
+        if row["f12"].startswith(prefixes):
+            venue = exchange.lower()
+            if str(row["f13"]) != str(MARKET_ID[venue]):
+                raise DataQualityError("INVALID_DATA", "股票目录证券代码与交易所不一致")
+            return venue
+    return "unverified"
+
+
+def _market_summary(rows):
+    counts = {"sh": 0, "sz": 0, "unverified": 0}
+    for row in rows:
+        counts[_market(row)] += 1
+    return {"market_counts": counts, "market_verified": not counts["unverified"]}
+
+
 def _rows(raw):
     if isinstance(raw, dict):
         raw = list(raw.values())
@@ -60,7 +84,8 @@ def _rows(raw):
             raise DataQualityError("INVALID_DATA", "目录字段不完整")
         row = dict(item)
         code_of(row["f12"])
-        if not isinstance(row["f14"], str) or not row["f14"].strip():
+        _market(row)
+        if not isinstance(row["f14"], str) or not row["f14"].strip() or not row["f14"].isprintable():
             raise DataQualityError("INVALID_DATA", "股票名称缺失")
         for field in (*PRICE_FIELDS, "f5"):
             row[field] = number(row[field])
@@ -69,6 +94,10 @@ def _rows(raw):
         high, low = row["f15"], row["f16"]
         if high is not None and low is not None and high < low:
             raise DataQualityError("INVALID_DATA", "最高价低于最低价")
+        for field in ("f2", "f17"):
+            price = row[field]
+            if price is not None and ((high is not None and price > high) or (low is not None and price < low)):
+                raise DataQualityError("INVALID_DATA", "现价或开盘价超出当日高低范围")
         result.append(row)
     return result
 
@@ -119,13 +148,18 @@ def _fetch_from_api():
             if len(unique) == before:
                 reason = "no_unique_progress"
                 break
+        if duplicates and reason is None:
+            # A repeated ticker may have been revised between pages even if
+            # the number of unique tickers eventually matches the advertised total.
+            reason = "duplicate_codes"
         complete = len(unique) == total and reason is None
         metadata = {"source": "eastmoney", "source_url": URL, "fetched_at": utc_now().isoformat(),
                     "source_as_of": None, "source_time_verified": False,
                     "completeness": "complete" if complete else "partial",
                     "expected_count": total, "row_count": len(unique), "pages": pages,
                     "duplicate_count": duplicates, "partial_reason": reason or (None if complete else "count_mismatch"),
-                    "price_unit": "CNY", "price_transform": "legacy_divide_by_100", "volume_unit": "source_native"}
+                    "price_unit": "CNY", "price_transform": PRICE_TRANSFORM, "price_unit_verified": False,
+                    "volume_unit": "source_native", **_market_summary(unique.values())}
         return {"cache_version": 1, "metadata": metadata, "data": {"total": total, "diff": list(unique.values())}}
 
 
@@ -174,6 +208,11 @@ def crawl_catalog(force_refresh=False, max_cache_age_seconds=DEFAULT_CACHE_AGE, 
             raise DataQualityError("INVALID_DATA", "缓存数量元数据不一致")
         if complete == "complete" and metadata["expected_count"] != len(rows):
             raise DataQualityError("INVALID_DATA", "完整快照存在数量缺口")
+        if metadata.get("price_transform", PRICE_TRANSFORM) != PRICE_TRANSFORM:
+            raise DataQualityError("INVALID_DATA", "缓存价格转换口径与目录适配器不一致")
+        if complete == "complete" and metadata.get("duplicate_count", 0):
+            complete = "partial"
+            metadata = dict(metadata, completeness=complete, partial_reason="duplicate_codes")
     result = {"ok": complete != "partial", "source": "缓存" if cached else "网络快照",
               "crawl_date": today(), "date_policy": "request_date", "stock_count": len(rows),
               "cache_state": state, "cache_age_seconds": age, "completeness": complete,
@@ -183,10 +222,10 @@ def crawl_catalog(force_refresh=False, max_cache_age_seconds=DEFAULT_CACHE_AGE, 
         return dict(result, error={"code": "PARTIAL_DATA", "message": "分页不完整，保留已有有效输出"}, metadata=metadata)
     check_cancelled()
     published = dict(metadata or {"source": "unverified_legacy_cache", "fetched_at": None,
-                                  "source_as_of": None, "volume_unit": "source_native",
-                                  "price_unit": "CNY", "price_transform": "legacy_divide_by_100"},
+                                  "source_as_of": None, "volume_unit": "source_native", "price_unit": "CNY"},
                      cache_state=state, completeness=complete, analysis_eligible=result["analysis_eligible"],
-                     request_as_of=today(), source_time_verified=False)
+                     request_as_of=today(), source_time_verified=False, price_transform=PRICE_TRANSFORM,
+                     price_unit_verified=False, **_market_summary(rows))
     if not cached:
         atomic_json(_path("CACHE_FILE"), snapshot)
     result["metadata"] = _write_csv(rows, published)

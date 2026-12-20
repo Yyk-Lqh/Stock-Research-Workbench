@@ -28,7 +28,7 @@ import baostock.common.context as bs_context
 import baostock.util.socketutil as _su
 import pandas as pd
 
-from .fundamental_snapshot import normalize_row, write_cutoff_view
+from .fundamental_snapshot import disclosure_versions, normalize_row, write_cutoff_view
 from .paths import data_dir
 from .quality import (
     DataQualityError,
@@ -248,6 +248,10 @@ def _query(func, symbol, year, quarter, tag):
             out = {}
             while rs.next():
                 row = dict(zip(rs.fields, rs.get_row_data(), strict=True))
+                if row.get("code", symbol) != symbol:
+                    raise DataQualityError("INVALID_DATA", "财报查询返回了其他证券的记录")
+                if row["statDate"] in out and out[row["statDate"]] != row:
+                    raise DataQualityError("DATA_CONFLICT", "同一报告期存在不同的查询记录")
                 out[row['statDate']] = row
             return out
         last = f'{rs.error_code}: {rs.error_msg}'
@@ -341,13 +345,16 @@ def _load_existing():
 
 
 def _save(rows):
-    df = rows if isinstance(rows, pd.DataFrame) else pd.DataFrame(rows)
+    renamed = isinstance(rows, pd.DataFrame) and "pub_date" in rows.columns
+    if isinstance(rows, pd.DataFrame):
+        frame = rows.rename(columns=INVERSE_MAP)
+        rows = frame.astype(object).where(frame.notna(), None).to_dict("records")
+    metrics = [name for name in RENAME_MAP if name != "pubDate"]
+    normalized = (normalize_row(row, metrics) for row in rows)
+    df = pd.DataFrame(disclosure_versions(normalized, metrics))
     if not df.empty:
-        if 'code' in df.columns and 'report_date' in df.columns:
-            df = df.drop_duplicates(subset=['code', 'report_date'],
-                                    keep='last')
-            df = df.sort_values(['code', 'report_date'],
-                                kind='stable').reset_index(drop=True)
+        if renamed:
+            df = df.rename(columns=RENAME_MAP)
         write_snapshot(_path('OUTPUT_FILE'), df.to_csv(index=False).encode('utf-8-sig'),
                        {'source': 'baostock', 'generated_at': utc_now().isoformat(), 'fetched_at': None,
                         'completeness': 'unknown', 'row_count': len(df), 'point_in_time_verified': False})

@@ -27,7 +27,9 @@ import sys
 from pathlib import Path
 
 from ..agent_service.contracts import ServiceError, utcnow
+from ..core import timestamp
 from ..knowledge_api import open_store
+from .availability import visible_version
 from .service import RETRIEVAL_MODES, day, domain, stock_codes
 
 CASE_KEYS = {"id", "query", "as_of", "start_date", "stock_code", "entity", "preset", "retrieval", "expect", "note", "critical"}
@@ -183,14 +185,22 @@ def _resolution(case, corpus):
     return missing or None
 
 
-def _leaks(items, as_of):
+def _leaks(items, as_of, *, cutoff_at=None, prior_day_only=False):
     """Chunks that should have been excluded by the point-in-time filter."""
     found = []
+    try:
+        cutoff = timestamp(cutoff_at) if cutoff_at is not None else None
+        valid_window = cutoff is None or cutoff.date().isoformat() == as_of
+    except (ValueError, TypeError, OverflowError):
+        cutoff, valid_window = None, False
     for item in items:
-        meta = item["metadata"]
-        if meta["available_date"] > as_of or (meta["document_date"] and meta["document_date"] > as_of):
-            found.append({"citation_id": item["citation_id"], "available_date": meta["available_date"],
-                          "document_date": meta["document_date"], "as_of": as_of})
+        meta = item.get("metadata")
+        if not valid_window or visible_version(meta, as_of, cutoff, prior_day_only) is None:
+            meta = meta if isinstance(meta, dict) else {}
+            found.append({"citation_id": item["citation_id"], "available_date": meta.get("available_date"),
+                          "document_date": meta.get("document_date"), "as_of": as_of,
+                          **({"data_date": meta["data_date"]} if meta.get("data_date") else {}),
+                          **({"cutoff_at": cutoff_at} if cutoff_at else {})})
     return found
 
 
@@ -233,7 +243,8 @@ def _score(kb, owner, case, *, limit, answer):
             "status": "pass" if all(checks.values()) else "fail", "checks": checks,
             "mrr": None if expect["no_hits"] else 1 / (rank + 1) if rank is not None else 0.0, "recall": recall,
             "hit_slots": hit_slots, "missing_keywords": [word for word in expect["keywords"] if squash(word) not in text],
-            "leaks": _leaks(items, found["as_of"]),
+            "leaks": _leaks(items, case["as_of"], cutoff_at=found.get("cutoff_at"),
+                            prior_day_only=found.get("prior_day_only", False)),
             "top": [{"logical": item["logical"], "citation_id": item["citation_id"], "score": round(item["score"], 6),
                      "ranking": item["ranking"]} for item in items[:TOP_SHOWN]]}
 

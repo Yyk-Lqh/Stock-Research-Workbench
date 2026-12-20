@@ -31,8 +31,7 @@ import numpy as np
 from scipy.stats import rankdata
 
 from . import dataset_auth
-from .calendar import market_context
-from .contracts import contract_id, dataset_compatible, prepare_rows, validate_contract
+from .contracts import contract_id, dataset_context, prepare_rows, validate_contract
 from .core import Config, atomic_write, connect, digest, now, timestamp, write_json
 from .data import load_snapshot
 from .model_registry import get_model, identifier, model_scores, owner_key, personal_model_folder
@@ -180,8 +179,7 @@ def submit_training(cfg: Config, parent_version: str, snapshot: str, cutoff: str
     rounds = additional_rounds if method == "continue_train" else 0
     dataset_auth.require(cfg, snapshot, "personal_training")
     data_manifest, raw = load_snapshot(cfg, snapshot)
-    dataset_compatible(data_manifest, parent["contract"], allow_unverified_real)
-    sessions, actions = market_context(cfg, parent["contract"])
+    sessions, actions = dataset_context(cfg, data_manifest, parent["contract"], allow_unverified_real)
     features, rows = prepare_rows(raw, parent["contract"], cutoff, sessions=sessions, actions=actions)
     dates = {row["date"] for row in rows}
     securities = {row["security_id"] for row in rows}
@@ -616,8 +614,7 @@ def compare_models(cfg: Config, candidate_version: str, baseline_version: str, s
     if candidate["algorithm"] not in LOADABLE or baseline["algorithm"] not in LOADABLE:
         raise ValueError("unsupported model algorithm")
     data_manifest, raw = load_snapshot(cfg, snapshot)
-    dataset_compatible(data_manifest, candidate["contract"])
-    sessions, actions = market_context(cfg, candidate["contract"])
+    sessions, actions = dataset_context(cfg, data_manifest, candidate["contract"])
     _, rows = prepare_rows(raw, candidate["contract"], cutoff, sessions=sessions, actions=actions)
     boundary = max(candidate["train_label_end"], baseline["train_label_end"])
     test = [row for row in rows if row["date"] > boundary]

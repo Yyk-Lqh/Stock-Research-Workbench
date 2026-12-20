@@ -5,7 +5,7 @@ from datetime import date
 
 from ..agent_service.contracts import ServiceError
 from .execution import tool_counts
-from .modes import MODES, TASK_MODE_SQL
+from .modes import MODES, TOOL_TASK_SQL
 from .store import HISTORY_INDEX
 
 SOURCES = ("mcp", "local", "market", "http", "check", "chart", "report", "mail")
@@ -49,14 +49,19 @@ def _filters(args):
     return "".join(terms), params
 
 
+# Check the JSON types before extraction. SQLite also returns text for objects
+# and arrays, and represents JSON booleans as 0/1 in ordinary result columns.
 EVENT_COLUMNS = """
-    SELECT seq, task_id, json_extract(body,'$.timestamp') AS stamp,
-           json_extract(body,'$.step') AS step, json_extract(body,'$.status') AS status,
-           json_extract(body,'$.duration_ms') AS duration, json_extract(body,'$.attempt') AS attempt,
+    SELECT seq, task_id,
+           CASE WHEN json_type(body,'$.timestamp')='text' THEN json_extract(body,'$.timestamp') END AS stamp,
+           CASE WHEN json_type(body,'$.step')='text' THEN json_extract(body,'$.step') END AS step,
+           json_extract(body,'$.status') AS status,
+           CASE WHEN json_type(body,'$.duration_ms')='integer' THEN json_extract(body,'$.duration_ms') END AS duration,
+           CASE WHEN json_type(body,'$.attempt')='integer' THEN json_extract(body,'$.attempt') END AS attempt,
            json_extract(body,'$.code') AS code,
            CASE WHEN json_extract(body,'$.kind')='mail' THEN 'mail'
                 WHEN json_extract(body,'$.transport')='http' THEN 'http'
-                ELSE json_extract(body,'$.tool') END AS binding,
+                WHEN json_type(body,'$.tool')='text' THEN json_extract(body,'$.tool') END AS binding,
            CASE WHEN json_extract(body,'$.kind')='mail' THEN 'mail'
                 WHEN json_extract(body,'$.transport') IS NULL AND json_extract(body,'$.provider') IS NOT NULL
                     THEN 'mcp'
@@ -71,23 +76,28 @@ AGENT_RECEIPT = """
            CASE WHEN json_valid(a.body) THEN CASE
              WHEN json_extract(a.body,'$.kind')='agent_tool' AND json_extract(a.body,'$.tool')=p.binding
                   AND json_extract(a.body,'$.step')=p.step AND json_extract(a.body,'$.status')=p.status
-             THEN json_array(json_extract(a.body,'$.iteration'),json_array_length(a.body,'$.input_keys'),
-                             json_array_length(a.body,'$.output_keys'),json_extract(a.body,'$.strategy'),
-                             json_extract(a.body,'$.order')) END END
+                  AND json_type(a.body,'$.iteration')='integer'
+             THEN json_array(json_extract(a.body,'$.iteration'),
+                             CASE WHEN json_type(a.body,'$.input_keys')='array' THEN json_array_length(a.body,'$.input_keys') END,
+                             CASE WHEN json_type(a.body,'$.output_keys')='array' THEN json_array_length(a.body,'$.output_keys') END,
+                             json_extract(a.body,'$.strategy'),
+                             CASE WHEN json_type(a.body,'$.order')='integer' THEN json_extract(a.body,'$.order') END) END END
 """
 NEXT_EVENT = """
     LEFT JOIN task_events a ON a.seq=(SELECT min(seq) FROM task_events WHERE task_id=p.task_id AND seq>p.seq)
 """
 
 DETAILS = f"""
-    SELECT p.*,json_extract(t.body,'$.metadata.workflow.flow.id'),
-           json_extract(t.body,'$.metadata.workflow.flow.revision'),
+    SELECT p.*,CASE WHEN json_type(t.body,'$.metadata.workflow.flow.id')='text'
+                    THEN json_extract(t.body,'$.metadata.workflow.flow.id') END,
+           CASE WHEN json_type(t.body,'$.metadata.workflow.flow.revision')='text'
+                THEN json_extract(t.body,'$.metadata.workflow.flow.revision') END,
            (SELECT c.value FROM json_each(t.body,'$.metadata.workflow.graph.nodes') n,
                                  json_each(n.value,'$.data.config.contracts') c
             WHERE n.type='object' AND json_extract(n.value,'$.id')=p.step AND c.key=p.binding LIMIT 1),
            (SELECT json_group_array(DISTINCT json_extract(g.value,'$.target'))
             FROM json_each(t.body,'$.metadata.workflow.graph.edges') g
-            WHERE g.type='object' AND json_extract(g.value,'$.source')=p.step),
+            WHERE g.type='object' AND json_extract(g.value,'$.source')=p.step AND json_type(g.value,'$.target')='text'),
            {AGENT_RECEIPT},
            CASE WHEN json_type(event.body,'$.tool_counts')='object'
                   THEN json_extract(event.body,'$.tool_counts') END
@@ -100,8 +110,8 @@ DETAILS = f"""
 
 def attempt_fields(stamp, source, binding, state, duration, attempt, code, agent):
     item = {"timestamp": stamp, "source": source, "binding": binding, "status": state,
-            "duration_ms": duration if type(duration) is int else None,
-            "attempt": attempt if type(attempt) is int else None,
+            "duration_ms": duration if type(duration) is int and duration >= 0 else None,
+            "attempt": attempt if type(attempt) is int and attempt > 0 else None,
             "code": code if isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]{0,63}", code) else None}
     if agent:
         turn, inputs, outputs, strategy, order = json.loads(agent)
@@ -174,11 +184,11 @@ def page(store, owner, mode, query):
     if usage:
         scope = f"""WHERE e.task_id IN (
             SELECT t.id FROM memory_tasks m JOIN tasks t ON t.id=m.task
-            WHERE m.owner=? AND {TASK_MODE_SQL}=?
+            WHERE m.owner=? AND {TOOL_TASK_SQL}
         )"""
     else:
         scope = f"""JOIN memory_tasks m ON m.task=e.task_id JOIN tasks t ON t.id=e.task_id
-            WHERE m.owner=? AND {TASK_MODE_SQL}=?"""
+            WHERE m.owner=? AND {TOOL_TASK_SQL}"""
     # Reject unmatched bindings before extracting the rest of the event.
     search = ""
     values = [before, owner, mode]

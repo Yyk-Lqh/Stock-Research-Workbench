@@ -136,6 +136,7 @@
     ComposerControls.close();
     symbol('000001.SZ');
     symbol('600519.SH');
+    assert(AnalysisInput.currentPrediction()?.value==null && !$('p-value').value,'更换证券后仍沿用原预测数值');
     await choose();
     await wait(() => !field(market)?.checked && $('composer-popover').textContent.includes('需要重新授权'),
       'renewed consent after manual edits');

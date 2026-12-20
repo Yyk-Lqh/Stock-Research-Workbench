@@ -10,8 +10,11 @@
 <link rel="stylesheet" href="/tools.css">
 <link rel="stylesheet" href="/workflow-templates.css">
 <link rel="stylesheet" href="/research-home.css">
+<link rel="stylesheet" href="/forecast-review.css">
 <link rel="stylesheet" href="/market-settings.css">
 <link rel="stylesheet" href="/analysis-check.css">
+<link rel="stylesheet" href="/research-draft.css">
+<link rel="stylesheet" href="/knowledge.css">
 <link rel="stylesheet" href="/common-tools.css">
 <link rel="stylesheet" href="/report-center.css">
 <link rel="stylesheet" href="/report-comparison.css">
@@ -215,6 +218,14 @@
         <button id="home-sources" class="home-config-link" type="button" aria-haspopup="dialog"><span>数据源设置</span><strong id="home-feed"></strong><span aria-hidden="true">›</span></button>
       </div>
     </div>
+    <section class="home-card home-review" aria-labelledby="home-review-title">
+      <header><h2 id="home-review-title">预测复盘</h2>
+        <button type="button" id="home-review" class="home-link">查看个人预测 ›</button>
+      </header>
+      <div id="home-summary"></div>
+      <p class="hint" role="status" id="home-summary-status"></p>
+      <button type="button" id="home-summary-retry" class="btn" hidden>重新加载复盘</button>
+    </section>
     <div class="home-columns">
       <section class="home-card" aria-labelledby="home-latest-title">
         <header><h2 id="home-latest-title">最近报告</h2>
@@ -513,8 +524,12 @@
           <span id="draft-text"></span>
           <button type="button" id="draft-clear" class="btn tiny">清空，从头填</button>
         </div>
+        <section id="research-guide" aria-label="本轮研究">
+          <div><strong id="research-title">本轮研究</strong><p id="research-help" class="hint"></p></div>
+          <button id="research-next" class="btn tiny" type="button">填写预测</button>
+        </section>
         <div class="card analysis-prediction">
-          <p class="hint">来自上游模型，本系统不复核数值。</p>
+          <p class="hint">预测模型给出方向或数值。分析模型负责解读证据，可在对话栏选择模型与专家。</p>
           <div class="analysis-prediction-fields">
             <label class="field"><span>标的代码</span><input id="p-subject" autocomplete="off" required></label>
             <label class="field"><span>上游模型版本</span><input id="p-model-version" autocomplete="off" required></label>
@@ -528,6 +543,11 @@
             </fieldset>
           </div>
           <p id="numeric-prediction" class="hint" hidden></p>
+          <div class="research-values">
+            <label class="field"><span>预测数值 <em>可留空</em></span><input id="p-value" type="number" step="any" placeholder="按上游预测填写"></label>
+            <label class="field"><span>数值单位</span><input id="p-unit" maxlength="1000" placeholder="例如 CNY"></label>
+            <button class="btn tiny" id="p-clear-direction" type="button">清除方向</button>
+          </div>
 
           <div class="analysis-prediction-fields analysis-prediction-meta">
             <label class="field"><span>周期长度</span><input id="p-horizon-value" type="number" min="1" max="365" value="5"></label>
@@ -542,7 +562,8 @@
             <label class="field analysis-expiry"><span>有效期至</span><input id="p-valid-until" type="datetime-local"></label>
           </div>
 
-          <p class="hint">置信度留空时，报告会标为「未提供」。有效期须晚于当前时间。</p>
+          <p class="hint" id="prediction-issued"></p>
+          <p class="hint">方向与数值至少填写一项。预测有效期须晚于现在，和复盘的目标时点分开填写。</p>
           <label class="check"><input id="p-synthetic" type="checkbox"> 这份预测来自 Mock 或合成数据（synthetic）</label>
           <div class="analysis-prediction-actions">
             <label class="analysis-data-import">
@@ -564,7 +585,7 @@
         <div class="card">
           <div class="section-head">
             <span class="hint" id="fact-count">0 条</span>
-            <span class="hint">填写每条事实的来源和观测时间。报告会注明所填来源。</span>
+            <span class="hint">填写来源及本机时区的观测、可用时间。归档只使用预测生成时已公开的事实。</span>
             <button type="button" id="fact-add" class="btn quiet">添加一条</button>
           </div>
           <div class="facts" id="facts"></div>
@@ -576,6 +597,12 @@
           <p class="hint mt-10">固定目标、口径与基准，之后才能核对结果。每轮单独启用；修改预测后需重新填写。</p>
           <fieldset id="evaluation-fields" class="plain-fieldset stack mt-14" hidden disabled>
             <legend>本轮评价定义</legend>
+            <div class="research-basis">
+              <button id="evaluation-close" type="button" class="btn tiny">按不复权收盘价补全空项</button>
+              <p class="hint">使用上海时间和 CNY。小时周期按生成时点推算，交易日周期请先给出日历。仍需核对交易日和基准来源。</p>
+              <label class="field"><span>本轮可用的数值事实</span><select id="evaluation-fact"></select></label>
+              <button id="evaluation-use-fact" type="button" class="btn tiny">用所选事实填写基准</button>
+            </div>
             <label class="field"><span>导入评价定义 JSON</span><input id="evaluation-import" type="file" accept=".json,application/json"></label>
             <div class="grid-2">
               <label class="field"><span>目标时点（含时区）</span><input id="evaluation-target" placeholder="2026-12-01T15:00:00+08:00"></label>
@@ -802,11 +829,28 @@
     </section>
     <section id="record-detail" class="card" tabindex="-1" aria-label="任务详情" hidden></section>
     <section id="forecast-records" class="forecast-records" aria-labelledby="forecast-records-title" hidden>
-      <div class="section-head"><h2 id="forecast-records-title">预测归档</h2><button id="forecast-refresh" type="button" class="btn quiet">刷新预测</button></div>
-      <p class="hint">到期后提交匹配的观测数据即可评估。</p>
+      <div class="section-head">
+        <h2 id="forecast-records-title">预测归档</h2>
+        <button id="forecast-refresh" type="button" class="btn quiet">刷新预测</button>
+        <button id="review-toggle" type="button" class="btn" hidden>个人预测复盘</button>
+      </div>
+      <p class="hint">到期后打开详情，填写或导入观测数据。预览后确认保存。</p>
+      <form id="review-search" role="search" aria-label="筛选个人预测" hidden>
+        <label class="field"><span>证券代码</span><input type="search" id="review-subject" maxlength="64" placeholder="全部证券"></label>
+        <label class="field"><span>预测日期从（上海）</span><input type="date" id="review-start"></label>
+        <label class="field"><span>至（含当日）</span><input type="date" id="review-end"></label>
+        <button class="btn primary" type="submit">查询</button>
+        <button class="btn" type="button" id="review-clear">重置</button>
+        <button class="btn" type="button" id="review-stats" aria-pressed="false">历史表现</button>
+      </form>
       <label class="field forecast-filter"><span>评价状态</span><select id="forecast-state"><option value="all">全部状态</option><option value="pending">待到期</option><option value="due">已到期，待观测</option><option value="evaluated">已评估</option></select></label>
-      <p id="forecast-list-status" class="hint" role="status">尚未读取</p>
+      <p id="forecast-list-status" class="hint" tabindex="-1" role="status">尚未读取</p>
       <div id="forecast-list" class="task-list"></div>
+      <div id="review-pages" hidden>
+        <button type="button" class="btn" id="review-prev">上一页</button>
+        <span id="review-page"></span>
+        <button type="button" class="btn" id="review-next">下一页</button>
+      </div>
       <button id="forecast-more" type="button" class="btn tiny mt-16" hidden>载入更早任务的预测</button>
       <section id="forecast-detail" class="card mt-16" aria-label="预测归档详情" tabindex="-1" hidden></section>
     </section>
@@ -1131,6 +1175,7 @@
 
         <div class="setting-group" data-settings-group="roles">
           <h2>主 Agent 与角色覆盖</h2>
+          <p class="hint">单个角色的费用上限与任务总预算同时生效。留空继承总额，填 0 只允许零费用调用。报告显示预留金额，实际费用请核对服务账单。</p>
           <p class="hint">模型和限额留空时继承默认设置。角色时限从补查开始，工具、模型、重试和对端轮询共用角色与任务额度，分派工具至少需要两次调用。角色限额不能提高运行边界。</p>
           <p class="hint">本机角色只能从主 Agent 的只读工具中选择。保存后，在通用分析的「本轮工具」里指定分工才会补查。移除主 Agent 授权会同时撤销对应角色权限。</p>
           <div id="role-settings"></div>

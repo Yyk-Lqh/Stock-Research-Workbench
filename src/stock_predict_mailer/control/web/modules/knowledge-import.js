@@ -226,6 +226,7 @@ window.KnowledgeImport = (() => {
       field.value = item.companyTags || '';
       field.placeholder = '可选';
       label(companiesBox, item.name, field);
+      if (entry.source === 'upload') KnowledgeTime.fields(companiesBox, item, label, () => persist(draft));
       field.oninput = () => {
         item.companyTags = field.value;
         field.setCustomValidity(invalidLabels(companyLabels(field.value)) ? '最多 40 个公司，每个不超过 100 个字符。' : '');
@@ -384,7 +385,7 @@ window.KnowledgeImport = (() => {
       if(!file.size)error='文件为空';
       else if(file.size>rules.max_file_bytes)error='文件体积超过上限';
       else if(!rules.formats.some(ext=>file.name.toLowerCase().endsWith(ext)))error='文件格式不支持';
-      return {key:id(),name:file.name,file,metadata,status:error?'invalid':'candidate',error};
+      return {key:id(),name:file.name,file,metadata:{...metadata},status:error?'invalid':'candidate',error};
     });
     keepPrevious(entry);
     entry.items=items;
@@ -544,7 +545,7 @@ window.KnowledgeImport = (() => {
           const result=item.preview
             ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags,companies,segmentation:entry.segmentation})
             : await draft.bridge.upload(item.file,{context:{...draft.bridge.context,knowledgeLibrary:target},chunkSize:entry.size,
-              segmentation:entry.segmentation, metadata:{...item.metadata,topics:tags,companies}});
+              segmentation:entry.segmentation, metadata:{...KnowledgeTime.metadata(item),topics:tags,companies}});
           item.doc=result.id;item.status=result.status;item.error=result.error_message;
         }catch(error){item.status='submit_failed';item.error=error.message;}
         refreshView(draft,entry);

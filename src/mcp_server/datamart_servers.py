@@ -4,8 +4,11 @@ import csv
 import json
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from pydantic import StrictBool, StrictInt
 
 from mcp_server import datamart_core as core
+from mcp_server import industry_history
 from mcp_server import relative_core as relative
 
 AUTO_ORDER = ("big", "small")
@@ -29,6 +32,8 @@ def _first_ok(dataset: str, call) -> str:
     targets = _targets(dataset)
     if targets is None:
         return _invalid(dataset)
+    if len(targets) == 1:
+        return call(targets[0])
     attempts = []
     for target in targets:
         raw = call(target)
@@ -37,9 +42,18 @@ def _first_ok(dataset: str, call) -> str:
         except ValueError:
             return raw
         if payload.get("ok"):
+            if payload.get("matched", payload.get("total")) != 0:
+                if not attempts:
+                    return raw
+                return json.dumps({**payload, "attempts": attempts}, ensure_ascii=False)
+            attempts.append({"dataset": target.key, "error": {"code": "NO_MATCH", "message": "没有匹配记录"}})
+            continue
+        if payload.get("error", {}).get("code") != "ARTIFACT_MISSING":
             return raw
-        attempts.append({"dataset": target.key, "error": payload.get("error"),
-                         "details": payload.get("details")})
+        attempts.append({"dataset": target.key, "error": payload["error"]})
+    if any(attempt["error"]["code"] == "NO_MATCH" for attempt in attempts):
+        return json.dumps({"ok": False, "error": {"code": "NO_MATCH", "message": "两套数据面都没有匹配记录"},
+                           "attempts": attempts}, ensure_ascii=False)
     return json.dumps({"ok": False, "error": {"code": "ARTIFACT_MISSING",
                        "message": "两套数据面都没有可用产物"}, "attempts": attempts},
                       ensure_ascii=False)
@@ -70,6 +84,14 @@ def build(port: int = 8765) -> FastMCP:
     @server.tool(description="最近交易日的截面（每只证券一行）。dataset=auto 时先大池再小池。")
     def datamart_cross_section(artifact: str = "features", top: int = 0, dataset: str = "auto") -> str:
         return _first_ok(dataset, lambda d: core.latest_cross_section(d, artifact, top))
+
+    @server.tool(description="按沪深 A 股代码、分类版本和截止时点读取用户提供的行业成分变动。"
+                             "dataset 只接受 big 或 small。翻页时携带上次的 view_id 及 next_offset。"
+                             "仅供核对，成分覆盖与来源未独立核验。",
+                 annotations=ToolAnnotations(readOnlyHint=True))
+    def datamart_industry(target: str, classification: str, as_of: str, synthetic: StrictBool, dataset: str = "big",
+                          limit: StrictInt = 50, offset: StrictInt = 0, view_id: str | None = None) -> str:
+        return industry_history.members(target, classification, as_of, synthetic, dataset, limit, offset, view_id)
 
     @server.tool(description="读模型包训练元数据（不含模型对象）。两边模型文件名不同也能自动找。")
     def datamart_model(dataset: str = "auto") -> str:
@@ -115,7 +137,7 @@ def build(port: int = 8765) -> FastMCP:
 
     @server.tool(description="相对市场跌涨名单：buy=概率最高，avoid=概率最低，all=全量，both=涨/跌各 top 只（默认 35）。"
                              "as_of=YYYY-MM-DD 时从预测缓存回看该日或更早的最近一周，否则读最新 名单_*.csv。"
-                             "with_names=True 时用股票池补股票名称。")
+                             "仅未指定 as_of 时可用当前股票池补名称。周收益不含下周标签，缺失时为空。")
     def datamart_relative_list(side: str = "both", top: int = 35, as_of: str | None = None,
                                with_names: bool = True, limit: int = 0) -> str:
         return relative.listing(side, top, as_of, with_names, limit)

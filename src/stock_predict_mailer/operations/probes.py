@@ -8,6 +8,8 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
+from ..lock_files import UnsafeLockFile, open_lock_file
+
 
 class ProbeError(Exception):
     def __init__(self, code):
@@ -65,13 +67,14 @@ def lock_state(root, relative):
     path = root / relative
     try:
         contained(root, path)
-        if not path.exists():
+        try:
+            path.lstat()
+        except FileNotFoundError:
             return "absent"
-        # POSIX flock locks the file description even when the file is empty.
-        # Windows byte-range probing still needs an existing lock byte.
-        if os.name == "nt" and path.stat().st_size == 0:
-            return "unknown"
-        with path.open("rb") as handle:
+        with open_lock_file(path, read_only=True) as handle:
+            # POSIX flock also works on empty files. Windows probes need a lock byte.
+            if os.name == "nt" and os.fstat(handle.fileno()).st_size == 0:
+                return "unknown"
             acquired = False
             try:
                 if os.name == "nt":
@@ -90,7 +93,7 @@ def lock_state(root, relative):
                         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                     else:
                         fcntl.flock(handle, fcntl.LOCK_UN)
-    except (OSError, ProbeError):
+    except (OSError, ProbeError, UnsafeLockFile):
         return "unknown"
 
 

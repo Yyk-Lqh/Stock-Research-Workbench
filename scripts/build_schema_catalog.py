@@ -75,14 +75,16 @@ def build():
     group("mail.bindings", "stock_predict_mailer/mail_core/service.py", objects={"mail_binding", "mail_alias", "mail_control"}, initialize=True)
     group("mail.archive", "stock_predict_mailer/mail_core/migration.py")
     control_module = "stock_predict_mailer/control/store.py"
-    indexes = ("task_execution_history", "personal_report_time")
+    indexes = ("task_execution_history", "personal_report_time", "personal_forecast_task", "personal_forecast_event",
+               "forecast_scope_task", "forecast_scope_event", "invalid_task_shape",
+               "task_standard_submission", "task_workflow_submission")
     base_sql = {object_name(sql): sql for sql in ddl(control_module)}
     group("control.base", control_module, exclude_objects=indexes, additions=[
         {"id": "control." + name, "object": "index:" + name, "sql": base_sql[name],
          "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True}
         for name in indexes
     ])
-    groups["control.base"]["target_revision"] = "3"
+    groups["control.base"]["target_revision"] = "6"
     memory_module = "stock_predict_mailer/control/memory.py"
     workflow_objects = {"workflow_conversations", "workflow_conversation_id"}
     memory_mode_index = "memory_owner_mode"
@@ -96,6 +98,21 @@ def build():
          "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True},
     ])
     group("control.workflow_conversations", memory_module, objects=workflow_objects)
+    # These features were introduced separately. A complete historical group can
+    # be absent, but a partial event ledger must never look ready for replay.
+    workflow_groups = {
+        "control.workflow_definitions": {"workflow_definitions", "workflow_definition_graph"},
+        "control.workflow_deleted": {"workflow_deleted"},
+        "control.workflow_schedules": {"workflow_schedules", "workflow_schedules_due"},
+        "control.workflow_webhooks": {"workflow_webhooks", "workflow_webhook_events", "workflow_webhook_digest"},
+        "control.workflow_integrations": {"workflow_integrations"},
+    }
+    for name, objects in workflow_groups.items():
+        group(name, "stock_predict_mailer/control/workflow_chat.py", objects=objects)
+        if name != "control.workflow_definitions":
+            groups[name]["requires"] = ["control.workflow_definitions"]
+    groups["control.workflow_integrations"]["requires"].append("control.workflow_webhooks")
+    group("control.workflow_pauses", "stock_predict_mailer/control/workflow_pauses.py")
     groups["control.receipts"] = {"source": "historical control/orchestrator", "ddl": ["CREATE TABLE IF NOT EXISTS mcp_mail (id TEXT PRIMARY KEY,status TEXT);"],
                                   "additions": [], "initialize_when_absent": False, "target_revision": "1"}
     group("control.knowledge_owners", "stock_predict_mailer/knowledge_api.py")
@@ -133,12 +150,13 @@ def build():
     version_tree = ast.parse((ROOT / "src/stock_predict_mailer/__init__.py").read_text(encoding="utf-8"))
     version = next(node.value.value for node in version_tree.body if isinstance(node, ast.Assign) and
                    any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets))
-    return {"schema_version": "1", "catalogue_revision": "7", "app_version": version,
+    return {"schema_version": "1", "catalogue_revision": "10", "app_version": version,
             "database_markers": {"application_id": 0x53504D31, "user_version": 1}, "groups": groups,
             "stores": {
                 "mail": {"required": ["mail.core"], "groups": ["mail.core", "mail.bindings", "mail.archive"]},
                 "control": {"required": ["control.base"], "groups": [
-                    "control.base", "control.memory", "control.workflow_conversations", "control.receipts", "control.knowledge_owners"]},
+                    "control.base", "control.memory", "control.workflow_conversations", *workflow_groups,
+                    "control.workflow_pauses", "control.receipts", "control.knowledge_owners"]},
                 "knowledge": {"required": ["knowledge.core"], "groups": [
                     "knowledge.core", "knowledge.workers", "knowledge.recall", "knowledge.libraries", "knowledge.sources"]},
                 "crawler": {"required": ["crawler.jobs"], "groups": ["crawler.jobs"]},

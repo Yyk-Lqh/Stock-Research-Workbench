@@ -8,6 +8,8 @@ from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
 
+from stock_predict_mailer.lock_files import UnsafeLockFile, open_lock_file
+
 from .quality import DataQualityError
 
 _control = ContextVar("crawler_job_control", default=None)
@@ -35,7 +37,10 @@ def workspace_lock(directory):
         return
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    stream = (directory / ".crawler.lock").open("a+b")
+    try:
+        stream = open_lock_file(directory / ".crawler.lock")
+    except UnsafeLockFile:
+        raise DataQualityError("WORKSPACE_LOCK_PATH", "采集写锁不是安全的普通文件") from None
     acquired = False
     try:
         if os.name == "nt":

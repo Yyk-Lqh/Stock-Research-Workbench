@@ -18,7 +18,8 @@
     assert(!wall.textContent.includes('小马证券分析大厅') && wall.querySelector('.market-mode') && wall.querySelector('.market-palette'),
       'Hall heading removal obscured the market status or layout controls');
     AnalysisInput.open('input');
-    const form = $('task-form'), prediction = $('prediction-editor'), sampleAction = document.querySelector('.analysis-data-toolbar button');
+    const form = $('task-form'), prediction = $('prediction-editor'), sampleAction = $('analysis-prepare-sample');
+    assert(sampleAction?.checkVisibility() && sampleAction.textContent==='准备离线示例','Missing offline sample control');
     prediction.open = true;
     assert($('p-subject').form === form && $('prediction-import').form === form &&
       prediction.contains($('relative-picker')) && prediction.contains($('prediction-template-label')),

@@ -10,6 +10,7 @@ from ..agent_service.contracts import ServiceError, decode, instant
 from ..mail_core.bindings import endpoint_snapshot
 from . import analysis_tools, finance_tools, workflow_stock
 from .analysis_experts import MARKET_EXPERTS
+from .market_quality import receipt_source
 from .workflow import check_tool
 from .workflow_agent import native_actions
 from .workflow_tools import authorized_mcp
@@ -114,12 +115,14 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
         tracking = {"on_dispatch": market_dispatch,
                     "on_return": lambda: analysis_tools.require_current(engine.store, request, binding)} if selected is not None else {}
         cutoff = instant(request["prediction"]["generated_at"])
-        value = await workflow_stock.execute(engine.store.root, {"symbol": subject, "chart": False}, budget, "main", as_of=cutoff, **tracking)
+        value = await workflow_stock.execute(engine.store.root, {"symbol": subject, "chart": False}, budget, "main",
+                                             as_of=cutoff, prediction=request["prediction"], **tracking)
         usable = value["status"] == "ok" and value.get("closes")
-        return {"status": "returned" if usable else "failed" if value["status"] == "unavailable" else "empty",
-                "source": value.get("source", label), "as_of": value.get("as_of", ""),
-                "data": {"closes": value.get("closes", [])}, "synthetic": bool(value.get("synthetic", False)),
-                **({"code": "MARKET_UNAVAILABLE"} if value["status"] == "unavailable" else {})}
+        if not usable:
+            return {"status": "failed" if value["status"] == "unavailable" else "empty", "code": "MARKET_UNAVAILABLE"}
+        return {"status": "returned", "source": receipt_source(value), "as_of": value.get("as_of", ""),
+                "data": {"closes": value["closes"], "market": value["market"]}, "synthetic": value["synthetic"],
+                **({"code": value["warning"]} if value.get("warning") else {})}
 
     sid, name = binding.split(":", 1)
     approved_endpoint = endpoint_snapshot(engine.store, sid)
@@ -146,10 +149,19 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
         arguments = analysis_tools.call_arguments(request, binding, subject)
         value = await engine.mcp.call(sid, name, arguments, role_tools=[binding],
                                       expected_endpoint=approved_endpoint, before_call=dispatch, **contract_check)
-        synthetic = value.get("synthetic")
-        if synthetic is not None and type(synthetic) is not bool:
-            raise ServiceError("INVALID_TOOL_DATA", "工具合成标记无效")
-        facts = analysis_tools.context_facts(value, arguments)[:4]
+        authorize()
+        prediction = request["prediction"]
+        incoming, _, synthetic = analysis_tools.checked_facts(value, arguments, prediction)
+        # A subject-only tool cannot accept a cutoff argument. Its output still
+        # must be screened before any fact enters expert reasoning or history.
+        cutoff = instant(prediction["generated_at"])
+        if any(instant(fact["available_at"]) > cutoff for fact in incoming):
+            raise ServiceError("TOOL_FUTURE_DATA", "专家补查包含预测生成后才可用的事实")
+        if incoming and synthetic is False and prediction["synthetic"]:
+            raise ServiceError("TOOL_SYNTHETIC_MISMATCH", "专家补查与本轮预测的合成标记不一致")
+        if incoming and synthetic is None and not prediction["synthetic"]:
+            raise ServiceError("TOOL_UNVERIFIED", "专家补查未声明资料的合成标记")
+        facts = incoming[:4]
         while facts and len(json.dumps(facts, ensure_ascii=False).encode()) > 1500:
             facts.pop()
         counts.update(argument_count=len(arguments), fact_count=len(facts))
@@ -157,7 +169,7 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
             "source": "、".join(dict.fromkeys(fact["source"] for fact in facts))[:240] or label,
             "as_of": max((fact["observed_at"] for fact in facts), default=""),
             "data": {"facts": facts},
-            "synthetic": synthetic if synthetic is not None else bool(facts) and all(f["source"].lower() == "mock" for f in facts)}
+            "synthetic": synthetic if synthetic is not None else prediction["synthetic"]}
 
 
 async def lookup(engine, alias, arguments, available, data, budget, index, request=None):
@@ -244,6 +256,8 @@ async def analyze(engine, profile, request, data, settings, budget, notes, recei
             available.pop(alias, None)
             if receipt["status"] != "returned":
                 notes.append(f"{receipt.get('code', 'EXPERT_TOOL_EMPTY')}：{receipt['tool']}未取得可用证据。")
+            elif receipt.get("code") in ("MARKET_DEMO_ONLY", "STALE_CONTEXT"):
+                notes.append(f"{receipt['code']}：日线过期或缺少完整声明，仅用于本轮合成演示。")
         if len(observations) >= MAX_LOOKUPS:
             break
         if not available:

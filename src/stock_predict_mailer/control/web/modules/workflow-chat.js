@@ -24,6 +24,12 @@ window.WorkflowChat = (() => {
     const upgrade = window.WorkflowNodeUpgrade.needsUpgrade(item.graph);
     flows.set(item.id, upgrade ? {...item, runnable:false, reason:'在画布保存新版节点后即可从这里运行。', upgrade} : item);
   }
+  function acceptSave(saved) {
+    // A pending GET may have read the previous revision before this write.
+    catalogRequest = null;
+    failedCatalog = '';
+    storeFlow({...saved, runnable:!saved.draft});
+  }
   const active = () => root && !root.hidden;
   const directoryActive = () => directoryRoot && !directoryRoot.hidden;
   const flow = () => flows.get(current);
@@ -204,7 +210,19 @@ window.WorkflowChat = (() => {
       const card = mk('article', 'wfcat-card'), head = mk('div', 'wfcat-card-head'), heading = mk('div', 'wfcat-card-heading');
       appendFlowImage(head, item, 'wfcat-image');
       const title = text(heading, 'h3', item.name); title.title = item.name;
-      const meta = text(heading, 'p', item.updated_at ? '更新于 ' + fmt(item.updated_at) : '版本 ' + item.revision.slice(0,8), 'wfcat-meta');
+      const meta = text(heading, 'p', item.updated_at ? '更新于 ' + fmt(item.updated_at) :
+        item.revision ? '版本 ' + item.revision.slice(0,8) : '版本标识无法读取', 'wfcat-meta');
+      if (item.invalid) {
+        card.dataset.invalidFlow = '';
+        head.append(heading);
+        card.append(head);
+        text(card, 'p', item.reason || '无法校验此流程。请查看可用的历史版本。', 'note warn');
+        const history = button('查看版本记录', () => showRevisions(item), 'btn tiny wfcat-versions');
+        history.setAttribute('aria-label', '查看损坏流程的历史版本');
+        card.append(history);
+        grid.append(card);
+        return;
+      }
       text(meta,'span',WorkflowNodeUI.flowName(WorkflowNodeUI.isVariable(item.graph)),'wfcat-state');
       const state = text(meta, 'span', item.upgrade?'待保存新版':item.runnable ? '可运行' : '草稿', 'wfcat-state');
       state.dataset.state = item.runnable ? 'ready' : 'invalid';
@@ -275,6 +293,7 @@ window.WorkflowChat = (() => {
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) {
       stopSpeech();
+      typedInputs?.resetConsent();
       cancelAnimationFrame(replyFrame); replyFrame=0;
       for (const dialog of root.querySelectorAll('.workflow-mail-dialog[open]')) dialog.close();
       articles.clear();
@@ -294,6 +313,7 @@ window.WorkflowChat = (() => {
     }
   }
   function enterCanvas(value, options) {
+    if (value?.invalid) { showRevisions(value); return false; }
     window.DesktopWorkbench?.setMode('focus');
     if (!window.DesktopWorkbench?.useDefinition(value || null, options)) {
       state().error = '画布尚未加载，请重试。';
@@ -344,7 +364,7 @@ window.WorkflowChat = (() => {
     const more = button('加载更早的版本', load);
     body.append(list, more, preview);
     const readVersion = revision => api(url + '/' + revision, 'GET', undefined, undefined, context);
-    let cursor, latest, baseline, selection = 0;
+    let cursor, latest, baseline, latestInvalid, selection = 0;
     const appendVersions = WorkflowRevisionCompare({
       layer, body, list, more, preview, url, context, visible, mk, button,
       reset:()=>{
@@ -360,12 +380,23 @@ window.WorkflowChat = (() => {
       try {
         const page = await api(url + (cursor ? '?before=' + cursor : ''), 'GET', undefined, undefined, context);
         if (!visible()) return;
-        latest ||= page.items[0]?.revision;
+        if (cursor == null) {
+          latest = page.items[0]?.revision;
+          latestInvalid = page.items[0]?.invalid;
+        }
         appendVersions(page.items);
         cursor = page.next_before;
-        status.textContent = item.name;
+        status.textContent = latestInvalid ? (latest ?
+          '当前版本损坏。可查看有效版本，确认恢复后会新增一个版本，保留原始记录。' :
+          '当前版本标识损坏，暂时只能查看有效记录。请从已核对的备份恢复。') : item.name;
         for (const row of page.items) {
           const currentVersion = row.revision === latest;
+          if (row.invalid || !row.revision) {
+            const warning = text(list, 'p', (currentVersion ? '当前版本损坏' : '历史版本损坏') +
+              (row.revision ? ' · ' + row.revision.slice(0, 8) : '') + ' · ' + (row.reason || '无法校验，已停用此版本。'), 'note warn');
+            warning.dataset.invalidRevision = '';
+            continue;
+          }
           const label = [
             currentVersion ? '当前' : '版本', row.revision.slice(0, 8), fmt(row.updated_at), row.name,
             row.draft ? '草稿' : '', row.restored_from ? '恢复自 ' + row.restored_from.slice(0, 8) : '',
@@ -426,10 +457,12 @@ window.WorkflowChat = (() => {
             requested = false;
           }
         };
-        preview.append(comparison);
+        if (!latestInvalid) preview.append(comparison);
+        if (!latest) return;
         const restore = button('恢复此版本', async () => {
+          if (!visible() || request !== selection || restore.disabled) return;
           if (restore.textContent === '恢复此版本') {
-            feedback.textContent = '将此版本的画布和卡片保存为新的当前版本。';
+            feedback.textContent = '将版本 ' + row.revision.slice(0, 8) + ' 的画布和卡片保存为新的当前版本。';
             restore.textContent = '确认恢复'; return;
           }
           restore.disabled = true;
@@ -439,7 +472,14 @@ window.WorkflowChat = (() => {
             if (visible()) { layer.close(); notice('已恢复流程 · ' + saved.revision.slice(0, 8)); }
             loadCatalog({reload:true});
           } catch (error) {
-            if (visible() && request === selection) feedback.textContent = error.message;
+            if (visible() && request === selection) {
+              feedback.textContent = error.message;
+              restore.textContent = '恢复此版本';
+              if (error.message.includes('WORKFLOW_CONFLICT')) {
+                feedback.append(' ', button('重新读取版本', () => { layer.close(); showRevisions(item); }));
+                return;
+              }
+            }
             restore.disabled = false;
           }
         }, 'btn primary');
@@ -471,7 +511,7 @@ window.WorkflowChat = (() => {
       try {
         const saved = await api(path(item.id), 'PUT', values, undefined, context);
         if (!AnalysisMode.sameOwner(context)) return;
-        storeFlow({...saved,runnable:!saved.draft});
+        acceptSave(saved);
         if (AnalysisMode.current(context) && layer.open) { layer.close(); renderDirectory(); }
         else if (directoryActive()) loadCatalog({reload:true});
       } catch (error) {
@@ -561,6 +601,11 @@ window.WorkflowChat = (() => {
     const host = el('definition');
     host.replaceChildren();
     if (!item) { text(host, 'p', '选择后可查看流程说明与版本。', 'hint wfchat-aside-note'); return; }
+    if (item.invalid) {
+      text(host, 'p', item.reason || '版本无法校验', 'note warn');
+      host.append(button('查看版本记录', () => showRevisions(item)));
+      return;
+    }
     const heading = mk('div', 'wfchat-flow-heading'), details = mk('div');
     appendFlowImage(heading, item);
     text(details, 'h3', item.name).title = item.name;
@@ -762,19 +807,39 @@ window.WorkflowChat = (() => {
     if (retry) {
       const feedback = text(body, 'p', '', 'hint');
       feedback.role = 'status';
+      let consent;
+      if(entry.input.parameters?.share===true) {
+        const packet=mk('details','wfchat-output');
+        text(packet,'summary','核对将再次共享的原始参数');
+        text(packet,'pre',JSON.stringify(entry.input.parameters,null,2));
+        const label=mk('label');
+        consent=mk('input');
+        consent.type='checkbox';
+        consent.autocomplete='off';
+        label.append(consent,' 同意本次重试再次将原材料交给模型');
+        const row=mk('p');
+        row.append(label);
+        body.append(packet,row);
+      }
       body.append(button('确认新建任务', () => {
         if (!visible()) return;
+        if(consent && !consent.checked) {
+          feedback.textContent='请先确认本次共享，或关闭窗口返回对话。';
+          consent.focus();
+          return;
+        }
         if (el('send').disabled || state().viewing || state().pending) {
           feedback.textContent = '当前无法提交，请返回对话检查待确认的提交和运行状态。';
           return;
         }
         layer.close();
-        send(entry);
+        send(entry,consent?.checked);
       }, 'btn primary'));
     }
   }
-  async function send(retryEntry = null) {
+  async function send(retryEntry = null, shared = false) {
     if (retryEntry && (retryEntry.flowId !== current || state().pending || !retryEntry.receipt?.version)) return;
+    if(retryEntry?.input?.parameters?.share===true && !shared)return reviewRun(retryEntry,true);
     const id = current, item = flow(), data = state();
     if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
@@ -792,6 +857,7 @@ window.WorkflowChat = (() => {
         const {knowledge_scope, ...runChoices} = picked;
         data.pending = {knowledgeScope:knowledge_scope || el('knowledge').value, fromDraft:!retryEntry, body:{revision:retryEntry?.receipt?.version || item.revision,
           key:crypto.randomUUID(), message, parameters, ...runChoices}};
+        typedInputs?.resetConsent();
         persist(id);
       } catch (error) { data.error = error.message; renderFeedback(); return; }
     }
@@ -931,7 +997,7 @@ window.WorkflowChat = (() => {
       if (AnalysisMode.sameOwner(context)) entry.error = error.message;
     } finally {
       entry.canceling = false;
-      if (AnalysisMode.sameOwner(context) && matches(id)) { renderThread(); renderHistory(); }
+      if (AnalysisMode.sameOwner(context) && matches(id)) { renderThread(); renderHistory(); renderFeedback(); }
     }
   }
   function trace(entry, host, opened, generating) {
@@ -1287,6 +1353,7 @@ window.WorkflowChat = (() => {
   function viewRun(id) {
     const data = state();
     stopSpeech();
+    typedInputs?.resetConsent();
     if (!data.viewing) data.scroll = el('thread').scrollTop;
     data.viewing = id; persist(); renderThread({restore:true}); renderFeedback(); renderHistory();
     loadRun(id, current); schedule();
@@ -1396,7 +1463,7 @@ window.WorkflowChat = (() => {
             ...(editing ? {base_revision:editing.revision} : {})}, undefined, context);
         if (!AnalysisMode.sameOwner(context)) return false;
         const applied = window.DesktopWorkbench.savedDefinition(saved,snapshot);
-        storeFlow({...saved, runnable:!saved.draft});
+        acceptSave(saved);
         if (applied && canvasVisible()) {
           write('selected', saved.id,context);
           current = saved.id;
@@ -1548,12 +1615,12 @@ window.WorkflowChat = (() => {
     el('resume').onclick = () => send();
     el('more').onclick = () => loadHistory(current, Boolean(state().cursor));
     el('live').onclick = () => { state().viewing = ''; persist(); renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0); };
-    el('message').oninput = () => { state().draft.message = el('message').value; persist(); };
-    el('form').onsubmit = event => { event.preventDefault(); send(); };
+    el('message').oninput = () => { typedInputs?.resetConsent(); state().draft.message = el('message').value; persist(); };
+    el('form').onsubmit = event => { event.preventDefault(); if(!state().pending)send(); };
     el('inputs').ontoggle = () => {
       if (active() && current) { state().draft.inputsOpen = el('inputs').open; persist(); }
     };
-    el('knowledge').onchange = () => { state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
+    el('knowledge').onchange = () => { typedInputs?.resetConsent();state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
     el('fill').onclick = () => {
       try { applyParameters(JSON.parse($('task-data').value)); }
       catch (_) { state().error = '请先在分析资料中准备可用的预测数据。'; renderFeedback(); }

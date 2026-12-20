@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from ..agent_service.contracts import ServiceError
+from .workflow_paths import outline
 
 FINANCE_ARGS = ["-I", "-m", "mcp_server.finance_context"]
 
@@ -82,7 +83,9 @@ def open_api_mock(store, body):
 
     if "sha256" not in body:
         return {**({"port": port} if port else {}), "sha256": digest, "operations": [
-            {"name": name, "path": op.route, "parameters": op.locations, "required": op.tool.inputSchema["required"]}
+            {"name": name, "path": op.route, "parameters": op.locations, "required": op.tool.inputSchema["required"],
+             "input_types": {key: field["type"] for key, field in op.tool.inputSchema["properties"].items()},
+             "output_paths": outline({"properties": {"data": op.tool.outputSchema["properties"]["data"]}})}
             for name, op in operations.items()
         ]}
     if body["sha256"] != digest:

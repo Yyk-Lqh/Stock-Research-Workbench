@@ -37,6 +37,7 @@ class Scenario:
     success: tuple[str, ...] = SUCCESS
     reload_on_pass: bool = False
     viewport: str = "1600x1000"
+    dataset_checks: int = 0
 
 
 HTTP_FIXTURE = "browser_workflow_http_fixture.py"
@@ -138,6 +139,25 @@ GROUPS = {
         Scenario("analysis-check", "browser_analysis_check.js", 19585, "checkQA", query="#analysis",
                  options=("--market-context-fixture", "--expert-fixture")),
         Scenario("common-tools", "browser_common_tools.js", 19584, "commonQA", query="#home", viewport="375x812"),
+        Scenario("forecast-review", "browser_forecast_review.js", 19586, "reviewQA", query="#home",
+                 options=("--review-fixtures",)),
+        Scenario("review-load-100", "browser_review_load.js", 19594, "loadQA", query="#home",
+                 options=("--review-load", "100")),
+        Scenario("review-load-1000", "browser_review_load.js", 19595, "loadQA", query="#home",
+                 options=("--review-load", "1000")),
+        Scenario("research-journey", "browser_research_journey.js", 19589, "researchQA", query="#home",
+                 options=("--research-journey", "--mock-delay", "0.5")),
+        Scenario("knowledge-time", "browser_knowledge_time.js", 19591, "publicationQA", query="#knowledge"),
+        Scenario("joint-review", "browser_joint_review.js", 19592, "jointQA", query="#workflow-catalog"),
+        Scenario("workflow-replay", "browser_workflow_replay.js", 19593, "replayQA", query="#workflow-catalog"),
+        Scenario("analysis-data-layout", "browser_analysis_data_layout.js", 8991, "analysisDataLayoutQA", signal="state"),
+        Scenario("console-checkboxes", "browser_console_checkboxes.js", 8988, "checkboxQA", signal="state"),
+        Scenario("market-hall", "browser_hall_flow.js", 8768, "__hallFlow", query="#analysis",
+                 signal="state", success=("done",)),
+        Scenario("forecast-archive", "browser_forecasts.js", 19587, "archiveQA", query="#analysis",
+                 options=("--forecast-fixtures",)),
+        Scenario("observation-preview", "browser_observation_preview.js", 19588, "observationQA", query="#analysis",
+                 options=("--forecast-fixtures",)),
         Scenario("research-home", "browser_research_home.js", 19579, "homeQA", viewport="375x812"),
         Scenario("stock-lookup", "browser_stock_lookup.js", 19577, "lookupQA", query="#analysis", viewport="375x812"),
         Scenario("report-comparison", "browser_report_comparison.js", 19578, "comparisonQA", query="#reports"),
@@ -152,6 +172,16 @@ GROUPS = {
                  options=("--expert-fixture",)),
         Scenario("tool-input-preview", "browser_tool_input_preview.js", 19595, "toolInputPreviewQA", query="#analysis",
                  options=("--tool-http-port", "19596", "--expert-fixture")),
+    ),
+    "desktop": (
+        Scenario("desktop-archive", "browser_desktop_archive.js", 19597, "desktopArchiveCheck", query="#analysis",
+                 options=("--forecast-fixtures",), viewport="1440x900", dataset_checks=4),
+        Scenario("desktop-library", "browser_desktop_library.js", 19598, "desktopLibraryCheck", query="#analysis",
+                 options=("--forecast-fixtures",), viewport="1280x720", dataset_checks=5),
+        Scenario("desktop-records", "browser_desktop_records.js", 18853, "desktopRecordsTest", query="#analysis",
+                 options=("--record-fixtures",), viewport="1280x800", dataset_checks=7),
+        Scenario("desktop-intake", "browser_desktop_intake.js", 19599, "desktopIntakeTest", fixture="browser_intake_fixture.py",
+                 viewport="1440x900", dataset_checks=8),
     ),
 }
 
@@ -196,6 +226,18 @@ def wait_ready(process: subprocess.Popen, description: str, ready):
             return
         time.sleep(.1)
     raise RuntimeError(f"{description} did not become ready; see its log")
+
+
+def wait_console_fixture(process, origin, options, read_log):
+    """Check each disk-heavy setup batch, then require the actual server on the requested port."""
+    if "--review-load" in options:
+        total = int(options[options.index("--review-load") + 1])
+        if total not in (100, 1000):
+            raise ValueError("Unknown review load size")
+        for done in range(100, total + 1, 100):
+            marker = f"Review archives prepared: {done}/{total}"
+            wait_ready(process, marker, lambda marker=marker: marker in read_log().splitlines())
+    wait_ready(process, "Console fixture", lambda: f"Disposable browser fixture: {origin} " in read_log())
 
 
 def terminate_process(process: subprocess.Popen) -> None:
@@ -429,6 +471,25 @@ def check_console_not_found(browser, origin: str, folder: Path) -> dict:
             "browser_back": restored, "narrow": narrow, "keyboard_focus": True, "home": home}
 
 
+def desktop_checks(scenario, browser):
+    """The original desktop scripts publish their assertions on the document body."""
+    deadline = time.monotonic() + 145
+    while time.monotonic() < deadline:
+        result = read_object(browser("js", f"document.body.dataset.{scenario.qa} || '{{}}'"))
+        if not result:
+            time.sleep(.18)
+            continue
+        if "error" in result:
+            raise RuntimeError(f"{scenario.name}: {result['error']}")
+        checks = result.get("checks")
+        if (not isinstance(checks, list) or len(checks) != scenario.dataset_checks
+                or not all(isinstance(item, str) and item.strip() for item in checks)
+                or len(set(checks)) != len(checks)):
+            raise RuntimeError(f"{scenario.name}: 桌面验收回执缺失、重复或格式错误")
+        return {"stage": "passed", "checks": checks}
+    raise RuntimeError(f"{scenario.name}: 等待桌面验收回执超时")
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
@@ -485,6 +546,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     if scenario.prepare:
         browser("js", scenario.prepare)
     browser("eval", "tests/" + script)
+    if scenario.dataset_checks:
+        result = desktop_checks(scenario, browser)
+        view = read_object(browser("js", "JSON.stringify({width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth})"))
+        if f"{view['width']}x{view['height']}" != scenario.viewport or view["overflow"] > 1:
+            raise RuntimeError(f"{scenario.name}: 桌面视口或页面宽度异常 {view}")
+        result["viewport"] = view
+        browser("screenshot", "--viewport", str(folder / f"desktop-{scenario.viewport}.png"))
+        # A full-page capture of an already scrolled intake page paints the
+        # sticky header across the middle of the form.
+        if scenario.name == "desktop-intake":
+            browser("js", "window.scrollTo({top:0,behavior:'instant'})")
+        return result
     if not scenario.qa:
         result = read_object(browser("js", "window.checkWorkflowCatalog()"))
         if result.get("registered") is not True:
@@ -494,7 +567,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     last = ""
     reloaded = False
     signal = scenario.qa.removesuffix("QA") + "Continue"
-    deadline = time.monotonic() + (480 if scenario.name in ("viewports", "prediction-analysis") else 145)
+    review_layout = scenario.name in ("forecast-review", "research-journey", "knowledge-time", "joint-review", "workflow-replay")
+    extended = review_layout or scenario.name in ("viewports", "prediction-analysis", "finance-context-mcp",
+                                                 "review-load-100", "review-load-1000")
+    deadline = time.monotonic() + (480 if extended else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -529,7 +605,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             elif stage != "starting" and (stage != "running" or scenario.name == "chat"):
                 if not re.fullmatch(r"[A-Za-z0-9_-]+", stage):
                     raise RuntimeError(f"Invalid screenshot stage: {stage!r}")
-                if scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
+                if review_layout:
+                    sizes = ("1920x1080", "1600x1000", "1440x900", "1366x768", "1280x720", "1024x768",
+                             "768x1024", "430x932", "390x844", "375x812", "320x740")
+                    for size in sizes:
+                        browser("viewport", size)
+                        layout = read_object(browser("js", "window.measureReview()"))
+                        save_json(folder / f"{stage}-{size}.json", layout)
+                        browser("screenshot", "--viewport", str(folder / f"{stage}-{size}.png"))
+                        if layout["overflow"] > 1 or layout["blocked"] or not layout["controls"]:
+                            raise RuntimeError(f"{stage} {size} 页面操作异常 {layout}")
+                    browser("viewport", "1600x1000")
+                elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
                                  "1280x800", "1280x720", "1024x768", "768x1024", "430x932", "390x844", "375x812")
                     for size in viewports:
@@ -571,8 +658,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
                 elif stage in ("check-light", "check-dark", "common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
-                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout"):
+                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout", "role-evidence"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
+                    if stage in ("role-limits", "role-evidence"):
+                        sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932", "320x740")
                     if stage in ("call-chain", "check-light", "check-dark", "common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark"):
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932")
                     for size in sizes:
@@ -664,6 +753,18 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             }
                             const stage = window.financeContextQA?.stage;
                             if (stage?.startsWith('role-')) {
+                                if (stage==='role-evidence'){
+                                    const host=document.getElementById('sec-agent-review');
+                                    const controls=[...host.querySelectorAll('summary')];
+                                    const fits=controls.length>=4 && controls.every(el=>{
+                                        el.scrollIntoView({block:'center',behavior:'instant'});
+                                        const r=el.getBoundingClientRect();
+                                        return r.width>0 && r.right<=innerWidth+1 && r.left>=0 &&
+                                            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+                                    });
+                                    host.querySelector('[data-review-step="risk"] summary').scrollIntoView({block:'center',behavior:'instant'});
+                                    return fits && host.scrollWidth<=host.clientWidth+1;
+                                }
                                 const usage = ['role-usage','role-timeout'].includes(stage);
                                 const el = stage === 'role-limits' ? document.querySelector('#role-prediction-max_calls').closest('.role-limits') :
                                     usage ? document.querySelector('#sec-usage') :
@@ -978,6 +1079,26 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         raise RuntimeError("复核窗口超出窄屏宽度")
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("viewport", "1600x1000")
+                elif stage == "mcp-save-failed" and scenario.name == "standard-tools":
+                    for size in ("1600x1000", "1280x720", "768x1024", "390x844", "320x640"):
+                        browser("viewport", size)
+                        visible = browser("js", """(() => {
+                            const dlg=document.querySelector('.tools-dialog-mcp[open]');
+                            const foot=dlg.querySelector('footer'), status=foot.querySelector('[role=status]');
+                            foot.scrollIntoView({block:'center',behavior:'instant'});
+                            const frame=dlg.getBoundingClientRect(), form=foot.closest('form');
+                            return document.activeElement===status && form.scrollWidth<=form.clientWidth+1 &&
+                                status.textContent.includes('模拟保存错误') &&
+                                [status,...foot.querySelectorAll('button')].every(el=>{
+                                    const rect=el.getBoundingClientRect();
+                                    return rect.width>0 && rect.height>0 && rect.top>=frame.top && rect.bottom<=frame.bottom &&
+                                        rect.left>=frame.left && rect.right<=frame.right;
+                                });
+                        })()""")
+                        if visible.strip() != "true":
+                            raise RuntimeError(f"{size} MCP 保存失败提示或操作区不可见")
+                        browser("screenshot", str(folder / f"{stage}-{size}.png"))
+                    browser("viewport", "1600x1000")
                 elif stage == "finance-source-narrow":
                     browser("viewport", "390x844")
                     fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")
@@ -1002,6 +1123,10 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
     if scenario.name == "model-services":
         options += ("--model-service-evidence", str(folder / "model-requests.json"))
+    if scenario.name == "joint-review":
+        options += ("--joint-evidence", str(folder / "joint-evidence.json"))
+    if scenario.name == "workflow-replay":
+        options += ("--replay-fixture",)
     with log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
                                     "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,
@@ -1009,8 +1134,7 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
         opened = False
         failure = None
         try:
-            wait_ready(fixture, "Console fixture",
-                       lambda: f"Disposable browser fixture: {origin} " in log.read_text(encoding="utf-8", errors="replace"))
+            wait_console_fixture(fixture, origin, options, lambda: log.read_text(encoding="utf-8", errors="replace"))
             opened = True
             result = run_checks(scenario, origin, folder, browse, env)
             browser_command(browse, env, "screenshot", str(screenshot))
@@ -1037,6 +1161,12 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
                     raise
     if fixture.returncode:
         raise RuntimeError(f"Console fixture exited with status {fixture.returncode}; see fixture.log")
+    if scenario.name == "joint-review":
+        expected = {"synthetic": True, "calls": 8, "roles": {"研究": 4, "风控": 4},
+                    "same_evidence": True, "independent": True, "no_tools": True}
+        result["observed"] = read_object((folder / "joint-evidence.json").read_text(encoding="utf-8"))
+        if result["observed"] != expected:
+            raise RuntimeError("联合复核模型调用次数、角色或证据边界异常")
     if scenario.name == TOOL_DIRECTORY:
         save_json(folder / "browser-rounds.json", result)
         try:

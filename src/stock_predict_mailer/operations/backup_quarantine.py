@@ -7,14 +7,37 @@ from ..agent_service.contracts import ServiceError, decode, utcnow
 from ..core import digest
 from .backup_inventory import connect, fail
 from .diagnostics import SPECS
+from .schema_models import APPLICATION_ID, DATABASE_VERSION
 
 REVIEW = "RESTORED_REVIEW_REQUIRED"
+TRIGGER_COLUMNS = {"workflow_schedules": {"next_at"}, "workflow_webhooks": {"enabled"}, "workflow_integrations": {"enabled"}}
+UNSENT = "status IN ('pending','retry','sending')"
+ACTIVE = {
+    "mail": {"mail": UNSENT},
+    "legacy": {"outbox": UNSENT, "runs": "status='running'",
+               "training_jobs": "status IN ('queued','preparing','training','cancelling')"},
+    "knowledge": {"documents": "status IN ('pending','processing')", "workers": "state IS NOT 'stopped' OR current IS NOT NULL"},
+    "crawler": {"jobs": "state IN ('queued','running','cancelling')"},
+    "control": {
+        "mcp_mail": UNSENT,
+        "tasks": "CASE WHEN json_valid(body) THEN json_extract(body,'$.status.state') IN ('submitted','working','input-required') ELSE 1 END",
+    },
+}
+
+
+def _tables(con):
+    # SQLite identifiers are insensitive to ASCII case, including in the runtime's scheduler queries.
+    return {r[0] for r in con.execute("SELECT lower(name) FROM sqlite_master WHERE type='table'")}
+
+
+def _columns(con, table):
+    return {r[0] for r in con.execute("SELECT lower(name) FROM pragma_table_info(?)", (table,))}
 
 
 def schema(con, required, optional=None):
-    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    tables = _tables(con)
     for table, columns in {**required, **{k: v for k, v in (optional or {}).items() if k in tables}}.items():
-        if table not in tables or not columns.issubset({r[1] for r in con.execute(f"PRAGMA table_info({table})")}):
+        if table not in tables or not columns.issubset(_columns(con, table)):
             fail("BACKUP_SCHEMA", "数据库结构与当前版本不兼容")
     return tables
 
@@ -29,6 +52,8 @@ def task_rows(con):
             fail("BACKUP_LIMIT", "分析任务 JSON 合计超过 16 MiB")
         try:
             body = decode(raw.encode("utf-8"))
+            if not isinstance(tid, str) or not tid or body.get("id") != tid:
+                raise ValueError()
             if not isinstance(body.get("status"), dict) or not isinstance(body["status"].get("state"), str):
                 raise ValueError()
             if "metadata" in body and not isinstance(body["metadata"], dict):
@@ -46,8 +71,12 @@ def validate_databases(root):
         con = None
         try:
             con = connect(path, True)
+            markers = (con.execute("PRAGMA application_id").fetchone()[0], con.execute("PRAGMA user_version").fetchone()[0])
+            if markers not in ((0, 0), (APPLICATION_ID, DATABASE_VERSION)):
+                fail("BACKUP_VERSION", "数据库版本标记与当前应用不兼容，请先核对来源版本")
             schema(con, required, optional)
             if component in ("control", "development"):
+                schema(con, {}, TRIGGER_COLUMNS)
                 for _ in task_rows(con):
                     pass
             if component == "mail":
@@ -67,7 +96,39 @@ def validate_databases(root):
                 con.close()
 
 
+def _pause_triggers(con, tables, counts):
+    # A restored console starts its scheduler automatically. Preserve previous receipts and deduplication records.
+    statements = {
+        "workflow_schedules": ("next_at=NULL", "next_at IS NOT NULL"),
+        "workflow_webhooks": ("enabled=0", "enabled<>0"),
+        "workflow_integrations": ("enabled=0", "enabled<>0"),
+    }
+    if "workflow_integrations" in tables and "verified_at" in _columns(con, "workflow_integrations"):
+        statements["workflow_integrations"] = ("enabled=0,verified_at=NULL", "enabled<>0 OR verified_at IS NOT NULL")
+    checks = {}
+    for table, (assignments, condition) in statements.items():
+        if table in tables:
+            statement = f"UPDATE {table} SET {assignments} WHERE {condition}"
+            counts[table] = counts.get(table, 0) + con.execute(statement).rowcount
+            checks[table] = condition
+    return checks
+
+
+def _verify_paused(con, tables, checks):
+    # A successful statement can still leave live work, for example after an ignored update.
+    for table, condition in checks.items():
+        if table in tables and con.execute(f"SELECT 1 FROM {table} WHERE {condition} LIMIT 1").fetchone():
+            fail("BACKUP_DATABASE", "恢复副本仍有未暂停的任务或触发入口，未发布副本")
+
+
 def quarantine(root):
+    try:
+        return _quarantine(root)
+    except sqlite3.Error:
+        raise ServiceError("BACKUP_DATABASE", "恢复副本隔离或校验失败，未发布副本") from None
+
+
+def _quarantine(root):
     counts = {}
     for component, relative, _, _ in SPECS:
         path = root / ("crawler" if component == "crawler" else "app") / relative
@@ -76,7 +137,8 @@ def quarantine(root):
         con = connect(path)
         try:
             con.execute("BEGIN IMMEDIATE")
-            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            tables = _tables(con)
+            checks = ACTIVE["control" if component == "development" else component].copy()
             changed = 0
             stamp = utcnow().isoformat()
             if component == "mail":
@@ -101,6 +163,7 @@ def quarantine(root):
             elif component == "crawler":
                 changed += con.execute("UPDATE jobs SET state=CASE WHEN cancel_requested=1 THEN 'cancelled' ELSE 'interrupted' END,owner=NULL,updated_at=? WHERE state IN ('queued','running','cancelling')", (stamp,)).rowcount
             else:
+                checks.update(_pause_triggers(con, tables, counts))
                 for tid, body in list(task_rows(con)):
                     if body["status"]["state"] in ("submitted", "working", "input-required"):
                         body["status"].update(state="failed", timestamp=stamp)
@@ -109,6 +172,7 @@ def quarantine(root):
                         changed += 1
                 if "mcp_mail" in tables:
                     changed += con.execute("UPDATE mcp_mail SET status='uncertain' WHERE status IN ('pending','retry','sending')").rowcount
+            _verify_paused(con, tables, checks)
             con.commit()
             if con.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
                 fail("BACKUP_DATABASE", "恢复后的数据库校验失败")

@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from ..agent_service.contracts import ServiceError
 from .images import image_value
-from .modes import TASK_MODE_SQL
+from .modes import TASK_MODE_SQL, TASK_READABLE_SQL
 from .task_records import ACTIVE, DAY, MAIN_RUN, STATE
 
 ACTIVITY_DAYS = 28
@@ -57,9 +57,9 @@ def activity(store, owner, mode):
         rows = con.execute(f"""
             SELECT {DAY} AS day, {STATE}, count(*)
             FROM memory_tasks m JOIN tasks t ON t.id=m.task
-            WHERE m.owner=? AND json_valid(t.body) AND {TASK_MODE_SQL}=?
+            WHERE m.owner=? AND CASE WHEN {TASK_READABLE_SQL} THEN {TASK_MODE_SQL}=?
               AND {MAIN_RUN}
-              AND day BETWEEN ? AND ?
+              AND day BETWEEN ? AND ? END
             GROUP BY day, {STATE}
         """, (owner, mode, start.isoformat(), today.isoformat())).fetchall()
 

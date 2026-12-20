@@ -1,19 +1,8 @@
 """Explicit ordinary-mode watchlists, separate from conversation memory."""
-import re
-
 from ..agent_service.contracts import ServiceError
+from ..market_symbols import canonical_symbol
 
 LIMIT = 100
-
-
-def canonical_symbol(value):
-    if isinstance(value, str) and value.isascii():
-        code = value.strip().upper()
-        if match := re.fullmatch(r"(SH|SZ|BJ)([0-9]{6})", code):
-            return f"{match[2]}.{match[1]}"
-        if re.fullmatch(r"[0-9]{6}[.](SH|SZ|BJ)", code):
-            return code
-    return None
 
 
 def change(memory, owner, update=None):

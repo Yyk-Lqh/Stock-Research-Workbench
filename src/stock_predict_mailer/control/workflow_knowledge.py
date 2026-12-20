@@ -3,7 +3,7 @@ import asyncio
 import json
 from itertools import zip_longest
 
-from ..agent_service.contracts import ServiceError
+from ..agent_service.contracts import ServiceError, utcnow
 from ..private_knowledge.service import stock_codes
 
 KIND = "knowledge-retrieval-v2"
@@ -36,7 +36,7 @@ def filters_for(config, query):
     return {field: config[field] for field in FILTERS if field in config}
 
 
-def merge_hits(batches, limit):
+def merge_hits(batches, limit, *, as_of=None, cutoff_at=None):
     """Interleave ranks because the scores of separate library indexes differ."""
     chosen, counted = [], set()
     size = 2  # JSON list brackets
@@ -53,7 +53,13 @@ def merge_hits(batches, limit):
             hit["text"] = item["text"].encode()[:MAX_EXCERPT_BYTES].decode(errors="ignore")
             hit["library_id"] = library
             hit["source_version"] = item["document_id"]
-            hit["metadata"] = {field: item["metadata"].get(field) for field in ("document_date", "available_date", "valid_to")}
+            if as_of:
+                hit["as_of"] = as_of
+            if cutoff_at:
+                hit["cutoff_at"] = cutoff_at
+            hit["metadata"] = {field: item["metadata"][field] for field in (
+                "document_date", "available_date", "valid_to", "published_at", "available_at", "fetched_at", "data_date", "row_timing")
+                if field in item["metadata"]}
             encoded = len(json.dumps(hit, ensure_ascii=False, allow_nan=False).encode()) + (2 if chosen else 0)
             if size + encoded > MAX_CONTEXT_BYTES:
                 continue
@@ -76,10 +82,9 @@ def _available_context(knowledge, owner, hits):
     for hit in hits:
         try:
             namespace = knowledge.library_owner(owner, hit.get("library_id", "default"))
-            source = knowledge.citation(namespace, hit["citation_id"])["document"]
-            if source["status"] == "ready" and source["id"] == hit["document_id"] and source["hash"] == hit["source_hash"]:
-                if source["active"] or any(version["active"] for version in knowledge.versions(namespace, source["logical"])):
-                    selected.append(hit)
+            knowledge.check_hit(namespace, hit, as_of=hit.get("as_of") or utcnow().date().isoformat(),
+                                cutoff_at=hit.get("cutoff_at"), excerpt_limit=MAX_EXCERPT_BYTES)
+            selected.append(hit)
         except ServiceError as exc:
             if exc.code not in ("NOT_FOUND", "FORBIDDEN"):
                 raise
@@ -110,6 +115,8 @@ async def retrieve(knowledge, libraries, source, config, as_of, budget, key, *, 
     filters = filters_for(config, source)
     limit = config["limit"]
     threshold = config.get("score_threshold", 0)
+    now = utcnow()
+    cutoff_at = now.isoformat() if "as_of" not in config and as_of == now.date().isoformat() else None
     for library, namespace in libraries.items():
         budget.check()
         try:
@@ -119,7 +126,7 @@ async def retrieve(knowledge, libraries, source, config, as_of, budget, key, *, 
                 retrieval = profile["retrieval"]
             match = await asyncio.to_thread(knowledge.search, namespace, source, limit=limit,
                                             retrieval=retrieval, as_of=as_of, preset=config.get("preset", "stock"),
-                                            **filters)
+                                            cutoff_at=cutoff_at, **filters)
         except ServiceError as exc:
             emit_search(budget, key, as_of, filters, searched, (), config,
                         failure={"library_id": library, "code": exc.code})
@@ -131,9 +138,10 @@ async def retrieve(knowledge, libraries, source, config, as_of, budget, key, *, 
     if legacy_output:
         fields = ("citation_id", "filename", "logical", "text", "document_id", "source_hash", "location", "metadata")
         hits = [{**{field: item[field] for field in fields if field in item},
-                 "library_id": library, "source_version": item["document_id"]}
+                 "library_id": library, "source_version": item["document_id"], "as_of": as_of,
+                 **({"cutoff_at": cutoff_at} if cutoff_at else {})}
                 for library, item in batches[0]]
     else:
-        hits = merge_hits(batches, limit)
+        hits = merge_hits(batches, limit, as_of=as_of, cutoff_at=cutoff_at)
     emit_search(budget, key, as_of, filters, searched, hits, config)
     return {"result": hits, "hits": hits}

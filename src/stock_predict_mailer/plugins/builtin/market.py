@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import date, timedelta
 
 from ...control import market_feed
 from ...naming import PROJECT_NAME
@@ -18,6 +19,7 @@ from ..contract import declare
 
 BARS_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={symbol},day,{beg},{end},640,"
 CHUNK_DAYS = 365
+MAX_BODY = 2 * 1024 * 1024
 USER_AGENT = f"Mozilla/5.0 (compatible; {PROJECT_NAME}/1)"
 
 
@@ -28,35 +30,44 @@ class TencentError(RuntimeError):
 def _get(url, timeout):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Referer": "https://gu.qq.com/"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode("utf-8", "replace")
+        body = response.read(MAX_BODY + 1)
+    if len(body) > MAX_BODY:
+        raise TencentError("日线响应超过 2 MiB")
+    return body.decode("utf-8", "replace")
 
 
 def parse_bars(text, symbol):
     """``data[symbol].day`` rows are ``[date, open, close, high, low, volume]``."""
     try:
-        payload = (json.loads(text).get("data") or {})
-    except ValueError:
+        body = json.loads(text)
+    except (ValueError, TypeError, RecursionError):
         raise TencentError("日线接口返回的不是 JSON") from None
-    rows = (payload.get(symbol) or {}).get("day")
-    if rows is None:
+    if not isinstance(body, dict) or str(body.get("code", 0)) != "0" or not isinstance(body.get("data"), dict):
+        raise TencentError("日线接口未返回有效数据")
+    node = body["data"].get(symbol)
+    if not isinstance(node, dict) or not isinstance(node.get("day"), list):
         raise TencentError(f"{symbol} 没有返回日线")
+    if node.get("symbol", symbol) != symbol:
+        raise TencentError("日线标的与请求不一致")
     bars = []
-    for item in rows:
+    for item in node["day"]:
         if not isinstance(item, list) or len(item) < 6:
             raise TencentError("日线行格式无效")
-        day = str(item[0])[:10]
+        day = item[0]
         try:
-            datetime.strptime(day, "%Y-%m-%d")
-            open_, close, high, low, volume = (float(item[index]) for index in (1, 2, 3, 4, 5))
-        except (TypeError, ValueError):
+            if date.fromisoformat(day).isoformat() != day or any(isinstance(value, bool) for value in item[1:6]):
+                raise ValueError()
+            open_, close, high, low, volume = map(float, item[1:6])
+        except (TypeError, ValueError, OverflowError):
             raise TencentError("日线数值无效") from None
-        if not all(math.isfinite(value) and value > 0 for value in (open_, close, high, low)):
+        if not all(math.isfinite(value) and 0 < value <= 1e9 for value in (open_, close, high, low)):
             raise TencentError("日线数值无效")
-        if not math.isfinite(volume) or volume < 0:
+        if not math.isfinite(volume) or not 0 <= volume <= 1e18:
             raise TencentError("日线成交量无效")
         if low > min(open_, close) or high < max(open_, close) or low > high:
             raise TencentError("日线高低范围无效")
-        bars.append({"at": day, "open": open_, "high": high, "low": low, "close": close, "volume": volume})
+        bars.append({"at": day, "open": open_, "high": high, "low": low, "close": close, "volume": volume,
+                     "symbol": symbol, "adjustment": "none"})
     return bars
 
 
@@ -80,6 +91,8 @@ class TencentSource:
         older part of a longer window, so the window is split rather than
         trusting the server to return everything asked for.
         """
+        if not isinstance(symbol, str) or not re.fullmatch(r"(sh|sz)[0-9]{6}", symbol):
+            raise TencentError("不支持的日线标的代码")
         rows, cursor = [], start
         while cursor <= end:
             chunk = min(cursor + timedelta(days=CHUNK_DAYS - 1), end)

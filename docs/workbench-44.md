@@ -1,5 +1,7 @@
 # 44 · 历史行情的来源和降级
 
+**2026-12-19 补充**　[离线行情与时点](workbench-44-offline-data.md)及[到期观测核对](workbench-48-forecast-review.md)记录日历、复权、成分变动、披露修订和来源复核。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · debb11f · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 ## 本轮范围

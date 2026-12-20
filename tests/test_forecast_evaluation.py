@@ -147,6 +147,37 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(self.archive.evaluate(key, self.actual, now=self.target)["state"], "awaiting_observation")
         self.assertEqual(self.files(), before)
 
+    def test_fractional_offset_must_not_move_a_future_observation_onto_the_cutoff(self):
+        key = self.register()["forecast_id"]
+        before = self.files()
+        for offset in ("-00:00:00.000001", "-000000,999999"):
+            with self.subTest(offset=offset):
+                observation = {**self.actual, "available_at": "2026-11-16T10:10:00" + offset}
+                self.code("INVALID_INPUT", self.archive.evaluate, key, observation, now=self.end)
+        self.assertEqual(self.files(), before)
+
+    def test_submicrosecond_times_cannot_be_truncated_into_the_scoring_window(self):
+        key = self.register()["forecast_id"]
+        before = self.files()
+        for field, value in (("observed_at", "2026-11-16T10:00:00.0000001Z"),
+                             ("available_at", "2026-11-16T18:10:00.0000001+08:00"),
+                             ("available_at", "2026-11-16T10:10:00,000000001+00:00")):
+            with self.subTest(field=field, value=value):
+                self.code("INVALID_INPUT", self.archive.evaluate, key, {**self.actual, field: value}, now=self.end)
+        self.assertEqual(self.files(), before)
+
+    def test_submicrosecond_reference_cannot_be_treated_as_known_at_issue_time(self):
+        self.d["reference"]["available_at"] = "2026-11-16T09:00:00.0000009Z"
+        self.code("INVALID_INPUT", self.register)
+        self.assertEqual(self.files(), {})
+
+    def test_exact_times_with_trailing_fractional_zeroes_remain_compatible(self):
+        self.d["reference"]["available_at"] = "2026-11-16T09:00:00.000000000Z"
+        key = self.register()["forecast_id"]
+        self.actual.update(observed_at="2026-11-16T10:00:00.0000000Z", available_at="2026-11-16T10:09:59.999999000Z")
+        saved = self.archive.evaluate(key, self.actual, now=self.end)
+        self.assertEqual(saved["evaluation"]["observation"]["available_at"], "2026-11-16T10:09:59.999999+00:00")
+
     def test_observation_subject_metric_unit_synthetic_and_target_must_match(self):
         key = self.register()["forecast_id"]
         for changes in ({"subject": "OTHER.SZ"}, {"metric": "adjusted_close"}, {"unit": "USD"}, {"synthetic": False},
@@ -237,6 +268,47 @@ class ForecastTests(unittest.TestCase):
         for kwargs in ({"limit": True}, {"limit": 101}, {"offset": -1}):
             self.code("INVALID_INPUT", self.archive.listing, now=self.end, **kwargs)
 
+    def test_unreadable_records_cannot_look_empty_or_bypass_the_archive_limit(self):
+        self.register()
+        self.p["prediction_id"] = "later"
+        before = self.files()
+        with patch("os.scandir", side_effect=PermissionError("PRIVATE")):
+            with self.subTest("listing"):
+                self.code("FORECAST_BUSY", self.archive.listing, now=self.end)
+            with self.subTest("register"):
+                self.code("FORECAST_BUSY", self.register)
+        self.assertEqual(self.files(), before)
+
+    def test_unreadable_history_cannot_look_due_or_allow_an_unverified_revision(self):
+        from stock_predict_mailer.agent_service.forecast_archive import history_id
+        key = self.register()["forecast_id"]
+        self.archive.evaluate(key, self.actual, now=self.end)
+        before = self.files()
+        with patch("os.scandir", side_effect=PermissionError("PRIVATE")):
+            with self.subTest("show"):
+                self.code("FORECAST_BUSY", self.archive.show, key, now=self.end)
+            with self.subTest("evaluate"):
+                self.code("FORECAST_BUSY", self.archive.evaluate, key, {**self.actual, "value": 113},
+                          now=self.end, expected_history_id=history_id([]))
+        self.assertEqual(self.files(), before)
+        self.assertEqual(len(self.archive.show(key, now=self.end)["evaluations"]), 1)
+
+    def test_interrupted_directory_scan_does_not_publish_a_partial_list(self):
+        from contextlib import nullcontext
+        self.register()
+        self.p["prediction_id"] = "later"
+        self.register()
+        folder = self.workspace / "forecasts" / "records"
+        first = next(folder.glob("*.json"))
+
+        def incomplete():
+            yield first
+            raise FileNotFoundError("PRIVATE")
+
+        with patch("os.scandir", return_value=nullcontext(incomplete())):
+            self.code("FORECAST_BUSY", self.archive.listing, now=self.end)
+        self.assertEqual(self.archive.listing(now=self.end)["total"], 2)
+
     def test_invalid_ids_and_unknown_json_names_are_rejected(self):
         for key in ("../outside", "", "x" * 64, None):
             self.code("INVALID_INPUT", self.archive.show, key, now=self.end)
@@ -288,6 +360,15 @@ class ForecastTests(unittest.TestCase):
     def test_existing_business_lock_blocks_archive_write(self):
         with process_lock(Config(self.workspace)):
             self.code("FORECAST_BUSY", self.register)
+        self.assertFalse((self.workspace / "forecasts").exists())
+
+    def test_hardlinked_lock_cannot_modify_another_file_or_publish_a_forecast(self):
+        self.workspace.mkdir()
+        target = self.base / "empty-file"
+        target.touch()
+        (self.workspace / "pipeline.lock").hardlink_to(target)
+        self.code("FORECAST_PATH", self.register)
+        self.assertEqual(target.read_bytes(), b"")
         self.assertFalse((self.workspace / "forecasts").exists())
 
     def test_symlinked_archive_and_lock_never_write_outside_workspace(self):
@@ -345,6 +426,39 @@ class ForecastTests(unittest.TestCase):
             self.assertEqual(command("show", key, now=self.end)[1]["state"], "evaluated")
             self.assertEqual(command("list", "--offset", "0", now=self.end)[1]["total"], 1)
             self.assertEqual(command("show", "invalid", now=self.end)[0], 2)
+
+    def test_long_local_receipt_round_trips_without_exposing_storage_paths(self):
+        from cryptography.fernet import Fernet
+        with backup._staging("deep-", self.base) as staging:
+            normal = Path(staging.removeprefix("\\\\?\\"))
+            self.workspace = normal / ("本地研究" * 12)
+            self.archive = ForecastArchive(self.workspace)
+            key = self.register()["forecast_id"]
+            first = self.archive.evaluate(key, self.actual, now=self.end)["evaluation"]
+            relative = Path("forecasts", "evaluations", key, first["evaluation_id"] + ".json")
+            if os.name == "nt":
+                self.assertGreaterEqual(len(str(self.workspace / relative).encode("utf-16-le")) // 2, 260)
+            other = ForecastArchive(self.workspace)
+            self.assertEqual(other.show(key, now=self.end)["evaluations"], [first])
+            self.assertEqual(other.listing(now=self.end)["records"][0]["evaluations"], [first])
+            self.assertEqual(other.evaluate(key, self.actual, now=self.end)["evaluation"], first)
+            config = self.base / "config.toml"
+            config.write_text(f'workspace="{self.workspace.relative_to(self.base).as_posix()}"\n'
+                              '[mail]\ntransport="file"\nsender="fixture@example.invalid"\n', encoding="utf-8")
+            cfg = load(config)
+            output, crawler, target = self.base / "old.spmbak", self.base / "crawler", self.base / "restored"
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            with patch.dict("os.environ", {"FORECAST_TEST_BACKUP_KEY": Fernet.generate_key().decode()}):
+                plan = backup.plan(cfg, config, crawler_workspace=crawler, port=port)
+                self.assertTrue(plan["ready"], plan)
+                self.assertEqual(plan["origins"]["app"], str(self.workspace))
+                self.assertIn("app/" + relative.as_posix(), [entry["path"] for entry in plan["files"]])
+                backup.create(cfg, config, output, plan["plan_id"], crawler_workspace=crawler, port=port,
+                              key_env="FORECAST_TEST_BACKUP_KEY")
+                backup.restore(output, target, key_env="FORECAST_TEST_BACKUP_KEY")
+            self.assertEqual(ForecastArchive(target / "app").show(key, now=self.end)["evaluations"], [first])
 
     def test_encrypted_backup_and_isolated_restore_preserve_forecast_evidence(self):
         from cryptography.fernet import Fernet

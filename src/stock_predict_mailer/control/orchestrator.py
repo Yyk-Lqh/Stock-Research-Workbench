@@ -12,10 +12,11 @@ from typing import Literal
 
 from pydantic import Field, ValidationError
 
+from ..agent_service import agent_review
+from ..agent_service.agent_review import RISK_TEXT, UNCERTAINTY
 from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent, identity, validate_analysis, validate_expert_review
 from ..agent_service.charts import build_charts, chart_data, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction, utcnow
-from ..agent_service.forecast_archive import ForecastArchive
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import save_report
 from ..delivery import address
@@ -26,17 +27,16 @@ from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
 from .execution import DEFAULT_EFFORT, LABELS, Effort, Progress, envelope
+from .forecast_scope import register as register_forecast
 from .mcp_layer import MCPLayer
 from .memory import LOCAL_KNOWLEDGE_OWNER, Memory, MemoryEntry, ReportFormat, explicit_memory
 from .models import Budget, ModelAdapter, RoleBudget
-from .modes import MODES, PROFESSIONAL, STANDARD, require_mode, task_mode
+from .modes import MODES, PROFESSIONAL, STANDARD, TASK_SHAPE_SQL, require_mode, task_mode
 from .schemas import Closed
+from .task_submission import replay
 from .workflow import check_system_analysis, check_tool, freeze
 from .workflow_pauses import WorkflowPauses
 from .workflow_tools import authorized_mcp, check_forecast_facts, knowledge_context, knowledge_note, knowledge_window
-
-RISK_TEXT = {"DATA_LIMITED": "现有事实不足以验证模型可靠性，应补充独立资料。", "MARKET_RISK": "市场波动、模型偏差及分布漂移可能导致损失。"}
-UNCERTAINTY = {"NO_CONFIDENCE": "上游未提供置信度。", "NO_CONTEXT": "未提供可验证上下文。", "MODEL_UNVERIFIED": "模型输出尚未独立验证。"}
 
 
 class TaskRequest(Closed):
@@ -83,7 +83,10 @@ def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False, sect
     if stray:
         raw = {**raw, "conclusion_codes": [code for code in raw["conclusion_codes"] if code not in UNCERTAINTY],
                "uncertainty_codes": list(dict.fromkeys([*raw["uncertainty_codes"], *stray]))}
-    references = {"prediction:" + p["prediction_id"], *(f["id"] for f in facts), *knowledge_ids}
+    inputs = ["prediction:" + p["prediction_id"], *(f["id"] for f in facts), *knowledge_ids]
+    references = set(inputs)
+    if len(references) != len(inputs):
+        raise ServiceError("INVALID_AGENT_RESULT", "Agent 输入中的证据编号存在歧义")
     if not raw["conclusion_codes"] or set(raw["conclusion_codes"]) - allowed or set(raw["evidence_ids"]) - references:
         raise ServiceError("INVALID_AGENT_RESULT", "Agent 结论或依据不在允许范围内")
     if not raw["evidence_ids"] or set(raw["uncertainty_codes"]) - set(UNCERTAINTY):
@@ -99,8 +102,9 @@ def validate_result(raw, role, p, facts, knowledge_ids=(), *, expert=False, sect
         except ServiceError as exc:
             raise ServiceError("INVALID_AGENT_RESULT", exc.message) from None
         review = {"expert_review": raw["expert_review"]}
-    return {"role": role, "status": "completed", "conclusions": raw["conclusion_codes"], "evidence_ids": list(dict.fromkeys(raw["evidence_ids"])), **review,
-            "uncertainty": raw["uncertainty_codes"], "delegate_roles": list(dict.fromkeys(raw["delegate_roles"]))}
+    return {"role": role, "status": "completed", "conclusions": list(dict.fromkeys(raw["conclusion_codes"])),
+            "evidence_ids": list(dict.fromkeys(raw["evidence_ids"])), **review,
+            "uncertainty": list(dict.fromkeys(raw["uncertainty_codes"])), "delegate_roles": list(dict.fromkeys(raw["delegate_roles"]))}
 
 
 def _expert_model_settings(settings, snapshot):
@@ -160,7 +164,8 @@ class Orchestrator:
         self.pauses = WorkflowPauses(store)
         parked = self.pauses.ids()
         with self.store.db() as con:
-            previous_tasks = con.execute("SELECT id,body FROM tasks WHERE json_valid(body)").fetchall()
+            previous_tasks = con.execute(f"""SELECT id,body FROM tasks t WHERE CASE WHEN {TASK_SHAPE_SQL}
+                THEN json_extract(body,'$.status.state') IN ('submitted','working') END""").fetchall()
         for tid, body in previous_tasks:
             previous = json.loads(body)
             if previous["status"]["state"] in ("working", "submitted"):
@@ -317,17 +322,8 @@ class Orchestrator:
                 if bound_workflow != (workflow_ref["id"] if workflow_ref else None):
                     raise ServiceError("FORBIDDEN", "会话属于其他流程")
             if submission:
-                with self.store.db() as con:
-                    prior = con.execute("""
-                        SELECT t.body FROM tasks t JOIN memory_tasks m ON m.task=t.id
-                        WHERE m.owner=? AND m.conversation=?
-                          AND json_extract(t.body,'$.metadata.request.submission.scope')=?
-                    """, (owner, cid, submission["scope"])).fetchone()
-                if prior:
-                    saved = json.loads(prior[0])
-                    require_mode(task_mode(saved), mode)
-                    if saved["metadata"]["request"]["submission"]["fingerprint"] != submission["fingerprint"]:
-                        raise ServiceError("TASK_CONFLICT", "此提交标识已用于其他输入，请重新提交")
+                saved = replay(self.store, mode, owner, cid, submission["scope"], submission["fingerprint"])
+                if saved:
                     return saved
             if graph is not None:
                 key = graph.get("key") if isinstance(graph, dict) else None
@@ -335,14 +331,8 @@ class Orchestrator:
                 fingerprint = identity([workflow_ref, graph, knowledge_owner] if workflow_ref else
                                        [raw, graph, knowledge_owner] if knowledge_owner else [raw, graph])
                 if isinstance(key, str):
-                    with self.store.db() as con:
-                        prior = con.execute("SELECT body FROM tasks WHERE json_extract(body,'$.metadata.workflow.submission')=?",
-                                            (scope,)).fetchone()
-                    if prior:
-                        saved = json.loads(prior[0])
-                        require_mode(task_mode(saved), mode)
-                        if saved["metadata"]["workflow"]["fingerprint"] != fingerprint:
-                            raise ServiceError("WORKFLOW_CONFLICT", "此提交标识已用于其他输入或流程版本")
+                    saved = replay(self.store, mode, owner, raw.get("conversation_id"), scope, fingerprint)
+                    if saved:
                         return saved
             if not self.accepting:
                 raise ServiceError("SERVICE_STOPPING", "控制台正在停止，不再接收新的分析任务", True)
@@ -609,8 +599,11 @@ class Orchestrator:
             budget.calls, budget.reserved_usd = resume["calls"], resume["reserved"]
             progress.steps, progress.tools, progress.retries = resume["steps"], resume["tools"], resume["retries"]
         if (cid := request.get("conversation_id")) and not (workflow and workflow.get("variables")):
+            from .workflow_runtime import _historical
+
             owner = request["_owner"]
-            budget.memory_context = lambda size: self.memory.context(owner, cid, request, size, progress)
+            historical = bool(workflow and _historical(workflow))
+            budget.memory_context = lambda size: self.memory.context(owner, cid, request, size, progress, historical=historical)
         entry = self.active.get(tid)
 
         def persist(state, **details):
@@ -674,7 +667,7 @@ class Orchestrator:
                                      agent_id=endpoint["id"], agent_name=endpoint["name"])
             raw = await self.a2a.delegate(conf["endpoint_id"], {"role": role, "prediction": data["prediction"],
                                            "facts": data.get("facts", []), "depth": 1, "tools": [],
-                                           "cost_ceiling_usd": endpoint["cost_ceiling_usd"]}, budget)
+                                           "cost_ceiling_usd": endpoint["cost_ceiling_usd"]}, budget, assigned_role=role)
         else:
             mid = conf["model_id"] or settings["default_model_id"]
             if not mid:
@@ -696,8 +689,11 @@ class Orchestrator:
             else:
                 raw = await self.models.generate(mid, role, data, settings, budget)
         budget.check()
-        knowledge_ids = [r["citation_id"] for r in data.get("source_material", {}).get("results", [])] if role == "main" else []
-        if role == "main":
+        # An A2A peer only receives the prediction and facts. Never validate a
+        # guessed citation against material withheld from that transport.
+        knowledge_ids = []
+        if role == "main" and (local_only or not conf["endpoint_id"]):
+            knowledge_ids.extend(r["citation_id"] for r in data.get("source_material", {}).get("results", []))
             knowledge_ids.extend(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")
         specialist = role == "main" and bool(settings.get("expert_instruction"))
         sections = settings.get("expert_sections", ()) if specialist else ()
@@ -712,6 +708,8 @@ class Orchestrator:
             raise ServiceError("INVALID_PARAMS", "未知 Agent 角色")
         if not isinstance(data, dict) or set(data) - {"role", "prediction", "facts", "depth", "tools", "cost_ceiling_usd"}:
             raise ServiceError("INVALID_PARAMS", "子任务数据字段无效")
+        if data.get("role", role) != role:
+            raise ServiceError("INVALID_PARAMS", "子任务声明的角色与接收端不一致")
         if data.get("tools", []) or type(data.get("depth", 1)) is not int or data.get("depth", 1) != 1:
             raise ServiceError("DEPTH_LIMIT", "当前子 Agent 仅接受深度 1 且无外部工具的任务")
         p = prediction(data.get("prediction"))
@@ -722,7 +720,6 @@ class Orchestrator:
             if not inline:
                 self.store.task(tid, task)
 
-        persist(a2a_task(tid, "working"))
         settings, budget = inline[:2] if inline else (self.store.settings(), None)
         peer_event = threading.Event()
         if budget is None:
@@ -738,6 +735,7 @@ class Orchestrator:
                     raise ServiceError("BUSY", "本机 Agent 并发上限已达到", True)
                 self.active[tid] = {"event": peer_event, "loop": asyncio.get_running_loop(), "task": asyncio.current_task()}
         try:
+            persist(a2a_task(tid, "working"))
             async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
                 result = await self.role(role, {"prediction": p, "facts": c["facts"]}, settings, budget, local_only=True)
             raw = {"conclusion_codes": result["conclusions"], "evidence_ids": result["evidence_ids"],
@@ -881,17 +879,13 @@ class Orchestrator:
             # Keep whole excerpts: never silently truncate financial statements.
             for item in knowledge_result["results"]:
                 try:
-                    current = self.knowledge.citation(owner, item["citation_id"])
-                    versions = self.knowledge.versions(owner, current["document"]["logical"])
+                    self.knowledge.check_hit(owner, item, as_of=knowledge_result["as_of"],
+                                             cutoff_at=knowledge_result.get("cutoff_at"),
+                                             prior_day_only=knowledge_result.get("prior_day_only", False))
                 except ServiceError as exc:
                     if exc.code not in ("FORBIDDEN", "NOT_FOUND"):
                         raise
-                    notes.append("KNOWLEDGE_UNAVAILABLE：本轮引用已删除或授权失效。")
-                    continue
-                if not any(version["active"] for version in versions):
-                    notes.append("KNOWLEDGE_UNAVAILABLE：本轮引用所在资料已停用。")
-                    continue
-                if current["document"]["status"] != "ready" or current["document"]["hash"] != item["source_hash"] or current["document"]["metadata"] != {k: v for k, v in item["metadata"].items() if k in current["document"]["metadata"]}:
+                    notes.append("KNOWLEDGE_UNAVAILABLE：引用已停用、版本变化或授权失效。")
                     continue
                 entry = {k: item[k] for k in ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust")}
                 if "library_id" in item:
@@ -923,19 +917,26 @@ class Orchestrator:
         return response
 
     @staticmethod
-    def integrate_analysis(p, c, forecast, results, notes, progress):
+    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None):
         conflicts = []
         analysis = AnalysisAgent().analyze(p, c, forecast_record=forecast["record"] if forecast else None)
-        expected = "MODEL_" + p["direction"].upper() if "direction" in p else None
-        accepted = set()
-        for result in results:
-            for code in result["conclusions"]:
-                if code.startswith("MODEL_") and code != expected:
-                    conflicts.append({"role": result["role"], "code": code, "reason": "与上游预测方向冲突"})
-                else:
-                    accepted.add(code)
+        if review:
+            analysis["agent_review"] = review
+            conflicts = list(agent_review.conflicts(review))
+            accepted = {item["code"] for item in review["checks"] if item["status"] == "included"}
+            if any(item["status"] == "limited" for item in review["checks"]):
+                notes.append(agent_review.INSUFFICIENT_NOTE)
+        else:
+            expected = "MODEL_" + p["direction"].upper() if "direction" in p else None
+            accepted = set()
+            for result in results:
+                for code in result["conclusions"]:
+                    if code.startswith("MODEL_") and code != expected:
+                        conflicts.append({"role": result["role"], "code": code, "reason": "与上游预测方向冲突"})
+                    else:
+                        accepted.add(code)
         if conflicts:
-            notes.append("RESULT_CONFLICT：存在与上游方向冲突的 Agent 结论，已排除；保留不确定性。")
+            notes.append("RESULT_CONFLICT：已排除与上游方向冲突或未引用原预测的角色方向结论。")
             progress.emit("adjustment", label=notes[-1], step="report")
         if accepted & set(RECOMMENDATIONS):
             analysis["recommendations"] = [RECOMMENDATIONS[k] for k in sorted(accepted & set(RECOMMENDATIONS))]
@@ -994,8 +995,9 @@ class Orchestrator:
         if request.get("evaluation_definition") is not None:
             with progress.step("forecast", "归档本次预测与事前评价定义"):
                 check_forecast_facts({"request": request, "facts": facts})
-                forecast = ForecastArchive(self.store.root).register(p, request["evaluation_definition"])
+                forecast = register_forecast(self.store, progress.tid, p, request["evaluation_definition"])
             progress.emit("forecast", step="forecast", label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
+                          forecast_record_id=forecast["record"]["integrity_id"],
                           created=forecast["created"])
         budget.check()
         knowledge_result = None
@@ -1054,7 +1056,7 @@ class Orchestrator:
                                        expert_context=(request, notes, receipts) if specialist else None)
             results.append(main)
         except ServiceError as exc:
-            main = {"delegate_roles": []}
+            main = {"delegate_roles": [], "error": exc.code}
             notes.append(f"{exc.code} ：主 Agent 降级为确定性分析。({exc.message})")
             progress.emit("adjustment", label=notes[-1], step="main")
         complexity = request["complexity"]
@@ -1150,6 +1152,10 @@ class Orchestrator:
                                                    mode=request.get("_mode", STANDARD)))
                 step("failed", label=f"{role} 子 Agent 异常结束", code="CHILD_FAILED")
                 raise
+            finally:
+                # A cancellation or failed authorization after a successful
+                # read must release the unused model slot without charging it.
+                leaf.release_model()
             return child
 
         # All leaf reservations charge the same parent synchronously on this event loop.
@@ -1173,6 +1179,7 @@ class Orchestrator:
                     results.append(child["result"])
                 else:
                     notes.append(f"{child['role']}/{child['error']}：子 Agent 失败，未采纳其结论。")
+        merged = {"error": "NO_RESULTS"}
         if children and results:
             progress.emit("adjustment", label="加入子 Agent 结果汇总步骤。",
                           steps=[{"id": "merge", "label": "复核子 Agent 结果"}])
@@ -1182,10 +1189,12 @@ class Orchestrator:
                                              workflow_step="merge" if request.get("_mode") == PROFESSIONAL else None)
                 results.append(merged)
             except ServiceError as exc:
+                merged = {"error": exc.code}
                 notes.append(exc.code + "：汇总调用失败，采用经过校验的已有结论。")
         for role in contributions:
             role_tools.check(self, request, role, budget)
-        analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress)
+        review = agent_review.build(p, main, children, merged) if children else None
+        analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress, review=review)
         if request.get("_prediction_run"):
             analysis["prediction_run"] = request["_prediction_run"]
         if binding := next((item.get("model_binding") for item in results if item["role"] == "main"), None):

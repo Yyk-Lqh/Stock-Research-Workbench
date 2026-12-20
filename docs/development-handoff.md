@@ -1,8 +1,110 @@
 # 工作台交接与验收 · 2026-12-19
 
-本轮独立克隆位于原工作区的 `.tmp/workbench-37`，此前 59 个提交已按授权快进合并到 GitHub main 的 `f86def3`，[该提交的 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/49951781952) 全部 7 项通过。本地分支 `codex/quick-stock-lookup` 在常用工具的 `f52d015` 基础上新增分析前检查，功能提交至 `42cba9d`。文档提交可用 `git log -1 --oneline` 查看。本轮没有推送、部署或修改旧目录业务文件。所有业务验收使用合成输入、临时工作区、测试模型、回环服务和模拟邮件。
+已用 git ls-remote 核实 GitHub main 为 `1b7fd5eca3e1ef6559c07858f7e55552d705d1d7`。此前从 f86def3 快进合并普通模式的 27 笔提交，[对应 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/50434547048) 七项成功。本轮在独立克隆 .tmp/workbench-37 的 codex/forecast-review-center 分支本地开发，未推送或部署。原工作区保留历史修改，正式服务 8767 不参与测试。
 
 [阶段索引](README.md) · [路线与来源](development-roadmap.md) · [执行链](workbench-37.md) · [运行调试](workbench-38.md) · [业务回执](workbench-51.md) · [发布前限制](workbench-52.md)
+
+## 第二轮本机接续
+
+2026-12-19 只读核对远端分支及 GitHub Actions 公开接口，最新主线运行仍为 50434547048，七项通过。独立克隆的 `8eee9f0` 已修订合并状态。接手时另有 22 个修改文件和 11 个未跟踪文件，包含未提交的复盘查询、观测表单、联合演练、压测与浏览器夹具。保留并复核这些改动。原目录分支 `codex/account-pages-full-width` 有 342 项本地更改。系统查询未见 8767 监听，未启停正式服务。开发和回归只使用隔离服务。
+
+## 第二轮候选与当前结果
+
+程序提交 `4fbf590b0068cedec10fc3611ba689e3a78a34bf`。对照基线为 `1b7fd5e`，后续提交只更新验收文档。当前为本地候选，未发布。2026-12-19 16:42 UTC 再次只读核实 GitHub，主线未变。其七项 CI 属于主线，未运行在本地候选上。
+
+从普通模式“研究首页 → 预测复盘”进入。[操作与接口](workbench-48-forecast-review.md)说明个人筛选、事前定义、按次授权、预览确认、评价回执和同组基准。[本轮交付与外部条件](development-roadmap.md#第二轮实际交付与后续边界)按十个批次列出范围。专业模式见[回放、恢复与联合复核](workbench-round2-workflows.md)，插件开发见[本机演练](workbench-plugins-guide.md)。
+
+| 项目 | 本机实际结果 |
+| --- | --- |
+| Windows 3.11.15 | 1,876 项，1,874 通过，2 项因符号链接权限跳过，1,548.372 秒 |
+| Windows 3.13.9 | 1,876 项，1,874 通过，同样 2 项跳过，1,545.732 秒 |
+| Ubuntu 3.14.4，WSL | 341 项定向全部通过，含工作区外数据库、归档及锁符号链接的两项检查 |
+| [演练与回执](workbench-51.md) | 每个 Windows 环境 54/54 组。两个解释器均交叉核对 108 份脱敏回执，五组读取次数不同，写入请求和操作结果一致 |
+| [界面](workbench-49.md) | 93/93 场景，1,156 张原图。另有 34 张安装包截图，边界样本与全站截图分开计数 |
+| [性能与恢复](workbench-50.md) | 100 至 20,000 条分层测量，安装包 1,000 条档案连续往返 3,600 次。备份按任务数分四档，两个解释器共计时 160 次 |
+| 工程检查 | 双版本编译、Ruff、控制台构建与资源预算、结构目录、运行图、命名、仓库卫生和差异检查通过。Node 24.16.0 检查 263 个文件、运行 18 组 CJS 均通过 |
+| [安装包](workbench-52.md) | Windows 两版全新安装与旧库升级均通过。基础依赖环境另跑 838 项，800 通过，38 跳过。程序版本仍为 0.6.0，按提交和文件摘要识别 |
+
+本机从 `.tmp/验收证据-第二轮联合验收.md` 查运行日志、失败记录、回执样本、安装包和补测程序。可打开 `.tmp/round2-gallery.html` 比较不同视口。验收组相互重叠，不能把分项相加作为总用例数。文档按 UTC 记验收日，界面默认按上海时区显示业务时间。
+
+### 修复后的边界
+
+- 早期全量回归中，Windows 替换临时 SQLite 副本报错。已在 `18f4607` 添加文件状态复核及限次重试，真实文件占用与拒绝路径已测。无法确认最初的占用进程。备份目标和真实来源的保护不变。
+- 千条浏览器场景曾在数据准备阶段超时。`11ed5af` 逐批检查准备进度和实际服务启动。`4fbf590` 让长小数按可用宽度分栏。复测结果见第 49 阶段。
+- 确认过的授权日线会产生版本 2 的证据回执。需要回退时保留现有目录，另用升级前已验证的备份。旧代码无法识别新日线回执。
+- 仅使用临时工作区、合成资料、回环模拟及文件投递。实机移动端、获准的数据商样本、实际账单、真实邮件和生产迁移尚未核验。真实付费调用、正式投递、远端操作、替换 8767 或迁移正式库均需单独授权。
+- 后续先核实获准样本的可用时间、复权与历史披露口径，并用真实移动设备检查触控、软键盘和读屏。万条压力测量不改变默认 1,000 条归档上限。
+
+### 本机复现
+
+从原工作区进入 `.tmp/workbench-37` 独立克隆，在该克隆根目录打开 PowerShell。旧的 `.tmp/venv313` 指向已失效的基解释器，保留原目录，改用 `.tmp/round2-py313`。本轮使用下列两个解释器和 gstack 1.60.1.0，其他环境按实际安装位置修改。先确认分支和本机可用的解释器。
+
+```powershell
+git status --short --branch
+git log -1 --oneline
+git diff --stat 1b7fd5e HEAD
+$env:PYTHONPATH="$PWD\src;$PWD\tests"
+$env:PYTHONIOENCODING="utf-8"
+$env:TMP=$env:TEMP="$PWD\.tmp"
+$p=".venv/Scripts/python.exe"
+$p3=".tmp/round2-py313/Scripts/python.exe"
+$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+& $p --version
+& $p3 --version
+Get-Content "C:/Users/31459/.agents/skills/gstack/VERSION"
+```
+
+如需在另一份独立克隆中重建 3.13 环境，指定一个新的环境目录和可用的 3.13 基解释器。下例使用本机 uv 缓存和锁文件，不会访问网络。
+
+```powershell
+$env:UV_PROJECT_ENVIRONMENT="$PWD\.tmp\round2-py313"
+uv sync --offline --all-extras --locked --no-install-project --python D:/Users/anaconda/python.exe
+if ($LASTEXITCODE) { throw "同步离线依赖失败" }
+uv pip install --python $p3 --offline --no-deps --editable .
+if ($LASTEXITCODE) { throw "可编辑安装失败" }
+```
+
+两套解释器各跑一次全量。建议串行执行，避免多个夹具竞争本地资源。端口竞争、文件锁、归档回执、到期边界与权限检查均保留。
+
+```powershell
+foreach ($py in @($p,$p3)) {
+    & $py -m compileall -q src/stock_predict_mailer src/mcp_server tests scripts
+    if ($LASTEXITCODE) { throw "编译失败 $py" }
+    & $py -m unittest discover -s tests -v
+    if ($LASTEXITCODE) { throw "自动化测试失败 $py" }
+    & $py scripts/check_business_scenarios.py
+    if ($LASTEXITCODE) { throw "联合演练失败 $py" }
+}
+& $p -m ruff check src/stock_predict_mailer src/mcp_server tests scripts
+if ($LASTEXITCODE) { throw "Ruff 失败" }
+& $p scripts/build_console.py --check --check-budget
+if ($LASTEXITCODE) { throw "控制台构建或资源预算失败" }
+foreach ($s in @("build_schema_catalog","build_runtime_diagram")) {
+    & $p "scripts/$s.py" --check
+    if ($LASTEXITCODE) { throw "生成文件不一致 $s" }
+}
+foreach ($s in @("check_naming","check_repo_hygiene")) {
+    & $p "scripts/$s.py"
+    if ($LASTEXITCODE) { throw "仓库检查失败 $s" }
+}
+foreach ($f in (git ls-files -- "*.js" "*.mjs" "*.cjs")) {
+    node --check $f
+    if ($LASTEXITCODE) { throw "语法失败 $f" }
+}
+foreach ($f in (git ls-files -- "tests/*.cjs")) {
+    node $f
+    if ($LASTEXITCODE) { throw "脚本测试失败 $f" }
+}
+& $p scripts/run_workflow_browser.py --browse $B
+if ($LASTEXITCODE) { throw "浏览器验收失败" }
+git diff --check 1b7fd5e HEAD
+```
+
+其余复现入口见[分档测量](workbench-50.md)、[全新安装和旧库升级](workbench-52.md)。本机 `.tmp` 下所有回执和截图均未纳入 Git。每次浏览器或演练会产生新的证据目录，使用脚本输出的路径核对本次结果。
+
+## 接手前各批记录
+
+下方记录保留各批当时的实现、限制和测试结果。请以本页上方的第二轮验收和[当前路线](development-roadmap.md#第二轮实际交付与后续边界)核对现状。
 
 ## 普通模式分析前检查
 

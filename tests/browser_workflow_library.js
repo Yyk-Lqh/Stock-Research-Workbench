@@ -83,6 +83,7 @@
     $('workflow-canvas-nav').click();
     await open();
     click(picker(), '协同研究');
+    assert(option('stock-joint-review')?.textContent.includes('研究与风控联合复核'), '联合复核模板没有归入协同研究');
     const research = option('stock-research');
     assert(research && !option('stock-forecast-review') && research.textContent.includes('知识库'), 'Research filtering');
     click(research, '检查依赖');

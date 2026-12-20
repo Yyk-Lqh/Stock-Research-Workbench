@@ -7,8 +7,9 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..agent_service.analysis import identity
-from ..agent_service.contracts import ServiceError, utcnow
+from ..agent_service.contracts import ServiceError, instant, utcnow
 from . import workflow_entry
+from .modes import TASK_READABLE_SQL
 
 MAX_DELAY = 15 * 60
 
@@ -43,6 +44,34 @@ def next_slot(config, after):
 
 def recorded_time(timestamp):
     return datetime.fromtimestamp(timestamp, UTC).isoformat() if timestamp is not None else None
+
+
+def finish_slot(con, owner, flow_id, revision, scheduled, next_at, status, task, error):
+    return con.execute("""UPDATE workflow_schedules SET next_at=?,last_at=?,last_status=?,last_task=?,last_error=?
+        WHERE owner=? AND flow=? AND revision=? AND next_at=?""",
+                       (next_at, scheduled, status, task, error, owner, flow_id, revision, scheduled)).rowcount
+
+
+def record_submission(con, owner, task_id, workflow):
+    """Advance only the still-enabled, matching slot in the new task's transaction."""
+    flow = workflow["flow"]
+    scheduled = instant(flow["trigger"]["scheduled_at"]).timestamp()
+    following = next_slot(workflow_entry.config(workflow["graph"], "schedule"), scheduled)
+    if not finish_slot(con, owner, flow["id"], flow["revision"], scheduled, following, "submitted", task_id, None):
+        raise ServiceError("WORKFLOW_CONFLICT", "定时入口已停用、变更或本次已执行")
+
+
+def prior_admission(con, owner, flow_id, revision, scheduled):
+    """Older releases committed a task before its slot. Never resubmit an overdue slot."""
+    key = identity(["schedule", flow_id, revision, scheduled])
+    return con.execute(f"""SELECT t.id FROM memory_tasks m JOIN tasks t ON t.id=m.task
+        WHERE m.owner=? AND CASE WHEN {TASK_READABLE_SQL} THEN json_extract(t.body,'$.contextId')=t.id
+        AND json_extract(t.body,'$.metadata.workflow.key')=?
+        AND json_extract(t.body,'$.metadata.workflow.flow.id')=?
+        AND json_extract(t.body,'$.metadata.workflow.flow.revision')=?
+        AND json_extract(t.body,'$.metadata.workflow.flow.trigger.kind')='schedule'
+        AND json_extract(t.body,'$.metadata.workflow.flow.trigger.scheduled_at')=? END
+        LIMIT 1""", (owner, key, flow_id, revision, recorded_time(scheduled))).fetchone()
 
 
 class WorkflowSchedule:
@@ -145,6 +174,9 @@ class WorkflowSchedule:
                 if exc.code in ("BUSY", "SERVICE_STOPPING"):
                     return
                 status, error = "failed", exc.message
+            # Fresh submissions have already advanced the slot atomically. Repair
+            # prior-version receipts, including when downtime exceeded the grace period.
             with self.store.db() as con:
-                con.execute("""UPDATE workflow_schedules SET next_at=?,last_at=?,last_status=?,last_task=?,last_error=?
-                    WHERE owner=? AND flow=?""", (next_at, scheduled, status, task, error, owner, flow_id))
+                if status == "missed" and (prior := prior_admission(con, owner, flow_id, revision, scheduled)):
+                    task, status = prior[0], "submitted"
+                finish_slot(con, owner, flow_id, revision, scheduled, next_at, status, task, error)

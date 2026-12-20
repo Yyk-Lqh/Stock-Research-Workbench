@@ -1,5 +1,7 @@
 # 47 · 收盘风险监测与自选股复盘
 
+**2026-12-19 补充**　[应用模板与触发](workbench-round2-workflows.md#研究与风控联合复核)增加双角色复核、缺口说明、模拟时槽和回调受理后的重启验证。
+
 2026-12-15 · codex/workbench-phase37 · 基线 9be3259 · debb11f、8b69fac、afd7fa8 · [测试与交接](development-handoff.md) · [性能范围](workbench-50.md)
 
 ## 本轮范围

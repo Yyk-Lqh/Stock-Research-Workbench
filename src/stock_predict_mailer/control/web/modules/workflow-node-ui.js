@@ -3286,6 +3286,14 @@ window.WorkflowNodeUI = (() => {
     const inputs=new Map();
     const fileInputs=[];
     let generation=0;
+    let consent, approved;
+    // A share switch applies to the visible packet and model only, never to the next draft.
+    const packet=()=>JSON.stringify([AnalysisMode.read('model'), ...Array.from(inputs.values(),item=>item.rawValue())]);
+    function resetConsent() {
+      if(!consent)return;
+      consent.value='false';
+      approved=undefined;
+    }
     for(const spec of configRows(specs)) {
       if(spec.prefill && !showPrefill)continue;
       const json=['object','list'].includes(spec.type), multiple=spec.type==='file_list', file=files(spec.type);
@@ -3301,6 +3309,11 @@ window.WorkflowNodeUI = (() => {
       if(spec.description)text(field.parentElement,'small',spec.description,'hint');
       if(json)field.placeholder=spec.type==='list'?'JSON 列表':'JSON 对象';
       if(spec.prefill)field.disabled=true;
+      if(spec.name==='share' && spec.type==='boolean' && spec.default===false && !spec.prefill) {
+        consent=field;
+        delete values[spec.name];
+        field.autocomplete='off';
+      }
       const value=spec.prefill?spec.default:values[spec.name] ?? spec.default;
       const raw=value===undefined?'':typeof value==='string'?value:JSON.stringify(value);
       let fileInput;
@@ -3318,7 +3331,9 @@ window.WorkflowNodeUI = (() => {
         field.removeAttribute('aria-invalid');
         const value=rawValue();
         if(fileInput)fileInput.raw=value;
-        changed?.(spec.name,value);
+        if(field===consent)approved=value==='true'?packet():undefined;
+        else resetConsent();
+        changed?.(spec.name,field===consent?'false':value);
       });
     }
     if(fileInputs.length) {
@@ -3376,6 +3391,11 @@ window.WorkflowNodeUI = (() => {
       return true;
     }
     function read() {
+      if(consent?.value==='true' && approved!==packet()) {
+        resetConsent();
+        issueAt('share');
+        throw Error('材料或模型已更改，请重新确认是否共享。');
+      }
       const parameters=Object.create(null);
       for(const [name,{spec,field,rawValue}] of inputs) {
         if(spec.prefill)continue;
@@ -3399,7 +3419,7 @@ window.WorkflowNodeUI = (() => {
       if(new TextEncoder().encode(JSON.stringify(parameters)).length>12000)throw Error('参数合计超过 12 KB。');
       return parameters;
     }
-    return {read, loadFiles, issueAt};
+    return {read, loadFiles, issueAt, resetConsent};
   }
   function pendingInput(task, events) {
     if(task?.status.state!=='working')return;

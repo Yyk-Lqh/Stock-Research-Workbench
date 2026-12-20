@@ -31,6 +31,11 @@ def _report_refusal(report):
     print("核对未通过：先修正采集文件，或显式 --allow-audit-problems 继续", file=sys.stderr)
 
 
+def _bars_error(message):
+    print(json.dumps({"error": {"code": "INVALID_BARS", "message": message, "retryable": False}}, ensure_ascii=False))
+    return 2
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Local stock research; synthetic demo is not investment evidence")
     parser.add_argument("--config", type=Path, default=Path("config/example.toml"))
@@ -58,11 +63,11 @@ def main(argv=None) -> int:
     actions_import.add_argument("--source", default="owner-import")
     update = sub.add_parser("update-bars", help="Merge self-collected daily files into a new snapshot with a freshness gate")
     update.add_argument("paths", type=Path, nargs="+")
-    update.add_argument("--base", help="Base snapshot id; defaults to the newest snapshot in this workspace")
-    update.add_argument("--cutoff", required=True)
+    update.add_argument("--base", help="基础快照 ID，默认使用当前身份获准个人训练的最新快照")
+    update.add_argument("--cutoff", required=True, help="带时区的截止时点，所有日线在此时必须已经可用")
     update.add_argument("--max-staleness-days", type=int, default=5)
     update.add_argument("--allow-stale", action="store_true", help="Record a stale update instead of refusing it")
-    update.add_argument("--synthetic", action="store_true")
+    update.add_argument("--synthetic", action="store_true", help="声明所有增量为合成数据，请与基础快照的标记保持一致")
     update.add_argument("--market", default="unknown", help="Recorded in provenance for later review")
     update.add_argument("--allow-audit-problems", action="store_true", help="核对发现硬问题仍继续合并")
     audit = sub.add_parser("bars-audit", help="核对已采集日线：重复、可用时间、缺失与跳空；只报告事实")
@@ -74,7 +79,7 @@ def main(argv=None) -> int:
     export.add_argument("snapshot_id")
     exporter = export.add_mutually_exclusive_group()
     exporter.add_argument("--format", default="csv", choices=("csv", "json", "parquet"))
-    exporter.add_argument("--plugin", help="已添加的 GitHub 导出插件 id")
+    exporter.add_argument("--plugin", help="已安装的本地或 GitHub 声明式导出插件 id")
     export.add_argument("--plugin-workspace", type=Path, help="插件所在的控制台工作区，默认使用快照工作区")
     export.add_argument("--output", type=Path, required=True)
     sub.add_parser("update-history", help="List recorded incremental updates")
@@ -192,40 +197,45 @@ def main(argv=None) -> int:
     elif args.command == "bars-audit":
         from .bars_audit import audit
 
-        report = audit(cfg, args.path, market=args.market, threshold=args.threshold, limit=args.limit)
+        try:
+            report = audit(cfg, args.path, market=args.market, threshold=args.threshold, limit=args.limit)
+        except (OSError, ValueError):
+            return _bars_error("无法核对日线，请检查 CSV 表头、文件编码、变动阈值和展示条数")
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0 if report["ok"] else 2
     elif args.command == "dataset-export":
-        from .data import load_snapshot
-        from .plugins import github, registry
+        from .plugins.export_guard import export_snapshot
 
-        _, rows = load_snapshot(cfg, args.snapshot_id)
         try:
-            if args.plugin:
-                result = github.export(args.plugin_workspace or cfg.workspace, args.plugin, rows, args.output)
-            else:
-                result = registry.exporter(args.format).export(rows, args.output)
+            result = export_snapshot(cfg, args)
         except (PluginError, ServiceError) as exc:
             print(json.dumps(exc.as_dict(), ensure_ascii=False), file=sys.stderr)
             return 2
-        result["snapshot_id"] = args.snapshot_id
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    elif args.command in ("update-bars", "update-history"):
-        from .marketdata import update_bars, update_history
+    elif args.command == "update-history":
+        from .marketdata import update_history
+
         with tracked_run(cfg, args.command):
-            if args.command == "update-history":
-                print(json.dumps(update_history(cfg), ensure_ascii=False, indent=2))
-                return 0
+            print(json.dumps(update_history(cfg), ensure_ascii=False, indent=2))
+    elif args.command == "update-bars":
+        from .marketdata import UpdateError, update_bars
+
+        try:
             if not args.allow_audit_problems:
                 refusal = _audit_refusal(cfg, args.paths, args.market)
                 if refusal is not None:
                     _report_refusal(refusal)
                     return 2
-            print(json.dumps(update_bars(cfg, args.paths, base=args.base, cutoff=args.cutoff,
-                                         max_staleness_days=args.max_staleness_days, allow_stale=args.allow_stale,
-                                         synthetic=args.synthetic, market=args.market),
-                             ensure_ascii=False, indent=2))
+            with tracked_run(cfg, args.command):
+                result = update_bars(cfg, args.paths, base=args.base, cutoff=args.cutoff,
+                                     max_staleness_days=args.max_staleness_days, allow_stale=args.allow_stale,
+                                     synthetic=args.synthetic, market=args.market)
+        except UpdateError as exc:
+            return _bars_error(exc.message)
+        except (OSError, ValueError):
+            return _bars_error("无法更新日线，请检查文件、数值和时间格式以及工作区读写权限")
+        print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         from .data import demo_csv, import_csv, snapshot_summary
 

@@ -74,7 +74,8 @@ window.DesktopLibrary = (() => {
   }
   function dirtySearch() {
     if (!desktop.matches || !searchView) return;
-    if (searchBusy || $('knowledge-results').childElementCount || $('knowledge-answer-result').childElementCount) searchView.textContent = '检索条件已变化；下方如有内容仍为上次结果，请重新检索后使用。';
+    if (searchBusy || !$('knowledge-search-status').hidden)
+      searchView.textContent = '检索条件已变化，已清除上次结果。请重新检索。';
   }
   function paintForecasts() {
     if (!forecastView || !desktop.matches) return;
@@ -92,7 +93,9 @@ window.DesktopLibrary = (() => {
   function openObservation() {
     const details = $('forecast-detail').querySelector('.observation-preview');
     if (!details) return;
-    details.open = true; $('observation-content').focus(); $('observation-content').scrollIntoView({block:'center'});
+    details.open = true;
+    const field = $('observation-method')?.value === 'form' ? $('observation-value') : $('observation-content');
+    field.focus(); field.scrollIntoView({block:'center'});
   }
   function renderForecastDetail() {
     if (!desktop.matches || !forecastItem?.view || $('forecast-detail').hidden) return;
@@ -119,15 +122,17 @@ window.DesktopLibrary = (() => {
     const root = make('section', null, 'desktop-observation-check');
     root.append(make('h4','声明一致性核对 · 预览未保存'), make('p','这些检查核对字段一致性，不认证来源真实性；评分仍取决于到期与可用时点。','hint'));
     const checks = [
-      ['标的',expected.prediction.subject,actual.subject], ['指标',expected.definition.metric,actual.metric], ['单位',expected.definition.unit,actual.unit],
-      ['合成标记',expected.prediction.synthetic,actual.synthetic], ['目标观测时点',expected.definition.target_at,actual.observed_at]
+      ['标的',expected.prediction.subject,actual.subject], ['指标',expected.definition.metric,actual.metric,ForecastReview.metric],
+      ['单位',expected.definition.unit,actual.unit], ['合成标记',expected.prediction.synthetic,actual.synthetic,v=>v?'合成数据':'上游声明真实'],
+      ['目标观测时点',expected.definition.target_at,actual.observed_at,ForecastReview.stamp]
     ];
     const list = make('dl',null,'desktop-match-list');
-    for (const [label,wanted,value] of checks) {
-      const matched = label === '目标观测时点' ? Date.parse(wanted) === Date.parse(value) : wanted === value;
-      list.append(make('dt',label), make('dd',`${matched ? '一致' : '不一致'} · ${String(value)}`));
+    for (const [label,wanted,value,display=String] of checks) {
+      // Both times are canonical UTC from the API. Date.parse would discard microseconds.
+      list.append(make('dt',label), make('dd',`${wanted===value ? '一致' : '不一致'} · ${display(value)}`));
     }
-    root.append(list); output.querySelector('h4').after(root);
+    root.append(list);
+    (output.querySelector('.review-score') || output.querySelector('h4')).after(root);
   }
   function records() {
     const host = $('record-list'); host.querySelectorAll('.desktop-record-date').forEach(node => node.remove());
@@ -178,7 +183,7 @@ window.DesktopLibrary = (() => {
     searchLoading(label) { searchBusy=true; if (desktop.matches && searchView) searchView.textContent=`正在${label}；下方如有内容仍为上次结果。`; },
     searchDiscarded() { searchBusy=false; dirtySearch(); },
     searchError(message) { searchBusy=false; if (desktop.matches && searchView) searchView.textContent=`读取失败：${message}。请重新检索；下方如有内容仍为上次结果。`; },
-    searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.as_of || '今天'}。请对照来源声明核查。`; },
+    searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.cutoff_at || data.as_of || '今天'}。请对照来源声明核查。`; },
     forecasts(value) { forecastItem=value ? {...(forecastItem || {}),list:value} : null; paintForecasts(); },
     forecastDetail(tid,view) { forecastItem={...(forecastItem || {}),tid,view}; renderForecastDetail(); }, forecastClosed,
     preview(result,view,output) { previewView={result,view,output}; renderPreview(); }, records

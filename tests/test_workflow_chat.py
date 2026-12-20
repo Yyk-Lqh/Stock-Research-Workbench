@@ -287,19 +287,23 @@ class WorkflowChatTests(unittest.TestCase):
         self.assertEqual(receipt.json()["version"], flow["revision"])
 
     def test_cancel_retry_and_legacy_version_matching(self):
-        self.access()
+        owner = self.server.engine.memory.owner(self.access())
         first = self.save("核对事实")
         self.assertEqual(self.save("导入的流程", import_key="local").get("id"),
                          self.save("重新迁移", import_key="local").get("id"))
         old = self.server.engine.submit({"prediction": MockPredictionAdapter().fetch(),
-                                         "workflow": {"mode": "custom", "key": "old", "graph": graph()}})
+                                         "workflow": {"mode": "custom", "key": "old", "graph": graph()}}, owner)
         self.terminal(old["id"])
         self.assertEqual(self.history(first), [])  # Several definitions share the old graph.
         value = graph()
         value["nodes"][3]["data"]["label"] = "可唯一匹配的旧节点"
         unique = self.save("可匹配旧运行", value)
-        legacy = self.server.engine.submit({"prediction": MockPredictionAdapter().fetch(),
-                                            "workflow": {"mode": "custom", "key": "legacy", "graph": value}})
+        payload = {"prediction": MockPredictionAdapter().fetch(),
+                   "workflow": {"mode": "custom", "key": "legacy", "graph": value}}
+        unbound = self.server.engine.submit(payload)
+        self.terminal(unbound["id"])
+        self.assertEqual(self.history(unique), [])  # A matching graph does not establish personal ownership.
+        legacy = self.server.engine.submit(payload, owner)
         self.terminal(legacy["id"])
         self.assertEqual([row["id"] for row in self.history(unique)], [legacy["id"]])
         generate = self.server.engine.models.generate

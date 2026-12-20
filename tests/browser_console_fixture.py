@@ -14,6 +14,7 @@ import threading
 import time
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated
 
@@ -24,7 +25,7 @@ from stock_predict_mailer.agent_service.adapters import MockContextAdapter
 from stock_predict_mailer.agent_service.analysis import AnalysisAgent
 from stock_predict_mailer.agent_service.contracts import ServiceError, utcnow
 from stock_predict_mailer.agent_service.forecast_archive import ForecastArchive
-from stock_predict_mailer.control.market_feed import MarketFeed
+from stock_predict_mailer.control.market_feed import SHANGHAI, MarketFeed
 from stock_predict_mailer.control.models import response_usage
 from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
@@ -32,27 +33,121 @@ from test_knowledge_sources import SyntheticSources
 from test_workflow_llm import Provider
 
 
-def seed_forecasts(server):
-    """Synthetic historical receipts for read-only browser state checks."""
+def seed_forecasts(server, *, personal=False):
+    """Reproduce synthetic historical analyses at each registration time."""
+    from unittest.mock import patch
+
     archive = ForecastArchive(server.engine.store.root)
     now = utcnow()
-    for name, hours in (("pending", 0), ("due", 2), ("evaluated", 3)):
+    examples = [("pending", 0), ("due", 2), ("evaluated", 3)]
+    if personal:
+        examples.extend((f"older-{n}", 24 * (n + 1)) for n in range(20))
+        examples.append(("monthly", 24 * 45))
+    for name, hours in examples:
         generated = now - timedelta(hours=hours, minutes=1)
+        if personal and name == "due":
+            generated = (now.astimezone(SHANGHAI) - timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
+            while generated.weekday() >= 5:
+                generated -= timedelta(days=1)
         p = {"schema_version": "1", "prediction_id": "browser-" + name, "subject": "DEMO.SZ", "generated_at": generated.isoformat(),
              "valid_until": (now + timedelta(hours=1)).isoformat(), "horizon": {"value": 1, "unit": "hours"},
              "model_version": "browser-synthetic", "synthetic": True, "direction": "up", "value": 110, "value_unit": "CNY"}
         d = {"schema_version": "1", "target_at": (generated + timedelta(hours=1)).isoformat(), "timezone": "Asia/Shanghai", "metric": "close_unadjusted",
              "unit": "CNY", "flat_tolerance": .1, "reference": {"value": 100, "observed_at": generated.isoformat(),
              "available_at": generated.isoformat(), "source": "<img src=x onerror=alert(1)>", "synthetic": True}}
+        if personal:
+            p["subject"] = "600519.SH" if not name.startswith("older") else "000001.SZ"
+            p["valid_until"] = (generated + timedelta(minutes=30)).isoformat()
+            d["reference"]["source"] = "复盘演练 · 合成基准"
         record = archive.register(p, d, now=generated + timedelta(seconds=10))["record"]
-        analysis = AnalysisAgent().analyze(p, forecast_record=record)
+        with patch("stock_predict_mailer.agent_service.contracts.utcnow", return_value=generated + timedelta(seconds=10)):
+            analysis = AnalysisAgent().analyze(p, forecast_record=record)
         tid = "browser-" + name
         task = a2a_task(tid, "completed", result={"analysis": analysis, "children": [], "mail": None, "usage": {"calls": 0}})
         task.setdefault("metadata", {})["mode"] = "standard"
         server.engine.store.task(tid, task)
-        if name == "evaluated":
+        if name in {"evaluated", "monthly"}:
             archive.evaluate(record["forecast_id"], {"schema_version": "1", "subject": p["subject"], "metric": d["metric"], "unit": d["unit"],
-                "value": 112, "observed_at": d["target_at"], "available_at": d["target_at"], "source": "browser synthetic observation", "synthetic": True})
+                "value": 112 if name == "evaluated" else 106, "observed_at": d["target_at"], "available_at": d["target_at"], "source": "browser synthetic observation", "synthetic": True})
+
+
+def seed_review_load(server, size):
+    # Use the HTTP benchmark's synthetic archives. All reads go through the real console.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    try:
+        from benchmark_forecast_review import seed
+    finally:
+        sys.path.pop(0)
+    create = server.engine.memory.create_owner
+    identity = create()
+
+    def progress(completed):
+        print(f"Review archives prepared: {completed}/{size}", flush=True)
+
+    if len(seed(server.store, identity["owner"], size, progress=progress)) != size:
+        raise RuntimeError("合成归档数量错误")
+
+    def initial_owner():
+        server.engine.memory.create_owner = create
+        return identity
+
+    server.engine.memory.create_owner = initial_owner
+
+
+def seed_replay(server):
+    """Give only the first isolated owner two valid revisions and a damaged head."""
+    from stock_predict_mailer.control.workflow_chat import WorkflowChat
+    from stock_predict_mailer.control.workflow_templates import _edge, _field, _node
+
+    def chain(*nodes):
+        return {"version": 2, "nodes": list(nodes),
+                "edges": [_edge(a["id"], b["id"]) for a, b in pairwise(nodes)]}
+
+    body = chain(
+        _node("local", "input", "单项参数", 0, fields=[_field("item", "number"), _field("index", "number")]),
+        _node("ratio", "code", "核算比值", 1, program="def main(item):\n    return {'result': 12 / item}",
+              bindings=[{"name": "item", "source": "local.item"}], fields=[_field("result", "number")],
+              retry={"count": 1, "delay_ms": 0}, on_error={"mode": "default", "output": {"result": 0}}),
+        _node("result", "output", "单项结果", 2, format="json", fields=[_field("part", "number", source="ratio.result")]))
+    graph = chain(
+        _node("start", "input", "样本输入", 0, fields=[_field("items", "list")]),
+        _node("each", "iteration", "并行核算", 1, source="start.items", body=body,
+              result_field="part", limit=8, parallel=2, on_error="null"),
+        _node("output", "output", "核算结果", 2, format="json", fields=[_field("results", "list", source="each.value")]))
+    create = server.engine.memory.create_owner
+
+    def initial_owner():
+        identity = create()
+        server.engine.memory.create_owner = create
+        catalog = WorkflowChat(server.engine)
+        owner = identity["owner"]
+        saved = catalog.save(owner, {"name": "核算初版", "graph": graph})
+        for name in ("并行样本核算", "PRIVATE_TITLE"):
+            saved = catalog.save(owner, {"name": name, "graph": graph, "base_revision": saved["revision"]}, flow_id=saved["id"])
+        with server.store.db() as con:
+            con.execute("UPDATE workflow_definitions SET body=? WHERE owner=? AND id=? AND revision=?",
+                        ("{PRIVATE_BROKEN", owner, saved["id"], saved["revision"]))
+        return identity
+
+    server.engine.memory.create_owner = initial_owner
+
+
+def seed_private_review(server):
+    from stock_predict_mailer.control import analysis_tools, market_context
+
+    seed_forecasts(server, personal=True)
+    create = server.engine.memory.create_owner
+
+    def initial_owner():
+        identity = create()
+        server.engine.memory.create_owner = create
+        analysis_tools.install(server.store, identity["owner"], market_context.TOOL, True)
+        with server.store.db() as con:
+            con.execute("""INSERT INTO memory_tasks SELECT id,?,? FROM tasks WHERE id LIKE 'browser-%'""",
+                        (identity["owner"], "review-fixture"))
+        return identity
+
+    server.engine.memory.create_owner = initial_owner
 
 
 def seed_records(server):
@@ -314,7 +409,6 @@ def market_context_fixture(server):
     from unittest.mock import patch
 
     from stock_predict_mailer.control import workflow_stock
-    from stock_predict_mailer.control.market_feed import SHANGHAI
     from stock_predict_mailer.core import write_json
 
     oracle = workflow_stock.daily_bars
@@ -325,8 +419,14 @@ def market_context_fixture(server):
         if symbol == "sz000001":
             return []
         today = utcnow().astimezone(SHANGHAI).date()
-        prices = [{"at": (today - timedelta(days=index)).isoformat(), "close": 131 - index}
-                  for index in range(11, 0, -1)]
+        day = min(today - timedelta(days=1), end)
+        prices = []
+        while len(prices) < 11:
+            if day.weekday() < 5:
+                prices.append({"at": day.isoformat(), "symbol": symbol, "close": 130 - len(prices), "unit": "CNY",
+                               "synthetic": True, "adjustment": "none", "available_at": f"{day}T15:05:00+08:00"})
+            day -= timedelta(days=1)
+        prices.reverse()
         return [*prices, {"at": (today + timedelta(days=1)).isoformat(), "close": 9999}]
 
     def synthetic(*args, **kwargs):
@@ -342,6 +442,9 @@ def main():
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--model-service-port", type=int)
     parser.add_argument("--model-service-evidence", type=Path)
+    parser.add_argument("--review-fixtures", action="store_true")
+    parser.add_argument("--review-load", type=int, choices=(100, 1000))
+    parser.add_argument("--research-journey", action="store_true")
     parser.add_argument("--forecast-fixtures", action="store_true")
     parser.add_argument("--stock-fixture", action="store_true", help="Use synthetic market days and a deterministic stock Agent decision.")
     parser.add_argument("--stock-stream-fixture", action="store_true", help="Use synthetic stock data with a delayed SSE model provider.")
@@ -357,6 +460,8 @@ def main():
     parser.add_argument("--tool-recovery", action="store_true")
     parser.add_argument("--agent-provider-port", type=int, help="Serve local Agent model and read-only MCP fixtures.")
     parser.add_argument("--agent-prediction", action="store_true", help="Return an Agent result with verified forecast evidence.")
+    parser.add_argument("--joint-evidence", type=Path, help="Record aggregate counts from two isolated local perspectives.")
+    parser.add_argument("--replay-fixture", action="store_true", help="Seed a recoverable workflow in the disposable console.")
     parser.add_argument("--expert-fixture", action="store_true", help="Return expert findings with synthetic source and tool evidence.")
     parser.add_argument("--tool-http-port", type=int, help="Run a local analysis MCP tool fixture on this port.")
     parser.add_argument("--tool-evidence", type=Path, help="Save synthetic model and MCP observations when the fixture exits.")
@@ -383,7 +488,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
                              require_embeddings=args.knowledge_embeddings)
-        market_patches = market_context_fixture(server) if args.market_context_fixture else ()
+        market_patches = market_context_fixture(server) if args.market_context_fixture or args.review_fixtures else ()
         quotes = None
         if args.port == 19621:
             from test_openapi_get import PORT_KEY, start_quotes
@@ -422,10 +527,23 @@ def main():
                 close = (100.0, 100.0) if symbol == "sz000001" else (1480.5, 1490.0)
                 return {"status": "ok", "symbol": f"{symbol[2:]}.{symbol[:2].upper()}",
                         "source": "样例市场", "as_of": "2025-11-26",
+                        "basis": "不复权", "adjustment": "none", "unit": "CNY", "synthetic": True,
                         "closes": [("2025-11-25", close[0]), ("2025-11-26", close[1])]}
 
             stock_patch = patch("stock_predict_mailer.control.workflow_stock.daily_bars", side_effect=stock_bars)
             stock_patch.start()
+        if args.review_fixtures:
+            seed_private_review(server)
+        if args.review_load:
+            seed_review_load(server, args.review_load)
+        if args.replay_fixture:
+            seed_replay(server)
+        if args.research_journey:
+            model = server.store.put("models", {"name": "合成研究 · 本地模拟", "provider": "mock"})
+            settings = server.store.settings()
+            settings["default_model_id"] = model["id"]
+            settings["mail"]["transport"] = "file"
+            server.store.save_settings(settings)
         if args.forecast_fixtures:
             seed_forecasts(server)
         if args.record_fixtures:
@@ -502,6 +620,14 @@ def main():
         agent_provider = (start_agent_provider(server, args.agent_provider_port or 0, args.agent_prediction, expert=args.expert_fixture,
                                                tool_timeline=tool_timeline)
                           if args.agent_provider_port or args.expert_fixture else None)
+        if args.joint_evidence:
+            assert agent_provider is None
+            agent_provider = start_agent_provider(server, 0, expert=True)
+            opinions = {"研究": "合成三季报中现金流增加 20 万元，尚不能判断回款原因。",
+                        "风控": "未提供同期应收账款，无法排除一次性因素。"}
+            agent_provider.reply = lambda body: next(
+                (opinion for role, opinion in opinions.items() if f"承担{role}核查" in body["messages"][-2]["content"]),
+                "缺少角色")
         if args.backup_service:
             from mock_tool_review import review_context
 
@@ -592,6 +718,15 @@ def main():
             if agent_provider:
                 agent_provider.shutdown()
                 agent_provider.server_close()
+                if args.joint_evidence:
+                    calls = [request["messages"] for request in agent_provider.requests]
+                    args.joint_evidence.write_text(json.dumps({
+                        "synthetic": True, "calls": len(calls),
+                        "independent": all(reply not in str(prompt) for prompt in calls for reply in opinions.values()),
+                        "roles": {role: sum(f"承担{role}核查" in call[-2]["content"] for call in calls) for role in opinions},
+                        "same_evidence": bool(calls) and all(call[-1] == calls[0][-1] for call in calls),
+                        "no_tools": all(not request.get("tools") for request in agent_provider.requests),
+                    }, ensure_ascii=False, indent=2), encoding="utf-8")
             if market_mocks and args.tool_evidence:
                 calls = [{"symbol": call.args[1], "as_of": call.kwargs["as_of"].isoformat()} for call in market_mocks[1].call_args_list]
                 args.tool_evidence.write_text(json.dumps({"market_calls": calls, "model_requests": agent_provider.requests},

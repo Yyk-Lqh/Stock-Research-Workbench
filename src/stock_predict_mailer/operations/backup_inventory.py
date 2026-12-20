@@ -15,6 +15,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError
+from ..agent_service.forecast_archive import archive_storage_root
 from ..core import Config
 from ..delivery import process_lock
 from ..naming import env
@@ -74,6 +75,11 @@ def excluded(name):
             or name.endswith(("-shm", ".log", ".pyc", ".spmbak")))
 
 
+def _scan_failed(_error):
+    # os.walk skips an unreadable subtree unless an error callback raises.
+    fail("BACKUP_SOURCE", "无法读取备份来源目录，请检查访问权限和文件状态后重新预演")
+
+
 def inventory(app, crawler, config, port):
     app, crawler, config = Path(app).resolve(), Path(crawler).resolve(), Path(config).resolve()
     if any(str(root).startswith(("\\\\", "//")) or any(ord(c) < 32 for c in str(root)) for root in (app, crawler)):
@@ -85,10 +91,10 @@ def inventory(app, crawler, config, port):
     if type(port) is not int or not 1 <= port <= 65535:
         fail("INVALID_INPUT", "控制台端口须为 1 至 65535")
     entries = []
-    for scope, root in (("app", app), ("crawler", crawler)):
+    for scope, root in (("app", archive_storage_root(app)), ("crawler", crawler)):
         if not root.exists():
             continue
-        for parent, dirs, files in os.walk(root, followlinks=False):
+        for parent, dirs, files in os.walk(root, followlinks=False, onerror=_scan_failed):
             parent = Path(parent)
             dirs[:] = sorted(d for d in dirs if d.casefold() not in EXCLUDED_DIRS and not d.casefold().startswith((".backup-", ".restore-")))
             for name in dirs:
@@ -126,6 +132,8 @@ def source_path(plan, item):
         return Path(plan["config_path"])
     scope, relative = item["path"].split("/", 1)
     root = Path(plan["origins"][scope])
+    if scope == "app":
+        root = archive_storage_root(root)
     path = root / relative
     try:
         contained(root, path)
@@ -188,6 +196,9 @@ def copy_sources(plan, target):
 
 
 def connect(path, readonly=False):
+    # Path.as_uri() would encode the extended local drive prefix as a remote URI authority.
+    if os.name == "nt" and len(path.drive) == 6 and path.drive.startswith("\\\\?\\"):
+        path = Path(str(path)[4:])
     con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.2) if readonly else sqlite3.connect(path, timeout=.2)
     try:
         con.execute("PRAGMA trusted_schema=OFF")
@@ -202,6 +213,36 @@ def connect(path, readonly=False):
 def normalize(root, files):
     with tempfile.TemporaryDirectory(prefix=".normalize-", dir=root) as folder:
         _normalize(root, files, Path(folder))
+
+
+def _snapshot_identity(path):
+    info = path.lstat()
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or reparse:
+        fail("BACKUP_DATABASE", "隔离快照文件类型异常")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _replace_snapshot(output, path):
+    """Retry only a short Windows sharing conflict between two private copies."""
+    delays = iter((.02, .05, .1, .2, .4))
+    expected = None
+    while True:
+        try:
+            current = _snapshot_identity(output), _snapshot_identity(path)
+        except OSError:
+            fail("BACKUP_DATABASE", "无法确认隔离快照文件状态")
+        if expected is not None and current != expected:
+            fail("BACKUP_DATABASE", "等待替换时隔离快照文件发生变化")
+        expected = current
+        try:
+            os.replace(output, path)
+            return
+        except OSError as exc:
+            delay = next(delays, None)
+            if delay is None or getattr(exc, "winerror", None) not in (5, 32, 33):
+                fail("BACKUP_DATABASE", "无法替换隔离数据库快照")
+            time.sleep(delay)
 
 
 def _normalize(root, files, scratch):
@@ -231,7 +272,7 @@ def _normalize(root, files, scratch):
                 target.close()
         for suffix in ("-wal", "-shm"):
             path.with_name(path.name + suffix).unlink(missing_ok=True)
-        os.replace(output, path)
+        _replace_snapshot(output, path)
 
 
 def validate_vaults(root):

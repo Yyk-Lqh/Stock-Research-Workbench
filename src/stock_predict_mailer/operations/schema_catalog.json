@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "catalogue_revision": "7",
+  "catalogue_revision": "10",
   "app_version": "0.6.0",
   "database_markers": {
     "application_id": 1397771569,
@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "3cd2f59f3eef53d502fa462682d305b9df72a526728d1f0948adf1c5898e9461",
+      "source_id": "2a77b3e075dbe99a1b81bdd9fbb31bfa29ada1124e07ec721889d0518db328c5",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -67,14 +67,70 @@
           "data_sql": [],
           "data_effect": "creates_index",
           "registered_upgrade": true
+        },
+        {
+          "id": "control.personal_forecast_task",
+          "object": "index:personal_forecast_task",
+          "sql": "CREATE INDEX IF NOT EXISTS personal_forecast_task ON tasks(\n    id,json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),\n    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.integrity_id'))\n    WHERE CASE WHEN json_valid(body) THEN\n    CASE\n    WHEN json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy')\n        THEN json_extract(body,'$.metadata.mode')\n    WHEN json_type(body,'$.metadata.workflow')='object' THEN 'professional'\n    WHEN json_type(body,'$.metadata.request')='object' THEN 'standard'\n    ELSE 'legacy' END='standard' AND\n    json_extract(body,'$.metadata.workflow.debug') IS NULL\n    AND coalesce(nullif(json_extract(body,'$.contextId'), ''), id)=id\n    AND json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL\n    ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.personal_forecast_event",
+          "object": "index:personal_forecast_event",
+          "sql": "CREATE INDEX IF NOT EXISTS personal_forecast_event ON task_events(\n    task_id,seq,json_extract(body,'$.forecast_id'),json_extract(body,'$.forecast_record_id'))\n    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.forecast_scope_task",
+          "object": "index:forecast_scope_task",
+          "sql": "CREATE INDEX IF NOT EXISTS forecast_scope_task ON tasks(\n    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),id)\n    WHERE CASE WHEN json_valid(body) THEN\n    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.forecast_scope_event",
+          "object": "index:forecast_scope_event",
+          "sql": "CREATE INDEX IF NOT EXISTS forecast_scope_event ON task_events(\n    json_extract(body,'$.forecast_id'),task_id)\n    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.invalid_task_shape",
+          "object": "index:invalid_task_shape",
+          "sql": "CREATE INDEX IF NOT EXISTS invalid_task_shape ON tasks(id)\n    WHERE (CASE WHEN json_valid(body) THEN\n    json_type(body,'$.id')='text' AND json_extract(body,'$.id')=id AND id<>''\n    AND json_type(body,'$.status.state')='text'\n    AND coalesce(json_type(body,'$.metadata'),'object')='object'\n    AND (json_type(body,'$.metadata.mode') IS NULL OR json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy'))\n    AND coalesce(json_type(body,'$.metadata.request'),'object')='object'\n    AND coalesce(json_type(body,'$.metadata.workflow'),'object')='object'\n    AND coalesce(json_type(body,'$.contextId'),'text')='text' ELSE 0 END) IS NOT 1;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.task_standard_submission",
+          "object": "index:task_standard_submission",
+          "sql": "CREATE INDEX IF NOT EXISTS task_standard_submission ON tasks(\n    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END,id)\n    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END)=64;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "control.task_workflow_submission",
+          "object": "index:task_workflow_submission",
+          "sql": "CREATE INDEX IF NOT EXISTS task_workflow_submission ON tasks(\n    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END,id)\n    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END)=64;",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
         }
       ],
       "initialize_when_absent": false,
-      "target_revision": "3"
+      "target_revision": "6"
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "99b7b99a89f5e7f8322aedbdaf90b881a91703d13877f97e1aff207fe6817b56",
+      "source_id": "06b1011d8cc8cbee56c2c8d57d8841e57ffee22903f8ba6ac76f9a7b8da5c9aa",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS memory_owners (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, settings TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, owner TEXT NOT NULL, state BLOB NOT NULL, updated TEXT NOT NULL);",
@@ -129,10 +185,87 @@
     },
     "control.workflow_conversations": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "99b7b99a89f5e7f8322aedbdaf90b881a91703d13877f97e1aff207fe6817b56",
+      "source_id": "06b1011d8cc8cbee56c2c8d57d8841e57ffee22903f8ba6ac76f9a7b8da5c9aa",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_conversations (\n                    owner TEXT NOT NULL, workflow TEXT NOT NULL, conversation TEXT NOT NULL, PRIMARY KEY(owner,workflow));",
         "CREATE UNIQUE INDEX IF NOT EXISTS workflow_conversation_id ON workflow_conversations(owner,conversation);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1"
+    },
+    "control.workflow_definitions": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_definitions (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, graph_version TEXT NOT NULL,\n                    body TEXT NOT NULL, PRIMARY KEY(owner,id,revision));",
+        "CREATE INDEX IF NOT EXISTS workflow_definition_graph ON workflow_definitions(owner,graph_version,id);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1"
+    },
+    "control.workflow_deleted": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_deleted (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner,id));"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions"
+      ]
+    },
+    "control.workflow_schedules": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_schedules (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, revision TEXT NOT NULL,\n                    next_at REAL, last_at REAL, last_status TEXT, last_task TEXT, last_error TEXT,\n                    PRIMARY KEY(owner, flow));",
+        "CREATE INDEX IF NOT EXISTS workflow_schedules_due ON workflow_schedules(next_at)\n                    WHERE next_at IS NOT NULL;"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions"
+      ]
+    },
+    "control.workflow_webhooks": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_webhooks (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL,\n                    PRIMARY KEY(owner, flow));",
+        "CREATE TABLE IF NOT EXISTS workflow_webhook_events (\n                    endpoint TEXT NOT NULL, event TEXT NOT NULL, digest TEXT NOT NULL,\n                    revision TEXT NOT NULL, task TEXT, PRIMARY KEY(endpoint, event));",
+        "CREATE INDEX IF NOT EXISTS workflow_webhook_digest ON workflow_webhook_events(endpoint,digest);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions"
+      ]
+    },
+    "control.workflow_integrations": {
+      "source": "stock_predict_mailer/control/workflow_chat.py",
+      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_integrations (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL, verified_at TEXT,\n                    PRIMARY KEY(owner, flow));"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1",
+      "requires": [
+        "control.workflow_definitions",
+        "control.workflow_webhooks"
+      ]
+    },
+    "control.workflow_pauses": {
+      "source": "stock_predict_mailer/control/workflow_pauses.py",
+      "source_id": "de977c5328b6bfbc3a59805eab2c0f8f9be0a0da078c50b77961cf6175d0c1fd",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS workflow_pauses (\n                task TEXT PRIMARY KEY, request_id TEXT NOT NULL, node TEXT NOT NULL,\n                expires REAL NOT NULL, checkpoint BLOB NOT NULL, response BLOB);"
       ],
       "additions": [],
       "initialize_when_absent": false,
@@ -149,7 +282,7 @@
     },
     "control.knowledge_owners": {
       "source": "stock_predict_mailer/knowledge_api.py",
-      "source_id": "5594d506552199d2a89dc568475f13ce6b147ca5da5b833ea02a4b9114366295",
+      "source_id": "1e04ebf48d3a8e935ebbb6596edaf0f4ba8e7ca7bbf71dd23df1c62eddb02eca",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS kb_owner_map (principal TEXT PRIMARY KEY, owner TEXT NOT NULL);"
       ],
@@ -159,7 +292,7 @@
     },
     "knowledge.core": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "cd927b9a711a030d81ddeaff8f01947250fde673868b560dab95eb11ac242fa0",
+      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS owners (owner TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, config BLOB);",
         "CREATE TABLE IF NOT EXISTS documents (\n                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, logical TEXT NOT NULL, filename TEXT NOT NULL,\n                    hash TEXT NOT NULL, metadata TEXT NOT NULL, uploaded TEXT NOT NULL,\n                    status TEXT NOT NULL, step TEXT NOT NULL, error TEXT, parsed TEXT, draft TEXT,\n                    active INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,logical,hash,metadata));",
@@ -235,7 +368,7 @@
     },
     "knowledge.workers": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "cd927b9a711a030d81ddeaff8f01947250fde673868b560dab95eb11ac242fa0",
+      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, host TEXT NOT NULL, pid INTEGER NOT NULL,\n                    started TEXT NOT NULL, beat TEXT NOT NULL, state TEXT NOT NULL, current TEXT,\n                    processed INTEGER NOT NULL DEFAULT 0);"
       ],
@@ -245,7 +378,7 @@
     },
     "knowledge.recall": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "cd927b9a711a030d81ddeaff8f01947250fde673868b560dab95eb11ac242fa0",
+      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS recall_history (id INTEGER PRIMARY KEY, owner TEXT NOT NULL,\n                    at TEXT NOT NULL, body BLOB NOT NULL);",
         "CREATE INDEX IF NOT EXISTS recall_owner ON recall_history(owner,id DESC);"
@@ -257,7 +390,7 @@
     },
     "knowledge.libraries": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "cd927b9a711a030d81ddeaff8f01947250fde673868b560dab95eb11ac242fa0",
+      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS libraries (\n                    id TEXT NOT NULL, parent TEXT NOT NULL, namespace TEXT NOT NULL UNIQUE,\n                    PRIMARY KEY(parent,id));"
       ],
@@ -291,7 +424,7 @@
     },
     "legacy.runs": {
       "source": "stock_predict_mailer/core.py",
-      "source_id": "ac8310fdea71d97cecbe85ef38c984f0d8635acc658cb2c1e9aa9057e8fb1d0c",
+      "source_id": "aaddbb3e2742eae1b075fad3073e66293f4db9b65829238c954cfbb7117a67d7",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS runs (\n            id TEXT PRIMARY KEY, task TEXT NOT NULL, started_at TEXT NOT NULL,\n            finished_at TEXT, status TEXT NOT NULL, error TEXT);"
       ],
@@ -301,7 +434,7 @@
     },
     "legacy.outbox": {
       "source": "stock_predict_mailer/delivery.py",
-      "source_id": "b55f4588f4f959addc38d57aefc9013555d277554b9d9ee34b77f16335f471de",
+      "source_id": "3c3373f4374f503ae05c612caa0f18f9d4432366496e1b39325018d2e8d3e7c1",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS outbox (\n        id TEXT PRIMARY KEY, report_id TEXT NOT NULL, principal TEXT NOT NULL,\n        recipient TEXT NOT NULL, sender TEXT NOT NULL, status TEXT NOT NULL,\n        attempts INTEGER NOT NULL, next_attempt TEXT NOT NULL, updated_at TEXT NOT NULL,\n        message_id TEXT NOT NULL, eml_sha256 TEXT NOT NULL, error TEXT);"
       ],
@@ -332,7 +465,7 @@
     },
     "legacy.training": {
       "source": "stock_predict_mailer/model_training.py",
-      "source_id": "71527c05af05c63ccaa4f7ffd8cf227c202b877ec9a75730d056158d68267332",
+      "source_id": "da91ce7897b40e8a6151ad7e378f793d82f4d28ecfbbed4b025cb2d9bfe0743d",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS training_specs (\n        spec_id TEXT PRIMARY KEY, owner TEXT NOT NULL, spec_sha256 TEXT NOT NULL,\n        parent_version TEXT NOT NULL, snapshot_id TEXT NOT NULL, contract_id TEXT NOT NULL,\n        contract TEXT NOT NULL, method TEXT NOT NULL, algorithm TEXT NOT NULL,\n        train_cutoff TEXT NOT NULL, max_seconds INTEGER NOT NULL, max_rows INTEGER NOT NULL,\n        allow_unverified_real INTEGER NOT NULL, created_at TEXT NOT NULL,\n        UNIQUE (owner, spec_sha256));",
         "CREATE TABLE IF NOT EXISTS training_jobs (\n        job_id TEXT PRIMARY KEY, spec_id TEXT NOT NULL, owner TEXT NOT NULL,\n        status TEXT NOT NULL, stage TEXT NOT NULL, progress TEXT,\n        created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, heartbeat_at TEXT,\n        cancel_requested INTEGER NOT NULL DEFAULT 0, worker_pid INTEGER,\n        error_category TEXT, error_message TEXT, result_version TEXT, result_sha256 TEXT);",
@@ -373,7 +506,7 @@
     },
     "legacy.calendar": {
       "source": "stock_predict_mailer/calendar.py",
-      "source_id": "5729fb5032a31a83fab31f34133f5bbf4c6edaf98225540d268248b36dd46891",
+      "source_id": "ab06ad1640c9af203736b6bfcbf77dde0c56a34325837a52f3c4f5e2ec0b9051",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS exchange_calendars (\n        market TEXT NOT NULL, session TEXT NOT NULL, source TEXT NOT NULL,\n        certified_at TEXT NOT NULL, PRIMARY KEY (market, session));",
         "CREATE TABLE IF NOT EXISTS corporate_actions (\n        security_id TEXT NOT NULL, ex_date TEXT NOT NULL, kind TEXT NOT NULL,\n        price_factor REAL NOT NULL, source TEXT NOT NULL, recorded_at TEXT NOT NULL,\n        PRIMARY KEY (security_id, ex_date, kind));"
@@ -384,7 +517,7 @@
     },
     "legacy.updates": {
       "source": "stock_predict_mailer/marketdata.py",
-      "source_id": "fcceea2d2ac4c1012f0dae2d46260b27aea0f348d54c4762ed9109d227f5eec8",
+      "source_id": "dba81b177d8b8a995914c255c048e2aa1fe7e308e6627fc5601384f95f14de81",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS data_updates (\n        update_id TEXT PRIMARY KEY, owner TEXT NOT NULL, base_snapshot TEXT,\n        result_snapshot TEXT NOT NULL, files TEXT NOT NULL, latest_session TEXT NOT NULL,\n        cutoff TEXT NOT NULL, stale_days INTEGER NOT NULL, verdict TEXT NOT NULL,\n        created_at TEXT NOT NULL);"
       ],
@@ -394,7 +527,7 @@
     },
     "legacy.registry": {
       "source": "stock_predict_mailer/model_registry.py",
-      "source_id": "b59328e35928344d7d9ab7b8edb5508f3483e13d1fd6eadbf1dbb0f53cb997bd",
+      "source_id": "4fcf721d5abd5224cdcf37ae20f8ee880c7324c0455d4feb1eab7b228b52a882",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS registry_models (\n        version TEXT PRIMARY KEY, owner TEXT NOT NULL, created_by TEXT NOT NULL,\n        scope TEXT NOT NULL, origin TEXT NOT NULL, status TEXT NOT NULL,\n        channel TEXT, manifest_sha256 TEXT NOT NULL, publication_sha256 TEXT);",
         "CREATE TABLE IF NOT EXISTS registry_evaluations (\n        id TEXT PRIMARY KEY, model_version TEXT NOT NULL, owner TEXT NOT NULL,\n        sha256 TEXT NOT NULL);",
@@ -406,7 +539,7 @@
     },
     "legacy.drift": {
       "source": "stock_predict_mailer/drift.py",
-      "source_id": "a19e76d3e59f82dbbdf679cbd15a427cbc2a8473f4ed270ae0bb78da8d60a27e",
+      "source_id": "c4559f2b93b95286e2672e363baa13f341ddc90b7d9ad6d7d00bd78cf16373d5",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS drift_reports (\n        drift_id TEXT PRIMARY KEY, owner TEXT NOT NULL, model_version TEXT NOT NULL,\n        reference_snapshot TEXT NOT NULL, current_snapshot TEXT NOT NULL, cutoff TEXT NOT NULL,\n        window_days INTEGER NOT NULL, sha256 TEXT NOT NULL, created_at TEXT NOT NULL);"
       ],
@@ -436,7 +569,7 @@
     },
     "legacy.shadow": {
       "source": "stock_predict_mailer/shadow.py",
-      "source_id": "1079673d02018441aad6f981778e6f61df9bf24b490a0e7abcb053a9aadfc451",
+      "source_id": "8692a03ff8ac71ca29f1bd5758e91e984683df30d5888f3b0752f82a632ef5d5",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS shadow_records (\n        prediction_id TEXT PRIMARY KEY, owner TEXT NOT NULL, model_version TEXT NOT NULL,\n        snapshot_id TEXT NOT NULL, prediction_date TEXT NOT NULL, payload TEXT NOT NULL,\n        created_at TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS shadow_outcomes (\n        prediction_id TEXT PRIMARY KEY, owner TEXT NOT NULL, model_version TEXT NOT NULL,\n        prediction_date TEXT NOT NULL, rank_ic REAL NOT NULL, securities INTEGER NOT NULL,\n        evaluated_at TEXT NOT NULL);",
@@ -466,6 +599,12 @@
         "control.base",
         "control.memory",
         "control.workflow_conversations",
+        "control.workflow_definitions",
+        "control.workflow_deleted",
+        "control.workflow_schedules",
+        "control.workflow_webhooks",
+        "control.workflow_integrations",
+        "control.workflow_pauses",
         "control.receipts",
         "control.knowledge_owners"
       ]

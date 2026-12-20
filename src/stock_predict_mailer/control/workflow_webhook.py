@@ -45,6 +45,20 @@ def denied():
     return ServiceError("FORBIDDEN", "Webhook 不可用或签名无效")
 
 
+def record_submission(con, owner, task_id, workflow):
+    """Bind an accepted task to its reserved event before committing either one."""
+    flow = workflow["flow"]
+    trigger = flow["trigger"]
+    table = "workflow_integrations" if trigger["kind"] == "integration" else "workflow_webhooks"
+    # A busy retry may have pinned a revision older than the active endpoint.
+    claimed = con.execute(f"""UPDATE workflow_webhook_events SET task=?
+        WHERE event=? AND revision=? AND task IS NULL AND endpoint=(
+            SELECT endpoint FROM {table} WHERE owner=? AND flow=? AND enabled=1)""",
+                          (task_id, trigger["event_id"], flow["revision"], owner, flow["id"]))
+    if not claimed.rowcount:
+        raise ServiceError("WORKFLOW_CONFLICT", "触发入口已停用、变更或该事件已处理")
+
+
 class WorkflowWebhook:
     kind = "webhook"
     table = "workflow_webhooks"
@@ -204,7 +218,12 @@ class WorkflowWebhook:
                             (endpoint, event, digest, revision))
         key = identity([self.kind, endpoint, event])
         task = self.submit(owner, flow, key, request, {"kind": self.kind, "event_id": event, **details})
-        with self.store.db() as con:
-            con.execute("UPDATE workflow_webhook_events SET task=? WHERE endpoint=? AND event=?",
-                        (task["id"], endpoint, event))
-        return {"id": task["id"], "status": "accepted", "duplicate": False}
+        duplicate = False
+        if previous:
+            # Repair a pre-upgrade task accepted before the event pointer was saved.
+            with self.store.db() as con:
+                repaired = con.execute("""UPDATE workflow_webhook_events SET task=?
+                    WHERE endpoint=? AND event=? AND revision=? AND task IS NULL""",
+                                       (task["id"], endpoint, event, revision))
+                duplicate = bool(repaired.rowcount)
+        return {"id": task["id"], "status": "accepted", "duplicate": duplicate}

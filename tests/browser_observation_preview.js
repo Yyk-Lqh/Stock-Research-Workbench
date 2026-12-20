@@ -1,4 +1,5 @@
 /* Run through gstack browse against the disposable --forecast-fixtures server. */
+window.observationQA = {stage:"running"};
 (async () => {
   const $=id=>document.getElementById(id), checks=[];
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
@@ -14,6 +15,8 @@
     $('forecast-state').value='due';$('forecast-state').dispatchEvent(new Event('change'));await wait(()=>!$('forecast-refresh').disabled);
     $('forecast-list').querySelector('button').click();await wait(()=>$('observation-content'));
     document.querySelector('.observation-preview').open=true;
+    set('observation-method','import');
+    assert($('observation-content').checkVisibility(),'JSON and CSV input hidden');
     assert($('observation-preview').checkVisibility(),'preview action hidden');
     const view=await api('tasks/browser-due/forecast'), r=view.record, d=r.definition;
     const observation={schema_version:'1',subject:r.prediction.subject,metric:d.metric,unit:d.unit,value:112,
@@ -71,6 +74,7 @@
     await window.ForecastUI.openTask('browser-due',false);document.querySelector('.observation-preview').open=true;
     assert($('observation-content').value==='','reopening restored sensitive source');
     assert(!Object.values(localStorage).some(value=>value.includes('preview-only-sensitive-marker')),'observation saved in browser draft');checks.push('reopen is empty and no browser observation draft');
+    window.observationQA={stage:"passed",checks};
     document.body.dataset.observationCheck=JSON.stringify({checks,forecast_id:r.forecast_id});
   } finally {window.fetch=real;}
-})().catch(error=>{document.body.dataset.observationCheck=JSON.stringify({error:error.message});});
+})().catch(error=>{window.observationQA={stage:"failed",error:error.message,stack:error.stack};document.body.dataset.observationCheck=JSON.stringify({error:error.message});});

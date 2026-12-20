@@ -3,7 +3,7 @@
 from datetime import date, datetime, time, timedelta
 
 from ..agent_service.contracts import ServiceError
-from .modes import STANDARD, TASK_MODE_SQL
+from .modes import INDEXED_TASK_SQL, STANDARD, TASK_MODE_SQL
 from .personal_watchlist import canonical_symbol
 from .personal_watchlist import change as watchlist
 from .task_records import CURSOR, MAIN_RUN, STATE, TIMESTAMP, UPDATED
@@ -72,7 +72,7 @@ def listing(memory, owner, query):
                        json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.status') AS result_status,
                        json_extract(t.body,'{PREDICTION}.model_version') AS model_version
                 FROM memory_tasks m JOIN tasks t ON t.id=m.task
-                WHERE m.owner=:owner AND {ELIGIBLE}
+                WHERE m.owner=:owner AND {INDEXED_TASK_SQL} AND {ELIGIBLE}
             ), ranked AS (
                 SELECT *, count(*) OVER (PARTITION BY subject) AS total,
                        row_number() OVER (PARTITION BY subject ORDER BY updated DESC,pos DESC) AS rank
@@ -154,7 +154,7 @@ def archive(memory, owner, query):
                        json_type(t.body,'{PREDICTION}.synthetic') AS synthetic, {analysis} AS result_status,
                        json_extract(t.body,'{PREDICTION}.model_version') AS model_version
                 FROM tasks t INDEXED BY personal_report_time CROSS JOIN memory_tasks m
-                WHERE {ELIGIBLE} AND m.task=t.id AND m.owner=:owner AND {" AND ".join(conditions)}
+                WHERE {ELIGIBLE} AND m.task=t.id AND m.owner=:owner AND {INDEXED_TASK_SQL} AND {" AND ".join(conditions)}
                 ORDER BY updated DESC,pos DESC LIMIT :limit
             )
             SELECT p.pos,p.updated,p.id,p.subject,NULL,p.synthetic,p.result_status,p.model_version,c.id,

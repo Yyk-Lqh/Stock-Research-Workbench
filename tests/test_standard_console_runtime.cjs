@@ -61,6 +61,22 @@ async function checkMarket() {
   assert.equal(feed.setAutoRefresh(true,{mode:'professional'}),false);
   assert.equal(feed.setAutoRefresh(true,{mode}),true);
   assert.equal(calls.length,4);
+  calls[3].resolve({ok:true,json:async()=>({status:'unavailable',snapshot:null})});
+  await new Promise(setImmediate);
+  assert.equal(feed.current().snapshot,null,'An unavailable source must clear the last authorized quote');
+  feed.setAutoRefresh(false,{mode});
+  feed.setAutoRefresh(true,{mode});
+  const restored=[];
+  feed.attach({stale:value=>restored.push(value)});
+  assert.deepEqual(restored,[],'Resuming refresh must not reattach a revoked snapshot');
+  finish(4);
+  await new Promise(setImmediate);
+  assert.equal(feed.current().snapshot,snapshot);
+  const denied=feed.pull();
+  calls[5].resolve({status:403,ok:false});
+  await denied;
+  assert.equal(feed.current().snapshot,null,'A permission error must remove visible data');
+  assert.equal(feed.current().status,'unavailable');
 }
 
 async function checkPoller() {

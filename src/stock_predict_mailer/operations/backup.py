@@ -27,6 +27,37 @@ MAX_ENCRYPTED = 2 * inv.MAX_TOTAL + 8 * 1024 * 1024
 MAX_MANIFEST = 12 * 1024 * 1024
 
 
+def _staging(prefix, parent=None):
+    # The private folder can push a valid receipt beyond MAX_PATH. Keep the entire
+    # temporary directory, including cleanup, in Windows' extended local namespace.
+    if os.name == "nt":
+        parent = parent if parent is not None else Path(tempfile.gettempdir()).resolve()
+        if parent.is_absolute() and len(parent.drive) == 2:
+            parent = Path("\\\\?\\" + str(parent))
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=parent)
+
+
+def _check_target_paths(staging, target, files):
+    # Staging supports extended paths. The console opens final files with ordinary paths.
+    if os.name != "nt" or not str(staging).startswith("\\\\?\\"):
+        return
+
+    def units(text):
+        return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+    longest = units(str(target)) + 1 + max(units(item["path"]) for item in files)
+    if longest < 260:
+        return
+    # Probe inside the private directory, never create a placeholder at the target.
+    ordinary = Path(str(staging)[4:])
+    name = "x" * min(255, max(1, longest - units(str(ordinary)) - 1))
+    (staging / name).touch(exist_ok=False)
+    try:
+        (ordinary / name).open("rb").close()
+    except OSError:
+        inv.fail("BACKUP_TARGET", "当前系统无法读取恢复后的长路径，请选择较短的目标目录")
+
+
 def _key(name=None):
     name = name or env_key("BACKUP_KEY")
     if not isinstance(name, str) or not re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", name):
@@ -58,7 +89,7 @@ def plan(cfg, config_path, *, crawler_workspace=None, port=8767):
     blockers, vaults = inv.quiescence(source), {}
     if not blockers:
         try:
-            with tempfile.TemporaryDirectory(prefix="stock-backup-plan-") as folder:
+            with _staging("stock-backup-plan-") as folder:
                 _, vaults = _image(source, Path(folder))
                 if _scan(cfg, config_path, crawler_workspace, port)["plan_id"] != source["plan_id"]:
                     inv.fail("BACKUP_SOURCE_CHANGED", "预演期间来源清单变化")
@@ -100,7 +131,7 @@ def create(cfg, config_path, output, expected_plan, *, crawler_workspace=None, p
     if not reviewed["ready"]:
         inv.fail("BACKUP_BLOCKED", "预演存在运行者、密钥或数据阻断项")
     output = _output(output, reviewed)
-    with inv.barriers(reviewed), tempfile.TemporaryDirectory(prefix="stock-backup-create-") as temporary:
+    with inv.barriers(reviewed), _staging("stock-backup-create-") as temporary:
         current = _scan(cfg, config_path, crawler_workspace, port)
         if current["plan_id"] != expected_plan:
             inv.fail("BACKUP_PLAN_CHANGED", "加锁后来源与计划不同")
@@ -228,7 +259,7 @@ def _materialize(root, manifest, payloads):
 
 def verify(archive, *, key_env=None):
     manifest, payloads, archive_hash = _unseal(archive, key_env)
-    with tempfile.TemporaryDirectory(prefix="stock-backup-verify-") as folder:
+    with _staging("stock-backup-verify-") as folder:
         _materialize(Path(folder), manifest, payloads)
     return {"valid": True, "archive_sha256": archive_hash, "plan_id": manifest["plan_id"], "files": len(payloads), "vaults": manifest["vaults"], "sends_mail": False}
 
@@ -278,7 +309,8 @@ def restore(archive, target, *, key_env=None):
         compared_target = Path(os.path.normcase(str(target)))
         if compared_target == origin or compared_target.is_relative_to(origin) or origin.is_relative_to(compared_target):
             inv.fail("BACKUP_TARGET", "恢复目标必须与原来源分离")
-    with tempfile.TemporaryDirectory(prefix=".restore-", dir=target.parent) as temporary:
+    with _staging(".restore-", target.parent) as temporary:
+        _check_target_paths(Path(temporary), target, manifest["files"])
         root = Path(temporary) / "bundle"
         root.mkdir(mode=0o700)
         _materialize(root, manifest, payloads)

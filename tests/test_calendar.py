@@ -56,22 +56,29 @@ class CalendarTests(unittest.TestCase):
     def test_certified_calendar_skips_a_missing_session_instead_of_compressing(self):
         gap = self.dates[100]
         without_gap = [row for row in self.raw if not (row["security_id"] == "SYN000" and row["date"] == gap)]
+        no_evidence = [row for row in self.raw if row["date"] != gap]
         observed_calendar = sorted({row["date"] for row in without_gap if row["security_id"] == "SYN000"})
         certified = self.dates  # the exchange did trade on the gap day
-        _, observed = prepare_rows(without_gap, self.contract, self.cutoff)
+        _, observed = prepare_rows(no_evidence, self.contract, self.cutoff)
+        _, peers = prepare_rows(without_gap, self.contract, self.cutoff)
         _, respected = prepare_rows(without_gap, self.contract, self.cutoff, sessions=certified)
-        self.assertTrue(observed and respected)
+        self.assertTrue(observed and peers and respected)
 
         def by_key(rows):
             return {(row["date"], row["security_id"]): row for row in rows}
 
         observed_map, respected_map = by_key(observed), by_key(respected)
-        # A label that would have matured through the gap must end later, never
-        # be pulled one session closer by dropping the missing day.
+        # Only the panel without any evidence of the missing session compresses
+        # the calendar. Contemporaneous peer bars keep the same execution dates
+        # as the certified calendar, without substituting for index prices.
         before_gap = [row for row in respected_map.values() if row["date"] < gap and (row["date"], row["security_id"]) in observed_map]
         self.assertTrue(before_gap)
         shifted = [row for row in before_gap if row["label_end"] != observed_map[(row["date"], row["security_id"])]["label_end"]]
         self.assertTrue(shifted, "dropping a benchmark day must not silently move the label window")
+        peers_map = by_key(peers)
+        for row in shifted:
+            self.assertEqual(peers_map[(row["date"], row["security_id"])], row)
+            self.assertGreater(observed_map[(row["date"], row["security_id"])]["label_end"], row["label_end"])
         index = {day: i for i, day in enumerate(certified)}
         for row in respected_map.values():
             self.assertEqual(row["label_end"], certified[index[row["date"]] + self.contract["horizon"] + 1])

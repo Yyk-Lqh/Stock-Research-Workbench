@@ -322,6 +322,15 @@ class BackupTests(unittest.TestCase):
         self.restore()
         self.assertTrue((self.target / "crawler").is_dir())
 
+    def test_shared_writer_lock_blocks_backup_even_if_the_file_is_idle(self):
+        external = self.base / "other-lock"
+        external.write_bytes(b"0")
+        (self.app / "pipeline.lock").hardlink_to(external)
+        plan = self.plan()
+        self.assertFalse(plan["ready"])
+        self.assertIn("BACKUP_WRITER_BUSY", {item["code"] for item in plan["blockers"]})
+        self.assertEqual(external.read_bytes(), b"0")
+
     def test_active_component_and_business_lock_block_capture(self):
         with Component(self.app, "console") as component:
             component.phase("running")
@@ -432,6 +441,66 @@ class BackupTests(unittest.TestCase):
         self.create()
         self.code("BACKUP_TARGET", backup.restore, self.archive, self.app / "nested", key_env="TEST_BACKUP_KEY")
         self.assertFalse((self.app / "nested").exists())
+
+    def test_snapshot_retries_transient_windows_denial_on_private_copies(self):
+        Store(self.app)
+        before, replace = self.files(), os.replace
+        denied = iter((5, 32, 33, None))
+
+        def busy(source, target):
+            self.assertEqual(source.name, "snapshot.sqlite3")
+            self.assertNotIn(self.app, target.parents)
+            code = next(denied, None)
+            if code:
+                error = OSError()
+                error.winerror = code
+                raise error
+            replace(source, target)
+
+        with patch("os.replace", side_effect=busy) as swap, patch("time.sleep") as wait:
+            plan = self.plan()
+        self.assertTrue(plan["ready"], plan["blockers"])
+        self.assertGreaterEqual(swap.call_count, 4)
+        self.assertEqual(len({call.args for call in swap.call_args_list[:4]}), 1)
+        self.assertEqual(wait.call_count, 3)
+        self.assertEqual(before, self.files())
+
+    def test_snapshot_denial_blocks_backup_without_fallback(self):
+        Store(self.app)
+        plan, before = self.plan(), self.files()
+        self.assertTrue(plan["ready"], plan["blockers"])
+        for code, attempts in ((5, 6), (112, 1), (None, 1)):
+            error = PermissionError("PRIVATE-SNAPSHOT-PATH")
+            if code is not None:
+                error.winerror = code
+            with self.subTest(code=code), patch("os.replace", side_effect=error) as swap, patch("time.sleep") as wait:
+                blocked = self.plan()
+                self.assertFalse(blocked["ready"])
+                self.assertIn("BACKUP_DATABASE", {b["code"] for b in blocked["blockers"]})
+                self.assertNotIn("PRIVATE-SNAPSHOT-PATH", str(blocked))
+                self.assertEqual(swap.call_count, attempts)
+                self.assertEqual(wait.call_count, attempts - 1)
+                self.assertLess(sum(call.args[0] for call in wait.call_args_list), 1)
+                self.code("BACKUP_BLOCKED", self.create, plan)
+                self.assertFalse(self.archive.exists())
+                self.assertEqual(before, self.files())
+
+    def test_snapshot_retry_stops_when_either_private_file_changes(self):
+        error = PermissionError()
+        error.winerror = 32
+        for index in (0, 1):
+            with self.subTest(index=index):
+                paths = self.base / "new", self.base / "old"
+                for path in paths:
+                    path.write_bytes(b"unchanged")
+
+                def change(_, changed=paths[index]):
+                    changed.write_bytes(b"changed during retry")
+
+                with patch("os.replace", side_effect=error) as swap, patch("time.sleep", side_effect=change):
+                    self.code("BACKUP_DATABASE", inv._replace_snapshot, *paths)
+                swap.assert_called_once_with(*paths)
+                self.assertEqual(paths[index].read_bytes(), b"changed during retry")
 
     def test_transient_restore_denial_retries_same_directory(self):
         denied = PermissionError()

@@ -267,6 +267,8 @@ def prepare(graph, raw, knowledge_owner, knowledge):
                 if exc.code != "NOT_FOUND":
                     raise
                 error(start["id"], f"{name} 引用的文件不可访问", "FORBIDDEN", field=name)
+            if doc.get("step") == "retired":
+                error(start["id"], f"{name} 引用的文件已撤销", "FORBIDDEN", field=name)
             if doc["status"] != "ready":
                 error(start["id"], f"{name} 引用的文件尚未处理完成", "INVALID_INPUT", field=name)
     return {**raw, "message": message, "parameters": values, "conversation_id": raw.get("conversation_id"),
@@ -1504,6 +1506,8 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         for ref in refs:
             budget.check()
             doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
+            if doc.get("step") == "retired":
+                error(key, "文档已撤销", "FORBIDDEN", field="source")
             if doc["status"] != "ready":
                 error(key, "文档尚未完成处理", "WORKFLOW_VALUE", field="source")
             if doc.get("step") == "attachment":
@@ -1970,6 +1974,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         preview_scope = session.mask(scope) if session else scope
         detail = tool_summary(preview_scope, debug + ".") if nodes[debug]["type"] == "tool" else summarize(preview_scope)
         return {"workflow_debug": True, "node": debug,
+                **({"skipped": True, "reason": "上游出口未命中"} if debug not in scopes else {}),
                 "summary": detail, "usage": budget.snapshot()}
     if not results and not replies:
         if any(port == "timeout" and human_routes(nodes[key]) and not any(

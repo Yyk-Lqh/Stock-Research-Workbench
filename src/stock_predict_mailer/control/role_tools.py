@@ -3,8 +3,8 @@
 from ..agent_service.contracts import ServiceError
 from . import analysis_tools
 from .execution import DEFAULT_EFFORT, envelope
+from .models import completion_reserve
 from .modes import STANDARD
-from .workflow_tools import check_forecast_facts
 
 
 def freeze(engine, settings, request):
@@ -47,7 +47,7 @@ def check(engine, request, role, budget):
         admission = request["_role_models"][role]
         if mid != admission["id"]:
             raise ServiceError("MODEL_PROFILE_CHANGED", "本轮角色模型已切换")
-        engine.models.profile(mid, {**settings, "_model_admission": admission}, "analysis")
+        return engine.models.profile(mid, {**settings, "_model_admission": admission}, "analysis")
 
 
 async def fetch(engine, request, role, existing, budget):
@@ -66,18 +66,31 @@ async def fetch(engine, request, role, existing, budget):
         analysis_tools.require_current(engine.store, request, binding, tool)
 
     for attempt in (1, 2):
-        check(engine, request, role, budget)
-        # A read that cannot be followed by an analysis has no usable result.
-        if budget.parent.limits["max_calls"] - budget.parent.calls < 2:
-            raise ServiceError("BUDGET_EXHAUSTED", "剩余任务额度不足以补查并分析")
+        profile = check(engine, request, role, budget)
+        if profile["provider"] != "mock":
+            # Reject an unaffordable role before disclosing its subject. The
+            # final reservation also accounts for the completed request body.
+            params = profile["parameters"]
+            tokens = params.get("max_tokens", params.get("max_completion_tokens"))
+            budget.check_cost(completion_reserve(profile, 0, tokens))
         try:
-            with progress.tool(role, "角色补查只读事实", charge_to=budget, tool=binding,
-                               provider=sid, transport="mcp", attempt=attempt) as counts:
+            with budget.model_after_read(), progress.tool(
+                role, "角色补查只读事实", charge_to=budget, tool=binding, provider=sid, transport="mcp", attempt=attempt,
+            ) as counts:
                 raw = await engine.mcp.call(sid, name, arguments, role_tools=[binding], before_call=dispatch, check_contract=verify)
                 check(engine, request, role, budget)
-                facts, _, synthetic = analysis_tools.checked_facts(raw, arguments, prediction)
-                if request.get("evaluation_definition"):
-                    check_forecast_facts({"request": request, "facts": facts})
+                if not isinstance(raw, dict):
+                    raise ServiceError("INVALID_TOOL_DATA", "角色补查结果须为结构化上下文")
+                # Subject-only tools still have to respect the forecast cutoff.
+                # Apply it locally without sending an undeclared input field.
+                scope = {**arguments, "as_of": prediction["generated_at"]}
+                facts, _, synthetic = analysis_tools.checked_facts(raw, scope, prediction)
+                if facts and synthetic is None:
+                    raise ServiceError("TOOL_UNVERIFIED", "角色补查缺少资料合成标记")
+                if facts and (synthetic is not prediction["synthetic"] or raw.get("synthetic", synthetic) is not synthetic):
+                    raise ServiceError("TOOL_SYNTHETIC_MISMATCH", "角色补查资料的合成标记不一致")
+                if any(f["id"] == "prediction:" + prediction["prediction_id"] for f in facts):
+                    raise ServiceError("INVALID_TOOL_DATA", "角色事实与预测的证据编号冲突")
                 facts = _distinct(existing, facts)
                 counts.update(argument_count=len(arguments), fact_count=len(facts))
                 return facts, {"status": "returned" if facts else "empty", "synthetic": synthetic,
@@ -100,7 +113,7 @@ def _distinct(existing, incoming):
 
 def record(progress, request, receipts, role, receipt):
     binding = request["role_tools"][role]
-    item = {"binding": binding, **receipt}
+    item = {"binding": binding, "role": role, **receipt}
     receipts[binding] = item
     progress.emit("tool_receipt", step=role, label=request["_installed_tools"][binding]["name"], **item)
 

@@ -7,7 +7,9 @@ from math import hypot, isfinite, log, sqrt
 from statistics import fmean, stdev
 
 from ..agent_service.contracts import ServiceError, context, instant
+from .forecast_scope import check_scope
 from .forecast_views import Reader
+from .modes import TASK_MODE_SQL, TASK_READABLE_SQL
 from .workflow_database import DEFAULTS, query
 
 PERFORMANCE = "stock:price_performance"
@@ -28,9 +30,9 @@ CATALOG = {
                  "下跌占比至少需要 2 个价格，波动率至少需要 3 个价格，按观测间隔计算"),
     ARCHIVE: ("同标的预测归档", "预测复盘", "查看本轮预测时点之前已经完成的同标的归档。",
               "去重归档数量、最近预测日期和方向", "仅读取当前身份、普通模式及相同合成标记的归档"),
-    EVALUATIONS: ("历史预测评价", "预测复盘", "汇总本轮预测时点之前已可见的历史方向评价。",
-                  "已评价数量、方向可比较样本数与相符比例", "仅使用已保存且可见的评价，比例代表该批历史样本"),
-    ERRORS: ("历史数值预测误差", "预测复盘", "汇总同模型、同周期、同一指标和单位的历史数值评价。",
+    EVALUATIONS: ("历史预测评价", "预测复盘", "汇总本轮预测时点之前已可见的同模型、同周期方向评价。",
+                  "已评价数量、方向可比较样本数与相符比例", "按评价指标、单位、时区及持平阈值比较。未指定评价定义时采用最近可比方向评价的口径"),
+    ERRORS: ("历史数值预测误差", "预测复盘", "汇总同模型、同周期、同一指标、单位和时区的历史数值评价。",
              "评价指标、样本数、平均绝对误差和平均偏差（实际减预测）",
              "需要同标的、同模型、同周期的数值评价。优先使用本轮评价定义，否则使用最近可比评价的口径"),
 }
@@ -107,6 +109,11 @@ def _benchmark(group, definition, unit):
     return values
 
 
+def _selection(source, kind, definition, zone, excluded):
+    rule = "本轮评价定义" if definition else f"最近保存的可比{kind}评价"
+    return f"{source} · 采用{rule}的口径 · {zone} · 排除 {excluded} 条"
+
+
 def numeric_errors(views, request, source, *, compare=False):
     p = request["prediction"]
     definition = request.get("evaluation_definition")
@@ -117,18 +124,19 @@ def numeric_errors(views, request, source, *, compare=False):
         if (model["horizon"] != p["horizon"] or model["model_version"] != p["model_version"]
                 or not evaluations or "absolute_error" not in evaluations[-1]["metrics"]):
             continue
-        metric, unit = record["definition"]["metric"], record["definition"]["unit"]
+        target = record["definition"]
+        metric, unit = target["metric"], target["unit"]
         if p.get("value_unit", unit) == unit:
-            groups.setdefault((metric, unit), []).append({**evaluations[-1], "flat_tolerance": record["definition"]["flat_tolerance"]})
+            groups.setdefault((metric, unit, target["timezone"]), []).append({**evaluations[-1], "flat_tolerance": target["flat_tolerance"]})
     if not groups:
         return [], "", source
     if definition:
-        metric, unit = definition["metric"], definition["unit"]
-        group = groups.get((metric, unit), [])
+        metric, unit, zone = definition["metric"], definition["unit"], definition["timezone"]
+        group = groups.get((metric, unit, zone), [])
         if not group:
             return [], "", source
     else:
-        (metric, unit), group = max(groups.items(), key=lambda pair: max(instant(row["evaluated_at"]) for row in pair[1]))
+        (metric, unit, zone), group = max(groups.items(), key=lambda pair: max(instant(row["evaluated_at"]) for row in pair[1]))
     try:
         absolute = fmean(row["metrics"]["absolute_error"] for row in group)
         signed = fmean(row["metrics"]["signed_error"] for row in group)
@@ -138,7 +146,8 @@ def numeric_errors(views, request, source, *, compare=False):
     values = [("metric", "历史数值评价指标", metric, "指标"), ("sample", "可比数值评价样本数", len(group), "条"),
               ("mae", "历史平均绝对误差", round(absolute, 6), unit), ("bias", "历史平均偏差（实际减预测）", round(signed, 6), unit)]
     as_of = max((row["evaluated_at"] for row in group), key=instant)
-    return values + benchmark, as_of, source
+    excluded = sum(bool(view["evaluations"]) for view in views) - len(group)
+    return values + benchmark, as_of, _selection(source, "数值", definition, zone, excluded)
 
 
 def archive_views(store, request, cutoff):
@@ -148,12 +157,71 @@ def archive_views(store, request, cutoff):
     if not keys:
         return []
     reader = Reader(store)
+    owner, mode = request.get("_owner"), request.get("_mode")
+    with store.history_reader() as con:
+        con.execute("BEGIN")
+        check_scope(con, keys, owner, mode)
+        for row in rows:
+            if row["forecast_id"] in keys:
+                receipt = con.execute(f"""SELECT json_extract(t.body,
+                    '$.artifacts[0].parts[0].data.analysis.forecast_evidence.integrity_id')
+                    FROM tasks t JOIN memory_tasks m ON m.task=t.id
+                    WHERE t.id=? AND m.owner=? AND CASE WHEN {TASK_READABLE_SQL} THEN {TASK_MODE_SQL}=?
+                      AND json_extract(t.body,'$.status.state')='completed'
+                      AND json_extract(t.body,'$.status.timestamp')=?
+                      AND json_extract(t.body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id')=? END""",
+                                      (row["task_id"], owner, mode, row["completed_at"], row["forecast_id"])).fetchone()
+                if not receipt:
+                    raise ServiceError("FORBIDDEN", "关联归档任务或访问范围已变化")
+                reader.registration(con, row["task_id"], row["forecast_id"], receipt[0])
     views = [reader.view(key, as_of=cutoff.isoformat()) for key in keys]
     p = request["prediction"]
     if any(view["record"]["prediction"]["subject"].casefold() != p["subject"].casefold()
            or view["record"]["prediction"]["synthetic"] != p["synthetic"] for view in views):
         raise ServiceError("FINANCE_ARCHIVE_SCOPE", "关联归档的标的或合成标记与本轮不一致")
     return views
+
+
+def _directions(views, request, source):
+    """Keep the archive count separate from the denominator for direction."""
+    p, definition = request["prediction"], request.get("evaluation_definition")
+    evaluated, candidates = [], []
+    fields = ("metric", "unit", "timezone", "flat_tolerance")
+    for view in views:
+        if not view["evaluations"]:
+            continue
+        latest = view["evaluations"][-1]
+        evaluated.append(latest["evaluated_at"])
+        model, target = view["record"]["prediction"], view["record"]["definition"]
+        if (latest["metrics"]["direction_correct"] is None
+                or any(k in p and model[k] != p[k] for k in ("model_version", "horizon"))
+                or p.get("value_unit", target["unit"]) != target["unit"]
+                or definition and any(target[k] != definition[k] for k in fields)):
+            continue
+        key = (model["model_version"], model["horizon"], *(target[k] for k in fields))
+        candidates.append((key, latest))
+    if not evaluated:
+        return [], "", source
+    # Choose by receipt time, never by hit rate. Older callers may omit the
+    # model or horizon, so include them in the comparison even after filtering.
+    selected = max(candidates, key=lambda pair: instant(pair[1]["evaluated_at"]))[0] if candidates else None
+    matches = [item["metrics"]["direction_correct"] for key, item in candidates if key == selected]
+    values = [("evaluated", "有已保存评价的历史预测数量", len(evaluated), "条"),
+              ("sample", "方向可比较的历史样本数量", len(matches), "条")]
+    if matches:
+        values.append(("hit", "可比方向样本的相符比例", round(sum(matches) / len(matches) * 100, 6), "%"))
+    excluded = len(evaluated) - len(matches)
+    if excluded:
+        values.append(("excluded", "未纳入方向比较的已评价数量", excluded, "条"))
+    if selected is not None:
+        _, _, metric, unit, zone, tolerance = selected
+        source = _selection(source, "方向", definition, zone, excluded)
+        if excluded:
+            values.extend([("metric", "方向评价指标", metric, "指标"), ("flat_tolerance", "方向评价持平阈值", tolerance, unit),
+                           ("timezone", "方向评价时区", zone, "时区")])
+    else:
+        source += " · 无可比方向评价"
+    return values, max(evaluated, key=instant), source
 
 
 def archive_observations(store, request, binding, cutoff):
@@ -170,15 +238,7 @@ def archive_observations(store, request, binding, cutoff):
         return values, latest["registered_at"], source
     if binding == ERRORS:
         return numeric_errors(views, request, source)
-    evaluated = [view["evaluations"][-1] for view in views if view["evaluations"]]
-    if not evaluated:
-        return [], "", source
-    matches = [item["metrics"]["direction_correct"] for item in evaluated if item["metrics"]["direction_correct"] is not None]
-    values = [("evaluated", "有已保存评价的历史预测数量", len(evaluated), "条"),
-              ("sample", "方向可比较的历史样本数量", len(matches), "条")]
-    if matches:
-        values.append(("hit", "所读历史样本的方向相符比例", round(sum(matches) / len(matches) * 100, 6), "%"))
-    return values, max((item["evaluated_at"] for item in evaluated), key=instant), source
+    return _directions(views, request, source)
 
 
 def observations(store, request, binding, series):

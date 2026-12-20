@@ -225,10 +225,11 @@ class WorkflowToolContractTests(unittest.TestCase):
             missing = self.run_flow(flow, "TEST")
             self.assertEqual(self.result(missing)["code"], "WORKFLOW_TOOL_OUTPUT")
             path = f"{BASE}/{flow['id']}/revisions/{flow['revision']}/runs/"
-            for run, status in ((task, "completed"), (missing, "degraded")):
+            for run, status, selected, exit_name in ((task, "completed", 1, "value"), (missing, "degraded", 2, "error")):
                 receipt = self.client.get(path + run["id"], headers=MODE).raise_for_status()
                 self.assertEqual(receipt.json()["nodes"]["read"], {
-                    "state": status, "inputs": [{"source": "start", "state": "resolved"}]})
+                    "state": status, "selected": [selected], "inputs": [{"source": "start", "state": "resolved"}]})
+                self.assertEqual(next(row["exit"] for row in receipt.json()["trace"] if row["id"] == "read"), exit_name)
                 self.assertNotIn("subject", receipt.text)
                 self.assertNotIn("TEST", receipt.text)
             self.assertEqual(call.await_count, 3)

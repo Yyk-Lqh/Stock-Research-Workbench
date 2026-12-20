@@ -385,7 +385,8 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
         analysis_tools.install(self.f.store, self.owner, analysis_tools.MARKET, True)
         self.prediction["subject"] = "600519.SH"
         self.action = "daily_bars"
-        day = utcnow().date().isoformat()
+        # Today's Shanghai close may be in the future when this test runs.
+        day = (utcnow() - timedelta(days=1)).date().isoformat()
         with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value={
             "status": "ok", "symbol": "600519.SH", "source": "合成行情",
             "as_of": day, "closes": [(day, 120)], "synthetic": True,

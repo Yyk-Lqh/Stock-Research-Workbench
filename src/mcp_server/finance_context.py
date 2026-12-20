@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import argparse
-from datetime import timedelta
+from calendar import monthrange
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -46,6 +47,13 @@ class Filing(Snapshot):
     period: Annotated[str, Field(pattern=r"^[0-9]{4}Q[1-4]$")]
     revenue: Annotated[float, Field(strict=True, ge=0)]
     net_income: Annotated[float, Field(strict=True)]
+
+    @model_validator(mode="after")
+    def check_period(self):
+        year, month = int(self.period[:4]), int(self.period[-1]) * 3
+        if date(year, month, monthrange(year, month)[1]) > self.observed_at.date():
+            raise ValueError("披露时点不能早于财报所属季度末")
+        return self
 
 
 class Dataset(StrictObject):
@@ -93,9 +101,18 @@ def _latest(rows, subject, as_of):
     now = utcnow()
     if as_of > now:
         raise ValueError("as_of 不得晚于当前时间")
-    return max((row for row in rows if row.symbol.casefold() == subject.casefold()
-                and row.observed_at >= now - FRESHNESS and row.available_at <= as_of),
-               key=lambda row: (row.observed_at, row.available_at), default=None)
+    eligible = [row for row in rows if row.symbol.casefold() == subject.casefold()
+                and row.observed_at >= now - FRESHNESS and row.available_at <= as_of]
+    if not eligible:
+        return None
+
+    def key(row):
+        return row.observed_at, row.available_at, getattr(row, "period", "")
+
+    latest = max(eligible, key=key)
+    if any(key(row) == key(latest) and row != latest for row in eligible):
+        raise ValueError("同一证券的最新快照存在冲突，请核对来源和可用时间")
+    return latest
 
 
 def _result(dataset, kind, subject, snapshot, fields):

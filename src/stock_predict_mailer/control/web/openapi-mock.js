@@ -1,4 +1,4 @@
-/* 从本机示例建立未授权的 MCP 服务。保留原 OpenAPI 浏览器摘要入口。 */
+/* 本机预览与显式保存分开。 */
 (() => {
   const opener = document.getElementById('openapi-mock');
   if (!opener) return;
@@ -71,11 +71,16 @@
         preview.querySelector('h3').textContent = result.port ? '本机 GET · 127.0.0.1 端口 ' + result.port : '只读接口 · 固定示例';
         const locations = {path:'路径', query:'查询', header:'请求头'};
         preview.querySelector('div').replaceChildren(...result.operations.map(op => {
-          const row = document.createElement('p');
+          const row = document.createElement('article');
           const params = Object.entries(op.parameters).map(([key, value]) =>
-            key + '（' + locations[value] + (op.required.includes(key) ? '，必填' : '，可选') + '）');
+            key + '（' + locations[value] + (op.required.includes(key) ? '，必填' : '，可选') + '） ' + op.input_types[key]);
           row.style.overflowWrap = 'anywhere';
-          row.textContent = [op.name, 'GET ' + op.path, ...params].join(' · ');
+          text(row,'strong',op.name+' · GET '+op.path);
+          text(row,'p',params.length ? '输入　'+params.join(' · ') : '无需输入');
+          const details=document.createElement('details');
+          text(details,'summary','输出字段 · 最多预览 64 项');
+          for (const item of op.output_paths) text(details,'p',item.path+'　'+item.types.join(' / '));
+          row.append(details);
           return row;
         }));
         preview.hidden = false;

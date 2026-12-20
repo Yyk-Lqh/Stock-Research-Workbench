@@ -6,12 +6,17 @@ globalThis.PonyHallData=(()=>{
   const horizon=p=>p&&Number.isFinite(p.value)?`${p.value} ${units[p.unit]||p.unit||''}`:'未提供周期';
   const number=value=>finite(value)?value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}):'—';
   const demo=()=>({demo:false,source:'未连接行情源',as_of:null,timezone:null,quotes:[],history:[],candles:[]});
+  function stamp(value){
+    if(typeof value!=='string'||!/(?:Z|[+-]\d\d:\d\d)$/i.test(value)||!Number.isFinite(Date.parse(value)))throw Error('行情来源时间必须包含时区');
+    return new Date(value).toISOString();
+  }
   function normalize(raw){
     if(!raw||typeof raw.source!=='string'||!raw.source.trim()||!Number.isFinite(Date.parse(raw.as_of)))throw Error('行情必须提供来源与有效更新时间');
     if(!Array.isArray(raw.quotes)||raw.quotes.length<1||raw.quotes.length>50)throw Error('行情须包含1至50个标的');
     const quotes=raw.quotes.map(q=>{
       if(!q||typeof q.symbol!=='string'||typeof q.name!=='string'||!finite(q.last)||q.last<0||!finite(q.change_pct))throw Error('行情价格或涨跌幅无效');
-      return{symbol:q.symbol.slice(0,40),name:q.name.slice(0,60),last:q.last,change_pct:q.change_pct,...typeof q.industry==='string'?{industry:q.industry.slice(0,60)}:{}};
+      return{symbol:q.symbol.slice(0,40),name:q.name.slice(0,60),last:q.last,change_pct:q.change_pct,
+        ...q.observed_at!=null?{observed_at:stamp(q.observed_at)}:{},...typeof q.industry==='string'?{industry:q.industry.slice(0,60)}:{}};
     });
     if(new Set(quotes.map(q=>q.symbol)).size!==quotes.length)throw Error('行情标的重复');
     const history=(raw.history||[]).map(p=>{if(!finite(p.value)||!Number.isFinite(Date.parse(p.at)))throw Error('历史价格序列无效');return{at:new Date(p.at).toISOString(),value:p.value};}).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
@@ -23,12 +28,27 @@ globalThis.PonyHallData=(()=>{
     if(raw.timezone){try{new Intl.DateTimeFormat('zh-CN',{timeZone:raw.timezone});}catch{throw Error('行情时区无效');}}
     const session=['live','delayed'].includes(raw.session)?raw.session:null;
     const omitted=Number.isInteger(raw.omitted)&&raw.omitted>0?Math.min(raw.omitted,50):0;
-    return{demo:false,source:raw.source.trim().slice(0,100),as_of:new Date(raw.as_of).toISOString(),timezone:raw.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone,quotes,history,candles,...session?{session}:{},...omitted?{omitted}:{}};
+    const detail={demo:false};
+    for(const key of ['demo','fallback','history_stale'])if(Object.hasOwn(raw,key)){
+      if(typeof raw[key]!=='boolean')throw Error('演示、备用及日线过期标记须为布尔值');
+      detail[key]=raw[key];
+    }
+    for(const key of ['oldest_at','collected_at','history_collected_at'])if(raw[key]!=null)detail[key]=stamp(raw[key]);
+    if(raw.history_source!=null){
+      if(typeof raw.history_source!=='string'||!raw.history_source.trim())throw Error('请核对日线来源');
+      detail.history_source=raw.history_source.trim().slice(0,100);
+    }
+    const end=stamp(raw.as_of),observed=quotes.filter(q=>q.observed_at).map(q=>q.observed_at).sort();
+    if(detail.oldest_at>end||observed.length&&(observed.at(-1)>end||observed[0]<detail.oldest_at))
+      throw Error('行情观测时间与披露范围不一致');
+    return{...detail,source:raw.source.trim().slice(0,100),as_of:end,timezone:raw.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone,
+      quotes,history,candles,...session?{session}:{},...omitted?{omitted}:{}};
   }
   class Feed{
     constructor(){this.market=demo();this.connection='down';this.resetTask();}
     receive(raw){const snapshot=normalize(raw);this.market=snapshot;this.connection='connected';this.receivedAt=Date.now();return snapshot;}
-    disconnect(){if(!this.market.demo)this.connection='disconnected';}
+    unavailable(){this.market=demo();this.connection='down';this.receivedAt=null;}
+    disconnect(){this.connection='disconnected';}
     stale(){if(this.connection==='connected')this.connection='stale';}
     status(now=Date.now()){return this.connection==='connected'&&now-this.receivedAt>90000?'stale':this.connection;}
     resetTask(){this.task=null;this.analysis=null;this.preview={};this.stage='等待分析任务';this.chart=null;this.mail=null;}

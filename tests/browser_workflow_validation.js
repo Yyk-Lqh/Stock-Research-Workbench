@@ -119,8 +119,23 @@
       return;
     }
     DesktopWorkbench.setMode('focus');WorkflowChat.showDirectory();
-    const stored=await wait(savedCard,'Saved draft did not load after refresh');
-    stored.click();
+    await wait(savedCard,'Saved draft did not load after refresh');
+    // A directory request already in flight when a direct save finishes
+    // must never turn the repaired version back into a draft.
+    const originalFetch=window.fetch;
+    let release, captured=false;
+    window.fetch=async (url,...args)=>{
+      if(captured || !/^\/api\/workflows\/definitions\?/.test(String(url)))return originalFetch(url,...args);
+      captured=true;
+      const response=await originalFetch(url,...args);
+      const data=await response.clone().json();
+      assert(data.items.some(item=>item.name===fixture && item.draft),'Delayed response did not contain the draft');
+      await new Promise(resolve=>{release=resolve;});
+      return response;
+    };
+    await wait(()=>{if(!captured)WorkflowChat.showDirectory();return release;},'Missing delayed directory response');
+    window.fetch=originalFetch;
+    savedCard().click();
     await wait(()=>card('reply'),'Draft canvas did not open');
     assert(JSON.stringify(edgeIds())===JSON.stringify(restored.edges),'Port bindings did not survive refresh');
     card('reply').click();
@@ -132,6 +147,9 @@
     $('desktop-workflow-redo').click();assert(graph().edges.length===6,'Redo did not remove the wire');
     await save(false);
     assert(savedCard().textContent.includes('可运行'),'Repaired version did not become runnable');
+    release();
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    assert(savedCard().textContent.includes('可运行'),'Late directory response replaced the repaired version with a draft');
     savedCard().click();
     await wait(()=>card('reply'),'Repaired canvas did not open');
     const definition=DesktopWorkbench.canvasSnapshot().definition;
@@ -152,7 +170,7 @@
     DesktopWorkbench.setMode('hall');
     await wait(()=>$('conversation-message').value==='普通模式独立的验收草稿','Standard mode draft changed');
     sessionStorage.removeItem(key);
-    window.validationQA={stage:'passed',draft:true,run:true,chat:true,edges:edgeIds().length};
+    window.validationQA={stage:'passed',draft:true,lateCatalog:true,run:true,chat:true,edges:edgeIds().length};
   })().catch(error=>{window.validationQA={stage:'failed',message:error.message,stack:error.stack,
     status:$('desktop-workflow-message')?.textContent,issues:problems()?.textContent};});
   return 'Workflow validation started';

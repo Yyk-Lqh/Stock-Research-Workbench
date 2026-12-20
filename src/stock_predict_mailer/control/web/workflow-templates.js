@@ -2,7 +2,7 @@
 window.WorkflowTemplates = (() => {
   const groups = new Map([
     ['行情分析', ['stock-market-snapshot', 'stock-close-alert', 'stock-watchlist', 'stock-daily-review']],
-    ['协同研究', ['stock-industry-review', 'stock-research', 'stock-qa', 'stock-filing-review']],
+    ['协同研究', ['stock-industry-review', 'stock-research', 'stock-qa', 'stock-filing-review', 'stock-joint-review']],
     ['预测报告', ['stock-prediction-analysis', 'stock-forecast-review', 'system']],
     ['人工复核', ['stock-market-recovery', 'stock-research-approval']]
   ]);

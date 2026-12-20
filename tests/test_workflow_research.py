@@ -66,7 +66,7 @@ class ResearchWorkflowTests(unittest.TestCase):
 
     def test_market_snapshot_uses_confirmed_code_and_handles_missing_data(self):
         flow_id = "stock-market-snapshot"
-        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value=BARS) as market:
+        with patch("stock_predict_mailer.control.workflow_stock.daily_bars", return_value={**BARS, "unit": "CNY"}) as market:
             task = self.terminal(self.run_default_template(flow_id, symbol="600519.SH", chart=True))
             self.assertIn("样例市场 · 截至 2025-11-26", self.reply(task))
             self.assertIn("1490.0 元", self.reply(task))
@@ -83,8 +83,8 @@ class ResearchWorkflowTests(unittest.TestCase):
 
     def test_market_snapshot_compares_only_matching_dates_and_records_actual_sources(self):
         closes = [(f"2025-11-{day}", 100.0 + (day - 20) * 2) for day in range(20, 27)]
-        stock = {**BARS, "closes": closes}
-        benchmark = {**BARS, "symbol": "000001.SZ", "source": "对照行情源",
+        stock = {**BARS, "closes": closes, "basis": "不复权", "adjustment": "none", "unit": "CNY", "synthetic": True}
+        benchmark = {**stock, "symbol": "000001.SZ", "source": "对照行情源",
                      "closes": [(day, 100.0 + index) for index, (day, _) in enumerate(closes)]}
         for observed, expected in (
             (benchmark, "个股区间表现强于对照"),

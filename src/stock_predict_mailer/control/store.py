@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from ..agent_service.contracts import ServiceError
 from ..naming import env, env_key
 from .schemas import AgentEndpoint, MCPProfile, ModelProfile, Settings
+from .task_submission import identified, register
 
 # Frozen DDL for the offline schema catalogue. archive() uses INDEXED BY to verify
 # SQLite can still match its eligibility predicates against this partial index.
@@ -35,6 +36,55 @@ HISTORY_INDEX = """CREATE INDEX IF NOT EXISTS task_execution_history ON task_eve
                   json_extract(body,'$.kind') IN ('tool','plugin','mail')
                   AND json_extract(body,'$.status') != 'running'
               ELSE 0 END"""
+
+# Keep personal review lookups independent of task/event payload sizes.
+FORECAST_TASK_INDEX = """CREATE INDEX IF NOT EXISTS personal_forecast_task ON tasks(
+    id,json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),
+    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.integrity_id'))
+    WHERE CASE WHEN json_valid(body) THEN
+    CASE
+    WHEN json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy')
+        THEN json_extract(body,'$.metadata.mode')
+    WHEN json_type(body,'$.metadata.workflow')='object' THEN 'professional'
+    WHEN json_type(body,'$.metadata.request')='object' THEN 'standard'
+    ELSE 'legacy' END='standard' AND
+    json_extract(body,'$.metadata.workflow.debug') IS NULL
+    AND coalesce(nullif(json_extract(body,'$.contextId'), ''), id)=id
+    AND json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL
+    ELSE 0 END"""
+FORECAST_EVENT_INDEX = """CREATE INDEX IF NOT EXISTS personal_forecast_event ON task_events(
+    task_id,seq,json_extract(body,'$.forecast_id'),json_extract(body,'$.forecast_record_id'))
+    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END"""
+
+# Reverse lookups protect old records that predate per-archive owner markers.
+SCOPE_TASK_INDEX = """CREATE INDEX IF NOT EXISTS forecast_scope_task ON tasks(
+    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id'),id)
+    WHERE CASE WHEN json_valid(body) THEN
+    json_extract(body,'$.artifacts[0].parts[0].data.analysis.forecast_evidence.forecast_id') IS NOT NULL ELSE 0 END"""
+SCOPE_EVENT_INDEX = """CREATE INDEX IF NOT EXISTS forecast_scope_event ON task_events(
+    json_extract(body,'$.forecast_id'),task_id)
+    WHERE CASE WHEN json_valid(body) THEN json_extract(body,'$.kind')='forecast' ELSE 0 END"""
+
+# Mirror modes.TASK_SHAPE_SQL for the static schema catalogue. INDEXED BY in
+# modes.INDEXED_TASK_SQL requires the two predicates to stay equivalent.
+INVALID_TASK_INDEX = """CREATE INDEX IF NOT EXISTS invalid_task_shape ON tasks(id)
+    WHERE (CASE WHEN json_valid(body) THEN
+    json_type(body,'$.id')='text' AND json_extract(body,'$.id')=id AND id<>''
+    AND json_type(body,'$.status.state')='text'
+    AND coalesce(json_type(body,'$.metadata'),'object')='object'
+    AND (json_type(body,'$.metadata.mode') IS NULL OR json_extract(body,'$.metadata.mode') IN ('standard','professional','legacy'))
+    AND coalesce(json_type(body,'$.metadata.request'),'object')='object'
+    AND coalesce(json_type(body,'$.metadata.workflow'),'object')='object'
+    AND coalesce(json_type(body,'$.contextId'),'text')='text' ELSE 0 END) IS NOT 1"""
+
+# Expression indexes for pre-receipt tasks. Only scoped digests of the
+# expected length belong in these indexes, never the full request or report.
+STANDARD_SUBMISSION_INDEX = """CREATE INDEX IF NOT EXISTS task_standard_submission ON tasks(
+    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END,id)
+    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.request.submission.scope') END)=64"""
+WORKFLOW_SUBMISSION_INDEX = """CREATE INDEX IF NOT EXISTS task_workflow_submission ON tasks(
+    CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END,id)
+    WHERE length(CASE WHEN json_valid(body) THEN json_extract(body,'$.metadata.workflow.submission') END)=64"""
 
 TYPES = {"models": ModelProfile, "mcp": MCPProfile, "agents": AgentEndpoint}
 SECRETS = {"models": {"api_key"}, "mcp": {"auth_token", "env"}, "agents": {"auth_token"}}
@@ -85,6 +135,17 @@ class Store:
                 raise ServiceError("SECRET_CONFIG", "主密钥无法解密已有工作区，请恢复原主密钥") from None
             con.execute(HISTORY_INDEX)
             con.execute(REPORT_INDEX)
+            con.execute(FORECAST_TASK_INDEX)
+            con.execute(FORECAST_EVENT_INDEX)
+            con.execute(SCOPE_TASK_INDEX)
+            con.execute(SCOPE_EVENT_INDEX)
+            con.execute(INVALID_TASK_INDEX)
+            con.execute(STANDARD_SUBMISSION_INDEX)
+            con.execute(WORKFLOW_SUBMISSION_INDEX)
+        self.forecast_cache = {}
+        self.forecast_lock = threading.Lock()
+        # Unconfirmed provider observations are short-lived and never backed up.
+        self.market_candidates = {}
 
     def history_reader(self):
         """One read-only SELECT with its own SQLite snapshot, independent of other readers."""
@@ -250,6 +311,9 @@ class Store:
     def task(self, tid, value=None, *, keep_terminal=False):
         with self.db() as con:
             if value is not None:
+                value = identified(tid, value)
+                if value.get("status", {}).get("state") == "submitted" and value.get("contextId") == tid:
+                    register(con, value)
                 # Task pagination uses rowid as the submission-order cursor.
                 con.execute("""INSERT INTO tasks (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
                     WHERE NOT ? OR json_extract(tasks.body,'$.status.state') NOT IN ('completed','failed','canceled')""",
@@ -257,7 +321,13 @@ class Store:
             row = con.execute("SELECT body FROM tasks WHERE id=?", (tid,)).fetchone()
         if row is None:
             raise ServiceError("NOT_FOUND", "任务不存在")
-        return json.loads(row[0])
+        try:
+            task = json.loads(row[0])
+        except (ValueError, TypeError, RecursionError):
+            raise ServiceError("NOT_FOUND", "任务记录无法读取") from None
+        if not isinstance(task, dict) or task.get("id") != tid:
+            raise ServiceError("NOT_FOUND", "任务记录不匹配")
+        return task
 
     def append_event(self, tid, value):
         with self.db() as con:

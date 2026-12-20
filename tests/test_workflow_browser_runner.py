@@ -11,6 +11,68 @@ from unittest.mock import patch
 from scripts import run_workflow_browser as runner
 
 
+class ReviewFixtureStartupTests(unittest.TestCase):
+    def startup(self, count, ticks):
+        from unittest.mock import Mock
+
+        process = Mock()
+        process.poll.return_value = None
+        clock = [0.0]
+        origin = "http://127.0.0.1:19595"
+        seen = []
+
+        def read():
+            seen.append(clock[0])
+            return "\n".join(line for when, line in ticks if clock[0] >= when)
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        options = ("--review-load", str(count)) if count else ()
+        with (patch.object(runner.time, "monotonic", side_effect=lambda: clock[0]),
+              patch.object(runner.time, "sleep", side_effect=advance)):
+            runner.wait_console_fixture(process, origin, options, read)
+        return seen[-1]
+
+    def test_archive_setup_reports_all_batches_before_browser_navigation(self):
+        ticks = [(n * 4, f"Review archives prepared: {n * 100}/1000") for n in range(1, 11)]
+        ticks.append((42, "Disposable browser fixture: http://127.0.0.1:19595 (synthetic cleaner only)"))
+        self.assertGreaterEqual(self.startup(1000, ticks), 42)
+        self.assertGreaterEqual(self.startup(100, [(4, "Review archives prepared: 100/100"), (8, ticks[-1][1])]), 8)
+
+    def test_stalls_bad_counts_and_wrong_origin_still_fail(self):
+        ready = "Disposable browser fixture: http://127.0.0.1:19595 (synthetic cleaner only)"
+        first = "Review archives prepared: 100/1000"
+        for count, ticks in (
+                (None, [(21, ready)]), (100, [(0, ready)]),
+                (100, [(2, "Review archives prepared: 100/1000"), (3, ready)]),
+                (100, [(1, "Review archives prepared: 100/100"), (25, ready)]),
+                (100, [(1, "Review archives prepared: 100/100"), (2, ready.replace("19595", "19594"))]),
+                (1000, [(0, first), (15, first), (17, "Review archives prepared: 300/1000"), (18, ready)])):
+            with self.subTest(count=count, ticks=ticks), self.assertRaisesRegex(RuntimeError, "did not become ready"):
+                self.startup(count, ticks)
+
+
+class DesktopReceiptTests(unittest.TestCase):
+    def test_desktop_group_uses_separate_seed_data_and_fixed_check_counts(self):
+        cases = {case.name: case for case in runner.GROUPS["desktop"]}
+        self.assertEqual({name: case.dataset_checks for name, case in cases.items()},
+                         {"desktop-archive": 4, "desktop-library": 5, "desktop-records": 7, "desktop-intake": 8})
+        self.assertEqual(cases["desktop-archive"].options, ("--forecast-fixtures",))
+        self.assertEqual(cases["desktop-records"].options, ("--record-fixtures",))
+        self.assertEqual(cases["desktop-intake"].fixture, "browser_intake_fixture.py")
+
+    def test_only_complete_distinct_desktop_assertions_can_pass(self):
+        case = runner.Scenario("archive", "test.js", 18851, "desktopArchiveCheck", dataset_checks=2)
+        checks = ["first", "second"]
+        for item in ({"checks": ["first"]}, {"checks": [1, 2]}, {"checks": ["", "valid"]},
+                     {"checks": ["x", "x"]}, {"checks": checks, "error": "failed"}, {"checks": "ok"}):
+            with self.subTest(item=item), self.assertRaises(RuntimeError):
+                runner.desktop_checks(case, lambda *args, payload=item: json.dumps(payload))
+        self.assertEqual(runner.desktop_checks(case, lambda *args: json.dumps({"checks": checks, "extra": "private"})),
+                         {"stage": "passed", "checks": checks})
+
+
 class BrowserRunReportTests(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()

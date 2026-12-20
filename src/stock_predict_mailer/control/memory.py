@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -11,12 +12,14 @@ import uuid
 from collections import Counter
 from typing import Literal, get_args
 from unicodedata import normalize
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, ValidationError, model_validator
 
 from ..agent_service.contracts import ServiceError, instant, utcnow
-from .modes import PROFESSIONAL, STANDARD, migrate, require_mode
+from .modes import PROFESSIONAL, STANDARD, TASK_SHAPE_SQL, migrate, require_mode
 from .schemas import Closed
+from .task_submission import PRIVATE, forget, identified, register
 
 Kind = Literal["user_statement", "preference", "watchlist", "constraint", "prediction", "inference"]
 MEMORY_KINDS = get_args(Kind)
@@ -46,11 +49,13 @@ class MemoryEntry(Closed):
             raise ValueError("报告格式属于偏好")
         for field in ("applies_at", "expires_at"):
             value = getattr(self, field)
-            if value:
+            if value is not None:
                 try:
                     setattr(self, field, instant(value).isoformat())
                 except ServiceError as exc:
                     raise ValueError(exc.message) from None
+        if self.applies_at and self.expires_at and instant(self.expires_at) <= instant(self.applies_at):
+            raise ValueError("失效时间须晚于生效时间")
         return self
 
 
@@ -62,6 +67,31 @@ class MemorySettings(Closed):
 
 def encoded(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _history_cutoff(request, historical):
+    if historical or request.get("evaluation_definition") is not None or request.get("_prediction_run") or request.get("goal") == "comparison":
+        return min(instant(request["prediction"]["generated_at"]), utcnow())
+    return None
+
+
+def _recorded_by(item, cutoff):
+    """Backdating a subject does not make a new record visible at issuance."""
+    try:
+        return instant(item.get("recorded_at")) <= cutoff
+    except ServiceError:
+        return False
+
+
+def _past_turn(item, cutoff):
+    if not _recorded_by(item, cutoff):
+        return False
+    try:
+        return (instant(item["prediction"]["generated_at"]) <= cutoff
+                and all(instant(fact["observed_at"]) <= instant(fact["available_at"]) <= cutoff
+                        for fact in item.get("facts", [])))
+    except (KeyError, TypeError, ServiceError):
+        return False
 
 
 def vector(text):
@@ -301,11 +331,24 @@ class Memory:
                         (self.seal(state), utcnow().isoformat(), owner, cid))
 
     def task_owner(self, tid):
+        # Check binding, durable owner and damaged identity in one snapshot,
+        # including requests that do not send an analysis-mode header.
         with self.store.db() as con:
-            row = con.execute("SELECT owner FROM memory_tasks WHERE task=?", (tid,)).fetchone()
-        return row[0] if row else None
+            owner, private, expected, invalid = con.execute(f"""
+                SELECT m.owner,p.id IS NOT NULL,p.body,t.rowid IS NOT NULL
+                  FROM (SELECT ? AS tid) r
+                  LEFT JOIN memory_tasks m ON m.task=r.tid
+                  LEFT JOIN state p ON p.id=?||r.tid
+                  LEFT JOIN tasks t INDEXED BY invalid_task_shape ON t.id=r.tid AND ({TASK_SHAPE_SQL}) IS NOT 1
+            """, (tid, PRIVATE)).fetchone()
+        if invalid:
+            raise ServiceError("NOT_FOUND", "任务记录无法读取")
+        if private and (not owner or owner != expected):
+            raise ServiceError("FORBIDDEN", "任务归属记录异常，无法打开")
+        return owner
 
     def begin(self, owner, cid, tid, request, task):
+        task = identified(tid, task)
         mode = request.get("_mode", STANDARD)
         state = self.state(owner, cid, mode)
         if state.get("task"):
@@ -317,10 +360,11 @@ class Memory:
         if previous.get("prediction") != p or request.get("fresh_context"):
             state.pop("checkpoint", None)
         state.update(task=tid, request=request)
-        turn = {"message": request.get("message", ""), "constraints": request.get("constraints", []),
+        turn = {"recorded_at": utcnow().isoformat(), "message": request.get("message", ""), "constraints": request.get("constraints", []),
                 "goal": request["goal"], "task": tid, "prediction": p}
         with self.store.db() as con:
             con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task)))
+            register(con, task, owner=owner, tid=tid)
             seq = con.execute("INSERT INTO conversation_turns(conversation,body) VALUES (?,?)", (cid, self.seal(turn))).lastrowid
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
             for item in request.get("remember", []):
@@ -335,10 +379,23 @@ class Memory:
         self.save(owner, cid, state)
 
     def bind_child(self, owner, cid, tid, *, task=None):
+        if task is not None:
+            task = identified(tid, task)
         with self.store.db() as con:
             con.execute("INSERT INTO memory_tasks VALUES (?,?,?)", (tid, owner, cid))
+            register(con, task, owner=owner, tid=tid)
             if task is not None:
                 con.execute("INSERT INTO tasks VALUES (?,?)", (tid, json.dumps(task, ensure_ascii=False)))
+                # Claim the slot/event before the worker can start. A lost reply or
+                # deleted task must never let an automatic trigger run it twice.
+                workflow = task.get("metadata", {}).get("workflow") or {}
+                kind = workflow.get("flow", {}).get("trigger", {}).get("kind")
+                if kind == "schedule":
+                    from .workflow_schedule import record_submission
+                    record_submission(con, owner, tid, workflow)
+                elif kind in ("webhook", "integration"):
+                    from .workflow_webhook import record_submission
+                    record_submission(con, owner, tid, workflow)
 
     def _write_vector(self, con, owner, value, *, mid=None, mode=STANDARD):
         identity, topic = entry_identity(value)
@@ -499,6 +556,7 @@ class Memory:
                             turn.pop("task")
                             con.execute("UPDATE conversation_turns SET body=? WHERE seq=?", (self.seal(turn), seq))
             con.execute("DELETE FROM task_events WHERE task_id=?", (tid,))
+            forget(con, tid)
             con.execute("DELETE FROM workflow_llm_turns WHERE task=?", (tid,))
             con.execute("DELETE FROM memory_tasks WHERE task=?", (tid,))
             con.execute("DELETE FROM tasks WHERE id=?", (tid,))
@@ -509,6 +567,7 @@ class Memory:
         except ValidationError:
             raise ServiceError("INVALID_INPUT", "记忆字段无效") from None
         with self.store.db() as con:
+            con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT body,mode FROM memory_vectors WHERE owner=? AND id=?", (owner, mid)).fetchone()
             if not row:
                 raise ServiceError("NOT_FOUND", "记忆不存在")
@@ -520,6 +579,7 @@ class Memory:
 
     def delete(self, owner, mid, mode=STANDARD):
         with self.store.db() as con:
+            con.execute("BEGIN IMMEDIATE")
             row = con.execute("SELECT dedup,mode,body FROM memory_vectors WHERE owner=? AND id=?", (owner, mid)).fetchone()
             if not row:
                 raise ServiceError("NOT_FOUND", "记忆不存在")
@@ -538,6 +598,7 @@ class Memory:
 
     def flush(self, owner, cid, mode=STANDARD):
         with self.store.db() as con:
+            con.execute("BEGIN IMMEDIATE")
             pending = con.execute("SELECT id,turn,body FROM memory_pending WHERE owner=? AND conversation=? AND mode=? ORDER BY rowid", (owner, cid, mode)).fetchall()
             saved = 0
             for pid, seq, body in pending:
@@ -546,39 +607,63 @@ class Memory:
                 con.execute("DELETE FROM memory_pending WHERE id=?", (pid,))
             return saved
 
-    def recall(self, owner, request):
+    def recall(self, owner, request, *, historical=False):
+        if not self.settings(owner)["enabled"]:
+            return []
         p = request["prediction"]
         subject = p["subject"]
-        dates = set(re.findall(r"\b\d{4}-\d{2}-\d{2}\b", request.get("message", "")))
+        now = utcnow()
+        cutoff = _history_cutoff(request, historical) or now
+        dates = set(re.findall(r"(?<!\d)\d{4}-\d{2}-\d{2}(?!\d)", request.get("message", "")))
+        timezone = (request.get("evaluation_definition") or {}).get("timezone")
+        local_zone = ZoneInfo(timezone) if dates and timezone else cutoff.tzinfo
         query = vector(" ".join([subject, request.get("message", ""), request["goal"], "报告 格式 风险 预测", *request.get("constraints", [])]))
         scored = []
         with self.store.db() as con:
+            con.execute("BEGIN")
             workflows = dict(con.execute("SELECT conversation,workflow FROM workflow_conversations WHERE owner=?", (owner,)))
             selected = workflows.get(request.get("conversation_id"))
             rows = con.execute("""SELECT body,vector FROM memory_vectors
                 WHERE owner=? AND mode=? AND kind IN ('user_statement','preference','watchlist','constraint','prediction','inference')
-                AND (expires IS NULL OR expires>?)""", (owner, request.get("_mode", STANDARD), utcnow().isoformat())).fetchall()
+                AND (expires IS NULL OR expires>?)""", (owner, request.get("_mode", STANDARD), now.isoformat())).fetchall()
         for body, features in rows:
             item = self.open(body)
             if workflows.get(item.get("source_conversation")) != selected:
                 continue
-            if not item["confirmed"] or item["subject"] not in (None, subject):
+            if not item["confirmed"] or item["subject"] not in (None, subject) or not _recorded_by(item, cutoff):
                 continue
-            historical = item["kind"] in ("prediction", "inference")
-            if historical and instant(item["applies_at"]) > utcnow():
+            forecast = item["kind"] in ("prediction", "inference")
+            try:
+                applies = instant(item.get("applies_at")) if forecast or item.get("applies_at") is not None else None
+                if (applies and applies > cutoff) or (item.get("expires_at") is not None and instant(item["expires_at"]) <= now):
+                    continue
+            except ServiceError:
                 continue
-            if historical and dates and item["applies_at"][:10] not in dates:
+            if forecast and dates and applies.astimezone(local_zone).date().isoformat() not in dates:
                 continue
             similarity = sum(query.get(key, 0) * weight for key, weight in self.open(features).items())
             if similarity < .08 and item["subject"] != subject and not item["report_format"]:
                 continue
             score = similarity + .3 * (item["subject"] == subject) + .03 * item["importance"]
-            if historical and dates:
+            if forecast and dates:
                 score += .2
-            scored.append((score, item))
-        return [item for _, item in sorted(scored, key=lambda pair: (pair[0], pair[1]["recorded_at"]), reverse=True)[:5]]
+            scored.append((score, item, body))
+        selected = heapq.nlargest(5, scored, key=lambda row: (row[0], row[1]["recorded_at"]))
+        if not selected:
+            return []
+        # Decryption and ranking intentionally run outside the store lock. Recheck the exact encrypted
+        # revisions here so a correction, deletion or opt-out during ranking takes effect immediately.
+        with self.store.db() as con:
+            con.execute("BEGIN")
+            settings = con.execute("SELECT settings FROM memory_owners WHERE id=?", (owner,)).fetchone()
+            if not settings or not json.loads(settings[0])["enabled"]:
+                return []
+            ids = [item["id"] for _, item, _ in selected]
+            current = dict(con.execute("""SELECT id,body FROM memory_vectors WHERE owner=? AND mode=?
+                AND id IN (SELECT value FROM json_each(?))""", (owner, request.get("_mode", STANDARD), json.dumps(ids))))
+        return [item for _, item, body in selected if current.get(item["id"]) == body]
 
-    def context(self, owner, cid, request, size, progress):
+    def context(self, owner, cid, request, size, progress, *, historical=False):
         config = self.settings(owner)
         mode = request.get("_mode", STANDARD)
         state = self.state(owner, cid, mode)
@@ -596,13 +681,24 @@ class Memory:
             rows = con.execute("SELECT seq,body FROM conversation_turns WHERE conversation=? AND seq>? ORDER BY seq",
                                (cid, state.get("compacted_through", 0))).fetchall()
         turns = [(seq, self.open(body)) for seq, body in rows]
+        cutoff = _history_cutoff(request, historical)
+        summary = state.get("summary", [])
+        if cutoff:
+            # Keep this task's explicit input. A replay must never overwrite the complete conversation.
+            current = getattr(progress, "tid", None)
+            if current is None and state.get("request") == request:
+                current = state.get("task")
+            turns = [(seq, turn) for seq, turn in turns if (current and turn.get("task") == current)
+                     or _past_turn(turn, cutoff)]
+            summary = [item for item in summary if _past_turn(item, cutoff)]
         # The current task already carries the latest validated prediction.
         recent = [{"seq": seq, "message": turn["message"], "constraints": turn["constraints"], "goal": turn["goal"],
                    "subject": turn["prediction"]["subject"]} for seq, turn in turns]
-        summary = state.get("summary", [])
-        recalled = self.recall(owner, request) if config["enabled"] else []
+        recalled = self.recall(owner, {**request, "conversation_id": cid}, historical=historical) if config["enabled"] else []
         estimated = size + len(encoded([summary, recent, recalled, request.get("constraints", [])]))
-        if estimated >= config["context_bytes"] and len(turns) > config["recent_turns"] and not failed:
+        if cutoff and estimated >= config["context_bytes"] and len(turns) > config["recent_turns"]:
+            recent = recent[-config["recent_turns"]:]
+        elif estimated >= config["context_bytes"] and len(turns) > config["recent_turns"] and not failed:
             trim = len(turns) - config["recent_turns"]
             for seq, turn in turns[:trim]:
                 p = turn["prediction"]
@@ -612,10 +708,11 @@ class Memory:
                 analysis = next((part.get("data", {}).get("analysis", {}) for a in previous.get("artifacts", []) for part in a.get("parts", [])), {})
                 requirements = [s.strip() for s in re.split(r"[。！？\n]", turn["message"])
                                 if 0 < len(s.strip()) <= 240 and re.search(r"请|必须|不要|只|限制|周期|only|must", s, re.I)]
-                summary.append({"source_message": seq, "goal": turn["goal"], "constraints": turn["constraints"],
+                summary.append({"recorded_at": utcnow().isoformat(), "source_message": seq, "goal": turn["goal"], "constraints": turn["constraints"],
                                 "requirements": requirements[:4],
                                 "prediction": {key: p[key] for key in ("subject", "prediction_id", "generated_at", "horizon", "model_version", "value", "value_unit") if key in p},
-                                "facts": [{k: f[k] for k in ("id", "value", "unit", "source", "observed_at")} for f in analysis.get("facts", [])[:4]],
+                                "facts": [{k: f[k] for k in ("id", "value", "unit", "source", "observed_at", "available_at")
+                                           if k in f} for f in analysis.get("facts", [])[:4]],
                                 "task_status": previous["status"]["state"],
                                 "steps": steps,
                                 "open_issues": analysis.get("limitations", [])[:3],

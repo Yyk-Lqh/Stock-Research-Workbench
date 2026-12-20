@@ -5,6 +5,7 @@ import asyncio
 import json
 import math
 import time
+from contextlib import contextmanager
 
 import httpx
 
@@ -12,11 +13,26 @@ from ..agent_service.contracts import ServiceError, decode
 from .workflow_reply import FinalString
 
 
+def _over_limit(used, cost, cap):
+    # Tolerate rounding in a sum such as 0.1 + 0.2, never a paid call at zero.
+    if cost == 0:
+        return False
+    return used >= cap or cost > cap or (used + cost > cap and not math.isclose(used + cost, cap, rel_tol=1e-15))
+
+
+def completion_reserve(pricing, raw_size, out_limit):
+    price_in, price_out = pricing["input_usd_per_million"], pricing["output_usd_per_million"]
+    if price_in is None or price_out is None:
+        raise ServiceError("PRICE_REQUIRED", "真实模型必须配置输入/输出单价才能执行费用预算")
+    return ((raw_size + 1024) * price_in + out_limit * price_out) / 1_000_000
+
+
 class Budget:
     def __init__(self, limits, cancelled=None):
         self.limits, self.cancelled = limits, cancelled
         self.deadline = time.monotonic() + limits["timeout_seconds"]
         self.calls, self.reserved_usd = 0, 0.0
+        self._pending_models = 0
         self.progress = None
         self.memory_context = None
         self.recalled = []
@@ -27,15 +43,23 @@ class Budget:
         if time.monotonic() >= self.deadline:
             raise ServiceError("TASK_TIMEOUT", "任务总时限已耗尽", True)
 
+    def check_cost(self, cost):
+        if type(cost) not in (int, float) or cost < 0 or (isinstance(cost, float) and not math.isfinite(cost)):
+            raise ServiceError("PRICE_REQUIRED", "预留费用须为非负的有限数值")
+        if _over_limit(self.reserved_usd, cost, self.limits["budget_usd"]):
+            raise ServiceError("BUDGET_EXHAUSTED", "任务费用预算耗尽")
+
     def reserve(self, cost=0):
         self.check()
-        if self.calls >= self.limits["max_calls"] or self.reserved_usd + cost > self.limits["budget_usd"] + 1e-12:
+        self.check_cost(cost)
+        if self.calls + self._pending_models >= self.limits["max_calls"]:
             raise ServiceError("BUDGET_EXHAUSTED", "调用次数或费用预算耗尽")
         self.calls += 1
         self.reserved_usd += cost
 
     def snapshot(self):
-        return {"calls": self.calls, "reserved_usd": round(self.reserved_usd, 8), "budget_usd": self.limits["budget_usd"]}
+        return {"calls": self.calls, "reserved_usd": round(self.reserved_usd, 8) or self.reserved_usd,
+                "budget_usd": self.limits["budget_usd"]}
 
 
 class RoleBudget:
@@ -47,7 +71,11 @@ class RoleBudget:
         self.parent = parent
         self.progress = parent.progress
         self.calls = 0
+        self._model_pending = False
         shared = parent.limits
+        cap = config.get("budget_usd")
+        self.budget_usd = min(cap, shared["budget_usd"]) if cap is not None else None
+        self.reserved_usd = 0.0
         self.max_calls = min(shared["max_calls"], config.get("max_calls") or shared["max_calls"])
         self.timeout_seconds = min(shared["timeout_seconds"], shared["child_timeout_seconds"],
                                    config.get("timeout_seconds") or shared["child_timeout_seconds"])
@@ -58,15 +86,50 @@ class RoleBudget:
         if time.monotonic() >= self.deadline:
             raise ServiceError("CHILD_TIMEOUT", "子角色执行超时")
 
+    @contextmanager
+    def model_after_read(self):
+        """Hold capacity from tool dispatch until the model actually reserves it."""
+        self.check()
+        if self.max_calls - self.calls < 2:
+            raise ServiceError("ROLE_CALL_LIMIT", "剩余角色额度不足以补查并分析")
+        parent = self.parent
+        if parent.limits["max_calls"] - parent.calls - parent._pending_models < 2:
+            raise ServiceError("BUDGET_EXHAUSTED", "剩余任务额度不足以补查并分析")
+        parent._pending_models += 1
+        try:
+            yield
+            self._model_pending = True
+        finally:
+            if not self._model_pending:
+                parent._pending_models -= 1
+
+    def release_model(self):
+        if self._model_pending:
+            self._model_pending = False
+            self.parent._pending_models -= 1
+
+    def check_cost(self, cost):
+        self.parent.check_cost(cost)
+        if self.budget_usd is not None and _over_limit(self.reserved_usd, cost, self.budget_usd):
+            raise ServiceError("ROLE_BUDGET_EXHAUSTED", "本次调用将超出子角色的费用上限")
+
     def reserve(self, cost=0):
         self.check()
         if self.calls >= self.max_calls:
             raise ServiceError("ROLE_CALL_LIMIT", "子角色调用次数已用完")
+        self.check_cost(cost)
+        self.release_model()
         self.parent.reserve(cost)
         self.calls += 1
+        self.reserved_usd += cost
 
     def usage(self):
-        return {"calls": self.calls, "max_calls": self.max_calls, "timeout_seconds": self.timeout_seconds}
+        usage = {"calls": self.calls, "max_calls": self.max_calls, "timeout_seconds": self.timeout_seconds}
+        if self.budget_usd is not None:
+            usage["budget_usd"] = self.budget_usd
+        if self.budget_usd is not None or self.reserved_usd:
+            usage["reserved_usd"] = round(self.reserved_usd, 8) or self.reserved_usd
+        return usage
 
 
 def effective_temperature(profile, settings, role):
@@ -481,7 +544,6 @@ class ModelAdapter:
             if "stream_usage" in caps:
                 payload["stream_options"] = {"include_usage": True}
         pricing = priority_pricing if priority else profile
-        price_in, price_out = pricing["input_usd_per_million"], pricing["output_usd_per_million"]
         limit_key = "max_tokens" if "max_tokens" in payload else "max_completion_tokens"
         retries = profile["retries"] if retry is None else retry["count"]
         number = transient_retries = 0
@@ -490,10 +552,8 @@ class ModelAdapter:
             raw_size = len(json.dumps(payload, ensure_ascii=False).encode())
             if raw_size > (3_000_000 if has_attachments else 16000):
                 raise ServiceError("INPUT_TOO_LARGE", "模型输入超过本地预算上限")
-            if price_in is None or price_out is None:
-                raise ServiceError("PRICE_REQUIRED", "真实模型必须配置输入/输出单价才能执行费用预算")
             out_limit = payload[limit_key]
-            reserve = ((raw_size + 1024) * price_in + out_limit * price_out) / 1_000_000
+            reserve = completion_reserve(pricing, raw_size, out_limit)
             budget.reserve(reserve)
             began = time.monotonic()
             number += 1

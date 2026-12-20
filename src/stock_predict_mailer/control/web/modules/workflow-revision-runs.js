@@ -37,6 +37,17 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
   host.insertBefore(filter,select);
   host.append(debug);
   let request, snapshot, cursor, baseline;
+  const exits = new Map([['default','使用默认值'],['value','正常输出'],['empty','空结果'],['error','异常分支']]);
+  const stops = new Map([['condition','条件不再成立'],['limit','达到轮数上限'],['break','命中退出条件']]);
+  const breakdown = row => {
+    const sub = row.subgraph;
+    if (!sub) return null;
+    return {轮次:sub.rounds,完成:sub.completed,失败:sub.failed,取消:sub.canceled,
+      采用默认值:sub.defaults,停止原因:stops.get(sub.stop) || null};
+  };
+  const needsAttention = row => ['failed','canceled','degraded','needs_input'].includes(row.state) ||
+    row.retries>0 || row.subgraph?.defaults>0 || row.subgraph?.failed>0 || row.subgraph?.canceled>0 ||
+    ['default','error','empty'].includes(row.exit) || row.subgraph?.stop==='limit';
   function diagnosis(result) {
     debug.replaceChildren();
     const rows=result.trace;
@@ -45,7 +56,7 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
     const total=key=>rows.reduce((sum,row)=>sum+row[key],0);
     const tokens=total('models') && rows.every(row=>!row.models || row.tokens!=null) ? total('tokens') : '未知';
     const failed=rows.filter(row=>row.state==='failed');
-    text(debug,'p','终态调用 '+total('calls')+' · 其中重试 '+total('retries')+' · 降级 '+rows.filter(row=>row.state==='degraded').length+
+    text(debug,'p','终态工具调用 '+total('calls')+' · 重试 '+total('retries')+' · 降级 '+rows.filter(row=>row.state==='degraded').length+
       ' · 节点模型记录 '+total('models')+' · Token '+tokens+' · 费用未知','hint');
     const buttons=mk('div','revision-heading');
     buttons.append(button(baseline?'清除对照':'设为对照',()=>{
@@ -59,7 +70,7 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
         节点:ids.get(row.id),顺序:row.order,状态:states[row.state] || '未知',
         上游:row.parents?.map(id=>ids.get(id)) ?? null,耗时毫秒:row.duration_ms,
         终态调用:row.calls,重试:row.retries,模型记录:row.models,Token:row.tokens,费用:null,
-        输出摘要类型:row.shape,错误码:row.code || null
+        输出摘要类型:row.shape,错误码:row.code || null,出口:exits.get(row.exit) || null,子流程:breakdown(row)
       }));
       const a=mk('a');
       a.download='运行诊断.json';
@@ -69,12 +80,31 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
     }));
     debug.append(buttons);
     const against=new Map(baseline?.trace.map(row=>[row.id,row]));
+    const comparing=baseline && baseline.run.id!==result.run.id;
     if (baseline) text(debug,'p','对照任务 '+baseline.run.id.slice(0,8)+
       (baseline.run.id===result.run.id?' · 请在上方切换到另一次运行':' · 下方标出状态、调用数及耗时变化'),'hint');
     const cards=new Map();
+    const scope=mk('select');
+    scope.setAttribute('aria-label','筛选运行节点');
+    scope.add(new Option('全部节点 · '+rows.length,'all'));
+    scope.add(new Option('需要关注 · '+rows.filter(needsAttention).length,'attention'));
+    if (comparing) scope.add(new Option('执行路径或结果变化','changed'));
+    const count=text(debug,'p','','hint');
+    count.role='status';
+    debug.insertBefore(scope,count);
+    scope.onchange=()=>{
+      let matches=0;
+      for (const card of cards.values()) {
+        card.hidden=scope.value!=='all' && card.dataset[scope.value]!=='true';
+        if(!card.hidden) matches++;
+      }
+      count.hidden=scope.value==='all';
+      count.textContent=matches+' 个节点'+(scope.value==='changed'?' · 对比状态、出口、上游、重试和子流程，不计单纯耗时波动。':' · 包括异常、降级、重试、取消、待输入和触及上限。');
+    };
     const locate=id=>{
       const el=cards.get(id);
       if (!el) return;
+      if (el.hidden) {scope.value='all';scope.onchange();}
       el.open=true;
       el.querySelector('summary').focus({preventScroll:true});
       el.scrollIntoView({block:'center'});
@@ -88,16 +118,33 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
       cards.set(row.id,card);
       const prev=against.get(row.id);
       const diff=[];
-      if (prev && baseline.run.id!==result.run.id) {
+      if (prev && comparing) {
         if (prev.state!==row.state) diff.push('原为'+label(prev));
         if (row.calls!==prev.calls) diff.push('原有 '+prev.calls+' 条调用');
+        if (row.retries!==prev.retries) diff.push('原重试 '+prev.retries+' 次');
+        if (row.exit!==prev.exit) diff.push('原出口 · '+(exits.get(prev.exit) || '无记录'));
+        if (row.code!==prev.code) diff.push('错误码有变化');
+        if (JSON.stringify(row.parents)!==JSON.stringify(prev.parents)) diff.push('上游有变化');
+        if (JSON.stringify(result.nodes[row.id]?.selected)!==JSON.stringify(baseline.nodes[row.id]?.selected))
+          diff.push('选中出口有变化');
+        if (JSON.stringify(row.subgraph)!==JSON.stringify(prev.subgraph)) diff.push('子流程执行有变化');
+      }
+      card.dataset.changed=String(diff.length>0 || Boolean(comparing&&!prev));
+      card.dataset.attention=String(needsAttention(row));
+      if (prev && comparing) {
         if (row.duration_ms!=null && prev.duration_ms!=null && row.duration_ms!==prev.duration_ms)
           diff.push('耗时变化 '+(row.duration_ms-prev.duration_ms)+' ms');
       }
-      const heading=[row.order && '第 '+row.order+' 步',routes.names.get(row.id) || row.id,label(row),
+      const heading=[row.order && '第 '+row.order+' 步',routes.names.get(row.id) || row.id,label(row),exits.get(row.exit),
         row.duration_ms!=null && row.duration_ms+' ms',row.code,...diff];
       text(card,'summary',heading.filter(Boolean).join(' · '));
       text(card,'div','终态调用 '+row.calls+' · 重试 '+row.retries+' · 模型记录 '+row.models+' · Token '+(row.tokens ?? '未知'));
+      const sub=breakdown(row);
+      if (sub) {
+        const details=Object.entries(sub).filter(([,v])=>v!=null).map(([k,v])=>k+' '+v);
+        text(card,'p','子流程 · '+details.join(' · '),'hint');
+      } else if (['iteration','loop'].includes(routes.nodes.get(row.id)?.type))
+        text(card,'p','未记录子流程轮次，无法判断执行次数。','hint');
       if (row.parents?.length) {
         const parents=mk('div','revision-heading');
         text(parents,'span','命中上游');
@@ -113,7 +160,8 @@ window.WorkflowRevisionRuns = ({box,routes,revision,url,context,visible,mk,butto
       text(card,'p','输出摘要结构 · '+(types.join('、') || '无字段证据'),'hint');
       debug.append(card);
     }
-    text(debug,'p','仅统计可关联到节点的事件。无记录时无法确认是否执行。输出类型取自历史摘要，可能经过截断或脱敏。','hint');
+    scope.onchange();
+    text(debug,'p','只统计能关联到节点的事件。重试包括有记录的工具、模型和代码尝试。无记录时无法确认是否执行。输出类型取自可能截断或脱敏的摘要。','hint');
     title.tabIndex=-1;
   }
   function paint(el) {

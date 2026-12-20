@@ -10,13 +10,28 @@ window.ForecastUI = (() => {
   const scopeContext = () => window.DesktopRecords?.context() || AnalysisMode.capture();
   const storageKey = () => 'forecast-view.' + scopeContext().mode;
   function persistView() {
-    AnalysisMode.write(storageKey(), {state:$('forecast-state').value, task:selected, detailScroll, listScroll});
+    AnalysisMode.write(storageKey(), {review:ForecastReview.snapshot(), state:$('forecast-state').value, task:selected, detailScroll, listScroll});
   }
   function remember() {
     if (archive.hidden || document.body.dataset.view!=='records') return;
     if (selected) detailScroll = scrollY;
     else listScroll = scrollY;
     persistView();
+  }
+  function leave() {
+    if (archive.hidden) return;
+    if (busy) {
+      ++epoch; listRequest?.abort();
+      pages=0; busy=false;
+      $('forecast-refresh').disabled=$('forecast-more').disabled=false;
+    }
+    if (!archive.dataset.detail) return;
+    ++detailEpoch; detailRequest?.abort();
+    window.ObservationPreview?.clear();
+    window.DesktopLibrary?.forecastClosed();
+    $('forecast-detail').replaceChildren();
+    $('forecast-detail').hidden=true;
+    delete archive.dataset.detail;
   }
   const input = () => JSON.parse($('task-data').value || '{}');
   const put = value => { $('task-data').value = JSON.stringify(value, null, 2); draftSchedule(); };
@@ -83,21 +98,54 @@ window.ForecastUI = (() => {
     }
     if (Date.parse(d.target_at) <= Date.now()) return issue('target', '目标时点必须晚于现在，请核对本轮定义。');
     if (typeof d.reference?.source !== 'string' || !d.reference.source.trim()) return issue('source', '请填写基准来源。');
-    if (payload.prediction.horizon?.unit === 'trading_days' && (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim() || d.calendar?.sessions?.length !== payload.prediction.horizon.value)) return issue('sessions', '请填写日历来源及与预测周期等长的后续交易日。');
+    const p = payload.prediction, h = p.horizon || {};
+    if (p.value !== undefined && p.value_unit !== d.unit) return issue('unit','评价单位须与预测数值单位一致。');
+    if (Date.parse(d.reference.observed_at) > Date.parse(d.reference.available_at))
+      return issue('observed','基准观测时间不能晚于可用时间。');
+    const generated = Date.parse(p.generated_at);
+    if (!(Date.parse(d.reference.available_at) <= generated)) return issue('available','基准须在预测生成时已经可用。');
+    let format;
+    try { format = new Intl.DateTimeFormat('sv-SE',{timeZone:d.timezone,year:'numeric',month:'2-digit',day:'2-digit'}); }
+    catch (_) { return issue('timezone','请填写有效的 IANA 时区，例如 Asia/Shanghai。'); }
+    const end = Date.parse(d.target_at);
+    if (h.unit !== 'trading_days' && d.calendar != null) return issue('target','非交易日周期请从定义中移除交易日历。');
+    if (h.unit === 'hours') {
+      if (end - generated !== h.value*3600000) return issue('target','目标时间须等于预测生成时间加上周期小时数。');
+      return;
+    }
+    const start = format.format(generated), target = format.format(end);
+    if (h.unit === 'calendar_days') {
+      if (Date.parse(target)-Date.parse(start) !== h.value*86400000) return issue('target','目标日期与所选时区的自然日周期不符。');
+      return;
+    }
+    if (h.unit !== 'trading_days') return issue('target','请重新核对预测的周期单位。');
+    if (typeof d.calendar?.source !== 'string' || !d.calendar.source.trim()) return issue('calendar-source','请填写所用交易日历的来源。');
+    const sessions = d.calendar.sessions;
+    if (!Array.isArray(sessions) || sessions.length !== h.value) return issue('sessions','请填写与预测周期等长的后续交易日。');
+    let prior = start;
+    for (const date of sessions) {
+      if (typeof date !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0,10) !== date || date <= prior)
+        return issue('sessions','交易日须晚于预测生成日且逐日递增，请每行填写一个有效日期 YYYY-MM-DD。');
+      prior = date;
+    }
+    if (target !== prior) return issue('target','所选时区的目标日期应为最后一个交易日。');
   }
   enabled.onchange = write;
-  fields.addEventListener('input', event => { if (event.target.id !== 'evaluation-import') write(); });
+  fields.addEventListener('input', event => { if (!['evaluation-import','evaluation-fact'].includes(event.target.id)) write(); });
   $('evaluation-import').onchange = async event => {
     const field = event.currentTarget, file = field.files[0];
     if (!file) return;
     const scope = AnalysisMode.capture();
     try {
-      const cid = $('conversation-id').value, prediction = JSON.stringify(input().prediction);
+      const cid = $('conversation-id').value, draft = $('task-data').value;
       if (file.size > 1024 * 1024) throw Error('评价定义文件须小于 1 MiB。');
       const d = JSON.parse(await file.text());
-      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value || prediction !== JSON.stringify(input().prediction)) return;
+      if (!AnalysisMode.current(scope) || cid !== $('conversation-id').value) return;
+      if (draft !== $('task-data').value) throw Error('读取期间资料已改变，已保留最新输入。请重新导入评价定义。');
       if (!d || d.schema_version !== '1' || !d.reference || Array.isArray(d)) throw Error('请选择完整的 v1 评价定义文件。');
       const payload = {...input(), evaluation_definition:d}; put(payload); restore(payload);
+      window.AnalysisInput?.update();
       notice('评价定义已导入，仅用于本轮归档。');
     } catch (error) { if (AnalysisMode.current(scope)) notice(error.message, true); } finally { field.value = ''; }
   };
@@ -108,6 +156,7 @@ window.ForecastUI = (() => {
     ++epoch; ++detailEpoch; rows.clear(); cursor = null; busy = false; pages = 0; listState = undefined;
     const stored = AnalysisMode.read(storageKey()) || {};
     $('forecast-state').value = ['pending','due','evaluated'].includes(stored.state) ? stored.state : 'all';
+    ForecastReview.reset(stored.review);
     listScroll = stored.listScroll || 0; detailScroll = stored.detailScroll || 0;
     selected = stored.task || null; returnFocus = null; delete archive.dataset.detail;
     $('forecast-list').replaceChildren(); $('forecast-detail').replaceChildren(); $('forecast-detail').hidden = true;
@@ -120,15 +169,27 @@ window.ForecastUI = (() => {
     for (const r of rows.values()) {
       const row = document.createElement('article'); row.className = 'forecast-row'; row.dataset.forecast = r.forecast_id;
       const main = document.createElement('div');
-      text(main, 'h3', r.subject); text(main, 'p', `${labels[r.state]} · ${r.synthetic ? '合成数据' : '真实数据'}`, 'hint');
-      text(main, 'p', `预测 ${fmt(r.generated_at || r.registered_at)} · 目标 ${fmt(r.target_at)} · ${r.metric} (${r.unit})`, 'hint');
-      row.append(main, action('查看预测详情', () => openTask(r.task_id, false))); host.append(row);
+      text(main, 'h3', r.subject); text(main, 'p', [labels[r.state],r.synthetic ? '合成数据' : '上游声明真实',r.model_version].filter(Boolean).join(' · '), 'hint');
+      text(main, 'p', `预测 ${ForecastReview.stamp(r.generated_at || r.registered_at)} · 目标 ${ForecastReview.stamp(r.target_at)} · ${ForecastReview.metric(r.metric)} (${r.unit})`, 'hint');
+      if (r.horizon) text(main, 'p', [ForecastReview.horizon(r.horizon), r.value == null ? '' : r.value+' '+r.unit,
+        {up:'上涨',down:'下跌',flat:'持平'}[r.direction]].filter(Boolean).join(' · '));
+      if (r.evaluated_at) {
+        const metrics = r.latest_metrics;
+        const direction = metrics.direction_correct==null ? '' : metrics.direction_correct ? '方向命中' : '方向未命中';
+        const error = metrics.absolute_error==null ? '' : '绝对误差 '+metrics.absolute_error+' '+r.unit;
+        text(main,'p',['最近评价 '+ForecastReview.stamp(r.evaluated_at),direction,error].filter(Boolean).join(' · '),'hint');
+      }
+      const button = action('查看预测详情', () => openTask(r.task_id, false));
+      button.setAttribute('aria-label',`查看预测详情 ${r.subject}，目标 ${ForecastReview.stamp(r.target_at)}`);
+      row.append(main, button); host.append(row);
     }
     window.DesktopLibrary?.forecasts({items:[...rows.values()], state:$('forecast-state').value, cursor});
   }
   async function load(resetPage = false) {
     if (!resetPage && (busy || cursor == null)) return;
-    const filter = $('forecast-state').value;
+    const personal = ForecastReview.active();
+    const filter = personal ? ForecastReview.url() : $('forecast-state').value;
+    ForecastReview.hidePages();
     if (listState !== filter) {
       listState = filter; pages = 0; rows.clear(); cursor = null; renderRows();
       $('forecast-more').hidden = true;
@@ -138,8 +199,33 @@ window.ForecastUI = (() => {
     const current = ++epoch, scope = AnalysisMode.capture(), context = scopeContext();
     const live = () => current === epoch && AnalysisMode.current(scope) && context.mode === scopeContext().mode;
     busy = true;
-    $('forecast-refresh').disabled = true; $('forecast-more').disabled = true; $('forecast-list-status').textContent = '正在读取可访问任务的预测…';
+    $('forecast-refresh').disabled = true; $('forecast-more').disabled = true; $('forecast-list-status').textContent = personal ? '正在核验个人预测和评价回执，首次同步历史数据可能需要一些时间…' : '正在读取可访问任务的预测…';
     try {
+      if (personal) {
+        let page, synced=0;
+        for (let attempt=0; ; ++attempt) {
+          page = await api(filter,'GET',undefined,controller.signal,context);
+          if (!live()) return;
+          if (!page.needs_sync) break;
+          rows.clear();
+          renderRows();
+          window.DesktopRecords?.forecastCount('正在核验归档');
+          const status = '已核验 '+page.synced+' / '+page.total_records+' 条归档。';
+          if (!(page.synced>synced) || attempt>=7 || archive.hidden || document.body.dataset.view!=='records') {
+            $('forecast-list-status').textContent = status+'请点击刷新预测继续，完成后显示筛选结果。';
+            return;
+          }
+          synced=page.synced;
+          $('forecast-list-status').textContent = status+'正在继续核验，完成后显示筛选结果。';
+        }
+        rows = new Map((page.items || []).map(item=>[item.forecast_id,item]));
+        pages = 1;
+        cursor = null;
+        renderRows();
+        ForecastReview.render(page);
+        if (!archive.hidden && !selected && listScroll) scrollTo(0,listScroll);
+        return;
+      }
       const updated = resetPage ? new Map() : new Map(rows);
       let next = resetPage ? null : cursor, read = 0, asOf;
       const pageCount = resetPage ? Math.max(1, pages) : 1;
@@ -154,7 +240,10 @@ window.ForecastUI = (() => {
       $('forecast-list-status').textContent = rows.size ? `已载入 ${rows.size} 条预测 · 最近读取 ${fmt(asOf)}` : cursor != null ? '当前已载入范围没有匹配，可继续载入更早任务。' : '没有符合条件的预测。可在分析资料中启用本轮归档，或切换状态筛选。';
       if (!archive.hidden && !selected && listScroll) scrollTo(0,listScroll);
     } catch (error) {
-      if (live()) { $('forecast-list-status').textContent = `读取失败：${error.message}。请刷新重试。`; $('forecast-more').hidden = cursor == null; }
+      if (live()) {
+        $('forecast-list-status').textContent = `读取失败：${error.message}。${$('forecast-list').childElementCount ? '仍显示上次结果。' : ''}请刷新重试。`;
+        $('forecast-more').hidden = cursor == null;
+      }
     } finally {
       if (listRequest===controller) listRequest=null;
       if (live()) { busy = false; $('forecast-refresh').disabled = false; $('forecast-more').disabled = false; }
@@ -164,6 +253,7 @@ window.ForecastUI = (() => {
     if (mode && mode !== scopeContext().mode && !window.DesktopRecords?.useRange(mode)) return;
     if (navigate) showView('records');
     window.DesktopRecords?.selectTab('forecasts', false);
+    if (window.ConsoleNavigation.recordRoute()) window.ConsoleNavigation.recordChanged('',false,true);
     window.ObservationPreview?.clear();
     window.DesktopLibrary?.forecastClosed();
     detailRequest?.abort();
@@ -178,32 +268,70 @@ window.ForecastUI = (() => {
     try {
       const view = await api(`tasks/${encodeURIComponent(tid)}/forecast`, 'GET', undefined, controller.signal, context);
       if (!live() || view.mode !== context.mode) return;
-      host.replaceChildren(action('返回预测列表', close)); const r = view.record, d = r.definition, p = r.prediction;
+      const r = view.record, d = r.definition, p = r.prediction;
+      host.replaceChildren();
+      const links = text(host,'div','','actions mt-14');
+      links.append(action('返回预测列表', close), action('返回原任务', () => {
+        if (live()) ConsoleNavigation.navigate('records',{resource:(context.mode==='legacy'?'legacy-task/':'task/')+tid});
+      }));
+      if (view.basis?.has_report) links.append(action('查看原报告', () => WorkflowChat.showTaskReport(tid,context,
+        () => live() && !archive.hidden && document.body.dataset.view==='records',controller.signal)));
       text(host, 'h3', `${p.subject} · ${labels[view.state]}`);
       text(host, 'p', p.synthetic ? '合成数据，仅用于演示' : '真实数据，来源为上游声明', 'hint');
+      if (!view.basis?.has_report) text(host,'p','本任务没有可回看的原始报告。','hint');
       text(host, 'h4', '预测数据', 'mt-14');
       const dl = document.createElement('dl'); dl.className = 'kv'; host.append(dl);
-      for (const [label, v] of [['预测归档', r.forecast_id], ['预测时间', fmt(p.generated_at)], ['注册时间', fmt(r.registered_at)],
+      for (const [label, v] of [['预测归档', r.forecast_id], ['预测时间', ForecastReview.stamp(p.generated_at)], ['注册时间', ForecastReview.stamp(r.registered_at)],
+        ['预测周期', ForecastReview.horizon(p.horizon)],
         ['预测值', p.value == null ? '—' : `${p.value} ${p.value_unit}`], ['预测方向', {up:'上涨', down:'下跌', flat:'持平'}[p.direction] || '—'],
-        ['上游版本', p.model_version], ['目标时点', `${d.target_at} · ${d.timezone}`],
-        ['评价口径', `${d.metric} (${d.unit})`], ['比较基准', `${d.reference.value} ${d.unit} · ${d.reference.source}`],
-        ['基准观测 / 可用', `${d.reference.observed_at} / ${d.reference.available_at}`], ['平盘阈值', `${d.flat_tolerance} ${d.unit}（含边界）`]]) { text(dl, 'dt', label); text(dl, 'dd', v); }
+        ['上游版本', p.model_version], ['目标时点', `${ForecastReview.stamp(d.target_at)} · 口径时区 ${d.timezone}`],
+        ['评价口径', `${ForecastReview.metric(d.metric)} (${d.unit})`], ['比较基准', `${d.reference.value} ${d.unit} · ${d.reference.source}`],
+        ['基准观测 / 可用', `${ForecastReview.stamp(d.reference.observed_at)} / ${ForecastReview.stamp(d.reference.available_at)}`], ['平盘阈值', `${d.flat_tolerance} ${d.unit}（含边界）`]]) { text(dl, 'dt', label); text(dl, 'dd', v); }
+      const times = text(host,'details','','review-evidence');
+      text(times,'summary','核对预测与基准的原始时间');
+      text(times,'p',`预测 ${p.generated_at} · 注册 ${r.registered_at} · 目标 ${d.target_at}`,'hint');
+      text(times,'p',`基准观测 ${d.reference.observed_at} · 可用 ${d.reference.available_at}`,'hint');
       if (d.calendar) text(host, 'p', `声明日历：${d.calendar.source}；${d.calendar.sessions.join('、')}`, 'hint');
-      if (!view.evaluations.length) text(host, 'p', view.state === 'pending' ? '目标尚未到期，暂无评估结果。' : '已到期，尚无匹配观测的评估回执。到期不代表预测已验证。', 'hint mt-14');
-      for (const receipt of view.evaluations) {
-        const m = receipt.metrics, section = document.createElement('section'); section.className = 'forecast-receipt'; host.append(section);
-        text(section, 'h4', `评估回执 · ${fmt(receipt.evaluated_at)}`);
-        text(section, 'p', `实际观测 · ${receipt.observation.value} ${m.unit} · ${receipt.observation.source}`);
-        text(section, 'p', `实际方向：${{up:'上涨', down:'下跌', flat:'持平'}[m.realized_direction]}；方向匹配：${m.direction_correct == null ? '未提供方向预测' : m.direction_correct ? '是' : '否'}`);
-        if (m.absolute_error != null) text(section, 'p', `绝对误差：${m.absolute_error} ${m.unit}；有符号误差：${m.signed_error} ${m.unit}`);
-        text(section, 'p', `观测可用：${receipt.observation.available_at}；评价截止：${receipt.as_of}`, 'hint');
+      if (view.basis) {
+        const basis = text(host,'details','','review-basis');
+        text(basis,'summary',`原报告依据与风险 · 预测时已可用的事实 ${view.basis.fact_count} 条`);
+        if (!view.basis.fact_count) text(basis,'p','缺乏可在预测时点核对的事实，无法据此解释预测原因。','hint');
+        for (const fact of view.basis.facts) {
+          text(basis,'p',`${fact.name} · ${fact.value} ${fact.unit} · ${fact.source}`);
+          text(basis,'p',`观测 ${fact.observed_at} · 可用 ${fact.available_at}`,'hint');
+        }
+        if (view.basis.fact_count>view.basis.facts.length) text(basis,'p','仅展示前 8 条，完整资料见原报告。','hint');
+        for (const note of [...view.basis.limitations,...view.basis.risks]) text(basis,'p',note,'hint');
       }
-      text(host, 'p', '已保存的档案与回执只读。来源与日历未独立认证，摘要仅用于核对一致性。', 'hint mt-14');
+      if (!view.evaluations.length) text(host, 'p', view.state === 'pending' ? '目标尚未到期，暂无评估结果。' : '已到期，尚无匹配观测的评估回执。到期不代表预测已验证。', 'hint mt-14');
+      for (const receipt of [...view.evaluations].reverse()) {
+        const m = receipt.metrics, section = document.createElement('section'); section.className = 'forecast-receipt'; host.append(section);
+        section.dataset.evaluation = receipt.evaluation_id; section.tabIndex = -1;
+        text(section, 'h4', `评估回执 · ${ForecastReview.stamp(receipt.evaluated_at)}`);
+        const evidence = text(section,'details','','review-evidence');
+        text(evidence,'summary','核对回执标识和时间');
+        text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
+        text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
+        const kind = receipt.observation.synthetic ? '合成数据' : '来源声明真实';
+        text(section, 'p', `${kind} · ${receipt.observation.source}`);
+        window.ObservationPreview.metrics(section, m, receipt.observation, r);
+        window.ObservationPreview.marketEvidence(section, evidence, receipt.market_evidence, true);
+        section.append(evidence);
+      }
+      text(host, 'p', '已保存的档案与回执只读。来源与日历未独立认证，摘要仅用于核对一致性。单次评价不代表历史准确率或交易收益。', 'hint mt-14');
       window.ObservationPreview?.mount(host, tid, view, () => live() && !host.hidden && !archive.hidden,
-        async () => { await openTask(tid, false, context.mode); if (AnalysisMode.current(scope)) await load(true); });
+        async evaluationId => {
+          await openTask(tid, false, context.mode);
+          if (!AnalysisMode.current(scope) || context.mode !== scopeContext().mode) return;
+          if (selected === tid && !host.hidden && !archive.hidden) {
+            const receipt = [...host.querySelectorAll('.forecast-receipt')].find(node => node.dataset.evaluation === evaluationId);
+            receipt?.focus(); receipt?.scrollIntoView({block:'center'});
+          }
+          await load(true);
+        });
       window.DesktopLibrary?.forecastDetail(tid, view);
       if (restore) scrollTo(0,detailScroll);
-      else {host.focus(); host.scrollIntoView({block:'nearest'});}
+      else if (!archive.hidden && document.body.dataset.view==='records') {host.focus({preventScroll:true}); host.scrollIntoView({block:'start'});}
     } catch (error) {
       if (live()) {
         host.replaceChildren(action('返回预测列表', close));
@@ -216,14 +344,24 @@ window.ForecastUI = (() => {
     detailRequest?.abort();
     ++detailEpoch; window.ObservationPreview?.clear(); $('forecast-detail').hidden = true; delete archive.dataset.detail;
     selected=null; detailScroll=0; persistView();
-    window.DesktopLibrary?.forecastClosed(); returnFocus?.focus({preventScroll:true}); scrollTo(0,listScroll);
+    window.DesktopLibrary?.forecastClosed();
+    const target = returnFocus?.isConnected && archive.contains(returnFocus) && returnFocus.checkVisibility()
+      ? returnFocus : $('forecast-list-status');
+    target.focus({preventScroll:true}); scrollTo(0,listScroll);
   }
   $('forecast-refresh').onclick = () => load(true); $('forecast-more').onclick = () => load();
-  $('forecast-state').onchange = () => { if (archive.dataset.detail) close(); persistView(); load(true); };
+  $('forecast-state').onchange = () => {
+    if (ForecastReview.active()) return ForecastReview.search();
+    if (archive.dataset.detail) close(); persistView(); load(true); };
   restore(input());
-  return {restore, reset, validate, definitionIssue, load, openTask, close, remember, identityChanged:clearList,
+  return {restore, reset, validate, definitionIssue, load, openTask, close, remember, leave, identityChanged:clearList,
+    query(){
+      selected=null; listScroll=0; detailScroll=0;
+      persistView();
+      load(true);
+    },
     enter({restoreDetail=true}={}){
-      count();
+      if (!ForecastReview.active()) count();
       if(!pages&&!busy)load(true);
       if(restoreDetail && selected && !archive.dataset.detail)openTask(selected,false,undefined,true);
     },refresh:()=>load(true)};

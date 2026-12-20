@@ -165,8 +165,8 @@ window.WorkflowRevisionCompare = ({layer, body, list, more, preview, url, contex
   return rows=>{
     const initial = !versions.size;
     for (const row of rows) {
-      if (versions.has(row.revision)) continue;
-      const prefix = versions.size===0 ? '最新 · ' : '';
+      if (row.invalid || !row.revision || versions.has(row.revision)) continue;
+      const prefix = versions.size===0 ? '最新可用 · ' : '';
       versions.add(row.revision);
       const label = prefix+row.revision.slice(0,8)+' · '+fmt(row.updated_at)+' · '+row.name+(row.draft?' · 草稿':'');
       for (const select of [from,to]) select.add(new Option(label,row.revision));
