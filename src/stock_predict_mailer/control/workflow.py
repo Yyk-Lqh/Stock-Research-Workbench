@@ -434,4 +434,5 @@ def freeze(value, engine, settings, *, owner=None):
     selected = bindings(engine, graph, settings) if mode == "custom" else {}
     return {"mode": mode, "key": key, "debug": debug, "version": identity(graph), "graph": graph, "order": order,
             "configuration_version": identity([settings, selected]), "bindings": selected,
+            **({"historical": True} if debug and workflow_tools.historical(value["graph"]) else {}),
             **({"variables": True} if mode == "custom" and workflow_values.dataflow(graph) else {})}

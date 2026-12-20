@@ -346,8 +346,6 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
 def legacy_joins(nodes, order, incoming, outgoing, outputs):
     """Legacy ports merge identical state, or use the dedicated analysis merge."""
     states, facts, signals, issues = {}, {}, {}, []
-    mutators = {"database", "retrieval", "analysis"}
-    neutral = {"input", "validation", "tool"}
     for key in order:
         node = nodes[key]
         links = incoming[key]
@@ -363,9 +361,13 @@ def legacy_joins(nodes, order, incoming, outgoing, outputs):
                     issues.append(issue("SINGLE_INPUT", "此端口可能收到多个不同的上游状态，请设置互斥条件或使用汇总节点",
                                         **edge_location(edge, index)))
         enabled = node.get("enabled", True)
-        states[key] = {key} if enabled and node["type"] not in neutral else provenance or {key}
+        kind, cfg = node["type"], node.get("config", {})
+        changes_facts = (kind in ("retrieval", "analysis") or kind == "database" and cfg.get("include_fact")
+                         or kind == "tool" and cfg.get("tool") == "forecast_performance")
+        changes_state = changes_facts or kind not in ("input", "validation", "tool", "database")
+        states[key] = {key} if enabled and changes_state else provenance or {key}
         inherited = {value for _, edge in links for value in facts[edge["source"]]}
-        facts[key] = {key} if enabled and node["type"] in mutators else inherited or {key}
+        facts[key] = {key} if enabled and changes_facts else inherited or {key}
         cubes = [dict(item) for item in {frozenset(cube.items()) for signal in compatible for cube in signal}] if links else [{}]
         if key in outputs and not cubes:
             issues.append(issue("OUTPUT_PATH", "连线条件互斥，此报告节点无法执行", node=key))

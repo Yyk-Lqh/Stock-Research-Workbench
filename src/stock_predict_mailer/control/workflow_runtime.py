@@ -13,7 +13,6 @@ from .execution import LABELS
 from .forecast_scope import register as register_forecast
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
 from .workflow_database import query as database_query
-from .workflow_tools import authorized_mcp
 from .workflow_tools import call as call_tool
 
 
@@ -64,8 +63,7 @@ def _check_binding(engine, frozen, category, reference, key):
 
 
 def _historical(spec):
-    return any(node["data"]["enabled"] and node["data"]["type"] == "tool"
-               and node["data"]["config"].get("tool") == "forecast_performance" for node in spec["graph"]["nodes"])
+    return bool(spec.get("historical")) or workflow_tools.historical(spec["graph"])
 
 
 async def _node(engine, key, data, upstream, settings, budget, progress, spec):
@@ -77,6 +75,8 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     if kind == "validation":
         prediction(p)
         context(_context(p, facts), p["subject"])
+        if request.get("evaluation_definition") or _historical(spec):
+            workflow_tools.check_forecast_facts(state, node=key)
     elif kind == "forecast":
         workflow_tools.check_forecast_facts(state)
         forecast = state["forecast"] = register_forecast(engine.store, progress.tid, p, request["evaluation_definition"])
@@ -111,11 +111,9 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
         binding = data["config"].get("binding")
-        if binding:
-            tools = [binding]
-        else:
-            available = authorized_mcp(engine.store, current["agents"]["main"]["tools"])
-            tools = [tool for tool in frozen if tool in available]
+        # Admission already removed unavailable inherited tools. A permission
+        # lost since that snapshot must not appear as a successful empty read.
+        tools = [binding] if binding else frozen
         for tool in tools:
             check_tool(engine, tool, current, key)
             _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)
@@ -323,7 +321,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
                   steps=[{"id": key, "label": nodes[key]["label"]} for key in order if key in included])
     initial = {"request": request, "facts": (request["context"] or {}).get("facts", []),
                "series": request["chart_data"], "notes": []}
-    values, result = {}, None
+    values, result, debug_skip = {}, None, None
     for key in order:
         if key not in included:
             continue
@@ -335,10 +333,16 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
         progress.emit("branch", step=key, label=f"{label} · 核对上游分支", selected=selected,
                       candidates=[{k: edge[k] for k in ("source", "condition")} for edge in links])
         if links and not selected:
-            progress.emit("step", step=key, status="skipped", label=label, reason="没有匹配条件的上游输出")
+            reason = "没有匹配条件的上游输出"
+            progress.emit("step", step=key, status="skipped", label=label, reason=reason)
+            if key == debug:
+                debug_skip = reason
             continue
-        # The tool result drives outgoing edge conditions, without entering model prompts or join identity.
-        candidates = [{k: v for k, v in values[parent].items() if k != "tool_result"} for parent in selected]
+        # Evaluate edge conditions first. Step receipts must not make equal
+        # business inputs conflict at a join, even when an optional read failed.
+        candidates = [{k: v for k, v in values[parent].items()
+                       if k not in ("attempts", "degraded", "error_code", "database", "tool_result")}
+                      for parent in selected]
         upstream = _join(candidates[0] if candidates else initial, candidates[1:], kind)
         if upstream is None:
             progress.emit("step", step=key, status="failed", label=label, code="WORKFLOW_AMBIGUOUS_INPUT")
@@ -347,20 +351,21 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
         reason = _reason(kind, request, settings, debug) if data["enabled"] else "节点已停用"
         if reason:
             progress.emit("step", step=key, status="skipped", label=label, source=source, reason=reason)
+            if key == debug:
+                debug_skip = reason
             if kind != "delivery":
                 values[key] = upstream
             continue
-        scoped = {k: value for k, value in upstream.items() if k not in ("attempts", "degraded", "error_code", "database", "tool_result")}
         if kind == "delivery" and "review_seconds" in data["config"]:
-            prediction_review.park(engine, key, data, scoped, settings, budget, progress)
+            prediction_review.park(engine, key, data, upstream, settings, budget, progress)
             return None
         try:
-            with progress.step(key, label, source=source, input_summary=summary(scoped)):
-                output = await _node(engine, key, data, scoped, settings, budget, progress, spec)
+            with progress.step(key, label, source=source, input_summary=summary(upstream)):
+                output = await _node(engine, key, data, upstream, settings, budget, progress, spec)
         except ServiceError as exc:
             if data["failurePolicy"] != "skip" or exc.code in workflow_agent.TERMINAL:
                 raise
-            output = {**scoped, "degraded": True, "error_code": exc.code}
+            output = {**upstream, "degraded": True, "error_code": exc.code}
         values[key] = {k: v for k, v in output.items() if k != "database"}
         progress.emit("node_result", step=key, label=f"{label} · 输出摘要", status="degraded" if output.get("degraded") else "completed",
                       source=source, summary=_node_summary(kind, output),
@@ -370,8 +375,9 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
         if kind == "report" or kind == "delivery" or key == debug:
             result = output
     if debug:
-        detail = _node_summary(nodes[debug]["type"], result) if result else None
+        detail = _node_summary(nodes[debug]["type"], result) if result and not debug_skip else None
         return {"workflow_debug": True, "node": debug, "summary": detail,
+                **({"skipped": True, "reason": debug_skip} if debug_skip else {}),
                 "usage": budget.snapshot()}
     if result is None or not result.get("report"):
         raise ServiceError("WORKFLOW_NO_REPORT", "本次分支没有生成报告，请检查报告节点的上游条件")

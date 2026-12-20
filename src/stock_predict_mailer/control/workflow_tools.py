@@ -43,6 +43,13 @@ def _history(engine, state):
     return result, bool(result["rows"])
 
 
+def historical(graph):
+    """Determine the evidence window before pruning the graph for debugging."""
+    return any(node["data"].get("enabled", True) and node["data"].get("type") == "tool"
+               and node["data"].get("config", {}).get("tool") == "forecast_performance"
+               for node in graph["nodes"])
+
+
 def knowledge_window(request, *, historical=False):
     definition = request.get("evaluation_definition")
     issued = instant(request["prediction"]["generated_at"])
@@ -61,10 +68,17 @@ def knowledge_note(window):
     return f"资料可用时间截至 {window['cutoff_at']}。仅标注日期的资料须早于 {window['as_of']}。"
 
 
-def check_forecast_facts(state):
+def check_forecast_facts(state, *, node=None):
     cutoff = instant(state["request"]["prediction"]["generated_at"])
-    if any(instant(fact["available_at"]) > cutoff for fact in state["facts"]):
-        raise ServiceError("FORECAST_FUTURE_DATA", "存在预测生成后才可用的事实，请核对资料的可用时间和预测时点")
+    for index, fact in enumerate(state["facts"]):
+        if instant(fact["available_at"]) > cutoff:
+            message = "存在预测生成后才可用的事实，请核对资料的可用时间和预测时点"
+            if node:
+                from .workflow_values import error
+
+                error(node, f"第 {index + 1} 条事实在预测生成后才可用，请核对可用时间和预测时点",
+                      "FORECAST_FUTURE_DATA", field=f"context.facts.{index}.available_at")
+            raise ServiceError("FORECAST_FUTURE_DATA", message)
 
 
 def _performance(engine, state):
