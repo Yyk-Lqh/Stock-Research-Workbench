@@ -12803,41 +12803,74 @@ window.WorkflowNodeUI = (() => {
     const body=structuredClone(initial), dialog=element('dialog','plugin-dialog workflow-repeat-dialog');
     const actions=text(dialog,'div','','actions');
     text(actions,'h3',label(kind)+'子流程');
-    const close=knowledgeButton(actions,'关闭',()=>dialog.close());
+    dialog.setAttribute('aria-label',label(kind)+'子流程');
+    let dirty=false;
+    const discard=()=>!dirty || confirm('关闭后会丢弃尚未应用的子流程编辑，继续吗？');
+    const close=knowledgeButton(actions,'关闭',()=>{if(discard())dialog.close();});
+    dialog.oncancel=event=>{if(!discard())event.preventDefault();};
+    dialog.addEventListener('input',()=>{dirty=true;});
     close.setAttribute('aria-label','关闭子流程编辑器');
     const layout=text(dialog,'div','','workflow-repeat-layout');
     const aside=text(layout,'aside',''), work=text(layout,'section','');
     const status=text(dialog,'p','','hint');status.role='status';
     const footer=text(dialog,'div','','actions');
-    const apply=knowledgeButton(footer,'应用子流程',()=>{if(saveCurrent()){accept(body);dialog.close();}});
+    const pending=new Map(), selections=new Map();
+    const apply=knowledgeButton(footer,'应用子流程',()=>{
+      if(!saveCurrent())return;
+      if(pending.size){
+        current=pending.keys().next().value;render();
+        status.textContent='有未完成的子节点，请先检查当前配置。';saveCurrent();return;
+      }
+      accept(body);dialog.close();
+    });
     const nodeTypes={code:'代码执行',template:'模板转换',branch:'条件分支',assign:'变量赋值',list:'列表操作',aggregate:'变量聚合器'};
     let current=body.nodes[0].id, read;
-    function saveCurrent() {
+    function saveCurrent(allowIncomplete=false) {
       if(!read)return true;
+      const area=work.querySelector('.workflow-transform-editable textarea');
+      if(area)selections.set(current,[area.selectionStart,area.selectionEnd,area.selectionDirection,area.scrollTop,area.scrollLeft]);
       try {
-        body.nodes.find(node=>node.id===current).data.config=read(false);status.textContent='';return true;
-      } catch(error) {status.textContent=error.message;error.field?.focus();return false;}
+        const item=body.nodes.find(node=>node.id===current);
+        item.data.config=read(false);pending.delete(current);status.textContent='';return true;
+      } catch(error) {
+        status.textContent=error.message;
+        if(allowIncomplete){
+          try{pending.set(current,read(true));return true;}catch(_){}
+        }
+        const field=error.field;
+        if(field?.closest('details'))field.closest('details').open=true;
+        field?.focus();return false;
+      }
     }
     function show(id) {
-      if(id!==current && !saveCurrent())return;
+      if(id===current || !saveCurrent(true))return;
       current=id;render();
     }
+    const caption=id=>{
+      const name=body.nodes.find(node=>node.id===id)?.data.label || id;
+      return body.nodes.some(node=>node.id!==id && node.data.label===name)?name+'（'+id+'）':name;
+    };
     function render() {
       aside.replaceChildren();work.replaceChildren();apply.disabled=false;
+      status.textContent=pending.size?'待完善 · '+[...pending.keys()].map(caption).join('、'):'';
+      text(aside,'small',kind==='iteration'?'仅本项可用 · item / index':'仅本轮可用 · state / round','hint');
       for(const node of body.nodes) {
-        const button=knowledgeButton(aside,node.data.label,()=>show(node.id));
+        const button=knowledgeButton(aside,caption(node.id),()=>show(node.id));
+        if(pending.has(node.id))button.dataset.incomplete='';
+        button.title=node.id;
         button.className='workflow-repeat-child';button.dataset.child=node.id;
         button.setAttribute('aria-pressed',String(current===node.id));
       }
       const add=control(aside,'添加子节点','select','',{'':'选择节点类型',...nodeTypes});
       add.onchange=()=>{
-        if(!add.value || body.nodes.length>=8 || !saveCurrent())return;
+        if(!add.value || body.nodes.length>=8 || !saveCurrent(true))return;
         const id='child-'+crypto.randomUUID().slice(0,8), target=body.nodes.find(node=>node.data.type==='output');
         const entry=body.nodes.find(node=>node.data.type==='input');
         const before=body.edges.filter(edge=>edge.target===target.id);
+        if(body.edges.length>=16){status.textContent='子流程最多 16 条连线。';add.value='';return;}
         const data={type:add.value,label:nodeTypes[add.value],config:defaults(add.value)};
         body.nodes.splice(body.nodes.indexOf(target),0,{id,position:{x:200,y:40},data});
-        if(before.length===1){
+        if(before.length===1 && (before[0].input || 'value')==='value' && !before[0].field){
           const edge=before[0];
           body.edges=body.edges.filter(item=>item!==edge);
           body.edges.push({...edge,target:id,input:'value'},{source:id,target:target.id,condition:'always',
@@ -12848,36 +12881,74 @@ window.WorkflowNodeUI = (() => {
       add.disabled=body.nodes.length>=8;
       const node=body.nodes.find(item=>item.id===current);
       const kindOfNode=node.data.type;
-      text(work,'h4',node.data.label);
+      text(work,'h4',caption(current));
       const form=text(work,'form','');form.onsubmit=event=>event.preventDefault();
+      if(['code','template'].includes(kindOfNode))form.classList.add('workflow-transform-settings');
       if(kindOfNode==='input'){
-        const item=node.data.config.fields.find(field=>field.name===(kind==='iteration'?'item':'state')) || node.data.config.fields[0];
+        const item=node.data.config.fields?.find(field=>field.name===(kind==='iteration'?'item':'state'));
+        if(!item){status.textContent='缺少子流程局部输入，请重新导入有效的子流程。';read=null;apply.disabled=true;return;}
+        text(form,'small',kind==='iteration'?'item 为当前值，index 从 0 开始。输出按原顺序汇总。':
+          'state 为本轮初值，round 从 0 开始。子流程输出将更新下一轮状态。','hint');
         const type=control(form,'局部输入类型','select',item.type,kind==='loop'?{object:'对象',...valueTypes}:valueTypes);
         read=()=>({...node.data.config,fields:node.data.config.fields.map(field=>field.name===item.name?{...field,type:type.value}:field)});
       } else {
-        const configure=(next)=>{node.data.config=next;render();return true;};
-        read=settings(form,node,body,node.data.config,{structure:configure});
+        const configure=next=>{
+          const valid=new Set([...next.cases.map(item=>item.id),...(next.fallback?['default']:[])]);
+          const removed=body.edges.filter(e=>e.source===current && !valid.has(e.output || 'value'));
+          if(removed.length && !confirm('将断开 '+removed.length+' 条子流程连线，继续吗？'))return false;
+          body.edges=body.edges.filter(e=>!removed.includes(e));dirty=true;
+          pending.set(current,next);render();return true;
+        };
+        read=settings(form,node,body,pending.get(current) || node.data.config,{structure:configure});
+        const selection=selections.get(current), area=form.querySelector('.workflow-transform-editable textarea');
+        if(selection && area){
+          area.setSelectionRange(...selection.slice(0,3));area.scrollTop=selection[3];area.scrollLeft=selection[4];
+          area.dispatchEvent(new Event('scroll'));
+        }
       }
       text(work,'h4','子流程连线');
       for(const [index,edge] of body.edges.entries()){
         if(edge.source!==current && edge.target!==current)continue;
-        const title=id=>body.nodes.find(item=>item.id===id)?.data.label || id;
         const row=text(work,'div','','workflow-repeat-wire');
-        text(row,'span',title(edge.source)+' → '+title(edge.target)+(edge.output?' · '+edge.output:''));
-        knowledgeButton(row,'移除',()=>{if(saveCurrent()){body.edges.splice(index,1);render();}});
+        text(row,'span',caption(edge.source)+' · '+(edge.field || edge.output || 'value')+' → '+caption(edge.target)+
+          ' · '+(edge.input && edge.input!=='value'?edge.input:'依赖'));
+        knowledgeButton(row,'移除',()=>{if(saveCurrent(true)){dirty=true;body.edges.splice(index,1);render();}});
       }
       if(kindOfNode!=='output'){
         const wire=text(work,'div','','workflow-repeat-wire');
-        const port=control(wire,'出口','select','value',Object.fromEntries(ports(node,true).map(port=>[port.id,port.label])));
-        const next=control(wire,'连接到','select','',{'':'选择下游',...Object.fromEntries(body.nodes.filter(item=>item.id!==current && item.data.type!=='input').map(item=>[item.id,item.data.label]))});
+        const from=pending.has(current)?{...node,data:{...node.data,config:pending.get(current)}}:node;
+        const available=ports(from,true);
+        const port=control(wire,'出口','select',available[0]?.id,Object.fromEntries(available.map(port=>[port.id,port.label])));
+        const next=control(wire,'连接到','select','',{'':'选择下游',...Object.fromEntries(body.nodes.filter(item=>item.id!==current && item.data.type!=='input').map(item=>[item.id,caption(item.id)]))});
+        const input=control(wire,'目标参数','select','value',{value:'依赖'});
+        const target=()=>body.nodes.find(item=>item.id===next.value);
+        next.onchange=()=>{
+          input.replaceChildren(...(target()?inputPorts(target(),true):[{id:'value',label:'依赖'}])
+            .map(item=>new Option(item.label+(item.type && item.type!=='any'?' · '+types[item.type]:''),item.id)));
+        };
         knowledgeButton(wire,'连线',()=>{
-          if(!next.value || body.edges.length>=16 || !saveCurrent())return;
-          if(!body.edges.some(edge=>edge.source===current && edge.target===next.value && (edge.output || 'value')===port.value))
-            body.edges.push({source:current,target:next.value,output:port.value,condition:'always'});
-          render();
+          if(!next.value || !port.value){status.textContent='请选择出口和下游节点。';return;}
+          if(body.edges.length>=16){status.textContent='子流程最多 16 条连线。';return;}
+          if(!saveCurrent())return;
+          const upstream=new Set([current]);
+          for(const id of upstream)for(const edge of body.edges)if(edge.target===id)upstream.add(edge.source);
+          if(upstream.has(next.value)){status.textContent='不能连回上游。循环应使用外层状态和停止条件。';return;}
+          const graphEdit=window.WorkflowGraphEdit;
+          const link={source:current,target:next.value,output:port.value,input:input.value,condition:'always'};
+          const field=graphEdit.wireField(node,port.value,input.value);
+          if(field)link.field=field;
+          if(!graphEdit.valid(node,target(),link)){status.textContent='出口与目标参数不匹配。请检查类型或重新选择。';return;}
+          if(body.edges.some(e=>e.target===next.value && (e.input || 'value')===input.value &&
+            (input.value!=='value' && input.value!=='sources' || e.source===current && (e.output || 'value')===port.value))){
+            status.textContent='已有相同连线或参数已有来源。';return;
+          }
+          dirty=true;body.edges.push(link);render();
         });
       }
       if(!['input','output'].includes(kindOfNode))knowledgeButton(work,'删除子节点',()=>{
+        const count=body.edges.filter(edge=>edge.source===current || edge.target===current).length;
+        if(!confirm('删除“'+caption(current)+'”将同时移除 '+count+' 条连线。请重新检查引用。继续吗？'))return;
+        dirty=true;pending.delete(current);selections.delete(current);
         body.nodes=body.nodes.filter(node=>node.id!==current);body.edges=body.edges.filter(edge=>edge.source!==current && edge.target!==current);
         current=body.nodes[0].id;render();
       });
@@ -12913,7 +12984,7 @@ window.WorkflowNodeUI = (() => {
       if(!body){const starter=repeatStarter(kind);body=starter.body;resultField=starter.result_field;}
       repeatBodyDialog(kind,body,next=>{body=next;update();changed();edit.focus();});
     });
-    edit.dataset.repeatEdit='';
+    edit.dataset.repeatEdit='';edit.dataset.fieldPath='body';
     const size=text(bodySection,'small','','hint');
     const result=control(bodySection,'输出变量','select',resultField);
     const leave=iteration?null:control(bodySection,'退出标记','select',cfg.break_field || '');
@@ -12921,6 +12992,13 @@ window.WorkflowNodeUI = (() => {
     const variablePanel=iteration?null:text(main,'section',''), conditionsPanel=iteration?null:text(main,'section','');
     const initType=iteration?null:control(advanced,'状态来源','select',named?'named':'source',{named:'循环变量',source:'单个上游变量'});
     const variableRows=[], conditionRows=[];
+    const locate=section=>({index(box,i){
+      for(const field of box.querySelectorAll('[data-repeat-part]')){
+        const path=section+'.'+i;
+        field.dataset.fieldPath=path+'.'+field.dataset.repeatPart;
+        field.dataset.configKey=path;
+      }
+    }});
     let refreshConditions=()=>{};
     if(!iteration){
       reviewHeading(variablePanel,'循环变量');
@@ -12929,6 +13007,8 @@ window.WorkflowNodeUI = (() => {
         const initialization=control(row,'初始值来源','select',Object.hasOwn(item,'source')?'source':'value',{value:'固定值',source:'上游变量'});
         const constant=control(row,'初始值（JSON）','input',item.valueRaw ?? (Object.hasOwn(item,'value')?JSON.stringify(item.value):''));
         const picker=dataSource(row,'初始变量',refs,item.source,type.value);
+        name.dataset.repeatPart='name';type.dataset.repeatPart='type';
+        picker.field.dataset.repeatPart='source';constant.dataset.repeatPart='value';
         const render=()=>{
           constant.closest('label').hidden=initialization.value==='source';picker.field.closest('.workflow-data-source').hidden=initialization.value!=='source';
           picker.field.updateReferenceTypes(type.value);picker.update();
@@ -12940,7 +13020,7 @@ window.WorkflowNodeUI = (() => {
           const value=jsonField(constant);try{validateValue({name:'初始值',type:type.value},value);}catch(error){throw Object.assign(error,{field:constant});}
           return {name:name.value.trim(),type:type.value,value};
         };
-      },()=>({name:'',type:'text',value:''}),8,variableRows,item=>item.name || '循环变量');
+      },()=>({name:'',type:'text',value:''}),8,variableRows,item=>item.name || '循环变量',false,locate('variables'));
       reviewHeading(conditionsPanel,'循环终止条件');
       const localChoices=()=>[{ref:'local.round',type:'number',label:'循环 · 已完成轮数'},
         ...variableRows[0](true).filter(item=>item.name).map(item=>({ref:'local.'+item.name,type:item.type,label:'循环 · '+item.name})),...refs];
@@ -12951,12 +13031,14 @@ window.WorkflowNodeUI = (() => {
         const compare=control(row,'比较值（JSON）','input',item.matchRaw ?? (item.compare_ref?'{{'+item.compare_ref+'}}':
           Object.hasOwn(item,'match')?JSON.stringify(item.match):''));
         const update=()=>{
-          const previous=source.value || item.source, choices=localChoices();
+          const previous=source.options.length?source.value:item.source, choices=localChoices();
           source.replaceChildren(new Option('选择变量',''),...choices.map(item=>new Option(item.label,item.ref)));
           if(previous && !choices.some(item=>item.ref===previous))source.add(new Option('失效变量 · '+previous,previous));
           source.value=previous || '';compare.closest('label').hidden=branchNoValue.includes(operation.value);
         };
-        listeners.add(update);operation.addEventListener('input',update);update();
+        source.dataset.repeatPart='source';operation.dataset.repeatPart='operation';compare.dataset.repeatPart='compare_ref';
+        const refresh=()=>{if(!row.isConnected)listeners.delete(refresh);else update();};
+        listeners.add(refresh);operation.addEventListener('input',update);update();
         return draft=>{
           const rule={source:source.value,operation:operation.value};
           if(!draft && !localChoices().some(item=>item.ref===source.value))throw Object.assign(Error('请选择循环条件变量。'),{field:source});
@@ -12965,11 +13047,13 @@ window.WorkflowNodeUI = (() => {
           const ref=compare.value.trim().match(/^\{\{\s*([\w-]+\.[\w-]+)\s*\}\}$/)?.[1];
           return ref?{...rule,compare_ref:ref}:{...rule,match:jsonField(compare)};
         };
-      },()=>({source:'local.round',operation:'gte',match:1}),8,conditionRows,item=>branchSummary(item));
+      },()=>({source:'local.round',operation:'gte',match:1}),8,conditionRows,item=>branchSummary(item),false,locate('conditions'));
       conditionRows.logic=control(conditionsPanel,'组合条件','select',cfg.logic || 'and',{and:'全部满足',or:'任一满足'});
       variablePanel.addEventListener('input',refreshConditions);
     }
     const run=text(main,'section','');
+    text(run,'small',iteration?'索引从 0 开始。并行执行仍按原顺序收集结果，错误处理仅适用于可恢复的单项失败。':
+      '每轮开始前检查停止条件，可能执行 0 轮。达到上限返回当前状态。局部状态不会写入会话。','hint');
     const limit=control(run,iteration?'最大项数':'最大循环次数','input',cfg.limit ?? (iteration?20:10));
     limit.type='number';limit.min=1;limit.max=50;limit.dataset.configKey='limit';
     const range=control(run,'','input',limit.value);range.type='range';range.min=1;range.max=50;range.ariaLabel=limit.parentElement.firstChild.textContent;
@@ -12982,6 +13066,7 @@ window.WorkflowNodeUI = (() => {
     const errors=iteration?control(run,'单项失败时','select',cfg.on_error || 'stop',{stop:'错误时终止',null:'保留空结果',skip:'移除失败结果'}):null;
     if(errors)errors.dataset.configKey='on_error';
     const flatten=iteration?checkbox(run,'扁平化输出',cfg.flatten ?? false):null;
+    if(flatten)flatten.dataset.fieldPath='flatten';
     if(!iteration)main.append(bodySection);
     const selection=(field,options,selected)=>{
       field.replaceChildren(new Option('整个子流程结果',''),...options.map(item=>new Option(item.name+' · '+(types[item.type] || item.type),item.name)));
@@ -13009,11 +13094,11 @@ window.WorkflowNodeUI = (() => {
     };
     file.onchange=async()=>{
       const upload=file.files[0];file.value='';if(!upload)return;
-      const index=++importCount;
+      const index=++importCount, previousBody=body;
       try {
         if(upload.size>64*1024)throw Error('子流程文件超过 64 KiB');
         const parsed=importBody(JSON.parse(await upload.text()));
-        if(!file.isConnected || index!==importCount)return;
+        if(!file.isConnected || index!==importCount || !childMode() || body!==previousBody)return;
         if(!recognized(parsed))throw Error('子流程需包含局部输入和一个输出');
         const upgraded=window.WorkflowNodeUpgrade.upgradeBody({body:parsed});
         body=upgraded.body;resultField=upgraded.result_field || '';
@@ -18526,21 +18611,28 @@ window.DesktopWorkbench = (() => {
       nodeSection(host,'会话变量').append(terms([['变量',session.name || session.names],['状态',status],
         ['操作',{overwrite:'覆盖',reset:'恢复默认值',set:'设置固定值',append:'追加列表'}[session.operation]],['会话版本',session.revision],['错误',session.code]]));
     }
-    const rounds=events.filter(event=>event.kind==='workflow_subgraph_round');
+    const rounds=events.filter(event=>event.kind==='workflow_subgraph_round').sort((a,b)=>a.index-b.index);
     const stopped=events.findLast(event=>event.kind==='workflow_subgraph_stop');
     if(rounds.length || stopped){
       const section=nodeSection(host,'子流程执行');
       if(stopped)section.append(terms([['终止原因',{condition:'已满足停止条件',limit:'已达最大轮数',break:'子流程请求退出'}[stopped.reason]],['实际轮数',stopped.rounds]]));
       for(const round of rounds){
         const details=text(section,'details','');
-        text(details,'summary',`${round.mode==='iteration'?'第 '+(round.index+1)+' 项':'第 '+(round.index+1)+' 轮'} · ${STATUS_LABEL[round.status]} · ${round.duration_ms} ms`);
-        const steps=round.nodes.map(node=>{
+        details.dataset.roundIndex=String(round.index);
+        details.open=round.status==='failed';
+        text(details,'summary',`${round.mode==='iteration'?'第 '+(round.index+1)+' 项':'第 '+(round.index+1)+' 轮'} · ${STATUS_LABEL[round.status] || round.status} · ${round.duration_ms==null?'用时未知':round.duration_ms+' ms'}`);
+        const steps=(round.nodes || []).map(node=>{
           const exit={value:'正常出口',default:'使用默认值',error:'异常出口'}[node.exit];
           const attempts=node.attempts?.map(({attempt,status,code})=>
             [`第 ${attempt} 次`,STATUS_LABEL[status] || status,code].filter(Boolean).join(' ')) || [];
-          return [node.label,STATUS_LABEL[node.status],node.selected?.join('、'),exit,...attempts].filter(Boolean).join(' · ');
+          return [node.label,STATUS_LABEL[node.status],node.duration_ms!=null?node.duration_ms+' ms':'',node.selected?.join('、'),exit,...attempts].filter(Boolean).join(' · ');
         });
-        details.append(terms([['结果',round.output===null?'null':round.output],['错误',round.reason || round.code],
+        const local=round.mode==='iteration'?'item':'state', counter=local==='item'?'index':'round';
+        const summary=round.input_summary?.[local], describe=summary?.protected?'已保护':summary?
+          [NodeUI.types[summary.type] || summary.type,summary.size==null?'':'长度 '+summary.size].filter(Boolean).join(' · '):'旧记录未采集';
+        const result=round.output?.protected?'已保护':round.output===null?'null':round.output;
+        details.append(terms([['输入 · '+local,describe],[counter,round.input_summary?.[counter] ?? round.index],
+          ['结果',result],['错误节点',round.child_node],['错误字段',round.child_field],['错误',round.reason || round.code],
           ['节点',steps]]));
       }
     }

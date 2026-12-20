@@ -2776,21 +2776,28 @@ window.DesktopWorkbench = (() => {
       nodeSection(host,'会话变量').append(terms([['变量',session.name || session.names],['状态',status],
         ['操作',{overwrite:'覆盖',reset:'恢复默认值',set:'设置固定值',append:'追加列表'}[session.operation]],['会话版本',session.revision],['错误',session.code]]));
     }
-    const rounds=events.filter(event=>event.kind==='workflow_subgraph_round');
+    const rounds=events.filter(event=>event.kind==='workflow_subgraph_round').sort((a,b)=>a.index-b.index);
     const stopped=events.findLast(event=>event.kind==='workflow_subgraph_stop');
     if(rounds.length || stopped){
       const section=nodeSection(host,'子流程执行');
       if(stopped)section.append(terms([['终止原因',{condition:'已满足停止条件',limit:'已达最大轮数',break:'子流程请求退出'}[stopped.reason]],['实际轮数',stopped.rounds]]));
       for(const round of rounds){
         const details=text(section,'details','');
-        text(details,'summary',`${round.mode==='iteration'?'第 '+(round.index+1)+' 项':'第 '+(round.index+1)+' 轮'} · ${STATUS_LABEL[round.status]} · ${round.duration_ms} ms`);
-        const steps=round.nodes.map(node=>{
+        details.dataset.roundIndex=String(round.index);
+        details.open=round.status==='failed';
+        text(details,'summary',`${round.mode==='iteration'?'第 '+(round.index+1)+' 项':'第 '+(round.index+1)+' 轮'} · ${STATUS_LABEL[round.status] || round.status} · ${round.duration_ms==null?'用时未知':round.duration_ms+' ms'}`);
+        const steps=(round.nodes || []).map(node=>{
           const exit={value:'正常出口',default:'使用默认值',error:'异常出口'}[node.exit];
           const attempts=node.attempts?.map(({attempt,status,code})=>
             [`第 ${attempt} 次`,STATUS_LABEL[status] || status,code].filter(Boolean).join(' ')) || [];
-          return [node.label,STATUS_LABEL[node.status],node.selected?.join('、'),exit,...attempts].filter(Boolean).join(' · ');
+          return [node.label,STATUS_LABEL[node.status],node.duration_ms!=null?node.duration_ms+' ms':'',node.selected?.join('、'),exit,...attempts].filter(Boolean).join(' · ');
         });
-        details.append(terms([['结果',round.output===null?'null':round.output],['错误',round.reason || round.code],
+        const local=round.mode==='iteration'?'item':'state', counter=local==='item'?'index':'round';
+        const summary=round.input_summary?.[local], describe=summary?.protected?'已保护':summary?
+          [NodeUI.types[summary.type] || summary.type,summary.size==null?'':'长度 '+summary.size].filter(Boolean).join(' · '):'旧记录未采集';
+        const result=round.output?.protected?'已保护':round.output===null?'null':round.output;
+        details.append(terms([['输入 · '+local,describe],[counter,round.input_summary?.[counter] ?? round.index],
+          ['结果',result],['错误节点',round.child_node],['错误字段',round.child_field],['错误',round.reason || round.code],
           ['节点',steps]]));
       }
     }

@@ -94,3 +94,13 @@ dialog.workflow-insert-options > button:focus-visible { outline: 2px solid var(-
 .workflow-branch-condition > label:nth-child(3) { grid-column: 2 / -1; }
 .workflow-branch-condition label { min-width: 0; }
 .workflow-classifier-case .workflow-llm-message-field.keyword-case { min-height: 0; margin-bottom: 4px; }
+.workflow-repeat-dialog :is(section,form,aside,label,.workflow-review-row) { min-width: 0; overflow-wrap: anywhere; }
+.workflow-repeat-dialog .workflow-repeat-child { overflow-wrap: anywhere; min-height: 35px; }
+.workflow-repeat-dialog .workflow-repeat-child[aria-pressed=true] { background: var(--surface-2); color: var(--accent); }
+.workflow-repeat-dialog .workflow-repeat-child[data-incomplete]::after { content: " · 待完善"; color: var(--danger); }
+.workflow-repeat-dialog .workflow-repeat-wire label { min-width: 80px; flex: 1; }
+.workflow-repeat-dialog .workflow-repeat-wire select { width: 100%; }
+.workflow-repeat-dialog :is(.workflow-repeat-wire,.actions) button {
+  min-height: 31px; border: 1px solid var(--rule); padding: 4px 9px; border-radius: 7px;
+}
+.workflow-repeat-dialog > .actions:last-child button { color: var(--surface); background: var(--accent); }

@@ -1125,9 +1125,9 @@ def json_text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def resolve(values, ref, key):
+def resolve(values, ref, key, *, field=None):
     if ref not in values:
-        error(key, f"变量 {ref} 缺失，或其分支未执行", "WORKFLOW_VARIABLE_MISSING")
+        error(key, f"变量 {ref} 缺失，或其分支未执行", "WORKFLOW_VARIABLE_MISSING", field=field)
     return values[ref]
 
 
@@ -1408,7 +1408,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         return output
     if kind in SAMPLE_NODES:
         names, calculate = SAMPLE_NODES[kind]
-        inputs = {name: resolve(values, cfg[name], key) for name in names}
+        inputs = {name: resolve(values, cfg[name], key, field=name) for name in names}
         result = calculate(**inputs, key=key)
         ports = workflow_breadth.PORTS if kind == workflow_breadth.KIND else ()
         return {"value": result, **{name: result[name] for name in ports}}
@@ -1530,9 +1530,17 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             return result
         return assign_variable(cfg, bound, values, key, progress, session)
     if kind == "loop" and "variables" in cfg:
-        initial = {row["name"]: row["value"] if "value" in row else resolve(values, row["source"], key) for row in cfg["variables"]}
-        for row in cfg["variables"]:
-            check_value(row, initial[row["name"]], key, "WORKFLOW_VALUE")
+        initial = {}
+        for index, row in enumerate(cfg["variables"]):
+            part = "value" if "value" in row else "source"
+            field = f"variables.{index}.{part}"
+            value = row[part] if part == "value" else resolve(values, row[part], key, field=field)
+            try:
+                check_value(row, value, key, "WORKFLOW_VALUE")
+            except FieldError as exc:
+                exc.field = field
+                raise
+            initial[row["name"]] = value
         return await workflow_subgraph.evaluate(engine, kind, cfg, initial, settings, budget, progress, key,
                                                 upstream=values, session=session)
     source = bound["source"] if "source" in bound and not explicit_variable_source(node) else resolve(values, cfg["source"], key)

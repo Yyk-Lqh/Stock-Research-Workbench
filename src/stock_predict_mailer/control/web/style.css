@@ -3040,27 +3040,27 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .workflow-transform-editor .workflow-review-heading { margin: 0; min-height: 25px; }
 .workflow-transform-editor h4:empty { display: none; }
 .workflow-transform-editor .workflow-review-heading label { margin-right: auto; }
-#desktop-focus .workflow-transform-editor .workflow-review-heading select {
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editor .workflow-review-heading select {
   width: auto; margin: 0; min-height: 23px; padding: 1px 4px; border: 0; background: transparent !important;
 }
 .workflow-transform-editable { display: grid; grid-template-columns: 24px minmax(0,1fr); border-top: 1px solid var(--rule); }
-#desktop-focus .workflow-transform-editable :is(pre,textarea) {
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable :is(pre,textarea) {
   height: 148px; margin: 0; border: 0; border-radius: 0; padding: 2px 3px; tab-size: 4;
   font: 12px/18px ui-monospace, Consolas, monospace; white-space: pre;
 }
-#desktop-focus .workflow-transform-editable pre { height: auto; overflow: hidden; background: transparent; }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable pre { height: auto; overflow: hidden; background: transparent; }
 .workflow-transform-lines { color: var(--ink-3); user-select: none; }
-#desktop-focus .workflow-transform-editable .workflow-transform-lines { contain: size; text-align: center; }
-#desktop-focus .workflow-transform-label { display: block; position: relative; margin: 0; min-width: 0; font-size: 0; line-height: 0; }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable .workflow-transform-lines { contain: size; text-align: center; }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-label { display: block; position: relative; margin: 0; min-width: 0; font-size: 0; line-height: 0; }
 .workflow-transform-highlight { position: absolute; inset: 0; pointer-events: none; color: var(--ink); }
 .workflow-transform-highlight .keyword { color: var(--accent); }
 .workflow-transform-highlight .string { color: #ae4858; }
 .workflow-transform-highlight .comment { color: var(--ink-3); }
-#desktop-focus .workflow-transform-editable textarea {
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable textarea {
   position: relative; width: 100%; min-height: 148px; resize: vertical; background: transparent !important;
   color: transparent !important; caret-color: var(--ink);
 }
-#desktop-focus .workflow-transform-editable textarea::selection { color: var(--ink); background: color-mix(in srgb,var(--accent) 28%,var(--surface)); }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable textarea::selection { color: var(--ink); background: color-mix(in srgb,var(--accent) 28%,var(--surface)); }
 .workflow-transform-dialog { width: min(690px,calc(100vw - 24px)); }
 .workflow-transform-dialog textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; }
 .workflow-code-field { grid-template-columns: minmax(0,1.65fr) minmax(80px,1fr) 25px; }

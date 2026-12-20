@@ -116,6 +116,19 @@ class RepeatExecutionTests(unittest.IsolatedAsyncioTestCase):
     def rounds(self):
         return [event for event in self.events if event["kind"] == "workflow_subgraph_round"]
 
+    async def test_missing_optional_initializer_identifies_its_row_before_entering_the_child(self):
+        cfg = loop_config(variables=[{"name": "floor", "type": "number", "value": 0},
+                                     {"name": "count", "type": "number", "source": "start.optional"}])
+        raw = parent("loop", cfg)
+        raw["nodes"][0]["data"]["config"]["fields"].append(field("optional", "number", required=False))
+        with self.assertRaises(workflow_values.FieldError) as caught:
+            await self.execute(raw, [])
+        exc = caught.exception
+        self.assertEqual((exc.code, exc.node, exc.field), ("WORKFLOW_VARIABLE_MISSING", "repeat", "variables.1.source"))
+        failure, = (event for event in self.events if event["kind"] == "node_result" and event["status"] == "failed")
+        self.assertEqual((failure["step"], failure["field"]), ("repeat", "variables.1.source"))
+        self.assertFalse(self.rounds())
+
     async def test_zero_round_and_fixed_loop_keep_only_declared_state(self):
         for stop, count, reason in ((0, 0, "condition"), (3, 2, "limit")):
             cfg = loop_config(conditions=[{"source": "local.round", "operation": "gte", "match": stop}])
