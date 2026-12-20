@@ -80,6 +80,7 @@ CASES = {
     "59-node-checks": "test_workflow_node_prediction_chain.PredictionChainTests.test_six_registered_tools_read_only_authorized_evidence_and_replay_their_results",
     "60-node-upgrade": "test_workflow_node_legacy.LegacyNodeTests.test_upgraded_named_output_preserves_original_run_and_pinned_trigger",
     "61-node-legacy": "test_workflow_node_legacy.LegacyNodeTests.test_unmapped_cards_remain_drafts_until_explicit_replacement_and_reopen",
+    "62-node-template": "test_workflow_template_preview.TemplatePreviewTests.test_preview_matches_saved_run_for_loops_aliases_escaping_and_explicit_references",
 }
 
 

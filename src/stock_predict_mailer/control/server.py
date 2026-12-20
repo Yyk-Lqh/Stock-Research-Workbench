@@ -405,6 +405,14 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     from .workflow_runtime import preview
                     from .workflow_wiring import issue
 
+                    if method == "POST" and parts[2:] == ["template", "preview"]:
+                        from .workflow_template_preview import preview as preview_template
+
+                        require_mode(self.request_mode(), PROFESSIONAL)
+                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(preview_template(self.body()))
+                        return
+
                     if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
 
