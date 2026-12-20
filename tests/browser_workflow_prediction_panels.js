@@ -39,6 +39,24 @@
       if(selector && !config.querySelector(selector)?.getClientRects().length)throw Error('Missing control '+node.id+': '+selector);
       if(titles[kind] && ![...config.querySelectorAll('h4')].some(heading=>heading.textContent===titles[kind]))
         throw Error('Missing node settings '+node.id);
+      const debug=$('desktop-node-test'), reason=config.querySelector('[data-debug-reason]');
+      if(['forecast','delivery'].includes(kind)){
+        if(!debug.hidden || !debug.disabled || !reason?.textContent.includes(kind==='forecast'?'归档':'投递'))
+          throw Error('受限节点缺少单步说明 '+kind);
+        debug.click();
+        if(document.querySelector('dialog.workflow-run-dialog[open]'))throw Error('隐藏的调试入口仍能启动 '+kind);
+      }else if(kind==='report'){
+        if(debug.disabled || reason)throw Error('报告节点不可单步');
+        debug.click();
+        const modal=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open]'),'未打开报告调试');
+        const preview=modal.querySelector('[data-debug-scope]');
+        const includes=type=>preview?.querySelector('[data-upstream="'+graph.nodes.find(n=>n.data.type===type).id+'"]');
+        if(!includes('input') || !includes('analysis') || !includes('forecast')?.textContent.includes('跳过') ||
+            includes('delivery') || !preview.textContent.includes('模型'))throw Error('单步预览未正确区分上游、跳过步骤和外部调用');
+        window.predictionPanelsQA={stage:'debug-scope'};
+        await wait(()=>window.predictionPanelsContinue==='debug-scope','未采集调试范围');
+        modal.close();await wait(()=>!modal.isConnected,'调试窗口未关闭');
+      }
       if(['input','chart','forecast'].includes(kind)){
         const action={input:'编辑流程输入',chart:'核对本轮序列',forecast:'设置本轮归档口径'}[kind];
         const open=[...config.querySelectorAll('button')].find(b=>b.textContent===action);

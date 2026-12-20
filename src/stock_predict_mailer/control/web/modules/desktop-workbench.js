@@ -2545,10 +2545,12 @@ window.DesktopWorkbench = (() => {
       help.title=help.ariaLabel=(review || knowledge?NodeUI.label(node.data.type):agent?'Agent':classifier?'问题分类器':logic?'条件分支':'LLM')+' 节点说明';
       menu.open=false;extras.hidden=!compactModel;
       const actionsHost=compactModel?menu.querySelector('div'):actions;
+      const blocked=debugReason(node);
       host.querySelectorAll('[data-branch-action]').forEach(item=>item.remove());
       if((logic || knowledge || review || prediction && node.data.type!=='input') && !showingRun()){
         if(!prediction){
           const run=makeButton('运行此步骤',()=>{menu.open=false;$('desktop-node-test').click();});
+          run.disabled=Boolean(blocked);run.title=blocked;
           run.dataset.branchAction='';actionsHost.append(run);
         }
         const replace=makeButton(prediction?'⇄':'更换节点',()=>{menu.open=false;openLibrary();replacement={id:node.id,graph};refreshLibrary();});
@@ -2558,8 +2560,8 @@ window.DesktopWorkbench = (() => {
       actionsHost.append($('desktop-node-copy'),$('desktop-node-delete'));
       $('desktop-node-copy').disabled=$('desktop-node-delete').disabled=Boolean(compactModel && showingRun());
       const needsVariables=!variables && NodeUI.variableTypes.includes(node?.data.type);
-      $('desktop-node-test').hidden=!spec?.testable || needsVariables || node?.data.enabled===false || compactModel && showingRun() ||
-        NodeUI.entryKind(NodeUI.startConfig(graph))!=='manual';
+      $('desktop-node-test').disabled=$('desktop-node-test').hidden=Boolean(blocked);
+      $('desktop-node-test').title=blocked || '单测所选节点';
       $('desktop-node-test').classList.toggle('workflow-output-test',review && node.data.type==='output');
       $('desktop-node-test').onclick=()=>{if(readyToSave())openDebug(node);};
       $('desktop-node-copy').onclick=()=>duplicateNode(node);
@@ -2575,6 +2577,7 @@ window.DesktopWorkbench = (() => {
         if(!classifier && !logic && !knowledge && !review)nodeSection(config,'').id='workflow-node-issues';
         if(!spec && workflowCatalog)text(config,'p','此类型保留在草稿中。执行时需要更换为已支持的节点类型。','hint');
         if(needsVariables)text(config,'p','此类型保留在草稿中。请在通用变量流程中配置和运行，或替换为预测分析节点。','hint');
+        if(blocked && spec && !needsVariables)text(config,'p',blocked,'hint').dataset.debugReason='';
         if(editableVariables) variableEditor(config,node);
         else if(agent)forecastAgentEditor(config,node);
         else nodeEditor(config,node);
@@ -3698,15 +3701,55 @@ window.DesktopWorkbench = (() => {
     dialog.append(title,list,form,makeButton('关闭',()=>dialog.close()));dialog.onclose=()=>dialog.remove();
     document.body.append(dialog);dialog.showModal();
   }
+  function debugReason(node) {
+    if(!node || showingRun() || !graph.nodes.includes(node))return '请回到当前草稿选择节点。';
+    const kind=node.data.type, entry=NodeUI.entryKind(NodeUI.startConfig(graph));
+    if(node.data.enabled===false)return '节点已停用，请启用后再调试。';
+    if(kind==='forecast')return '单步调试会跳过预测归档。请在整图运行时核对归档条件。';
+    if(kind==='delivery')return '单步调试会跳过邮件投递。请在整图运行时核对交付设置。';
+    if(entry!=='manual')return NodeUI.entryNames[entry]+'流程请使用入口的触发测试。';
+    if(!NodeUI.isVariable(graph) && NodeUI.variableTypes.includes(kind))return '请在通用变量流程中调试此节点。';
+    if(!workflowCatalog)return '正在读取节点目录。';
+    return workflowCatalog.nodes[kind]?.testable?'':'此节点不支持单步调试';
+  }
+  function debugScope(host,node) {
+    // Match the server's ancestor_graph. Branch selection is evaluated at run time.
+    const ids=new Set([node.id]);
+    for(const id of ids)for(const edge of graph.edges)if(edge.target===id)ids.add(edge.source);
+    const nodes=graph.nodes.filter(item=>ids.has(item.id)), access=new Set();
+    for(const {data} of nodes){
+      if(data.enabled===false)continue;
+      const kind=data.type;
+      if(['analysis','merge','llm','extract'].includes(kind) || kind==='classifier' && data.config.strategy==='model')
+        access.add('模型');
+      if(['analysis','retrieval','tool'].includes(kind))access.add('工具');
+      if(kind==='http')access.add('HTTP 服务');
+    }
+    const prior=nodes.filter(item=>item!==node);
+    text(host,'div',prior.length?'按分支条件执行上游，再调试当前节点。':'此节点没有上游。');
+    if(prior.length){
+      const list=text(host,'details','');
+      text(list,'summary','检查 '+prior.length+' 个上游节点');
+      for(const {id,data} of prior){
+        const skipped=data.enabled===false || ['forecast','delivery'].includes(data.type);
+        text(list,'div',data.label+'（'+id+'）'+(skipped?' · 跳过':'')).dataset.upstream=id;
+      }
+    }
+    text(host,'div','使用当前草稿和下方输入，跳过归档和邮件投递。'+
+      (access.size?'可能实际调用已授权的'+[...access].join('、')+'，请先确认配置。':''));
+  }
   function openDebug(node) {
     if(debugDialog?.open) return;
+    const reason=debugReason(node);
+    if(reason){setMessage(reason);return;}
     const scope = NodeUI.isVariable(graph) ? knowledgeContext() : AnalysisMode.capture();
     const dialog=document.createElement('dialog');debugDialog=dialog;dialog.className='plugin-dialog workflow-run-dialog';
-    dialog.innerHTML='<form><h3></h3><label>测试任务 JSON<textarea name="request" rows="10" required></textarea></label>'+
-      '<p class="hint">使用输入运行本次调试所依赖的上游节点。归档和投递在调试中跳过。</p>'+
+    dialog.innerHTML='<form><h3></h3><div class="hint" data-debug-scope></div>'+
+      '<label>测试任务 JSON<textarea name="request" rows="10" required></textarea></label>'+
       '<button type="submit">运行节点测试</button><button type="button" data-close>关闭</button><p role="status"></p></form>';
     const form=dialog.querySelector('form'), status=dialog.querySelector('[role=status]');
     dialog.querySelector('h3').textContent='单节点调试 · '+node.data.label;
+    debugScope(form.querySelector('[data-debug-scope]'),node);
     const declared=graph.nodes.find(item=>item.data.type==='input')?.data.config.fields;
     const required=Array.isArray(declared)?declared.filter(field=>field?.required && !Object.hasOwn(field,'default')):[];
     if(required.length)form.querySelector('.hint').append(' 必填参数：'+required.map(field=>`${field.label || field.name} (${field.name})`).join('、'));
@@ -3736,6 +3779,8 @@ window.DesktopWorkbench = (() => {
       try {
         if(graph!==debugGraph || !AnalysisMode.current(scope) || !dialog.open || !canvasVisible())
           throw Error('画布或工作区已切换，请重新打开单节点调试。');
+        const reason=debugReason(node);
+        if(reason)throw Error(reason);
         const raw=tool?readTool():JSON.parse(form.elements.request.value);
         if(tool && AnalysisMode.read('tools'))raw.tools=AnalysisMode.tools();
         const text=tool?JSON.stringify(raw):form.elements.request.value;
@@ -3906,8 +3951,7 @@ window.DesktopWorkbench = (() => {
       annotationFocus:()=>{if(!desktop.matches && inspectorOpen)showCanvasPanel('inspector',false);},
       boxSelect:ids=>{selected=ids[0] || '';selectedEdge=null;renderCanvas();renderInspector();persistUI();},
       panning:()=>canvasUI?.panning(),
-      debugReason:node=>NodeUI.entryKind(NodeUI.startConfig(graph))!=='manual'?'请使用入口的触发测试':node.data.enabled===false?'节点已停用':
-        workflowCatalog?.nodes[node.data.type]?.testable?'':'此节点不支持单步调试',
+      debugReason,
       debug:node=>{if(readyToSave())openDebug(node);},
       replace:(node,point)=>{openLibrary();replacement={id:node.id,point,graph};refreshLibrary();}});
     narrowCanvas.addEventListener('change',event=>{if(event.matches&&inspectorOpen&&libraryOpen)showCanvasPanel('library',false);});
