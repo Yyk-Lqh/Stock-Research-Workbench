@@ -20,6 +20,12 @@
       assert(saved.draft,'兼容流程应为草稿');
       const unknown=saved.graph.nodes.find(node=>node.id==='unknown-old');
       const trained=saved.graph.nodes.find(node=>node.id==='trained-old');
+      assert(saved.graph.nodes.map(node=>node.data.type).join(',')==='input,unknown_step,model,trained,review,custom',
+        '旧卡的事件步骤标识覆盖了原始类型');
+      assert(!JSON.stringify(saved).includes('credential-fixture'),'凭据进入保存版本');
+      const safe=unknown.data.config;
+      assert(safe.lookback===30 && safe.max_tokens===128 && safe.top[0]===false && safe.top[1]===0,
+        '旧卡有效配置在导入后丢失');
       assert(unknown.position.x===310 && unknown.data.legacy.config.lookback===30 && trained.data.modelVersion==='trained-fixture','旧配置或位置未保留');
       assert(saved.graph.edges.some(edge=>edge.source==='entry' && edge.target==='unknown-old'),'旧连线未保留');
       DesktopWorkbench.useDefinition(saved);WorkflowChat.showCanvas();
@@ -27,6 +33,7 @@
       card('unknown-old').click();
       const cfg=$('desktop-node-config');
       assert(cfg.textContent.includes('旧条件')&&!cfg.textContent.includes('credential-fixture'),'旧条件或脱敏不正确');
+      assert(cfg.textContent.includes('手动选择节点类型'),'旧卡没有明确的迁移指引');
       assert($('desktop-node-test').hidden,'缺执行器的卡片出现调试按钮');
       const form=$('workflow-node-editor');
       form.elements.type.value='validation';form.elements.type.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit();
@@ -38,7 +45,10 @@
     }
     DesktopWorkbench.setMode('focus');DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();
     const original=(id,type,index)=>({id,position:{x:30+index*280,y:190},data:{type,label:id,
-      ...(type==='trained'?{modelVersion:'trained-fixture'}:type==='unknown_step'?{condition:'旧条件',config:{api_key:'credential-fixture',lookback:30}}:{})}});
+      actualKey:type==='input'?'prediction':'main',
+      ...(type==='trained'?{modelVersion:'trained-fixture'}:type==='unknown_step'?{condition:'旧条件',
+        config:{api_key:'credential-fixture',lookback:30,max_tokens:128,top:[false,0],rows:[{cookie:'credential-fixture'},
+          {name:'Authorization',value:'credential-fixture'}],schema:{privateKey:'credential-fixture'}}}:{})}});
     const migrated={version:1,nodes:[original('entry','input',0),original('unknown-old','unknown_step',1),
       original('old-model','model',2),original('trained-old','trained',3),original('risk-old','review',4),
       original('custom-old','custom',5)],edges:[{source:'entry',target:'unknown-old'}]};

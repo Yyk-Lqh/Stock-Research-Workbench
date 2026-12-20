@@ -163,6 +163,19 @@ window.DesktopWorkbench = (() => {
   const statusText = id => STATUS_LABEL[statusFor(id)] || STATUS_LABEL.idle;
   const nodeTypeLabel = kind => kind==='tool' && NodeUI.isVariable(shownGraph())?'只读工具':NodeUI.label(kind) || workflowCatalog?.nodes[kind]?.label || kind || '';
 
+  function retiredType(type){
+    return ['model','trained','review','custom'].includes(type) ||
+      !Object.hasOwn(TYPE_LABEL,type) && !NodeUI.variableTypes.includes(type);
+  }
+  function legacyData(value) {
+    if(Array.isArray(value))return value.map(legacyData);
+    if(!value || typeof value!=='object')return GraphEdit.secretContent(value,true)?null:value;
+    if(GraphEdit.secretName(value.name) && ('value' in value || 'valueRaw' in value))return {};
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key])=>!GraphEdit.secretName(key) && !/^(env|headers|credentials?)$/i.test(key))
+      .map(([key,item])=>[key,legacyData(item)]));
+  }
+
   function safeLegacy(value, parent='', schema=false, typed=false) {
     if (Array.isArray(value)) return value.map(item=>safeLegacy(item,parent,schema,typed));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
@@ -183,6 +196,8 @@ window.DesktopWorkbench = (() => {
 
   function safeNodeData(data, type=data.type, portable=false) {
     const cleaned=safeLegacy(data,'',false,true);
+    if(data.legacy)cleaned.legacy=legacyData(data.legacy);
+    if(data.config && retiredType(type))cleaned.config=legacyData(data.config);
     if(type==='http' && Array.isArray(data.config?.headers)) {
       const credentials=/(token|secret|password|credential|api.?key|authorization|cookie|(?:^|-)auth(?:-|$))/i;
       const headers=portable?data.config.headers.filter(row=>!credentials.test(row?.name)):data.config.headers;
@@ -206,15 +221,15 @@ window.DesktopWorkbench = (() => {
     const nodes = raw.nodes.map(node => {
       if (!node || typeof node.id !== 'string' || !node.data || typeof node.data !== 'object') throw Error('流程文件中有无效节点');
       const data = node.data;
-      const fallback = {validate:'validation',tools:'retrieval',main:'analysis',charts:'chart',report:'report',mail:'delivery'};
-      const type = raw.version === 1 ? fallback[data.actualKey] || String(data.type || 'custom') : String(data.type || 'custom');
+      // v1 actualKey labels historical events. It must never assign an executor to a card.
+      const type = typeof data.type==='string' && data.type || 'custom';
       const fields = type==='database' ? {source:'string',query:'string',scope:'string',path:'string',table:'string',
         symbol_column:'string',limit:'number',include_fact:'boolean'} : type==='tool' ? {tool:'string',required:'boolean'} :
         type==='delivery' ? {review_seconds:'number'} : ['chart','report'].includes(type) ? {renderer:'string'} : type==='analysis' ? {model:'string',shared_model:'string',
           instruction:'string',instruction_mode:'string',strategy:'string',max_iterations:'number',template:'string',context:'string'} :
           {model:'string',binding:'string'};
       const variable = NodeUI.variableTypes.includes(type) || typed && ['input','analysis','tool','knowledge','delivery'].includes(type);
-      const config = variable ? clone(data.config || {}) : Object.fromEntries(Object.entries(fields)
+      const config = retiredType(type) ? legacyData(data.config || {}) : variable ? clone(data.config || {}) : Object.fromEntries(Object.entries(fields)
         .filter(([key,kind])=>typeof data.config?.[key]===kind).map(([key]) => [key,data.config[key]]));
       if(!variable && ['analysis','retrieval'].includes(type) && data.config?.contracts)config.contracts=clone(data.config.contracts);
       if(type==='analysis' && !variable) {
@@ -225,9 +240,9 @@ window.DesktopWorkbench = (() => {
       return {id:node.id.trim(), position:{x:coord(node.position?.x),y:coord(node.position?.y)}, data:{
         label:String(data.label||'未命名节点'), type, detail:String(data.detail||''), actualKey:data.actualKey||null,
         enabled:data.enabled!==false, failurePolicy:data.failurePolicy==='report'?'stop':data.failurePolicy||'stop', config,
-        ...(data.modelVersion?{modelVersion:data.modelVersion}:{}),
-        ...(raw.version===1 || data.legacy || ['model','trained','review','custom'].includes(type) || !variable && !Object.hasOwn(TYPE_LABEL,type) ?
-          {legacy:safeLegacy(data.legacy || data)} : {})
+        ...(data.modelVersion?{modelVersion:legacyData(data.modelVersion)}:{}),
+        ...(raw.version===1 || data.legacy || retiredType(type) ?
+          {legacy:legacyData(data.legacy || data)} : {})
       }};
     });
     // Imported definitions without layout are serialized with all coordinates at the origin.
@@ -2355,7 +2370,13 @@ window.DesktopWorkbench = (() => {
     if(node.data.legacy || node.data.modelVersion){
       const previous=document.createElement('details'), summary=document.createElement('summary');
       summary.textContent='旧版配置';previous.append(summary,terms([['模型版本',node.data.modelVersion],['原配置',node.data.legacy]]));
-      nodeSection(host,'兼容信息').append(previous);
+      const compatibility=nodeSection(host,'兼容信息');
+      if(retiredType(node.data.type)){
+        const hint=document.createElement('p');hint.className='hint';
+        hint.textContent='此旧卡没有可用执行器。请核对原配置后手动选择节点类型，重新确认输入和连线。旧步骤标识仅用于回看。';
+        compatibility.append(hint);
+      }
+      compatibility.append(previous);
     }
   }
 
