@@ -108,6 +108,7 @@ window.ModelDirectory = (() => {
       const previous = state();
       directory = value;
       paint();
+      window.ConsoleGuide?.render();
       if (previous !== state()) window.DesktopWorkbench?.modelCatalogChanged();
     } catch (error) {
       if (read === revision && AnalysisMode.current(scope)) {

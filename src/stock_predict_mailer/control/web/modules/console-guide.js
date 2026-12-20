@@ -13,11 +13,28 @@ window.ConsoleGuide = (() => {
   let returningFocus;
   let configuration = {}, recent = {};
   const chosenModel = () => AnalysisMode.read('model', 'standard');
+  const externalMain = () => !chosenModel() && configuration.data?.settings?.agents?.main?.endpoint_id;
   const model = () => {
     const defaults = configuration.data?.settings;
     const id = chosenModel() || defaults?.agents?.main?.model_id || defaults?.default_model_id;
     return configuration.data?.models.find(profile => profile.id === id);
   };
+  function modelMessage(selected) {
+    if (externalMain()) return '沿用外部主 Agent。请在「角色协作」核对分派。使用专家时需另选本机管理的分析模型。';
+    if (!selected) return chosenModel()
+      ? '本轮所选模型已删除。打开普通工作台选择其他模型，或使用工作区配置。'
+      : '尚未选择普通模式的模型。可配置默认模型或使用离线示例。';
+    const {name, provider} = selected;
+    if (!selected.enabled) return name + ' 已停用。打开普通工作台选择其他模型，或使用工作区配置。';
+    if (provider === 'mock') return 'Mock 离线示例 · ' + name + '。可用合成资料验证流程。';
+    if (provider === 'openai_compatible') {
+      if (!selected.has_secret) return name + ' 缺少 API 密钥，请在模型服务补齐。';
+      if (!modelConfigured(selected)) return name + ' 缺少价格配置，请在模型服务补齐。';
+    }
+    const reason = window.ModelDirectory?.readiness(selected, 'analysis');
+    if (reason) return name + ' · ' + reason + '。请在模型服务核对。';
+    return (provider === 'ollama' ? '本机 Ollama' : '外部 API') + ' · ' + name + '。本次仅读取配置，未测试连接。';
+  }
   function records(tab, mode, task) {
     route('records', undefined, mode);
     if (mode) window.DesktopRecords.useRange(mode);
@@ -41,15 +58,8 @@ window.ConsoleGuide = (() => {
     const selected = current && model();
     let message = '正在读取模型配置…';
     if (status === 'failed') message = '模型配置读取失败，可重新读取状态。';
-    if (status === 'ready') {
-      message = !selected && chosenModel() ? '本轮所选模型已删除。打开普通工作台选择其他模型，或使用工作区配置。' :
-        !selected ? '尚未选择普通模式的模型。可配置默认模型或使用离线示例。' :
-        !selected.enabled ? selected.name + ' 已停用。打开普通工作台选择其他模型，或使用工作区配置。' :
-        selected.provider === 'mock' ? 'Mock 离线示例 · ' + selected.name + '。可用合成资料验证流程。' :
-        !selected.has_secret ? selected.name + ' 缺少 API 密钥，请在模型服务补齐。' :
-        !modelConfigured(selected) ? selected.name + ' 缺少价格配置，请在模型服务补齐。' :
-        '模型配置齐备 · ' + selected.name + '。外部连接结果以「测试连接」为准。';
-    }
+    if (status === 'ready') message = modelMessage(selected);
+    $('guide-model').textContent = status === 'ready' && externalMain() ? '检查角色协作' : '检查模型设置';
     $('guide-readiness').textContent = message;
     $('guide-draft').textContent = !AnalysisMode.capture().owner ? '本机身份暂未就绪。' :
       draftReady() ? '有保留的资料或问题。打开工作台核对，发送时会重新校验。' :
@@ -243,8 +253,9 @@ window.ConsoleGuide = (() => {
     }
   };
   $('guide-model').onclick = () => {
-    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item) &&
-      (item.provider === 'mock' || item.has_secret));
+    if (externalMain()) return route('settings', 'roles');
+    const profile = model(), anyReady = configuration.data?.models.some(item =>
+      item.enabled && !window.ModelDirectory?.readiness(item, 'analysis'));
     route('settings', !chosenModel() && !profile && anyReady ? 'settings' : 'models');
   };
   $('guide-recent').onclick = () => {
