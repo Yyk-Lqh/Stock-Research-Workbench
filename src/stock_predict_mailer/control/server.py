@@ -49,6 +49,7 @@ from .workflow_chat import WorkflowChat
 from .workflow_delivery import saved_receipt
 from .workflow_github import BODY_LIMIT as GITHUB_BODY_LIMIT
 from .workflow_github import GitHubIntegration
+from .workflow_knowledge import public_event, public_task
 from .workflow_report import render as render_workflow_report
 from .workflow_report import saved_result as saved_workflow_report_result
 from .workflow_schedule import WorkflowSchedule
@@ -1029,7 +1030,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         service = MailService(store.root, store.settings()["mail"])
                         self.output(service.resolve(mail["id"], body["delivered"]))
                     elif method == "GET" and len(parts) == 3:
-                        self.output(analysis_tools.attach_activity(store, with_task_mode(store.task(parts[2]))))
+                        self.output(public_task(analysis_tools.attach_activity(store, with_task_mode(store.task(parts[2])))))
                     elif method == "GET" and len(parts) == 4 and parts[3] == "events":
                         try:
                             after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
@@ -1037,7 +1038,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 raise ValueError()
                         except ValueError:
                             raise ServiceError("INVALID_INPUT", "进度游标无效") from None
-                        self.output({"events": store.events(parts[2], after)})
+                        self.output({"events": [public_event(event) for event in store.events(parts[2], after)]})
                     elif method == "POST" and len(parts) == 4 and parts[3] == "cancel":
                         self.output(engine.cancel(parts[2], self.request_mode(write=True)))
                     elif method == "POST" and len(parts) == 4 and parts[3] == "continue":

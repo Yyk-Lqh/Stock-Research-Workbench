@@ -1677,7 +1677,7 @@ def redact(item):
 
 
 def summarize(value, *, structured=False):
-    preview = redact(value)
+    preview = redact(workflow_knowledge.receipt_preview(value))
     encoded = json.dumps(preview, ensure_ascii=False, allow_nan=False)
     if len(encoded) <= 1400:
         return preview
@@ -1707,7 +1707,7 @@ def tool_summary(output, prefix=""):
     if isinstance(preview, dict):
         return preview
     result = {}
-    safe = redact(output)
+    safe = redact(workflow_knowledge.receipt_preview(output))
     for name, value in safe.items():
         if name.startswith(prefix) and name != prefix + "value":
             encoded = json_text(value)

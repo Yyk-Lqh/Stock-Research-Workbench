@@ -17,6 +17,46 @@ FILTERS = ("start_date", "stock_code", "entity")
 PRESETS = ("general", "stock")
 CONFIG = {"libraries", "preset", "retrieval", "as_of", "score_threshold", "metadata_mode", *FILTERS}
 CITATION_FIELDS = ("citation_id", "filename", "document_id", "source_hash", "source_version", "library_id")
+_PREVIEW_FIELDS = (*CITATION_FIELDS, "location", "as_of", "cutoff_at", "expired")
+
+
+def receipt_preview(value):
+    """Keep references for an authenticated source lookup. Never cache a retrieved passage in a trace."""
+    if isinstance(value, dict):
+        if "citation_id" in value and ("document_id" in value or "source_hash" in value) and "text" in value:
+            return {name: value[name] for name in _PREVIEW_FIELDS if name in value}
+        return {name: receipt_preview(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [receipt_preview(item) for item in value]
+    # Old previews could truncate a JSON list in the middle of a hit. Treat nested
+    # serialized copies from a template the same way, without mutating the old record.
+    if isinstance(value, str) and '"citation_id"' in value and ('"text"' in value or value.endswith("…")):
+        return "（检索摘要已隐藏，请通过引用查看当前可用来源）"
+    return value
+
+
+def public_event(event):
+    if not isinstance(event, dict) or not ("input_summary" in event or "summary" in event):
+        return event
+    return {name: receipt_preview(item) if name in ("input_summary", "summary") else item
+            for name, item in event.items()}
+
+
+def public_task(task):
+    """Filter old debug receipts only. Formal user outputs have their own delivery contract."""
+    def safe_part(part):
+        data = part.get("data") if isinstance(part, dict) else None
+        if isinstance(data, dict) and data.get("workflow_debug") and "summary" in data:
+            return {**part, "data": {**data, "summary": receipt_preview(data["summary"])}}
+        return part
+
+    if not task.get("artifacts"):
+        return task
+    return {**task, "artifacts": [
+        {**artifact, "parts": [safe_part(part) for part in artifact["parts"]]}
+        if isinstance(artifact, dict) and isinstance(artifact.get("parts"), list) else artifact
+        for artifact in task["artifacts"]
+    ]}
 
 
 def library_field(kind, config):

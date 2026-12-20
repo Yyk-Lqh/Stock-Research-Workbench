@@ -50,6 +50,35 @@ class KnowledgeGuardTests(unittest.TestCase):
     def withdraw(self):
         self.kb.retire(self.namespace, self.document["id"])
 
+    def test_receipts_reference_sources_without_persisting_passages_or_rewriting_history(self):
+        flow = self.flow("llm", multi=True, context="lookup.result", template="交叉核对")
+        task = self.run_flow(flow, "Steel inventory")
+        self.assertEqual(self.result(task), "answer")
+        text = "Steel inventory WITHDRAWN_RECORD"
+        self.assertIn(text, json.dumps(self.provider.requests[0]))
+        events = self.server.store.events(task["id"])
+        self.assertNotIn(text, json.dumps(events))
+        search = next(event for event in events if event["kind"] == "knowledge_search")
+        self.assertIn(self.document["id"], {item["source_version"] for item in search["citations"]})
+        self.withdraw()
+        old_hit = {"citation_id": "doc:1", "document_id": "doc", "source_hash": "digest",
+                   "text": text, "metadata": {"note": text}, "location": "p1"}
+        old = {"lookup.result": [old_hit], "lookup.hits": [old_hit]}
+        for data in (old, json.dumps(old)[:-5] + "…"):
+            self.server.store.append_event(task["id"], {"kind": "node_result", "step": "lookup", "summary": data})
+            self.server.store.append_event(task["id"], {"kind": "step", "step": "out", "input_summary": data})
+        original = self.server.store.events(task["id"])
+        self.assertIn(text, json.dumps(original))
+        visible = self.events(task)
+        self.assertNotIn(text, json.dumps(visible))
+        self.assertIn("doc:1", json.dumps(visible))
+        self.assertEqual(original, self.server.store.events(task["id"]))
+        body = {"workflow_debug": True, "summary": old}
+        debug = {"artifacts": [{"parts": [{"data": body}]}]}
+        self.assertNotIn(text, json.dumps(workflow_knowledge.public_task(debug)))
+        self.assertEqual(body["summary"]["lookup.hits"][0]["text"], text)
+        self.assertEqual(workflow_knowledge.receipt_preview({"text": text}), {"text": text})
+
     def run_withdrawn(self, flow):
         search = self.kb.search
 
