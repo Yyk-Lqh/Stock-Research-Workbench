@@ -78,6 +78,8 @@ CASES = {
     "57-node-recovery": "test_workflow_node_services.NodeServiceTests.test_failed_tool_rechecks_backup_on_approval_and_replays_without_new_calls",
     "58-node-prediction": "test_workflow_node_prediction_chain.PredictionChainTests.test_system_prediction_replays_one_archive_one_report_and_one_simulated_delivery",
     "59-node-checks": "test_workflow_node_prediction_chain.PredictionChainTests.test_six_registered_tools_read_only_authorized_evidence_and_replay_their_results",
+    "60-node-upgrade": "test_workflow_node_legacy.LegacyNodeTests.test_upgraded_named_output_preserves_original_run_and_pinned_trigger",
+    "61-node-legacy": "test_workflow_node_legacy.LegacyNodeTests.test_unmapped_cards_remain_drafts_until_explicit_replacement_and_reopen",
 }
 
 
