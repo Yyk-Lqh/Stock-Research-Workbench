@@ -1451,6 +1451,7 @@ window.WorkflowChat = (() => {
   }
 
   async function saveCanvas(snapshot, {direct = false} = {}) {
+    if(snapshot.blocked){window.alert(snapshot.blocked);return false;}
     const context = scope(), template = snapshot.definition, executionChoices=choices(context);
     const editing = template?.mode === 'custom' && !template.builtin ? template : null;
     const canvasVisible = () => AnalysisMode.current(context) && document.body.dataset.view === 'analysis' &&

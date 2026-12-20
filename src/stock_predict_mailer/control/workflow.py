@@ -148,6 +148,7 @@ def validate_node(item, engine, settings, dataflow, *, definitions=None):
     if dataflow:
         if not enabled or failure != "stop":
             graph_error("变量流程节点须启用，失败时停止执行", key)
+        workflow_tool_fields.guard_literals(config, key)
         config = workflow_values.validate_config(kind, config, key)
     elif not isinstance(config, dict) or set(config) - allowed:
         graph_error("包含未登记的配置项", key)

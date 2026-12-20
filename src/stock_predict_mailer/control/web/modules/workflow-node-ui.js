@@ -2811,7 +2811,8 @@ window.WorkflowNodeUI = (() => {
     if(!profile.body_modes.includes(mode))throw Error('此目标不允许 cURL 命令中的正文类型。');
     const names=items=>items.map(item=>item.name.toLowerCase());
     if([names(headers),names(query)].some(items=>new Set(items).size!==items.length))throw Error('请先合并命令中的重复键。');
-    return {target,headers,query,data,mode};
+    const safeHeaders=headers.filter(row=>!window.WorkflowGraphEdit.secretName(row.name));
+    return {target,headers:safeHeaders,query,data,mode,removed:headers.length-safeHeaders.length};
   }
   function httpSettings(host,node,graph,cfg,refs,options) {
     const api=requestSection(host,'请求地址');
@@ -2858,11 +2859,14 @@ window.WorkflowNodeUI = (() => {
     const fallback=text(failure,'div');
     const status=requestNumber(fallback,'默认状态码',cfg.on_error?.status ?? 0,0,599,'on_error.status');
     const result=control(fallback,'默认正文','textarea',cfg.on_error?.value);result.maxLength=4000;result.dataset.configKey='on_error.value';
+    const notice=text(api,'p','','hint');notice.setAttribute('role','status');notice.hidden=true;
     const importButton=knowledgeButton(api,'导入 cURL',()=>requestDialog('导入 cURL','应用到节点',form=>{
       const input=control(form,'cURL 命令','textarea','');input.required=true;input.rows=7;input.maxLength=8000;
       text(form,'p','支持授权请求的地址、方法、查询参数、请求头和内嵌文本。将替换当前请求头、查询参数和正文。','hint');
       return ()=>{
         const imported=parseCurl(input.value,options,target.value);
+        notice.hidden=!imported.removed;
+        notice.textContent=imported.removed?'已移除 '+imported.removed+' 个凭据请求头。请在服务端配置目标鉴权。':'';
         target.value=imported.target;headers.replace(imported.headers);query.replace(imported.query);
         bodyType.value=imported.mode;raw.value=imported.data ?? '';bodyVariable.field.value='';
         host.dispatchEvent(new Event('input',{bubbles:true}));

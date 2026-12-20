@@ -74,6 +74,11 @@ for(const [query,type] of [['if','branch'],['行业','industry'],['market_breadt
   assert.ok(edit.matches(query,type,ui.label(type),{}));
 }
 assert.equal(edit.matches('industry','branch',ui.label('branch'),{}),false);
+assert.equal(edit.literalIssue({fields:[{default:{environment:'test',headers:{score:1},token_count:9,score:0}}]}),'');
+for(const item of [{default:{headers:{Authorization:'private'}}},{defaultRaw:'{"x-api-key":"private"'},
+  {defaultRaw:'{"api\\u005fkey":"private"}'},{default:['Bearer private']},{name:'access_token',default:'private'}])
+  assert.equal(edit.literalIssue({fields:[item]}),'fields.0.default');
+assert.equal(edit.literalIssue({fields:[{defaultRaw:'{"environment":'}]}),'');
 const selected=[{x:0,y:50,width:210,height:72},{x:340,y:60,width:208,height:356}];
 const occupied=[...selected,{x:340,y:454,width:208,height:136}];
 assert.deepEqual({...edit.copyOrigin(selected,selected)},{x:0,y:448});

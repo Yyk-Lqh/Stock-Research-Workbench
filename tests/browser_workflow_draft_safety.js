@@ -40,10 +40,14 @@
     set(name(),fieldName);set(original(),'"草稿甲"');
     assert(draftReady(),'未形成独立的入口节点表单草稿');
   }
+  const detail={environment:'dev',headers:{score:1},token_count:8,score:0,enabled:false};
   const imported={version:2,mode:'system',nodes:[
-    {id:'inbox',position:{x:100,y:110},data:{type:'input',label:'导入入口',config:{fields:[]}}},
+    {id:'inbox',position:{x:100,y:110},data:{type:'input',label:'导入入口',config:{fields:[
+      {name:'metadata',type:'object',required:true,default:detail,prefill:true}
+    ]}}},
     {id:'echo',position:{x:440,y:110},data:{type:'output',label:'只回显资料',
-      config:{format:'json',fields:[{name:'proof',type:'text',source:'inbox.message',required:true}]}}}
+      config:{format:'json',fields:[{name:'proof',type:'text',source:'inbox.message',required:true},
+        {name:'detail',type:'object',source:'inbox.metadata',required:true}]}}}
   ],edges:[{source:'inbox',target:'echo'}]};
   async function replace(kind){
     const menu=one('.workflow-file-menu'), action=one('[data-workflow-action="'+kind+'"]',menu);
@@ -85,6 +89,8 @@
       const custom=snap().source.mode==='custom'&&validated?.mode==='custom'&&
         validated.graph.nodes.map(n=>n.id).join(',')==='inbox,echo';
       verify(custom,'导入伪装为系统的图后只校验自定义图');
+      verify(JSON.stringify(validated?.graph.nodes[0].data.config.fields[0].default)===JSON.stringify(detail),
+        '校验请求保留业务对象中的 environment、headers 和 token_count');
       await shot('import-validation');
       click(dialog,'关闭');
       if(!custom)return;
@@ -103,6 +109,9 @@
         result.workflow_outputs.length===1&&result.workflow_outputs[0].value.proof==='导入图回显样本'&&
         !result.mail&&!result.analysis,'导入图执行了其他流程或发生交付');
       qa.checks.push('实际只执行导入的入口和输出，回显原输入且无分析或交付');
+      const data=result.workflow_outputs[0].value.detail;
+      verify(data.environment==='dev'&&data.headers?.score===1&&data.token_count===8&&data.score===0&&data.enabled===false,
+        '实际下游读取业务对象，没有丢掉嵌套字段、零或布尔值');
       await shot('import-result');
       one('[data-workflow-surface=edit]').click();
     }finally{window.fetch=raw;}
@@ -122,6 +131,27 @@
     $('desktop-workflow-undo').click();
     verify(draftReady(),label+'再次撤销后表单完整');
     if(!draftReady())seed(); // 保留失败项，继续复现另外两种替换操作。
+  }
+  async function checkLiteral(){
+    const marker='draft-only-private-qa';
+    const read=()=>JSON.stringify(AnalysisMode.read('workflow-draft.blank','professional'));
+    const old=read(), raw=window.fetch;
+    let requests=0;
+    window.fetch=(url,options)=>{
+      if(options?.body?.includes?.(marker))requests++;
+      return raw(url,options);
+    };
+    try{
+      set(original(),'{"access_token":"'+marker+'"}');
+      verify(snap().blocked?.includes('凭据')&&one('[data-draft-warning]')?.checkVisibility()&&read()===old,
+        '待应用凭据不写入本机，不覆盖已有草稿');
+      $('desktop-workflow-save').click();
+      verify(requests===0&&!read().includes(marker)&&!JSON.stringify(snap().edits).includes(marker),
+        '保存不传递敏感草稿');
+      set(original(),'"草稿甲"');
+      verify(!snap().blocked&&draftReady()&&noStorageWarning()&&!read().includes(marker),
+        '删除凭据后恢复暂存，旧值未混入历史');
+    }finally{window.fetch=raw;}
   }
   async function checkQuota(){
     const realSet=Storage.prototype.setItem, read=()=>AnalysisMode.read('workflow-draft.blank','professional');
@@ -180,6 +210,7 @@
     await roundTrip('copy','复制模板');
     await roundTrip('restore','恢复默认');
     await roundTrip('import','导入');
+    await checkLiteral();
     await checkQuota();
     sessionStorage.setItem(marker,JSON.stringify({gaps:qa.gaps,checks:qa.checks}));
     qa.stage='reload';

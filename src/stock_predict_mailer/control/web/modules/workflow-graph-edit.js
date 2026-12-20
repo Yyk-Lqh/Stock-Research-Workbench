@@ -1,6 +1,38 @@
 /* Typed editing uses the same field, route and graph identities as v2 execution. */
 window.WorkflowGraphEdit=(()=>{
   const ui=window.WorkflowNodeUI;
+  const literalNames=new Set(['default','defaultRaw','value','valueRaw','editing']);
+  const credentialNames=new Set(['apikey','authorization','cookie','setcookie','password','secret','clientsecret',
+    'token','accesstoken','refreshtoken','privatekey']);
+  const secretName=key=>{
+    const name=String(key).toLowerCase().replace(/[^a-z]/g,'');
+    return credentialNames.has(name) || /(apikey|accesstoken|refreshtoken|clientsecret|password)$/.test(name);
+  };
+  function secretContent(value,raw=false){
+    if(Array.isArray(value))return value.some(item=>secretContent(item,raw));
+    if(value && typeof value==='object')
+      return Object.entries(value).some(([name,item])=>secretName(name) || secretContent(item,raw));
+    if(typeof value!=='string')return false;
+    if(/\bBearer\s+\S+/i.test(value))return true;
+    if(raw){
+      try{return secretContent(JSON.parse(value));}
+      catch(_){return Array.from(value.matchAll(/"([^"\\]{1,100})"\s*:/g)).some(match=>secretName(match[1]));}
+    }
+    return false;
+  }
+  function literalIssue(object,path=''){
+    if(!object || typeof object!=='object')return '';
+    for(const [name,item] of Object.entries(object)){
+      if(literalNames.has(name)){
+        if(secretName(object.name) || secretContent(item,['defaultRaw','valueRaw','editing'].includes(name)))
+          return path+name.replace(/Raw$/,'');
+      }else if(item && typeof item==='object'){
+        const issue=literalIssue(item,path+name+'.');
+        if(issue)return issue;
+      }
+    }
+    return '';
+  }
   const labels={
     input:'开始 手动 入口 webhook 定时 github 触发器 start user input',
     llm:'大语言模型 文本生成 提示词 prompt',analysis:'智能体 代理 agent',classifier:'分类 路由 question classifier',
@@ -128,5 +160,5 @@ window.WorkflowGraphEdit=(()=>{
       throw Error('复制位置超出画布范围，请移动到画布中间。');
     return {nodes,edges};
   }
-  return {matches,wireField,valid,insertions,insert,copyOrigin,duplicate};
+  return {matches,wireField,valid,insertions,insert,copyOrigin,duplicate,secretName,secretContent,literalIssue};
 })();
