@@ -51,6 +51,7 @@ GROUPS = {
         Scenario("node-chain", "node_chain", 19780, "workflowChainQA", options=("--node-chain-port", "19781")),
         Scenario("draft-safety", "draft_safety", 19780, "workflowDraftSafetyQA"),
         Scenario("node-editing", "node_editing", 19780, "workflowEditingQA", fixture="browser_node_editing_fixture.py"),
+        Scenario("node-ports", "node_ports", 19780, "workflowPortsQA"),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
@@ -654,6 +655,9 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif scenario.name == "node-editing" and stage in ("escape-message", "escape-schema", "escape-prompt"):
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("press", "Escape")
+                elif scenario.name == "node-ports" and stage in ("insert-template", "insert-branch", "insert-again", "copy-group"):
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("press", "Control+d" if stage == "copy-group" else "Enter")
                 elif stage == "model-services-mobile":
                     browser("viewport", "390x844")
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
