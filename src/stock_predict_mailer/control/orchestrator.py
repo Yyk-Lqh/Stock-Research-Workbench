@@ -917,14 +917,14 @@ class Orchestrator:
         return response
 
     @staticmethod
-    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None):
+    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None, step="report"):
         conflicts = []
         analysis = AnalysisAgent().analyze(p, c, forecast_record=forecast["record"] if forecast else None)
         if review:
             analysis["agent_review"] = review
             conflicts = list(agent_review.conflicts(review))
             accepted = {item["code"] for item in review["checks"] if item["status"] == "included"}
-            if any(item["status"] == "limited" for item in review["checks"]):
+            if agent_review.INSUFFICIENT_NOTE not in notes and any(item["status"] == "limited" for item in review["checks"]):
                 notes.append(agent_review.INSUFFICIENT_NOTE)
         else:
             expected = "MODEL_" + p["direction"].upper() if "direction" in p else None
@@ -936,8 +936,10 @@ class Orchestrator:
                     else:
                         accepted.add(code)
         if conflicts:
-            notes.append("RESULT_CONFLICT：已排除与上游方向冲突或未引用原预测的角色方向结论。")
-            progress.emit("adjustment", label=notes[-1], step="report")
+            note = "RESULT_CONFLICT：已排除与上游方向冲突或未引用原预测的角色方向结论。"
+            if note not in notes:
+                notes.append(note)
+            progress.emit("adjustment", label=note, step=step)
         if accepted & set(RECOMMENDATIONS):
             analysis["recommendations"] = [RECOMMENDATIONS[k] for k in sorted(accepted & set(RECOMMENDATIONS))]
         analysis["risks"] += [RISK_TEXT[k] for k in sorted(accepted & set(RISK_TEXT))]
@@ -1197,7 +1199,8 @@ class Orchestrator:
         for role in contributions:
             role_tools.check(self, request, role, budget)
         review = agent_review.build(p, main, children, merged) if children else None
-        analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress, review=review)
+        analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress, review=review,
+                                                       step="merge" if children and results else "main")
         if request.get("_prediction_run"):
             analysis["prediction_run"] = request["_prediction_run"]
         if binding := next((item.get("model_binding") for item in results if item["role"] == "main"), None):

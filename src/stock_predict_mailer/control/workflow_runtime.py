@@ -225,7 +225,10 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         notes.append(exc.code + "：已使用通过校验的分析依据。")
         state["degraded"] = True
         state["error_code"] = exc.code
-    analysis, conflicts = engine.integrate_analysis(p, _context(p, facts), state.get("forecast"), results, notes, progress)
+    analysis, conflicts = engine.integrate_analysis(p, _context(p, facts), state.get("forecast"), results, notes,
+                                                     progress, step=key)
+    if conflicts:
+        state["degraded"] = True
     if request.get("_prediction_run"):
         analysis["prediction_run"] = request["_prediction_run"]
     if binding := next((item["model_binding"] for item in reversed(results) if item.get("model_binding")), None):

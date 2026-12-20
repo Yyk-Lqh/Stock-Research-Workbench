@@ -64,10 +64,15 @@ def build_charts(data):
         return [], ["缺少 chart_data.unit 与时间序列，无法绘制预测走势图。"]
     series = data["series"]
     charts, notes = [], []
-    trend = {k: series[k] for k in ("observed", "forecast") if k in series}
+    trend = {k: series[k] for k in ("observed", "forecast") if series.get(k, {}).get("points")}
     if sum(len(s["points"]) for s in trend.values()) >= 2:
-        charts.append({"title": "历史观测与预测", "unit": data["unit"], "series": trend,
-                       "caption": "展示已提供的历史观测与未来预测点。时间跨度取自输入，预测变化仍受模型与数据限制。"})
+        if len(trend) == 2:
+            title, caption = "历史观测与预测", "展示已提供的历史观测与未来预测点。时间跨度取自输入，预测变化仍受模型与数据限制。"
+        elif "observed" in trend:
+            title, caption = "历史观测", "仅展示输入中已有的观测值，时间跨度取自观测记录。"
+        else:
+            title, caption = "未来预测", "仅展示输入的模型预测值，预测变化仍受模型与数据限制。"
+        charts.append({"title": title, "unit": data["unit"], "series": trend, "caption": caption})
     else:
         notes.append("走势至少需要两个观测或预测时间点。")
     if not any("lower" in p for p in series.get("forecast", {}).get("points", [])):
