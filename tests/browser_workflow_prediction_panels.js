@@ -39,6 +39,23 @@
       if(selector && !config.querySelector(selector)?.getClientRects().length)throw Error('Missing control '+node.id+': '+selector);
       if(titles[kind] && ![...config.querySelectorAll('h4')].some(heading=>heading.textContent===titles[kind]))
         throw Error('Missing node settings '+node.id);
+      if(['input','chart','forecast'].includes(kind)){
+        const action={input:'编辑流程输入',chart:'核对本轮序列',forecast:'设置本轮归档口径'}[kind];
+        const open=[...config.querySelectorAll('button')].find(b=>b.textContent===action);
+        if(!open?.offsetWidth || open.disabled)throw Error('未提供快捷入口 '+kind);
+        open.click();
+        const outer=await wait(()=>document.querySelector('[data-workflow-prediction-input][open]'),'未打开输入');
+        if(kind==='input'){
+          outer.querySelector('[data-sample]').click();
+          outer.querySelector('form').requestSubmit();
+        }else{
+          const inner=await wait(()=>document.querySelector(kind==='forecast'?'[data-prediction-basis][open]':
+            '[data-prediction-material][open]'),'未打开当前节点的资料表单 '+kind);
+          if(kind==='chart' && inner.querySelector('[name=group]').value!=='observed')throw Error('未进入观测序列');
+          inner.close();outer.close();
+        }
+        await wait(()=>!outer.isConnected,'输入对话框未收起');
+      }
       window.predictionPanelsQA={stage:node.id};
       await wait(()=>window.predictionPanelsContinue===node.id,'Screenshot timed out '+node.id);
     }

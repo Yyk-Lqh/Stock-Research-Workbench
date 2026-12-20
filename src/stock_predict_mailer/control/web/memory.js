@@ -16323,9 +16323,16 @@ window.WorkflowPrediction = (() => {
     }};
   }
 
-  function preflight(form, field, navigation, graph, scope, current, onError) {
+  async function validateMaterial({prediction,evaluation_definition,context,chart_data},graph,scope,abort){
+    if(!prediction)throw Error('请先载入预测。只读校验不读取会话中的历史输入。');
     const historical=graph.nodes.some(node=>node.data.enabled!==false && node.data.type==='tool' &&
       node.data.config?.tool==='forecast_performance');
+    const signal=AbortSignal.any([abort,AbortSignal.timeout(10000)]);
+    const result=await api('workflows/predictions/validate','POST',{prediction,evaluation_definition,context,chart_data,historical},signal,scope);
+    return {...result,historical};
+  }
+
+  function preflight(form, field, navigation, graph, scope, current, onError) {
     const dialog=form.closest('dialog'), check=form.querySelector('[data-preflight]');
     const detail=document.createElement('p');
     detail.dataset.materialStatus='';detail.setAttribute('aria-live','polite');
@@ -16348,16 +16355,13 @@ window.WorkflowPrediction = (() => {
       detail.textContent='正在校验预测、事实和图表…';
       try{
         const value=JSON.parse(original);
-        const {prediction,evaluation_definition,context,chart_data}=value?.prediction_id?{prediction:value}:value || {};
-        if(!prediction)throw Error('请先载入预测。只读校验不读取会话中的历史输入。');
-        const signal=AbortSignal.any([operation.signal,AbortSignal.timeout(10000)]);
-        const result=await api('workflows/predictions/validate','POST',{prediction,evaluation_definition,context,chart_data,historical},signal,scope);
+        const result=await validateMaterial(value?.prediction_id?{prediction:value}:value || {},graph,scope,operation.signal);
         if(!valid())return;
         const m=result.material;
         const series=Object.entries(m.series).map(([kind,n])=>({observed:'观测',forecast:'预测',backtest:'回测'}[kind]+' '+n+' 点'));
         detail.textContent=['资料通过校验，未创建任务',m.facts?m.facts+' 条事实，'+m.sources+' 个来源':'未提供事实（可选）',
           series.length?series.join('、'):'未提供图表（可选）',
-          m.has_definition || historical?'已核对预测时点':'本轮无需归档时点检查'].join(' · ');
+          m.has_definition || result.historical?'已核对预测时点':'本轮无需归档时点检查'].join(' · ');
         detail.scrollIntoView({block:'nearest'});
       }catch(error){
         if(!valid())return;
@@ -16694,7 +16698,253 @@ window.WorkflowPrediction = (() => {
     return true;
   }
 
-  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt,runLayout,nextRow,roleName};
+  return {locate,inputNavigation,validateMaterial,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt,runLayout,nextRow,roleName};
+})();
+
+/* 只编辑本轮输入的副本。预测、训练身份与复盘口径沿用来源，不在这里推断数值或采集时点。 */
+window.PredictionMaterial=(()=>{
+  const titles={facts:'客观事实',observed:'历史观测',forecast:'本轮预测',backtest:'历史预测'};
+  const record=value=>value && typeof value==='object' && !Array.isArray(value);
+  function number(value,field){
+    if(typeof value==='number' && Number.isFinite(value))return value;
+    if(typeof value==='string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())
+      && Number.isFinite(Number(value)))return Number(value);
+    throw Object.assign(Error('请输入有限数字。空值和布尔值不能代替数字。'),{field});
+  }
+  function draft(raw){
+    const data=structuredClone(raw?.prediction_id?{prediction:raw}:raw);
+    const p=data?.prediction, types=new WeakMap();
+    if(!p?.prediction_id || !p.subject)throw Error('请先载入含标的的预测，再编辑本轮资料。');
+    if(data.context!=null && (!record(data.context) || !Array.isArray(data.context.facts)))
+      throw Error('请先在预测输入里将 context.facts 修正为事实列表。');
+    if(data.chart_data!=null && !record(data.chart_data.series))throw Error('请先修正 chart_data.series 格式。');
+    const series=kind=>data.chart_data?.series[kind];
+    const rows=kind=>kind==='facts'?data.context?.facts ?? []:series(kind)?.points ?? [];
+    for(const [kind,title] of Object.entries(titles)){
+      if((kind!=='facts' && series(kind)!==undefined && !Array.isArray(series(kind)?.points)) || rows(kind).some(item=>!record(item)))
+        throw Error('请先在预测输入里修正'+title+'的列表格式。');
+    }
+    for(const row of rows('facts'))types.set(row,typeof row.value==='string'?'text':'number');
+    function type(row,choice){
+      if(choice)types.set(row,choice);
+      return types.get(row) || 'number';
+    }
+    function add(kind){
+      if(kind==='facts'){
+        data.context??={schema_version:'1',context_id:'manual-'+crypto.randomUUID(),subject:p.subject,facts:[]};
+        data.context.facts.push({id:'fact-'+crypto.randomUUID()});
+      }else{
+        if(rows(kind).length>=120)throw Error('每组最多 120 个点。');
+        data.chart_data??={unit:p.value_unit||'',series:{}};
+        data.chart_data.series[kind]??={source:'',points:[]};
+        series(kind).points.push({});
+      }
+    }
+    function remove(kind,index){
+      const entries=rows(kind);
+      if(!entries.length)return;
+      entries.splice(index,1);
+      if(entries.length)return;
+      if(kind==='facts')delete data.context;
+      else{
+        delete data.chart_data.series[kind];
+        if(!Object.keys(data.chart_data.series).length)delete data.chart_data;
+      }
+    }
+    function output(){
+      const result=structuredClone(data);
+      for(const kind of Object.keys(titles)){
+        const facts=kind==='facts';
+        rows(kind).forEach((row,i)=>{
+          const path=facts?'context.facts.'+i:'chart_data.series.'+kind+'.points.'+i;
+          const entry=facts?result.context.facts[i]:result.chart_data.series[kind].points[i];
+          if(facts && type(row)==='text')entry.value=String(row.value??'');
+          else entry.value=number(row.value,path+'.value');
+          if(kind==='forecast')for(const key of ['lower','upper']){
+            if(entry[key]==='')delete entry[key];
+            if(Object.hasOwn(entry,key))entry[key]=number(entry[key],path+'.'+key);
+          }
+        });
+      }
+      return result;
+    }
+    return {data,rows,series,type,add,remove,output};
+  }
+  function open(field,{current,replace,validate,initial}){
+    const original=field.value, model=draft(JSON.parse(original));
+    const {data,rows}=model, p=data.prediction, parent=field.closest('dialog');
+    let kind=initial||'facts', index=0, pending;
+    const dialog=document.createElement('dialog');
+    dialog.className='plugin-dialog workflow-run-dialog';
+    dialog.dataset.predictionMaterial='';
+    dialog.setAttribute('aria-labelledby','material-title');
+    dialog.innerHTML=`<form novalidate>
+      <h3 id="material-title">编辑事实与序列</h3>
+      <div class="basis-summary"><strong></strong><span></span><span></span></div>
+      <div data-workflow-run-fields>
+        <label>资料分组<select name="group"></select></label>
+        <label>当前记录<select name="entry"></select></label>
+        <div class="actions"><button class="btn tiny" type="button" data-add>新增</button>
+          <button class="btn tiny" type="button" data-remove>移除此条</button></div>
+      </div>
+      <p class="hint" data-tips></p>
+      <div data-workflow-run-fields data-fields></div>
+      <p class="hint">时间须带时区，例如 2026-01-05T15:00:00+08:00。校验只检查本轮输入，应用后请重新确认邮件授权。</p>
+      <p id="material-issue" role="alert"></p>
+      <div class="actions"><button type="submit" class="btn primary">校验并应用</button>
+        <button type="button" class="btn" data-cancel>取消</button></div></form>`;
+    const get=selector=>dialog.querySelector(selector), form=get('form'), group=form.elements.group, entry=form.elements.entry;
+    const add=get('[data-add]'), remove=get('[data-remove]'), submit=get('[type=submit]'), issue=get('[role=alert]');
+    const fields=get('[data-fields]'), hints=get('[data-tips]'), nav=get('.basis-summary');
+    nav.firstChild.textContent=[p.subject,p.synthetic?'合成数据':'上游预测',p.model_version].filter(Boolean).join(' · ');
+    nav.children[1].textContent='生成时点 '+p.generated_at;
+    nav.children[2].textContent=p.value==null?'未提供目标值':'目标值 '+p.value+' '+(p.value_unit||'');
+    const active=()=>current() && parent.open && dialog.open && field.value===original;
+    function clear(){
+      pending?.abort();pending=null;
+      submit.disabled=false;submit.textContent='校验并应用';
+      const invalid=get('[aria-invalid]');
+      invalid?.removeAttribute('aria-invalid');invalid?.removeAttribute('aria-describedby');
+      issue.textContent='';submit.parentElement.before(issue);
+    }
+    function render(){
+      clear();
+      fields.replaceChildren();
+      group.replaceChildren();
+      for(const [key,title] of Object.entries(titles))group.add(new Option(title+' · '+rows(key).length,key));
+      group.value=kind;
+      const facts=kind==='facts', list=rows(kind), item=list[index];
+      const full=!facts && list.length>=120;
+      add.textContent=full?'已达 120 点':facts?'新增事实':'新增数据点';
+      add.disabled=full;
+      remove.disabled=entry.disabled=!item;
+      entry.replaceChildren();
+      if(!item)entry.add(new Option('暂无记录',''));
+      const desc=(row,i)=>(i+1)+' · '+String(row.name||row.at||'待填写').slice(0,60)+(row.value==null?'':' · '+String(row.value).slice(0,24));
+      const first=Math.max(0,Math.min(index-60,list.length-120)), end=Math.min(first+120,list.length);
+      for(let i=first;i<end;i++)entry.add(new Option(desc(list[i],i),i));
+      if(item)entry.value=String(index);
+      hints.textContent={
+        facts:'记录观测时间和真正可获取的时间。可用时间不得早于观测时间。数字代码可选文本以保留前导零。',
+        observed:'记录预测生成时已观察到的值。图表单位由三组序列共用，每组最多 120 个不重复时点。',
+        forecast:'预测点须晚于生成时点。末值和单位须匹配原预测。可选上下界须成对填写，且包含预测值。',
+        backtest:'历史预测的发布时间必须早于对应观测时点。只对同一时点的历史预测和观测进行比较。'
+      }[kind]+(item?'':' 本组可选，未提供时不补造记录。');
+      if(!item)return;
+      function input(key,label,target=item,property=key,options){
+        const wrap=document.createElement('label');
+        wrap.textContent=label;
+        const control=document.createElement(options?'select':key==='value' && facts?'textarea':'input');
+        if(options)for(const [value,name] of Object.entries(options))control.add(new Option(name,value));
+        if(control.tagName==='TEXTAREA')control.rows=2;
+        control.name=key;
+        control.required=!['lower','upper'].includes(key);
+        control.value=options?model.type(item):target[property]??'';
+        control.oninput=()=>{
+          clear();
+          if(options)model.type(item,control.value);
+          else target[property]=control.value;
+          entry.selectedOptions[0].textContent=desc(item,index);
+          const value=control.value.trim();
+          let problem='';
+          if(control.required && !value)problem='此项必填。';
+          else if(key==='at' || key.endsWith('_at')){
+            if(!/(Z|[+-]\d\d:\d\d)$/.test(value) || !Number.isFinite(Date.parse(value)))
+              problem='请填写包含时区的完整时间。';
+          }else if(value && (['lower','upper'].includes(key) || key==='value' && model.type(item)==='number')){
+            try{
+              const parsed=number(value,key);
+              if(kind==='forecast' && item.value!=null &&
+                 (key==='lower' && parsed>Number(item.value) || key==='upper' && parsed<Number(item.value)))
+                problem='预测区间须包含预测值。';
+            }catch(error){problem=error.message;}
+          }
+          if(problem)mark(control,problem);
+        };
+        wrap.append(control);fields.append(wrap);
+        return control;
+      }
+      if(facts){
+        input('name','事实名');input('id','事实编号');input('source','资料来源');
+        input('value_type','值类型',item,'',{number:'数字',text:'文本'});
+        input('value','事实值');input('unit','事实单位');
+        input('observed_at','观测时点');input('available_at','可用时点');
+      }else{
+        input('source','本组来源',model.series(kind));input('unit','所有序列共用单位',data.chart_data);
+        input('at',kind==='forecast'?'预测时点':'观测时点');
+        input('value',kind==='observed'?'观测值':'预测值');
+        if(kind==='backtest')input('issued_at','历史预测发布时间');
+        if(kind==='forecast'){input('lower','下界（可选）');input('upper','上界（可选）');}
+      }
+    }
+    function mark(control,message){
+      issue.textContent=message;
+      if(!control)return;
+      control.setAttribute('aria-invalid','true');control.setAttribute('aria-describedby',issue.id);
+      control.after(issue);
+    }
+    function report(error){
+      const path=error.field||'';
+      const fact=/^context\.facts\.(\d+)(?:\.(\w+))?/.exec(path);
+      const series=/^chart_data\.series\.(observed|forecast|backtest)(?:\.points\.(\d+))?(?:\.(\w+))?/.exec(path);
+      let key;
+      if(fact){kind='facts';index=+fact[1];key=fact[2];}
+      if(series){kind=series[1];index=+(series[2]||0);key=series[3];}
+      if(path==='chart_data.unit'){
+        kind=Object.keys(titles).find(k=>k!=='facts' && rows(k).length)||'observed';
+        index=0;key='unit';
+      }
+      render();
+      const control=key && form.elements.namedItem(key);
+      const label=control?.closest('label');
+      mark(control,(label?titles[kind]+'第 '+(index+1)+' 条 · ':'')+
+        (error.name==='TimeoutError'?'校验超时，请重试。':error.message.replace(/^INVALID_INPUT · /,''))+
+        (path && !label?' 请取消后核对 '+path+'。':''));
+      if(control)control.focus({preventScroll:true});
+      (label||issue).scrollIntoView({block:'center'});
+    }
+    group.onchange=()=>{kind=group.value;index=0;render();};
+    entry.onchange=()=>{index=+entry.value;render();};
+    add.onclick=()=>{
+      model.add(kind);index=rows(kind).length-1;render();
+      fields.querySelector('input').focus();
+    };
+    remove.onclick=()=>{
+      model.remove(kind,index);index=Math.max(0,Math.min(index,rows(kind).length-1));render();
+      (entry.disabled?add:entry).focus();
+    };
+    const close=()=>dialog.close();
+    get('[data-cancel]').onclick=close;
+    dialog.onclose=()=>{
+      pending?.abort();
+      parent.removeEventListener('close',close);
+      dialog.remove();
+    };
+    parent.addEventListener('close',close,{once:true});
+    form.onsubmit=async event=>{
+      event.preventDefault();
+      if(pending)return;
+      if(!active()){close();return;}
+      clear();
+      const operation=pending=new AbortController();
+      submit.disabled=true;submit.textContent='正在校验…';
+      try{
+        const next=model.output();
+        const result=await validate(next,operation.signal);
+        if(pending!==operation || !active())return;
+        if(result?.valid!==true)throw Error('未能确认资料，请重试。');
+        close();replace(next);
+      }catch(error){
+        if(pending===operation && active())report(error);
+      }finally{
+        if(pending===operation)clear();
+      }
+    };
+    render();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  return {draft,open};
 })();
 
 /* Desktop professional workflow canvas. Mobile keeps the original shell. */
@@ -18997,8 +19247,8 @@ window.DesktopWorkbench = (() => {
     if(panel)WorkflowPrediction.panel(kind,params,currentTestInput(),settings?.mail,{terms,text});
     if(kind==='input')params.append(makeButton('编辑流程输入',()=>openPredictionInput()));
     if(kind==='validation')params.append(makeButton('检查输入资料',()=>openPredictionInput()));
-    if(kind==='forecast')params.append(makeButton('设置本轮归档口径',()=>openPredictionInput()));
-    if(kind==='chart')params.append(makeButton('核对本轮序列',()=>openPredictionInput()));
+    if(kind==='forecast')params.append(makeButton('设置本轮归档口径',()=>openPredictionInput(false,'basis')));
+    if(kind==='chart')params.append(makeButton('核对本轮序列',()=>openPredictionInput(false,'observed')));
     const controls=text(params,'div','','workflow-prediction-fields');
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="193" placeholder="留空继承主 Agent 已授权工具"></label>'+
@@ -19865,13 +20115,14 @@ window.DesktopWorkbench = (() => {
     };
     document.body.append(dialog);dialog.showModal();inputs.loadFiles();
   }
-  function predictionSources(form,scope,current,navigation) {
+  function predictionSources(form,scope,current,navigation,snapshot,initial) {
     const {request,reviewNotify,reviewTo}=form.elements;
     const status=form.querySelector('[role=status]');
     const panel=document.createElement('section');
     panel.className='prediction-sources';
     panel.innerHTML=`<div class="actions"><button type="button" class="btn tiny" data-history>选择已有预测</button>
       <button type="button" class="btn tiny" data-basis>设置复盘口径</button>
+      <button type="button" class="btn tiny" data-material>编辑事实与序列</button>
       <label class="btn tiny">导入 JSON<input type="file" accept=".json,application/json" aria-label="导入预测 JSON"></label></div>
       <label hidden>最近完成且仍有效的专业预测<select></select></label>
       <div class="basis-summary" hidden></div>
@@ -19887,18 +20138,30 @@ window.DesktopWorkbench = (() => {
     updateSummary();
     let rows=[],generation=0;
     const valid=ticket=>ticket===generation && form.closest('dialog')?.open && current();
-    function replace(data) {
+    function replace(data,editing=false) {
       if(!data || Array.isArray(data) || typeof data!=='object')throw Error('需要预测或任务 JSON 对象');
       const next=data.prediction_id?{prediction:data}:{...data};
       if(!next.prediction)throw Error('资料中缺少 prediction');
-      for(const key of ['notify','recipient','recipients','conversation_id','workflow','tools','model_id','knowledge_to_model'])delete next[key];
+      for(const key of ['notify','recipient','recipients','workflow'])delete next[key];
+      if(!editing)for(const key of ['conversation_id','tools','model_id','knowledge_to_model'])delete next[key];
       if(reviewNotify){reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();}
       request.value=JSON.stringify(next,null,2);
       navigation.reset();
       updateSummary();
-      status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+'已载入预测。请核对资料并重新确认本轮授权。';
+      status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+(editing?'已校验并应用资料。':'已载入预测。')+'请核对资料并重新确认本轮授权。';
       request.focus();
     }
+    panel.querySelector('[data-material]').onclick=()=>{
+      ++generation;
+      navigation.reset();
+      try{
+        PredictionMaterial.open(request,{current,initial:initial==='observed'?initial:'facts',replace:data=>replace(data,true),
+          validate:(data,signal)=>WorkflowPrediction.validateMaterial(data,snapshot.graph,scope,signal)});
+      }catch(error){
+        status.textContent=error instanceof SyntaxError?'请检查预测输入 JSON 格式。':error.message;
+        status.scrollIntoView({block:'nearest'});
+      }
+    };
     panel.querySelector('[data-basis]').onclick=()=>{
       ++generation;
       try{PredictionBasis(request,replace,current,scope);}
@@ -19938,7 +20201,7 @@ window.DesktopWorkbench = (() => {
     return replace;
   }
 
-  function openPredictionInput(run = false) {
+  function openPredictionInput(run = false,initial) {
     if (!canvasVisible() || document.querySelector('[data-workflow-prediction-input][open]')) return;
     const snapshot=canvasSnapshot(), scope=AnalysisMode.capture();
     const inputKey=canvasKey('prediction-input'), receiptKey=canvasKey('submitted-run'), runKey=nodeRunKey();
@@ -19947,7 +20210,7 @@ window.DesktopWorkbench = (() => {
     dialog.dataset.workflowPredictionInput='';
     dialog.setAttribute('aria-labelledby','canvas-prediction-input-title');
     dialog.innerHTML=`<form><h3 id="canvas-prediction-input-title">${run?'运行预测流程':'预测流程输入'}</h3>
-      <p class="hint">粘贴上游预测 JSON 或完整预测任务 JSON。可在任务 JSON 中附上研究问题与资料。</p>
+      <p class="hint">选择已有预测，或粘贴、导入上游预测或任务 JSON。事实与图表序列可逐条编辑。</p>
       <label>预测输入 JSON<textarea name="request" rows="12" required autofocus></textarea></label>
       <div class="actions"><button type="submit" class="btn primary">${run?'开始运行':'保存输入'}</button>
       <button type="button" class="btn" data-preflight>校验资料</button>
@@ -19965,7 +20228,7 @@ window.DesktopWorkbench = (() => {
     dialog.onclose=()=>dialog.remove();
     const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
     const navigation=WorkflowPrediction.inputNavigation(form,field);
-    const replaceInput=predictionSources(form,scope,ownsCanvas,navigation);
+    const replaceInput=predictionSources(form,scope,ownsCanvas,navigation,snapshot,initial);
     const inputProblem=error=>{
       status.textContent=error instanceof SyntaxError?'预测输入 JSON 无法解析，请检查格式':
         error.name==='TimeoutError'?'校验超时，资料已保留，请重试。':error.message;
@@ -20030,6 +20293,8 @@ window.DesktopWorkbench = (() => {
     };
     document.body.append(dialog);
     dialog.showModal();
+    if(initial && JSON.parse(field.value).prediction)
+      form.querySelector(initial==='basis'?'[data-basis]':'[data-material]').click();
   }
   function workflowPayload(request) {
     if(AnalysisMode.active()!==professional) return {};

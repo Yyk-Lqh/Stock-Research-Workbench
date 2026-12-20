@@ -636,7 +636,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         if layout["overflow"] > 1 or layout["blocked"] or not layout["controls"]:
                             raise RuntimeError(f"{stage} {size} 页面操作异常 {layout}")
                     browser("viewport", "1600x1000")
-                elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
+                elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in (
+                    "templates", "basis", "calendar", "basis-error", "material-editor", "material-error",
+                    "inputs", "approval", "history",
+                )):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
                                  "1280x800", "1280x720", "1024x768", "768x1024", "430x932", "390x844", "375x812")
                     for size in viewports:

@@ -45,6 +45,8 @@
     check(report.facts.length===3 && report.facts.some(row=>row.id==='mcp-close') &&
       report.facts.every(row=>Date.parse(row.available_at)<=Date.parse(report.prediction.generated_at)),
       '报告采用两条输入事实和一条补查事实，均未越过预测时点');
+    check(report.facts.some(row=>row.id==='F-02' && row.value===0) &&
+      report.charts[0].series.observed.points[0].value===9.441,'报告与图表采用逐行修正的事实和观测值，保留数值零');
     check(logs.filter(e=>e.kind==='forecast'&&e.created).length===1 && proof.integrity_id===logs.find(e=>e.kind==='forecast').forecast_record_id,
       '只生成一份预测归档，报告与回执的完整性编号一致');
     check(report.agent_review.entries.length===5 && report.agent_review.checks.some(row=>row.shared_evidence_ids.length),
@@ -190,6 +192,20 @@
       reviewNotify.click();set(reviewTo,'qa@example.invalid');
       set(request,JSON.stringify(data,null,2));
       check(!reviewNotify.checked && !reviewTo.value,'编辑资料清空上一份授权');
+      reviewNotify.click();set(reviewTo,'qa@example.invalid');
+      form.querySelector('[data-material]').click();
+      const editor=one('[data-prediction-material][open] form'), fields=editor.elements;
+      const choose=(field,value)=>{field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));};
+      choose(fields.entry,'1');
+      set(fields.value,'0');
+      choose(fields.group,'observed');
+      set(fields.value,'9.441');
+      editor.requestSubmit();
+      await wait(()=>!one('[data-prediction-material][open]'),'事实与观测未通过预检');
+      const edited=JSON.parse(request.value);
+      check(!reviewNotify.checked && !reviewTo.value && posted.length===0 && edited.tools[0]===binding &&
+        edited.context.facts[1].value===0 && edited.chart_data.series.observed.points[0].value===9.441 &&
+        edited.prediction.prediction_id===p.prediction_id,'预检不创建任务，保留本轮工具与预测编号，修改后重新确认投递');
       reviewNotify.click();set(reviewTo,'qa@example.invalid');
       await shot('authorization');
       form.requestSubmit();form.requestSubmit();

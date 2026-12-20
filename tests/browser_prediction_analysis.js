@@ -12,7 +12,7 @@
   };
   window.measureViewport=async()=>{
     await new Promise(resolve=>setTimeout(resolve,220));
-    const dialog=document.querySelector('[data-prediction-basis][open]') || document.querySelector('dialog[open]');
+    const dialog=document.querySelector(':is([data-prediction-basis],[data-prediction-material])[open]') || document.querySelector('dialog[open]');
     const rect=dialog.getBoundingClientRect();
     if(['inputs','history'].includes(state.stage)){
       const visible=button=>{
@@ -32,10 +32,10 @@
       if(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==use)
         throw Error('日历确认按钮不可达 '+innerWidth);
     }
-    if(state.stage==='basis-error'){
+    if(['basis-error','material-error'].includes(state.stage)){
       const field=dialog.querySelector('[aria-invalid=true]'), alert=dialog.querySelector('[role=alert]');
       const top=field.getBoundingClientRect().top, bottom=alert.getBoundingClientRect().bottom;
-      if(top<rect.top || bottom>dialog.querySelector('.actions').getBoundingClientRect().top ||
+      if(top<rect.top || bottom>dialog.querySelector('form > .actions').getBoundingClientRect().top ||
          !alert.textContent || document.activeElement!==field)throw Error('错误信息不可见 '+innerWidth+' '+top+' '+bottom);
     }
     const buttons=[...dialog.querySelectorAll('button')].filter(b=>b.offsetWidth);
@@ -263,6 +263,60 @@
     await wait(()=>!document.querySelector('[data-prediction-basis][open]'),'修正后重新校验');
     if(JSON.stringify(JSON.parse(form.elements.request.value))!==JSON.stringify(edited))throw Error('修正后其他输入被更改');
     state.basis={fields:['timezone','target','available','unit'],staleResponseIgnored:true,canceled:true,correctedAdmission:true};
+    const launch=()=>{
+      form.querySelector('[data-material]').click();
+      const editor=document.querySelector('[data-prediction-material][open] form');
+      if(!editor)throw Error('未打开事实及序列编辑器');
+      return editor;
+    };
+    const choose=(field,key)=>{field.value=key;field.dispatchEvent(new Event('change',{bubbles:true}));};
+    const parentValue=textField.value, captured=[];
+    let finishMaterial;
+    window.fetch=async(url,init)=>{
+      if(['/api/tasks','/api/conversations'].includes(url) && init?.method==='POST')throw Error('编辑器创建任务或会话');
+      if(url==='/api/workflows/predictions/validate'){
+        captured.push(JSON.parse(init.body));
+        if(captured.length===1)return new Promise(resolve=>{finishMaterial=()=>resolve(Response.json({valid:true}));});
+      }
+      return rawFetch(url,init);
+    };
+    try{
+      const canceled=launch();
+      set(canceled.elements.source,'禁止写回');
+      canceled.requestSubmit();
+      await wait(()=>finishMaterial,'未发起校验');
+      click(canceled,'取消');
+      finishMaterial();
+      await new Promise(resolve=>setTimeout(resolve,70));
+      if(textField.value!==parentValue)throw Error('取消后覆盖输入');
+      const editor=launch(), x=editor.elements;
+      click(editor,'新增事实');
+      set(x.value_type,'text');set(x.value,'00025');
+      choose(x.group,'observed');
+      choose(x.group,'facts');choose(x.entry,'2');
+      if(x.value_type.value!=='text' || x.value.value!=='00025')throw Error('跨组丢失文本或前导零');
+      click(editor,'移除此条');
+      await shot('material-editor');
+      choose(x.group,'forecast');choose(x.entry,'1');
+      const point=edited.chart_data.series.forecast.points[1];
+      set(x.lower,Number(point.value)+1);
+      if(!x.lower.getAttribute('aria-invalid') || !editor.querySelector('[role=alert]').textContent.includes('预测区间'))
+        throw Error('区间异常未在编辑时提示');
+      choose(x.group,'backtest');
+      if(x.issued_at.value!==edited.chart_data.series.backtest.points[0].issued_at)throw Error('历史预测发布时点丢失');
+      editor.requestSubmit();editor.requestSubmit();
+      await wait(()=>x.group.value==='forecast' && document.activeElement===x.lower,'区间错误未定位到预测数据点');
+      if(x.entry.value!=='1' || textField.value!==parentValue || !x.lower.getAttribute('aria-describedby'))
+        throw Error('预检写回错误值或未标注区间');
+      await shot('material-error');
+      set(x.lower,point.lower);
+      editor.requestSubmit();
+      await wait(()=>!editor.closest('dialog')?.open,'修正后未写回');
+      if(captured.length!==3 || JSON.stringify(JSON.parse(textField.value))!==JSON.stringify(edited) ||
+         captured.some(item=>Object.keys(item).some(k=>!['prediction','evaluation_definition','context','chart_data','historical'].includes(k))))
+        throw Error('重复校验、预检携带授权或更改其他数据');
+      state.materialEditor={requests:captured.length,canceled:true,point:1,corrected:true};
+    }finally{window.fetch=rawFetch;}
     form.elements.reviewNotify.click();
     form.elements.reviewTo.value='qa@example.invalid';
     summary.scrollIntoView({block:'center'});

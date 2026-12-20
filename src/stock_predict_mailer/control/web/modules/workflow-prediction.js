@@ -109,9 +109,16 @@ window.WorkflowPrediction = (() => {
     }};
   }
 
-  function preflight(form, field, navigation, graph, scope, current, onError) {
+  async function validateMaterial({prediction,evaluation_definition,context,chart_data},graph,scope,abort){
+    if(!prediction)throw Error('请先载入预测。只读校验不读取会话中的历史输入。');
     const historical=graph.nodes.some(node=>node.data.enabled!==false && node.data.type==='tool' &&
       node.data.config?.tool==='forecast_performance');
+    const signal=AbortSignal.any([abort,AbortSignal.timeout(10000)]);
+    const result=await api('workflows/predictions/validate','POST',{prediction,evaluation_definition,context,chart_data,historical},signal,scope);
+    return {...result,historical};
+  }
+
+  function preflight(form, field, navigation, graph, scope, current, onError) {
     const dialog=form.closest('dialog'), check=form.querySelector('[data-preflight]');
     const detail=document.createElement('p');
     detail.dataset.materialStatus='';detail.setAttribute('aria-live','polite');
@@ -134,16 +141,13 @@ window.WorkflowPrediction = (() => {
       detail.textContent='正在校验预测、事实和图表…';
       try{
         const value=JSON.parse(original);
-        const {prediction,evaluation_definition,context,chart_data}=value?.prediction_id?{prediction:value}:value || {};
-        if(!prediction)throw Error('请先载入预测。只读校验不读取会话中的历史输入。');
-        const signal=AbortSignal.any([operation.signal,AbortSignal.timeout(10000)]);
-        const result=await api('workflows/predictions/validate','POST',{prediction,evaluation_definition,context,chart_data,historical},signal,scope);
+        const result=await validateMaterial(value?.prediction_id?{prediction:value}:value || {},graph,scope,operation.signal);
         if(!valid())return;
         const m=result.material;
         const series=Object.entries(m.series).map(([kind,n])=>({observed:'观测',forecast:'预测',backtest:'回测'}[kind]+' '+n+' 点'));
         detail.textContent=['资料通过校验，未创建任务',m.facts?m.facts+' 条事实，'+m.sources+' 个来源':'未提供事实（可选）',
           series.length?series.join('、'):'未提供图表（可选）',
-          m.has_definition || historical?'已核对预测时点':'本轮无需归档时点检查'].join(' · ');
+          m.has_definition || result.historical?'已核对预测时点':'本轮无需归档时点检查'].join(' · ');
         detail.scrollIntoView({block:'nearest'});
       }catch(error){
         if(!valid())return;
@@ -480,5 +484,5 @@ window.WorkflowPrediction = (() => {
     return true;
   }
 
-  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt,runLayout,nextRow,roleName};
+  return {locate,inputNavigation,validateMaterial,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt,runLayout,nextRow,roleName};
 })();

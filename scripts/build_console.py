@@ -5,7 +5,7 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parents[1] / "src" / "stock_predict_mailer" / "control" / "web"
 MODULES = ("navigation", "magic-calendar-dates", "magic-calendar-effects", "magic-calendar", "account-pages", "memory", "tools-fallback", "mcp-review", "research-draft", "workspace", "knowledge-time", "knowledge", "pony-door", "pony-model", "pony-screen-games", "pony-screen-market", "pony-screen", "pony-reference", "pony-rig", "pony-children", "pony-progress", "hall-data", "hall-wall", "market-feed", "plugin-board", "pony-office", "analysis-input", "personal-watchlist", "recent-research", "report-comparison", "report-center", "research-home", "common-tools", "market-settings", "stock-lookup", "mail-recipients", "role-tools", "composer-controls", "analysis-check", "observation-preview", "forecast-review", "forecasts", "workflow-node-ui", "workflow-node-upgrade", "workflow-graph-edit", "workflow-canvas-ui", "workflow-binding-preview", "prediction-calendar", "prediction-basis", "desktop-workbench", "desktop-report", "desktop-library", "desktop-settings", "desktop-records", "desktop-poll", "desktop-sessions", "desktop-interactions", "workflow-revision-paths", "workflow-revision-runs", "workflow-call-location", "workflow-revision-compare", "workflow-chat", "console-guide", "relative-picker")
 workbench = MODULES.index("desktop-workbench")
-MODULES = (*MODULES[:workbench], "workflow-prediction", *MODULES[workbench:])
+MODULES = (*MODULES[:workbench], "workflow-prediction", "prediction-material", *MODULES[workbench:])
 records = MODULES.index("desktop-records")
 MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personalization-globe", "expert-settings")
 # Includes the personal calendar, the offline globe.

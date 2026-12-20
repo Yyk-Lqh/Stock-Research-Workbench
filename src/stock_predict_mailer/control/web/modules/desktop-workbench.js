@@ -2298,8 +2298,8 @@ window.DesktopWorkbench = (() => {
     if(panel)WorkflowPrediction.panel(kind,params,currentTestInput(),settings?.mail,{terms,text});
     if(kind==='input')params.append(makeButton('编辑流程输入',()=>openPredictionInput()));
     if(kind==='validation')params.append(makeButton('检查输入资料',()=>openPredictionInput()));
-    if(kind==='forecast')params.append(makeButton('设置本轮归档口径',()=>openPredictionInput()));
-    if(kind==='chart')params.append(makeButton('核对本轮序列',()=>openPredictionInput()));
+    if(kind==='forecast')params.append(makeButton('设置本轮归档口径',()=>openPredictionInput(false,'basis')));
+    if(kind==='chart')params.append(makeButton('核对本轮序列',()=>openPredictionInput(false,'observed')));
     const controls=text(params,'div','','workflow-prediction-fields');
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="193" placeholder="留空继承主 Agent 已授权工具"></label>'+
@@ -3166,13 +3166,14 @@ window.DesktopWorkbench = (() => {
     };
     document.body.append(dialog);dialog.showModal();inputs.loadFiles();
   }
-  function predictionSources(form,scope,current,navigation) {
+  function predictionSources(form,scope,current,navigation,snapshot,initial) {
     const {request,reviewNotify,reviewTo}=form.elements;
     const status=form.querySelector('[role=status]');
     const panel=document.createElement('section');
     panel.className='prediction-sources';
     panel.innerHTML=`<div class="actions"><button type="button" class="btn tiny" data-history>选择已有预测</button>
       <button type="button" class="btn tiny" data-basis>设置复盘口径</button>
+      <button type="button" class="btn tiny" data-material>编辑事实与序列</button>
       <label class="btn tiny">导入 JSON<input type="file" accept=".json,application/json" aria-label="导入预测 JSON"></label></div>
       <label hidden>最近完成且仍有效的专业预测<select></select></label>
       <div class="basis-summary" hidden></div>
@@ -3188,18 +3189,30 @@ window.DesktopWorkbench = (() => {
     updateSummary();
     let rows=[],generation=0;
     const valid=ticket=>ticket===generation && form.closest('dialog')?.open && current();
-    function replace(data) {
+    function replace(data,editing=false) {
       if(!data || Array.isArray(data) || typeof data!=='object')throw Error('需要预测或任务 JSON 对象');
       const next=data.prediction_id?{prediction:data}:{...data};
       if(!next.prediction)throw Error('资料中缺少 prediction');
-      for(const key of ['notify','recipient','recipients','conversation_id','workflow','tools','model_id','knowledge_to_model'])delete next[key];
+      for(const key of ['notify','recipient','recipients','workflow'])delete next[key];
+      if(!editing)for(const key of ['conversation_id','tools','model_id','knowledge_to_model'])delete next[key];
       if(reviewNotify){reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();}
       request.value=JSON.stringify(next,null,2);
       navigation.reset();
       updateSummary();
-      status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+'已载入预测。请核对资料并重新确认本轮授权。';
+      status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+(editing?'已校验并应用资料。':'已载入预测。')+'请核对资料并重新确认本轮授权。';
       request.focus();
     }
+    panel.querySelector('[data-material]').onclick=()=>{
+      ++generation;
+      navigation.reset();
+      try{
+        PredictionMaterial.open(request,{current,initial:initial==='observed'?initial:'facts',replace:data=>replace(data,true),
+          validate:(data,signal)=>WorkflowPrediction.validateMaterial(data,snapshot.graph,scope,signal)});
+      }catch(error){
+        status.textContent=error instanceof SyntaxError?'请检查预测输入 JSON 格式。':error.message;
+        status.scrollIntoView({block:'nearest'});
+      }
+    };
     panel.querySelector('[data-basis]').onclick=()=>{
       ++generation;
       try{PredictionBasis(request,replace,current,scope);}
@@ -3239,7 +3252,7 @@ window.DesktopWorkbench = (() => {
     return replace;
   }
 
-  function openPredictionInput(run = false) {
+  function openPredictionInput(run = false,initial) {
     if (!canvasVisible() || document.querySelector('[data-workflow-prediction-input][open]')) return;
     const snapshot=canvasSnapshot(), scope=AnalysisMode.capture();
     const inputKey=canvasKey('prediction-input'), receiptKey=canvasKey('submitted-run'), runKey=nodeRunKey();
@@ -3248,7 +3261,7 @@ window.DesktopWorkbench = (() => {
     dialog.dataset.workflowPredictionInput='';
     dialog.setAttribute('aria-labelledby','canvas-prediction-input-title');
     dialog.innerHTML=`<form><h3 id="canvas-prediction-input-title">${run?'运行预测流程':'预测流程输入'}</h3>
-      <p class="hint">粘贴上游预测 JSON 或完整预测任务 JSON。可在任务 JSON 中附上研究问题与资料。</p>
+      <p class="hint">选择已有预测，或粘贴、导入上游预测或任务 JSON。事实与图表序列可逐条编辑。</p>
       <label>预测输入 JSON<textarea name="request" rows="12" required autofocus></textarea></label>
       <div class="actions"><button type="submit" class="btn primary">${run?'开始运行':'保存输入'}</button>
       <button type="button" class="btn" data-preflight>校验资料</button>
@@ -3266,7 +3279,7 @@ window.DesktopWorkbench = (() => {
     dialog.onclose=()=>dialog.remove();
     const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
     const navigation=WorkflowPrediction.inputNavigation(form,field);
-    const replaceInput=predictionSources(form,scope,ownsCanvas,navigation);
+    const replaceInput=predictionSources(form,scope,ownsCanvas,navigation,snapshot,initial);
     const inputProblem=error=>{
       status.textContent=error instanceof SyntaxError?'预测输入 JSON 无法解析，请检查格式':
         error.name==='TimeoutError'?'校验超时，资料已保留，请重试。':error.message;
@@ -3331,6 +3344,8 @@ window.DesktopWorkbench = (() => {
     };
     document.body.append(dialog);
     dialog.showModal();
+    if(initial && JSON.parse(field.value).prediction)
+      form.querySelector(initial==='basis'?'[data-basis]':'[data-material]').click();
   }
   function workflowPayload(request) {
     if(AnalysisMode.active()!==professional) return {};
