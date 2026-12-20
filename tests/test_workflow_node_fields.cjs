@@ -78,6 +78,20 @@ assert.equal(sourcePort('document',{source:'a.notes',source_mode:'variable'}).la
 const collector=node('a','aggregate',{mode:'exclusive',sources:['up.old'],value_type:'number'});
 const graphWithWire={nodes:[collector,node('up','input',{})],edges:[wire('up','a','score','sources')]};
 assert.deepEqual([...ui.dataCard(collector,graphWithWire)],['互斥 · 数值 · 1 条连线','up.score']);
+const candidates=['first.score','second.score','last.score'];
+const mergeNode=node('join','aggregate',{...collector.data.config,sources:candidates});
+const onlyLast={mode:'exclusive',sources:candidates.map((source,i)=>({source,status:i===2?'hit':'omitted'}))};
+assert.deepEqual([...ui.dataCard(mergeNode,graphWithWire,onlyLast)],['互斥 · 数值 · 3 个来源','命中 · last.score']);
+assert.deepEqual([...ui.dataCard(mergeNode,graphWithWire,{})],['互斥 · 数值 · 3 个来源','未记录命中来源']);
+assert.deepEqual([...ui.dataCard(mergeNode,graphWithWire)],['互斥 · 数值 · 3 个来源',...candidates]);
+const emptyList=node('all','aggregate',{mode:'list',sources:candidates});
+const emptyRows={sources:candidates.map((source,i)=>({source,status:['null','omitted','inactive'][i]}))};
+assert.deepEqual([...ui.dataCard(emptyList,graphWithWire,emptyRows)],['列表 · 3 个来源','本轮未命中']);
+const objectNode=node('map','aggregate',{mode:'object',entries:[{name:'score',source:'up.score'}]});
+assert.deepEqual([...ui.dataCard(objectNode,graphWithWire,{sources:[{name:'score',source:'up.score',status:'hit'}]})],
+  ['对象 · 1 个来源','命中 · score ← up.score']);
+const groupedNode=node('pair','aggregate',{mode:'groups',groups:[{name:'key',type:'text',sources:['a.t','b.t']}]});
+assert.deepEqual([...ui.dataCard(groupedNode,graphWithWire,{selected:{key:'b.t'}})],['命中 · key ← b.t']);
 const reviewer=node('review','human',{actions:[{id:'allow',label:'接受'}],fields:[{name:'comment',type:'text'}]});
 const first=node('left','llm',{format:'text'},'研究'), second=node('right','llm',{format:'text'},'研究');
 const result=node('result','output',{fields:[]});

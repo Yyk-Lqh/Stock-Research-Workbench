@@ -367,7 +367,7 @@ window.WorkflowNodeUI = (() => {
       return edge.source+'.'+(from?edgeField(from,edge):edge.field || edge.output || 'value');
     });
   }
-  function dataCard(node,graph) {
+  function dataCard(node,graph,receipt) {
     const {type,config:cfg}=node.data;
     if(type==='document'){
       const source=(cfg.source_mode!=='variable' && boundSources(graph,node.id,'source')[0]) || cfg.source;
@@ -380,12 +380,24 @@ window.WorkflowNodeUI = (() => {
       return [[local?'本轮 '+local:'',local<rules.length?'会话 '+(rules.length-local):''].filter(Boolean).join(' · '),
         ...rules.map(row=>[row.name,{set:'固定值',reset:'恢复默认值',append:'追加列表'}[row.operation] || '覆盖'].join(' · '))];
     }
-    if(cfg.mode==='groups')return configRows(cfg.groups).map(group=>group.name+' · '+(types[group.type] || '未选类型'));
+    if(cfg.mode==='groups')return configRows(cfg.groups).map(group=>{
+      if(!receipt)return group.name+' · '+(types[group.type] || '未选类型');
+      const ref=receipt.selected?.[group.name];
+      return typeof ref==='string' && group.sources?.includes(ref)?'命中 · '+group.name+' ← '+ref:group.name+' · 未记录命中来源';
+    });
+    // A configured candidate is not necessarily the input used by this run.
+    const recorded=header=>{
+      if(!Array.isArray(receipt.sources))return [header,'未记录命中来源'];
+      const hits=receipt.sources.filter(row=>row?.status==='hit' && typeof row.source==='string');
+      return [header,...(hits.length?hits.map(row=>'命中 · '+(row.name?row.name+' ← ':'')+row.source):['本轮未命中'])];
+    };
+    if(cfg.mode==='object' && receipt)return recorded('对象 · '+configRows(cfg.entries).length+' 个来源');
     if(cfg.mode==='object')return configRows(cfg.entries).map(entry=>entry.name+' · '+entry.source);
     const wired=boundSources(graph,node.id,'sources'), refs=wired.length?wired:configRows(cfg.sources);
     if(!refs.length)return ['待配置 · 聚合来源'];
-    return [(cfg.mode==='exclusive'?'互斥 · '+(types[cfg.value_type] || '未选类型'):'列表')+
-      ' · '+refs.length+(wired.length?' 条连线':' 个来源'),...refs];
+    const header=(cfg.mode==='exclusive'?'互斥 · '+(types[cfg.value_type] || '未选类型'):'列表')+
+      ' · '+refs.length+(wired.length?' 条连线':' 个来源');
+    return receipt?recorded(header):[header,...refs];
   }
   function summary(node, graph, model, historical=false) {
     const kind=node.data.type, cfg=node.data.config, variables=isVariable(graph);

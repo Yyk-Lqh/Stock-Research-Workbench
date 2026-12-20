@@ -530,6 +530,9 @@
       check(all('.workflow-assignment-receipt dt',runtime()).every((dt,i)=>dt.textContent.endsWith(writes[i].name))&&
         all('.workflow-assignment-receipt dd',runtime()).length===3,'赋值顺序回放包含三条来源和作用域');
       await view(before.logs,'merge',['各组命中来源','write.latest','write.queue','write.last','render.output'],'group-proof');
+      const titles=all('.workflow-data-card-row',card('merge')).map(el=>el.title).join('、');
+      check(groups.every(g=>titles.includes('命中 · '+g.name+' ← '+g.sources[0]))&&!titles.includes(round.message),
+        '分组回放卡按本次事件标明四条来源，不显示会话内容');
     }
     check(eq(before,await inspect(flow,id,round)),'重放'+round.message+'不新增提交或重算旧结果');
   }

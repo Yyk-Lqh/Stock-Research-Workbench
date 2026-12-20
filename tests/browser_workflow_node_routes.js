@@ -489,6 +489,11 @@
     const route=path.slice(1).map((id,i)=>path[i]+'→'+id);
     check(links.length===graph().edges.length && eq(pairs.slice().sort(),route.slice().sort()),
       description+' 实线只经过实际输入路径，未命中的汇合连线也标为跳过');
+    if(path.includes('merge')){
+      const rows=all('.workflow-data-card-row',card('merge')).map(el=>el.textContent);
+      check(eq(rows,['互斥 · 文本 · 3 个来源','命中 · '+path[2]+'.value']),
+        description+' 汇合卡显示真实命中字段，未混入其他候选或输入原文');
+    }
     qa.paths??=[];
     qa.paths.push({description,active:pairs,skipped:links.length-pairs.length});
   }

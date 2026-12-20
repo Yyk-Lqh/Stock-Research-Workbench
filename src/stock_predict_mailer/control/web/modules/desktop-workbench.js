@@ -1327,7 +1327,9 @@ window.DesktopWorkbench = (() => {
       if(body && !children.length)text(region,'small',kind==='iteration'?'局部输入 item / index':'局部输入 state / round','hint');
     }
     if(dataNode){
-      const rows=NodeUI.dataCard(node,valueGraph).filter(Boolean);
+      const receipt=kind==='aggregate' && showingRun()?
+        actual.findLast(event=>event.step===node.id && event.kind==='workflow_aggregate') || {}:null;
+      const rows=NodeUI.dataCard(node,valueGraph,receipt).filter(Boolean);
       if(!rows.length || rows[0].startsWith('待配置'))article.dataset.configState='missing';
       const shown=rows.length>3?[...rows.slice(0,2),'另有 '+(rows.length-2)+' 项']:rows;
       for(const [index,label] of shown.entries()){
