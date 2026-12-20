@@ -1074,9 +1074,13 @@ window.DesktopWorkbench = (() => {
     }
     if(!origin.change && nodeDrafts.has(old.id))details.push('未保存的节点表单将暂存到撤销记录。');
     if(details.length && !confirm(`将 ${old.data.label} 更改为 ${nodeTypeLabel(kind)}？\n\n${details.join('\n')}`))return;
+    // The new inspector can be wider than the old one. Carry a whole-graph
+    // fit across the replacement, leaving manual zoom and pan alone.
+    const refit=desktop.matches && fittedViews.get(graph)?.pan===canvasPan;
     closeNodePicker();selected=old.id;selectedEdge=null;
     commit(nextGraph,`已更改为 ${nodeTypeLabel(kind)}，可撤销`,old.id);
-    selectNode(old.id,true);
+    selectNode(old.id,true,{preserveViewport:refit});
+    if(refit)fitCanvas();
   }
   function changeEntry(kind) {
     const existing=replacement && nodeById(replacement.id);

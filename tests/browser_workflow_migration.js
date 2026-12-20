@@ -23,6 +23,15 @@
   const lookup=id=>state().graph.nodes.find(node=>node.id===id);
   const types=['model','trained','review','custom','unknown_step'];
   const key=i=>'prior'+i;
+  const checkSides=()=>{
+    const left=document.querySelector('.desktop-flow-palette').getBoundingClientRect().right;
+    const right=$('desktop-workflow-inspector').getBoundingClientRect().left;
+    for(const {id} of state().graph.nodes){
+      const r=card(id).getBoundingClientRect();
+      assert(r.left>=left&&r.right<=right,id+' 在替换后被节点库或详情遮挡');
+    }
+    return Math.round(right-card('final').getBoundingClientRect().right);
+  };
   const expected=i=>'SYN.A · '+types[i];
   const graphV1=()=>({
     version:1,nodes:[
@@ -93,6 +102,7 @@
       assert(confirmed.length===2&&confirmed[0]===confirmed[1]&&confirmed[0].includes('旧版配置')&&
         confirmed[0].includes(type)&&!confirmed[0].includes('credential-fixture'),type+' 替换前未说明配置处理方式');
       const next=lookup(id);
+      checkSides();
       assert(next.data.type==='template'&&next.position.x===originalNode.position.x&&next.position.y===originalNode.position.y&&
         next.data.legacy?.config?.lookback===i&&next.data.legacy.type===type&&!next.data.actualKey&&!next.data.modelVersion&&
         next.data.config.mode==='jinja2'&&!JSON.stringify(next.data.config).includes('不应自动执行'),
@@ -132,6 +142,7 @@
     const record=legacyPanel().querySelector('[data-legacy-info]');
     assert(record,'修复后没有旧记录核对入口');
     record.open=true;record.scrollIntoView({block:'nearest'});
+    const margin=checkSides();
     assert(record.innerText.includes('trained-fixture')&&!record.innerText.includes('credential-fixture'),
       '修复后旧记录无法核对或暴露敏感值');
     await shot('reopened');
@@ -157,7 +168,7 @@
       (await get(oldRevision+'/runs')).items.length===0&&JSON.stringify(await get(oldRevision))===JSON.stringify(original),
       '回查旧稿时版本被修改或产生重复任务');
     await shot('five-results');
-    return {replaced:types,revisions:[saved.revision,repaired.revision],task:history.id,outputs:values,events:events.length};
+    return {replaced:types,revisions:[saved.revision,repaired.revision],task:history.id,outputs:values,events:events.length,margin};
   }
   window.legacyNodesQA={stage:'starting'};
   (async()=>{
@@ -187,6 +198,12 @@
       const form=$('workflow-node-editor');
       assert(![...form.elements.type.options].some(option=>['template','input','review','model','trained','custom'].includes(option.value)),
         '预测的旧卡不能替换成其他旧类型、变量专用卡或第二个入口');
+      DesktopWorkbench.fitCanvas();
+      const zoom=()=>$('desktop-workflow-zoom').textContent;
+      const fitted=zoom();
+      document.querySelector('[data-viewport-action=zoom-out]').click();
+      const manual=zoom();
+      assert(manual!==fitted,'手动缩放未生效');
       change(form.elements.type,'validation');
       const ask=window.confirm;
       try{
@@ -194,6 +211,7 @@
         form.requestSubmit();
       }finally{window.confirm=ask;}
       const replaced=state().graph.nodes.find(node=>node.id==='unknown-old');
+      assert(zoom()===manual,'替换后覆盖手动缩放');
       assert(replaced.data.type==='validation'&&replaced.position.x===310,'替换未保留 ID 与位置');
       assert(replaced.data.legacy.config.lookback===30&&!replaced.data.actualKey,
         '预测卡替换后须保留旧资料且不以旧步骤 ID 指定执行器');
