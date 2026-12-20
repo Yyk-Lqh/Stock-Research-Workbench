@@ -24,8 +24,12 @@ _PREVIEW_FIELDS = (*CITATION_FIELDS, "location", "as_of", "cutoff_at", "expired"
 def receipt_preview(value):
     """Keep references for an authenticated source lookup. Never cache a retrieved passage in a trace."""
     if isinstance(value, dict):
-        if "citation_id" in value and ("document_id" in value or "source_hash" in value) and "text" in value:
-            return {name: value[name] for name in _PREVIEW_FIELDS if name in value}
+        if "citation_id" in value and "text" in value:
+            if "document_id" in value or "source_hash" in value:
+                return {name: value[name] for name in _PREVIEW_FIELDS if name in value}
+            # A mapped hit may contain only the reference and passage. Keep
+            # unrelated business fields, but omit the passage in this preview.
+            return {name: receipt_preview(item) for name, item in value.items() if name != "text"}
         return {name: receipt_preview(item) for name, item in value.items()}
     if isinstance(value, list):
         return [receipt_preview(item) for item in value]

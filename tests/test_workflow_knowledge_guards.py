@@ -78,6 +78,9 @@ class KnowledgeGuardTests(unittest.TestCase):
         self.assertNotIn(text, json.dumps(workflow_knowledge.public_task(debug)))
         self.assertEqual(body["summary"]["lookup.hits"][0]["text"], text)
         self.assertEqual(workflow_knowledge.receipt_preview({"text": text}), {"text": text})
+        partial = {"citation_id": "doc:1", "text": text, "count": 0, "more": False}
+        self.assertEqual(workflow_knowledge.receipt_preview(partial), {"citation_id": "doc:1", "count": 0, "more": False})
+        self.assertEqual(partial["text"], text)
 
     def run_withdrawn(self, flow):
         search = self.kb.search
