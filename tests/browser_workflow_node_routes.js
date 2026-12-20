@@ -513,6 +513,18 @@
     qa.runs.push({kind,revision:flow.revision.slice(0,8),port,source:chosen,skipped:bypass,
       checks:all('[data-route-check]',runtime()).map(el=>({id:el.dataset.routeCheck,matched:el.dataset.matched==='true'})),
       shortCircuit:all('[data-route-skipped]',runtime()).map(el=>el.dataset.routeSkipped)});
+    const merge=logs.find(event=>event.kind==='workflow_aggregate'&&event.step==='merge');
+    assert(merge?.mode==='exclusive'&&merge.binding==='config'&&
+      eq(merge.sources.map(({source,status})=>[source,status]),Object.values(pathPorts).map(id=>[id+'.value',id===chosen?'hit':'omitted'])),
+      '聚合来源状态和实际入口不一致');
+    await view('merge');
+    const sources=one('.workflow-aggregate-receipt',runtime());
+    check(sources?.textContent.includes(chosen+'.value · 已命中')&&bypass.every(key=>sources.textContent.includes(key+'.value · 未命中'))&&
+      !sources.textContent.includes(message),'互斥汇合面板显示本轮来源及未选路径，无重复的输入原文');
+    if(index===0){
+      sources.scrollIntoView({block:'center',behavior:'instant'});
+      await shot(kind+'-aggregate');
+    }
     return {id,logs,value};
   }
   async function oldRecord(flow,kind,original){

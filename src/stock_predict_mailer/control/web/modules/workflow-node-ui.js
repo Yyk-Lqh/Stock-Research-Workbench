@@ -2225,11 +2225,18 @@ window.WorkflowNodeUI = (() => {
     const header=reviewHeading(host,'变量',()=>{append({scope:declared.length?'conversation':'run',value_type:'text',operation:'overwrite'});changed();},'添加赋值规则');
     const add=header.querySelector('button');
     const empty=text(host,'p','添加赋值规则，为本轮或流程对话设置变量。','workflow-data-empty');
+    text(host,'p','按序读取上游并赋值，每个目标限写一次。本轮变量只向下游传递。流程对话变量在整轮成功后一起提交。'+
+      (wired?'只有首条能使用端口连线，移至首条前请先调整连线。':''),'hint');
     const list=text(host,'div','','workflow-data-rows');
     const sync=()=>{
       empty.hidden=rows.length>0;add.disabled=rows.length>=12;
-      rows.forEach(({row,source},index)=>{
+      rows.forEach(({row,source,order,up,down},index)=>{
         row.dataset.configKey='assignments.'+index;
+        order.textContent='第 '+(index+1)+' 条';
+        up.disabled=index<=(wired?1:0);
+        down.disabled=index===rows.length-1 || wired && index===0;
+        up.ariaLabel='上移第 '+(index+1)+' 条赋值规则';
+        down.ariaLabel='下移第 '+(index+1)+' 条赋值规则';
         source.dataset.fieldPath=row.dataset.configKey+'.source';
         source.options[0].textContent=wired && !index?'沿用已连接的变量':'选择参数来源';
       });
@@ -2249,8 +2256,22 @@ window.WorkflowNodeUI = (() => {
         wired && !rows.length?'沿用已连接的变量':'选择参数来源');
       source.dataset.configKey='source';operation.dataset.configKey='operation';scope.dataset.configKey='scope';
       const constant=control(row,'固定值（JSON）','input',item.valueRaw ?? (Object.hasOwn(item,'value')?JSON.stringify(item.value):''));
-      const controls=text(row,'div','','workflow-data-rule-actions');
-      const remove=knowledgeButton(controls,'移除',()=>{rows.splice(rows.indexOf(entry),1);row.remove();sync();changed();});
+      const controls=text(row,'div','','workflow-data-rule-actions actions');
+      const order=text(controls,'small','','hint');
+      const move=delta=>{
+        const index=rows.indexOf(entry), next=index+delta;
+        if(next<(wired?1:0) || next>=rows.length || wired && !index)return;
+        rows.splice(next,0,...rows.splice(index,1));
+        list.insertBefore(row,rows[next+1]?.row || null);
+        sync();changed();
+        (delta<0?down:up).focus();
+      };
+      const up=knowledgeButton(controls,'上移',()=>move(-1)), down=knowledgeButton(controls,'下移',()=>move(1));
+      const remove=knowledgeButton(controls,'移除',()=>{
+        const index=rows.indexOf(entry);
+        rows.splice(index,1);row.remove();sync();changed();
+        ((rows[index] || rows[index-1])?.row.querySelector('select') || add).focus();
+      });
       remove.ariaLabel='移除赋值规则';
       const selectedType=()=>scope.value==='conversation'?(declared.find(spec=>spec.name===target.value)?.type || kind.value):kind.value;
       const syncRow=()=>{
@@ -2266,7 +2287,7 @@ window.WorkflowNodeUI = (() => {
         constant.closest('label').hidden=operation.value!=='set';
         source.updateReferenceTypes(type);updatePicker();
       };
-      const entry={row,source,read(draft){
+      const entry={row,source,order,up,down,read(draft){
         const session=scope.value==='conversation', op=operation.value, id=(session?target.value:name.value).trim();
         const index=rows.indexOf(entry);
         if(!draft && (!/^[A-Za-z_][A-Za-z_0-9]{0,39}$/.test(id) || session && !declared.some(spec=>spec.name===id)))
@@ -3869,18 +3890,32 @@ window.WorkflowNodeUI = (() => {
       const valueType=control(host,'汇合输出类型','select',cfg.value_type || 'text',{...valueTypes,file:types.file,file_list:types.file_list});
       const sources=[], entries=[];
       const sourceList=element('div'), namedList=element('div'), groupList=element('div');
+      const wires=graph.edges.filter(edge=>edge.target===node.id && edge.input==='sources').map(edge=>{
+        const from=graph.nodes.find(item=>item.id===edge.source);
+        return edge.source+'.'+(from?edgeField(from,edge):edge.field || edge.output || 'value');
+      });
+      const wired=text(host,'div','','workflow-aggregate-wires');
+      if(wires.length){
+        text(wired,'p','来源由聚合输入端口决定。仅收集本轮激活的连线，未激活连线不占位。断开全部聚合输入后可编辑原来的配置来源。','hint');
+        const items=text(wired,'ol','');
+        for(const ref of wires)text(items,'li',ref+' · '+(refs.find(item=>item.ref===ref)?.label || '失效来源'));
+      }
       host.append(sourceList,namedList,groupList);
       editableRows(sourceList,'聚合来源',cfg.sources || [],(row,ref)=>{
         const picker=dataSource(row,'上游变量',refs,ref,canGroup()?valueType.value:undefined);
         picker.field.refreshPicker=picker.update;picker.update();
         return ()=>picker.field.value;
-      },()=>'',12,sources,ref=>refs.find(item=>item.ref===ref)?.label || ref || '选择来源');
+      },()=>'',12,sources,ref=>refs.find(item=>item.ref===ref)?.label || ref || '选择来源',false,{
+        index:(box,i)=>box.querySelector('select[data-reference]').dataset.fieldPath='sources.'+i
+      });
       editableRows(namedList,'命名来源',cfg.entries || [],(row,item)=>{
         const name=control(row,'结果键','input',item.name);
         name.maxLength=40;name.dataset.configKey='entries';
         const picker=dataSource(row,'上游变量',refs,item.source);picker.update();
         return ()=>({name:name.value.trim(),source:picker.field.value});
-      },()=>({name:'',source:''}),12,entries,item=>item.name || '命名来源');
+      },()=>({name:'',source:''}),12,entries,item=>item.name || '命名来源',false,{
+        index:(box,i)=>box.querySelector('select[data-reference]').dataset.fieldPath='entries.'+i+'.source'
+      });
       const groupEditor=aggregateGroupEditor(groupList,configRows(cfg.groups),refs,()=>valueType.value);
       const empty=control(host,'缺失的来源','select',cfg.empty,{omit:'省略',null:'保留 null',error:'报错'});
       const grouped=checkbox(host,'聚合分组',legacyMode==='groups');
@@ -3898,7 +3933,8 @@ window.WorkflowNodeUI = (() => {
         valueType.closest('label').hidden=!canGroup() || isGrouped();
         empty.closest('label').hidden=canGroup();
         grouped.closest('label').hidden=!canGroup();
-        sourceList.hidden=mode.value==='object' || isGrouped();
+        wired.hidden=!wires.length || mode.value==='object' || isGrouped();
+        sourceList.hidden=!wired.hidden || mode.value==='object' || isGrouped();
         namedList.hidden=mode.value!=='object';
         groupList.hidden=!isGrouped();
         for(const source of sourceList.querySelectorAll('select[data-reference]')) {
@@ -3910,7 +3946,7 @@ window.WorkflowNodeUI = (() => {
           '未执行的来源按缺失规则处理。0、false 和空列表均保留。';
       };
       grouped.addEventListener('input',()=>{
-        if(isGrouped())groupEditor.enable(sources[0](true).filter(Boolean));
+        if(isGrouped())groupEditor.enable(wires.length?[...new Set(wires)]:sources[0](true).filter(Boolean));
         update();
       });
       update();mode.addEventListener('input',update);valueType.addEventListener('input',update);

@@ -2597,6 +2597,43 @@ window.DesktopWorkbench = (() => {
       row.append(line.slice(start));
     }
   }
+  function aggregateDetails(host,event) {
+    if(event?.selected)return agentRunData(host,'各组命中来源',event.selected,true);
+    if(!Array.isArray(event?.sources))return;
+    const section=nodeSection(host,'本轮聚合来源');
+    section.classList.add('workflow-aggregate-receipt');
+    const mode={exclusive:'互斥汇合',list:'列表收集',object:'命名对象'}[event.mode];
+    const status={hit:'已命中',inactive:'连线未激活',omitted:'未命中，已省略',null:'未命中，保留 null'};
+    text(section,'p',mode+' · '+(event.binding==='port'?'按端口连线':'按配置来源'),'hint');
+    section.append(terms(event.sources.map(({name,source,status:state},index)=>[name || '来源 '+(index+1),source+' · '+status[state]])));
+  }
+
+  function assignmentDetails(host,events,record) {
+    const operations={overwrite:'覆盖',reset:'恢复默认值',set:'设置固定值',append:'追加列表'};
+    const rules=events.findLast(event=>event.kind==='workflow_assign')?.rules;
+    if(rules?.length){
+      const section=nodeSection(host,'本轮赋值顺序');
+      section.classList.add('workflow-assignment-receipt');
+      section.append(terms(rules.map(({name,scope,type,operation,source},index)=>[
+        (index+1)+' · '+name,[scope==='run'?'本轮新变量':'流程对话',NodeUI.types[type] || type,
+          operations[operation],source].filter(Boolean).join(' · ')])));
+    }
+    const sessionEvents=events.filter(event=>event.kind==='workflow_session');
+    for(const event of new Map(sessionEvents.map(event=>[event.name || '',event])).values()){
+      const initial=sessionEvents.find(row=>row.name===event.name && ['staged','temporary'].includes(row.status));
+      const replacement=event.status==='staged' && record.events.find(row=>row.kind==='workflow_session' &&
+        row.name===event.name && row.previous_step===event.step);
+      const pending=['submitted','working','input-required'].includes(record.value.status.state);
+      const status={read:'已读取会话快照',temporary:'临时运行',committed:'已提交',rejected:'提交失败',
+        staged:replacement?'后续节点已更新 · '+replacement.step:pending?'等待提交':'本轮未提交此值'}[event.status];
+      const prior=initial?.previous_step?'暂存自 '+initial.previous_step:
+        initial?.revision!=null?'入口快照 v'+initial.revision:initial?.status==='temporary'?'临时快照':null;
+      const version=event.status==='committed'?'v'+event.revision:event.revision;
+      nodeSection(host,'会话变量').append(terms([['变量',event.name || event.names],['赋值前',prior],
+        ['操作',operations[event.operation]],['状态',status],['会话版本',version],['错误',event.code]]));
+    }
+  }
+
   function renderNodeRuntime(node) {
     const host=$('desktop-node-runtime');
     const archive=showingRun(), value=shownTask();
@@ -2726,8 +2763,7 @@ window.DesktopWorkbench = (() => {
             })));
           }else agentRunData(host,'提取记录',{files:document.files},true);
         }
-        const aggregate=events.findLast(event=>event.kind==='workflow_aggregate');
-        if(aggregate)agentRunData(host,'各组命中来源',aggregate.selected,true);
+        aggregateDetails(host,events.findLast(event=>event.kind==='workflow_aggregate'));
         const list=events.findLast(event=>event.kind==='workflow_list');
         if(list){
           const {kind,seq,timestamp,step,...details}=list;
@@ -2874,13 +2910,7 @@ window.DesktopWorkbench = (() => {
       ['提取方式',{json:'JSON 解析',model:'模型提取'}[extraction.strategy]],['已提取',extraction.extracted],
       ['使用默认值',extraction.defaulted],['待补齐',extraction.missing],['校验失败',extraction.invalid],
       ['未声明字段',extraction.unexpected || null]]));
-    const sessionEvents=events.filter(event=>event.kind==='workflow_session');
-    for(const session of new Map(sessionEvents.map(event=>[event.name || '',event])).values()){
-      const status={read:'已读取会话快照',temporary:'临时运行',committed:'已提交',rejected:'提交失败',
-        staged:['submitted','working'].includes(taskStatus)?'等待提交':'本轮未提交此值'}[session.status];
-      nodeSection(host,'会话变量').append(terms([['变量',session.name || session.names],['状态',status],
-        ['操作',{overwrite:'覆盖',reset:'恢复默认值',set:'设置固定值',append:'追加列表'}[session.operation]],['会话版本',session.revision],['错误',session.code]]));
-    }
+    assignmentDetails(host,events,record);
     const rounds=events.filter(event=>event.kind==='workflow_subgraph_round').sort((a,b)=>a.index-b.index);
     const stopped=events.findLast(event=>event.kind==='workflow_subgraph_stop');
     if(rounds.length || stopped){

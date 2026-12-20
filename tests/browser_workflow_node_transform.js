@@ -203,6 +203,14 @@
       }
       pick(control('搜索上游变量',row),rule.source,i===0?'calc.positive':'calc.retained');
     }
+    const original=rowControls();
+    reveal(control('上移第 3 条赋值规则',original[2])).click();
+    check(rowControls()[1]===original[2]&&control('上游变量',original[2]).value===writes[2].source&&
+      control('上游变量',original[2]).dataset.fieldPath==='assignments.1.source'&&
+      control('上游变量',original[1]).dataset.fieldPath==='assignments.2.source',
+      '上移保持控件与参数，诊断路径跟随新位置');
+    reveal(control('下移第 2 条赋值规则',original[2])).click();
+    assert(rowControls().every((row,i)=>row===original[i]),'下移后原顺序没有恢复');
     apply();
     check(eq(config('write').assignments,writes),'按序保存会话列表追加、布尔覆盖和本轮数值覆盖，来源按类型过滤');
     await shot('assignment-settings');
@@ -449,6 +457,8 @@
       '受限代码只执行一次，模板从命名列表和布尔值渲染正确内容');
     if(sample<2)observe(qa.previews[sample]===result('render').value,'正式渲染结果与编辑器预览逐字相同');
     const updates=writes.slice(0,2).map(rule=>[rule.name,rule.operation]);
+    observe(eq(evidence('workflow_assign','write')?.rules,writes.map(({value_type,...rule})=>({...rule,type:value_type}))),
+      '赋值明细依次记录目标、来源、操作和类型，不附加会话值');
     observe(eq(writesInLog.map(e=>[e.name,e.operation,e.status,e.revision]),[
       ...updates.map(row=>[...row,'staged',revision-1]),...updates.map(row=>[...row,'committed',revision])])&&
       eq(result('write'),{queue:mask,last:mask,latest:score}),'两条会话规则按序一次提交，本轮值不入库且保留类型');
@@ -513,7 +523,10 @@
       await view(before.logs,'filter',['列表处理','first_record','last_record'],'list-proof');
       await view(before.logs,'calc',['数据处理','leading','positive','retained'],'code-proof');
       await view(before.logs,'render',expected(round).updated.note.split('\n'),'template-proof');
-      await view(before.logs,'write',['会话变量','追加列表','覆盖','已提交','会话版本'],'assign-proof');
+      await view(before.logs,'write',['会话变量','追加列表','覆盖','已提交','会话版本','本轮赋值顺序',
+        '入口快照 v'+(round.version-1),'本轮新变量','calc.leading'],'assign-proof');
+      check(all('.workflow-assignment-receipt dt',runtime()).every((dt,i)=>dt.textContent.endsWith(writes[i].name))&&
+        all('.workflow-assignment-receipt dd',runtime()).length===3,'赋值顺序回放包含三条来源和作用域');
       await view(before.logs,'merge',['各组命中来源','write.latest','write.queue','write.last','render.output'],'group-proof');
     }
     check(eq(before,await inspect(flow,id,round)),'重放'+round.message+'不新增提交或重算旧结果');
