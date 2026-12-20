@@ -82,9 +82,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     elif kind == "forecast":
         workflow_tools.check_forecast_facts(state)
         forecast = state["forecast"] = register_forecast(engine.store, progress.tid, p, request["evaluation_definition"])
-        progress.emit("forecast", step=key, label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
-                      forecast_record_id=forecast["record"]["integrity_id"],
-                      created=forecast["created"])
+        progress.emit("forecast", step=key, label="事前预测已归档", **workflow_tools.forecast_receipt(forecast))
     elif kind == "database":
         config = data["config"]
         result = database_query(engine.store, request, config)
@@ -308,6 +306,8 @@ def _join(upstream, alternatives, kind):
 
 
 def _node_summary(kind, state):
+    if kind in ("input", "validation"):
+        return {**summary(state), "material": workflow_tools.material_summary(state)}
     if kind == "forecast" and state.get("forecast"):
         forecast = state["forecast"]
         return {"forecast_id": forecast["record"]["forecast_id"], "created": forecast["created"]}

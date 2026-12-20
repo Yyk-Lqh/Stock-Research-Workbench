@@ -126,6 +126,38 @@ class PredictionChainTests(unittest.TestCase):
         with self.store.db() as con:
             self.assertEqual(con.execute("SELECT COUNT(*) FROM tasks").fetchone(), before)
 
+    def test_material_preflight_checks_the_cutoff_without_running_or_returning_values(self):
+        url = "/api/workflows/predictions/validate"
+        chart = self.context.pop("chart_data")
+        fact = self.context["facts"][0]
+        fact["value"] = "nonpublic-evidence"
+        body = {"prediction": self.p, "evaluation_definition": self.definition, "context": self.context, "chart_data": chart}
+        with (
+            patch.object(ForecastArchive, "register", side_effect=AssertionError),
+            patch.object(self.engine.models, "generate", side_effect=AssertionError),
+            patch.object(self.engine.mcp, "call", side_effect=AssertionError),
+            patch.object(self.engine, "notify_many", side_effect=AssertionError),
+        ):
+            accepted = self.client.post(url, headers=MODE, json=body).raise_for_status().json()
+            data = accepted["material"]
+            self.assertTrue(accepted["valid"] and data["has_definition"])
+            self.assertEqual((data["facts"], data["sources"], data["latest_available_at"]), (1, 1, self.p["generated_at"]))
+            self.assertEqual(data["series"], {"observed": 8, "backtest": 4, "forecast": 1})
+            self.assertNotIn(fact["value"], str(data))
+            fact["available_at"] = (self.cutoff + timedelta(microseconds=1)).isoformat()
+            for request in (body, {**body, "evaluation_definition": None, "historical": True}):
+                error = self.client.post(url, headers=MODE, json=request).json()["error"]
+                self.assertEqual((error["code"], error["field"]), ("FORECAST_FUTURE_DATA", "context.facts.0.available_at"))
+            body["evaluation_definition"] = None
+            self.assertTrue(self.client.post(url, headers=MODE, json=body).json()["valid"])
+            for forbidden in ({"notify": False}, {"tools": []}, {"historical": "false"}):
+                self.assertEqual(self.client.post(url, headers=MODE, json={**body, **forbidden}).status_code, 400)
+            self.assertEqual(self.client.post(url, headers={**MODE, "X-Memory-Key": "invalid"}, json=body).status_code, 403)
+            self.assertEqual(self.client.post(url, headers={"X-Analysis-Mode": "standard"}, json=body).status_code, 403)
+        with self.store.db() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM tasks").fetchone(), (0,))
+        self.assertFalse((self.store.root / "analysis").exists())
+
     def test_system_prediction_replays_one_archive_one_report_and_one_simulated_delivery(self):
         self.disclosures()
         payload = dict(self.system_request(), knowledge_query="DemoClause", knowledge_to_model=True)
@@ -184,6 +216,16 @@ class PredictionChainTests(unittest.TestCase):
         self.assertEqual(record["definition"]["target_at"], self.definition["target_at"])
         self.assertEqual([(e["created"], e["forecast_id"], e["forecast_record_id"]) for e in events if e["kind"] == "forecast"],
                          [(True, record["forecast_id"], record["integrity_id"])])
+        materials = [e["summary"]["material"] for e in events if "material" in (e.get("summary") or {})]
+        self.assertEqual(len(materials), 2)
+        self.assertEqual(materials[0], materials[1])
+        self.assertEqual((materials[0]["facts"], materials[0]["series"]), (0, {}))
+        archived = next(e for e in events if e["kind"] == "forecast")
+        self.assertEqual(archived["registered_at"], record["registered_at"])
+        self.assertEqual(archived["generated_at"], self.p["generated_at"])
+        self.assertEqual(archived["reference_available_at"], self.definition["reference"]["available_at"])
+        for field in ("target_at", "timezone", "metric", "unit"):
+            self.assertEqual(archived[field], self.definition[field])
         self.assertEqual(analysis["facts"], self.context["facts"])
         self.assertEqual(analysis["prediction"]["direction"], "up")
         self.assertEqual([(c["role"], c["code"]) for c in result["conflicts"]], [("prediction", "MODEL_DOWN")])
@@ -365,6 +407,7 @@ class PredictionChainTests(unittest.TestCase):
         delivery.assert_not_called()
         self.assertEqual(task["status"]["state"], "failed")
         self.assertEqual(task["metadata"]["error"]["code"], "FORECAST_FUTURE_DATA")
+        self.assertEqual(task["metadata"]["error"]["field"], "context.facts.0.available_at")
         events = self.events(task)
         self.assertEqual([event["step"] for event in events if event["kind"] == "step" and event["status"] == "failed"],
                          ["tools"])

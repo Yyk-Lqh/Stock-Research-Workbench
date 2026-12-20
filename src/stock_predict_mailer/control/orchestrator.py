@@ -953,6 +953,7 @@ class Orchestrator:
 
     async def analyze(self, tid, request, settings, budget, progress):
         from .workflow_runtime import summary
+        from .workflow_tools import forecast_receipt, material_summary
 
         p, c = request["prediction"], request["context"]
         forecast = None
@@ -990,20 +991,21 @@ class Orchestrator:
                      "model": profile.get("model"), "model_id": mid, "native_reasoning_effort": native}
         progress.emit("plan", label=f"{subject} · {focus}计划", execution=execution,
                       steps=[{"id": key, "label": label} for key, label in plan])
+        material = {"request": request, "facts": facts, "series": series}
+        preview = material_summary(material)
         progress.emit("step", step="input", status="completed", label="已读取预测资料",
-                      summary={"synthetic": p["synthetic"], "confidence": p["confidence"], "source": p["model_version"]})
+                      summary={"synthetic": p["synthetic"], "confidence": p["confidence"], "source": p["model_version"],
+                               "material": preview})
         with progress.step("validate", f"校验 {subject} 未来 {p['horizon']['value']} {p['horizon']['unit']} 的预测结果"):
             prediction(p)
             context(c, p["subject"])
         progress.emit("node_result", step="validate", label="资料校验输出摘要", status="completed",
-                      summary=summary({"request": request, "facts": facts, "series": series}))
+                      summary={**summary(material), "material": preview})
         if request.get("evaluation_definition") is not None:
             with progress.step("forecast", "归档本次预测与事前评价定义"):
                 check_forecast_facts({"request": request, "facts": facts})
                 forecast = register_forecast(self.store, progress.tid, p, request["evaluation_definition"])
-            progress.emit("forecast", step="forecast", label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
-                          forecast_record_id=forecast["record"]["integrity_id"],
-                          created=forecast["created"])
+            progress.emit("forecast", step="forecast", label="事前预测已归档", **forecast_receipt(forecast))
         budget.check()
         knowledge_result = None
         cutoff_note = None

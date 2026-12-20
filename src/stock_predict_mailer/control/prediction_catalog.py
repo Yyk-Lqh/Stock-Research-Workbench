@@ -269,6 +269,27 @@ def prepare_basis(store, owner, raw_prediction, raw_definition):
     return predicted, basis, receipt
 
 
+def validate_material(store, owner, body):
+    """Read-only preview. Task admission and later tool enrichment recheck their own inputs."""
+    from ..agent_service.charts import chart_data
+    from ..agent_service.contracts import FieldError, context, keys
+    from .workflow_tools import check_forecast_facts, material_summary
+
+    keys(body, ("prediction",), ("evaluation_definition", "context", "chart_data", "historical"))
+    historical = body.get("historical", False)
+    if type(historical) is not bool:
+        raise FieldError("historical", "历史口径标记须为布尔值")
+    p, basis, _ = prepare_basis(store, owner, body["prediction"], body.get("evaluation_definition"))
+    if not {"context", "chart_data", "historical"}.intersection(body):
+        return {"valid": True}
+    facts = (context(body.get("context"), p["subject"]) or {}).get("facts", [])
+    state = {"request": {"prediction": p, "evaluation_definition": basis},
+             "facts": facts, "series": chart_data(body.get("chart_data"), p)}
+    if basis or historical:
+        check_forecast_facts(state)
+    return {"valid": True, "material": material_summary(state)}
+
+
 def reusable(store, owner):
     """Only return valid prediction inputs from the owner's recent professional runs."""
     from .modes import PROFESSIONAL, TASK_MODE_SQL

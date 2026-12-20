@@ -18,6 +18,33 @@ def _prediction(engine, state):
                                             "confidence")}, value["confidence"] is not None
 
 
+def material_summary(state):
+    """Summarize validated inputs without echoing raw observations or document text."""
+    request = state["request"]
+    p, facts = request["prediction"], state["facts"]
+    data = state.get("series") or {}
+    return {
+        "subject": p["subject"], "model_version": p["model_version"], "horizon": p["horizon"],
+        "synthetic": p["synthetic"], "generated_at": p["generated_at"], "valid_until": p["valid_until"],
+        "facts": len(facts), "sources": len({item["source"] for item in facts}),
+        "latest_available_at": max((item["available_at"] for item in facts), default=None),
+        "unit": data.get("unit"), "series": {k: len(v["points"]) for k, v in data.get("series", {}).items()},
+        "has_definition": request.get("evaluation_definition") is not None,
+    }
+
+
+def forecast_receipt(forecast):
+    record = forecast["record"]
+    definition = record["definition"]
+    return {
+        "forecast_id": record["forecast_id"], "forecast_record_id": record["integrity_id"],
+        "created": forecast["created"], "registered_at": record["registered_at"],
+        "generated_at": record["prediction"]["generated_at"], "model_version": record["prediction"]["model_version"],
+        "target_at": definition["target_at"], "metric": definition["metric"], "unit": definition["unit"],
+        "timezone": definition["timezone"], "reference_available_at": definition["reference"]["available_at"],
+    }
+
+
 def _facts(engine, state):
     facts = state["facts"]
     return {
