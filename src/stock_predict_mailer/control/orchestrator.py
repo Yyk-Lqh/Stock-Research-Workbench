@@ -1252,10 +1252,11 @@ class Orchestrator:
         analysis["analysis_id"] = identity({k: v for k, v in analysis.items() if k != "analysis_id"})
         with progress.step("report", "校验并保存分析报告"):
             validate_analysis(analysis)
-            folder = save_report(self.store.root, analysis)
+            report_receipt = {}
+            save_report(self.store.root, analysis, receipt=report_receipt)
             if cid:
                 self.memory.checkpoint(owner, cid, completed_step="report", analysis_id=analysis["analysis_id"])
-        progress.emit("report", step="report", label="分析报告已保存",
+        progress.emit("report", step="report", label="分析报告已保存", report_sha256=report_receipt["report_sha256"],
                       preview={"inferences": analysis["inferences"], "risks": analysis["risks"], "limitations": analysis["limitations"]})
         mail = None
         if request["notify"]:
@@ -1267,10 +1268,12 @@ class Orchestrator:
                 mail = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
                 progress.emit("mail", step="mail", label=exc.message, status=mail["status"], code=exc.code)
         return {"analysis": analysis, "children": children, "conflicts": conflicts, "usage": budget.snapshot(),
-                "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
+                "execution": execution, "mail": mail, **report_receipt, "knowledge": knowledge_result}
 
-    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail", expected=None):
+    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail", expected=None, reviewed=None):
         options = {"expected": expected} if expected else {}
+        if reviewed is not None:
+            options["reviewed"] = reviewed
         if len(recipients) == 1:
             return await self.notify(analysis, recipients[0], budget, progress, step=step, **options)
         deliveries = []
@@ -1285,9 +1288,9 @@ class Orchestrator:
         return {"status": next(iter(statuses)) if len(statuses) == 1 else "partial",
                 "recipients": recipients, "deliveries": deliveries}
 
-    async def notify(self, analysis, recipient, budget, progress, *, step="mail", expected=None):
+    async def notify(self, analysis, recipient, budget, progress, *, step="mail", expected=None, reviewed=None):
         def enqueue(service, profile=None):
-            return service.enqueue(analysis, recipient, mcp_profile=profile)
+            return service.enqueue(analysis, recipient, mcp_profile=profile, reviewed=reviewed)
 
         return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue,
                                   analysis=analysis, step=step, expected=expected)

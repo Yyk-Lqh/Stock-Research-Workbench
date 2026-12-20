@@ -53,6 +53,7 @@ def summary(state):
         **({"chart_renderer": charts[0]["renderer"]} if charts and "renderer" in charts[0] else {}),
         **({"report_renderer": analysis["report_renderer"]} if "report_renderer" in analysis else {}),
         "analysis_id": analysis.get("analysis_id") if state.get("report") else None,
+        **({"report_sha256": state["report_receipt"]["report_sha256"]} if "report_receipt" in state else {}),
         "mail_status": (state.get("mail") or {}).get("status"),
     }
 
@@ -181,7 +182,8 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             if debug:
                 render(analysis)
             else:
-                state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
+                state["report_receipt"] = {}
+                save_report(engine.store.root, analysis, receipt=state["report_receipt"])
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
         state["mail"] = await prediction_review.deliver(engine, state["analysis"], request, budget, progress, key)
@@ -387,5 +389,5 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
                 "usage": budget.snapshot()}
     if result is None or not result.get("report"):
         raise ServiceError("WORKFLOW_NO_REPORT", "本次分支没有生成报告，请检查报告节点的上游条件")
-    return {"analysis": result["analysis"], "report_path": result["report_path"], "children": [], "conflicts": result.get("conflicts", []),
+    return {"analysis": result["analysis"], **result["report_receipt"], "children": [], "conflicts": result.get("conflicts", []),
             "usage": budget.snapshot(), "mail": result.get("mail"), "knowledge": result.get("knowledge")}

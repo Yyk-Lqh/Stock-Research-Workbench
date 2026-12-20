@@ -19,7 +19,7 @@ from cryptography.fernet import InvalidToken
 
 from ..agent_service.contracts import ServiceError, decode
 from ..agent_service.mail import MailService
-from ..agent_service.reporting import render
+from ..agent_service.reporting import saved_report
 from ..naming import env
 from ..operations.components import Component
 from ..plugins.errors import PluginError
@@ -162,12 +162,14 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
             pass  # Request bodies, tokens, tool text and provider errors never enter logs.
 
         def output(self, value, status=200, content_type="application/json; charset=utf-8", cookie=False,
-                   browser_key=None):
+                   browser_key=None, report_source=None):
             raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode() if isinstance(value, (dict, list)) else value
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
+            if report_source:
+                self.send_header("X-Report-Source", report_source)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             if cookie:
@@ -1014,9 +1016,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         if result.get("workflow_debug"):
                             raise ServiceError("NOT_READY", "单节点调试只提供运行记录")
                         if parts[3] == "report":
-                            html = (render(result["analysis"])[1].encode() if "analysis" in result
-                                    else render_workflow_report(store, task, result))
-                            self.output(html, content_type="text/html; charset=utf-8")
+                            if "analysis" in result:
+                                html, source = saved_report(store.root, result)
+                            else:
+                                html, source = render_workflow_report(store, task, result), None
+                            self.output(html, content_type="text/html; charset=utf-8", report_source=source)
                         elif parts[3] == "analysis":
                             if "analysis" not in result:
                                 raise ServiceError("NOT_READY", "该任务只提供工作流输出和运行记录")

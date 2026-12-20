@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from email import policy
 from email.message import EmailMessage
@@ -22,6 +23,33 @@ from ..core import Config, atomic_write, digest
 from ..delivery import address, process_lock
 from . import bindings
 from .transports import FileTransport, SMTPTransport
+
+
+@dataclass(frozen=True)
+class ReviewedReport:
+    analysis_id: str
+    delivery: tuple
+    text: str
+    html: str
+    images: tuple[bytes, ...]
+    mcp_content: tuple | None
+
+    def fingerprint(self):
+        return identity([self.analysis_id, self.delivery, self.text, self.html,
+                         [digest(png) for png in self.images], self.mcp_content])
+
+
+def report_changed():
+    return ServiceError("REPORT_CHANGED", "报告正文、图表或邮件排版已变化，本次未投递，请重新运行并复核")
+
+
+def _review_parts(payload):
+    """Ignore generated dates and MIME boundaries, retain the envelope and ordered mail parts."""
+    mail = BytesParser(policy=policy.default).parsebytes(payload)
+    headers = [mail.get_all(key, []) for key in ("From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Message-ID")]
+    parts = [(item.get_content_type(), item.get_content_charset(), item.get_content_disposition(),
+              item.get_filename(), item.get("Content-ID"), item.get_payload(decode=True)) for item in mail.walk()]
+    return headers, parts
 
 
 class MailCore:
@@ -89,16 +117,39 @@ class MailCore:
         with self.db() as con:
             return [dict(row) for row in con.execute(query, params)]
 
-    def enqueue(self, analysis, recipient, *, mcp_profile=None):
+    def _delivery(self):
+        return (self.settings.get("transport", "file"), self.settings.get("chart_delivery", "inline"),
+                self.settings.get("sender"), self.settings.get("sender_name", ""))
+
+    def prepare_review(self, analysis, original, plain):
+        """Bind all mail parts before approval and reuse exactly the verified bytes at send time."""
+        report = render(analysis)
+        if report[0].encode() != plain or report[1].encode() != original:
+            raise report_changed()
+        delivery = self._delivery()
+        text, html = render(analysis, self.timezone, charts="cid" if delivery[1] == "inline" else "attachment")
+        if text != report[0]:
+            raise report_changed()
+        return ReviewedReport(analysis["analysis_id"], delivery, text, html,
+                              tuple(chart_png(chart) for chart in analysis.get("charts", ())),
+                              ("预测分析报告", *report) if delivery[0] == "mcp" else None)
+
+    def enqueue(self, analysis, recipient, *, mcp_profile=None, reviewed=None):
         validate_analysis(analysis, self.analysis_settings)
         if "input_evidence" in analysis:
             persist(self.workspace, analysis["input_evidence"])
         chart_delivery = self.settings.get("chart_delivery", "inline")
         subject = "预测分析报告" + (" [MOCK]" if analysis["prediction"]["synthetic"] else "")
-        text, html = render(analysis, self.timezone, charts="cid" if chart_delivery == "inline" else "attachment")
-        mcp_content = ("预测分析报告", *render(analysis)) if mcp_profile else None
+        if reviewed is not None:
+            if reviewed.delivery != self._delivery() or reviewed.analysis_id != analysis["analysis_id"]:
+                raise report_changed()
+            text, html, mcp_content = reviewed.text, reviewed.html, reviewed.mcp_content
+        else:
+            text, html = render(analysis, self.timezone, charts="cid" if chart_delivery == "inline" else "attachment")
+            mcp_content = ("预测分析报告", *render(analysis)) if mcp_profile else None
         return self._enqueue(analysis, analysis["analysis_id"], recipient, subject, text, html,
-                             charts=analysis.get("charts", ()), mcp_profile=mcp_profile, mcp_content=mcp_content)
+                             charts=analysis.get("charts", ()), mcp_profile=mcp_profile, mcp_content=mcp_content,
+                             reviewed=reviewed)
 
     def enqueue_workflow(self, run, recipient, text, synthetic, *, mcp_profile=None):
         subject = "股票综合研究" + (" [MOCK]" if synthetic else "")
@@ -108,7 +159,7 @@ class MailCore:
                              kind="workflow", mcp_profile=mcp_profile, mcp_content=(subject, text, html))
 
     def _enqueue(self, record, source, recipient, subject, text, html, *, charts=(), kind="analysis",
-                 mcp_profile=None, mcp_content=None):
+                 mcp_profile=None, mcp_content=None, reviewed=None):
         try:
             recipient, sender = address(recipient), address(self.settings["sender"])
         except ValueError:
@@ -132,7 +183,8 @@ class MailCore:
                     metadata = bindings.unpack(con.execute("SELECT * FROM mail_binding WHERE message_id=?", (message_id,)).fetchone())
                     if metadata is not None:
                         self._verify_binding(dict(existing), metadata, frozen_profile)
-                    return self.public(dict(existing))
+                    if reviewed is None:
+                        return self.public(dict(existing))
                 msg = EmailMessage(policy=policy.SMTP)
                 msg["From"], msg["To"], msg["Message-ID"] = formataddr((sender_name, sender)), recipient, f"<{message_id}@stock-predict-mailer.local>"
                 msg["Date"] = formatdate(localtime=False)
@@ -140,21 +192,26 @@ class MailCore:
                 msg.set_content(text)
                 msg.add_alternative(html, subtype="html")
                 for idx, chart in enumerate(charts):
-                    png = chart_png(chart)
+                    png = reviewed.images[idx] if reviewed is not None else chart_png(chart)
                     if chart_delivery == "inline":
                         msg.get_payload()[-1].add_related(png, maintype="image", subtype="png",
                                                          cid=f"<chart-{idx}@stock-predict-mailer.local>", disposition="inline")
                     else:
                         msg.add_attachment(png, maintype="image", subtype="png", filename=f"analysis-chart-{idx + 1}.png")
                 payload = msg.as_bytes()
-                atomic_write(self.workspace / "agent-outbox" / f"{message_id}.eml", payload)
-                con.execute("INSERT INTO mail VALUES (?,?,?,?,'pending',0,?,NULL,?,?)",
-                            (message_id, recipient, sender, transport, utcnow().isoformat(), digest(payload),
-                             json.dumps(record, ensure_ascii=False, allow_nan=False)))
                 request = None
                 if transport == "mcp":
                     mcp_subject, mcp_text, mcp_html = mcp_content
                     request = {"recipient": recipient, "subject": mcp_subject, "text": mcp_text, "html": mcp_html, "idempotency_key": message_id}
+                if existing:
+                    frozen = self.payload(dict(existing), metadata)
+                    if _review_parts(frozen) != _review_parts(payload) or (metadata or {}).get("request") != request:
+                        raise report_changed()
+                    return self.public(dict(existing))
+                atomic_write(self.workspace / "agent-outbox" / f"{message_id}.eml", payload)
+                con.execute("INSERT INTO mail VALUES (?,?,?,?,'pending',0,?,NULL,?,?)",
+                            (message_id, recipient, sender, transport, utcnow().isoformat(), digest(payload),
+                             json.dumps(record, ensure_ascii=False, allow_nan=False)))
                 self._put_binding(con, dict(con.execute("SELECT * FROM mail WHERE id=?", (message_id,)).fetchone()),
                                   {"kind": "mcp" if transport == "mcp" and kind == "analysis" else kind, "principal": "", "source_id": None,
                                    "report_id": None, "source_record": None, "profile": frozen_profile, "request": request})

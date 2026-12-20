@@ -81,6 +81,11 @@ CASES = {
     "60-node-upgrade": "test_workflow_node_legacy.LegacyNodeTests.test_upgraded_named_output_preserves_original_run_and_pinned_trigger",
     "61-node-legacy": "test_workflow_node_legacy.LegacyNodeTests.test_unmapped_cards_remain_drafts_until_explicit_replacement_and_reopen",
     "62-node-template": "test_workflow_template_preview.TemplatePreviewTests.test_preview_matches_saved_run_for_loops_aliases_escaping_and_explicit_references",
+    "63-node-renderers": "test_workflow_node_renderers.PredictionRendererTests.test_report_revisions_reopen_original_artifacts_without_rerunning_plugins_or_mail",
+    "64-node-review-artifacts": "test_workflow_node_renderers.PredictionRendererTests.test_review_and_simulated_delivery_keep_the_same_archived_report_and_charts",
+    "65-node-queue": "test_workflow_node_renderers.PredictionRendererTests.test_approval_blocks_stale_pending_mail_without_overwriting_the_queue",
+    "66-node-roles": "test_workflow_node_renderers.PredictionRendererTests.test_role_review_keeps_disagreement_failed_evidence_and_uncertainty_out_of_facts",
+    "67-node-context": "test_workflow_node_renderers.PredictionRendererTests.test_context_timeout_retries_only_within_policy_and_never_invents_facts",
 }
 
 
