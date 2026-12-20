@@ -58,7 +58,7 @@
 $env:PYTHONPATH="$PWD\src;$PWD\tests"
 $env:TMP=$env:TEMP="$PWD\.tmp"
 $p=".venv/Scripts/python.exe"
-$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+$B="$HOME/.agents/skills/gstack/browse/dist/browse.exe"
 & $p -m unittest -v test_workflow_replay_integrity test_workflow_revision_runs test_export_integrity test_openapi_mapping test_tool_authorization test_role_cost test_agent_review test_knowledge_point_in_time test_memory_point_in_time test_workflow_joint_review test_workflow_trigger_business test_workflow_trigger_integrity
 & $p scripts/run_workflow_browser.py --browse $B --case workflow-replay --case joint-review --case knowledge-time --case finance-context-mcp
 ```

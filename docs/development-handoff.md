@@ -1,5 +1,17 @@
 # 工作台交接与验收 · 2026-12-20
 
+## 12 月 20 日合并前核对
+
+本轮从 `1b7fd5e` 起保留两批提交。第一批到 `be05a8f`，第二批到 `118f391`。下文的本机路径、未推送状态、场景数及耗时均为各阶段原始记录。
+
+本次在专业节点版本上补回了[预测文件校验](random-forest-integration.md)、[模型选择恢复](analysis-composer.md)、[预测详情刷新](forecast-console.md)、[评估中断后的回执核对](observation-preview.md)与[桌面调用记录说明](tool-history-desktop.md)。原有 110 个浏览器场景之外，新增以下 5 项。若 gstack 安装在其他位置，请将 `--browse` 指向实际的可执行文件。
+
+```powershell
+$B = "$HOME/.agents/skills/gstack/browse/dist/browse.exe"
+python scripts/run_workflow_browser.py --browse $B --case console-rejected-save --case prediction-import --case model-recovery --case evaluation-recovery --case forecast-detail-refresh
+node tests/test_workflow_diagnostics.cjs
+```
+
 ## 专业节点专项验收交接 · 2026-12-20
 
 代码在独立克隆的 `codex/professional-node-upgrade`，从 `be05a8f` 接续，功能和测试截至 `4c53e73`。参见[最终验收](professional-node-acceptance.md)、[32 项矩阵](professional-node-matrix.md)和[运行记录的判读](professional-workflow.md)。本机的 `.tmp/专业节点验收索引.html` 可按节点名、类型、场景或分辨率查找原始证据，旁边有同名 Markdown。文件仅在验收机上提供，仓库不包含试用库、密钥或截图。
@@ -86,17 +98,17 @@ $env:PYTHONIOENCODING="utf-8"
 $env:TMP=$env:TEMP="$PWD\.tmp"
 $p=".venv/Scripts/python.exe"
 $p3=".tmp/round2-py313/Scripts/python.exe"
-$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+$B="$HOME/.agents/skills/gstack/browse/dist/browse.exe"
 & $p --version
 & $p3 --version
-Get-Content "C:/Users/31459/.agents/skills/gstack/VERSION"
+Get-Content "$HOME/.agents/skills/gstack/VERSION"
 ```
 
 如需在另一份独立克隆中重建 3.13 环境，指定一个新的环境目录和可用的 3.13 基解释器。下例使用本机 uv 缓存和锁文件，不会访问网络。
 
 ```powershell
 $env:UV_PROJECT_ENVIRONMENT="$PWD\.tmp\round2-py313"
-uv sync --offline --all-extras --locked --no-install-project --python D:/Users/anaconda/python.exe
+uv sync --offline --all-extras --locked --no-install-project --python 3.13
 if ($LASTEXITCODE) { throw "同步离线依赖失败" }
 uv pip install --python $p3 --offline --no-deps --editable .
 if ($LASTEXITCODE) { throw "可编辑安装失败" }
@@ -275,7 +287,7 @@ $env:PYTHONPATH="$PWD\src;$PWD\tests"
 $env:PYTHONIOENCODING="utf-8"
 $env:TMP=$env:TEMP="$PWD\.tmp"
 $p=".venv/Scripts/python.exe"
-$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+$B="$HOME/.agents/skills/gstack/browse/dist/browse.exe"
 git status -sb
 git log --oneline origin/main..HEAD
 & .venv/Scripts/ruff check src/stock_predict_mailer src/mcp_server scripts tests
@@ -430,7 +442,7 @@ foreach ($python in @($p, ".tmp/venv313/Scripts/python.exe")) {
 
 ```powershell
 uv sync --locked --all-extras --python 3.11
-$B = 'C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe'
+$B = "$HOME/.agents/skills/gstack/browse/dist/browse.exe"
 .venv/Scripts/ruff check src/stock_predict_mailer src/mcp_server tests scripts
 .venv/Scripts/python -m compileall -q src tests
 .venv/Scripts/python -m unittest discover -s tests -v
