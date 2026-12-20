@@ -42,9 +42,12 @@ class Fixture:
         self.settings["default_model_id"] = self.model["id"]
         self.store.save_settings(self.settings)
 
-    def mcp(self):
+    def mcp(self, *, context_at=None):
+        args = ["-m", "stock_predict_mailer.control.mock_services"]
+        if context_at is not None:
+            args = [str(Path(__file__).resolve().with_name("fixture_context_clock.py")), context_at]
         return self.store.put("mcp", {"name": "Mock MCP", "transport": "stdio", "command": sys.executable,
-                                     "args": ["-m", "stock_predict_mailer.control.mock_services"],
+                                     "args": args,
                                      "allowed_tools": ["get_context", "send_email"],
                                      "effects": {"get_context": "read", "send_email": "email"},
                                      "allowed_resources": ["stock://demo/contract"]})
