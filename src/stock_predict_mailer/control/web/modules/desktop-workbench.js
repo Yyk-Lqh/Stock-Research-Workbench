@@ -470,6 +470,14 @@ window.DesktopWorkbench = (() => {
     setDraftWarning(!ok && dirty?'本机草稿未保存。当前编辑仍在页面中，请保存到流程目录或释放浏览器存储空间后重试。':'');
     return ok;
   }
+  function rememberEditor(node,edit){
+    // Keep every keystroke recoverable. The graph and the pending-issue list
+    // only change on the first edit of this node, or when the form is applied.
+    const pending=dirty && nodeDrafts.has(node.id);
+    nodeDrafts.set(node.id,edit);
+    dirty=true;persistDraft();
+    if(!pending)updateSaveState();
+  }
   function persistUI() {
     write(canvasKey('workflow-ui'), {workSurface, selected, selectedEdge, inspectorTab, libraryOpen, inspectorOpen, archivedId, debugNode, editorView, message});
   }
@@ -562,12 +570,26 @@ window.DesktopWorkbench = (() => {
     history=[...history.slice(-19),snapshot];redoHistory=[];graph=updated;
     dirty=true;persistDraft();setMessage(announcement);renderCanvas();renderInspector();updateSaveState();
   }
+  const paintedViews=new WeakMap();
   function selectNode(id, moveFocus = false, {preserveViewport=false}={}) {
     if (!nodeById(id)) return;
     canvasUI?.deselect();
     selected = id;
     if(moveFocus) showCanvasPanel('inspector',true);
-    renderCanvas();renderInspector();persistUI();
+    const host=$('desktop-workflow-nodes'), card=nodeElement(id);
+    if(!card || paintedViews.get(host.firstElementChild)!==shownGraph())renderCanvas();
+    else {
+      const old=host.querySelector('.desktop-flow-node.selected');
+      for(const item of host.querySelectorAll('.box-selected'))item.classList.remove('box-selected');
+      if(old!==card){
+        old?.classList.remove('selected');card.classList.add('selected');
+      }
+      // Only these compact cards reveal extra rows when selected.
+      const expands=el=>['data','repeat','request','list'].includes(el?.dataset.variant);
+      if(selectedEdge || $('desktop-workflow-edge-paths').querySelector('.workflow-edge-group.selected'))renderEdges();
+      else if(old!==card && (expands(old) || expands(card)))renderEdges(true);
+    }
+    renderInspector();persistUI();
     if (moveFocus) {
       if(!preserveViewport)keepCardVisible(id);
       nodeElement(id)?.focus({preventScroll:true});
@@ -1395,12 +1417,23 @@ window.DesktopWorkbench = (() => {
   }
 
   function canvasRoutes(view) {
-    const elements=new Map(Array.from($('desktop-workflow-nodes').children,el=>[el.dataset.workflowNode,el]));
-    const boxes=new Map(view.nodes.map(node=>{
-      const {x,y}=nodePosition(node), element=elements.get(node.id);
-      return [node.id,{id:node.id,element,left:x,top:y,right:x+(element?.offsetWidth || 208),
-        bottom:y+(element?.offsetHeight || 100),ports:new Map()}];
-    }));
+    // Dragging translates cards without changing their size or relative port
+    // offsets. The cache belongs only to this pointer gesture and render.
+    const drag=canvasDrag?.source===view && canvasDrag.preview?canvasDrag:null;
+    let boxes=drag?.boxes;
+    if(!boxes){
+      const elements=new Map(Array.from($('desktop-workflow-nodes').children,el=>[el.dataset.workflowNode,el]));
+      boxes=new Map(view.nodes.map(node=>{
+        const element=elements.get(node.id);
+        return [node.id,{id:node.id,element,width:element?.offsetWidth || 208,
+          height:element?.offsetHeight || 100,ports:new Map()}];
+      }));
+      if(drag)drag.boxes=boxes;
+    }
+    for(const node of view.nodes){
+      const box=boxes.get(node.id), {x,y}=nodePosition(node);
+      box.left=x;box.top=y;box.right=x+box.width;box.bottom=y+box.height;
+    }
     const route=CanvasUI.edgeRouter([...boxes.values()]);
     // A newly opened graph can render before its saved zoom reaches the surface.
     // Measure in the currently painted coordinate system and discard screen jitter.
@@ -1408,14 +1441,15 @@ window.DesktopWorkbench = (() => {
     const local=delta=>Math.round(delta/scale*64)/64;
     function anchor(id,direction,portId='value'){
       const box=boxes.get(id), key=direction+'-'+portId;
-      if(box.ports.has(key))return box.ports.get(key);
-      box.bounds??=box.element?.getBoundingClientRect();
-      const port=box.element?.querySelector(`.desktop-flow-port.${direction}[data-port="${CSS.escape(portId)}"]`)?.getBoundingClientRect();
-      const point=port?.width?{id,x:box.left+local(port.left+port.width/2-box.bounds.left),
-        y:box.top+local(port.top+port.height/2-box.bounds.top)}:
-        {id,x:direction==='out'?box.right:box.left,y:(box.top+box.bottom)/2};
-      box.ports.set(key,point);
-      return point;
+      let offset=box.ports.get(key);
+      if(!offset){
+        box.bounds??=box.element?.getBoundingClientRect();
+        const port=box.element?.querySelector(`.desktop-flow-port.${direction}[data-port="${CSS.escape(portId)}"]`)?.getBoundingClientRect();
+        offset=port?.width?{x:local(port.left+port.width/2-box.bounds.left),
+          y:local(port.top+port.height/2-box.bounds.top)}:{x:direction==='out'?box.width:0,y:box.height/2};
+        box.ports.set(key,offset);
+      }
+      return {id,x:box.left+offset.x,y:box.top+offset.y};
     }
     return edge=>{
       const from=anchor(edge.source,'out',edge.output), to=anchor(edge.target,'in',edge.input);
@@ -1498,15 +1532,26 @@ window.DesktopWorkbench = (() => {
       if(focused)(layer.querySelector(`[data-edge-id="${CSS.escape(focused)}"]`) || $('desktop-workflow-canvas')).focus({preventScroll:true});
     }
     positionEdgeInsertButtons(layer);
-    markIssues();
+    if(!moved)markIssues();
   }
 
+  const edgeCenters=new WeakMap();
   function positionEdgeInsertButtons(layer) {
+    const positions=[];
     for(const button of layer.querySelectorAll('[data-edge-insert]')) {
       const path=button.parentElement.querySelector('[data-edge-id]');
-      const point=path.getPointAtLength(path.getTotalLength()/2);
-      button.setAttribute('transform',`translate(${point.x} ${point.y}) scale(${1/canvasZoom})`);
+      const geometry=path.getAttribute('d');
+      let center=edgeCenters.get(path);
+      if(center?.geometry!==geometry){
+        center={geometry,point:path.getPointAtLength(path.getTotalLength()/2)};
+        edgeCenters.set(path,center);
+      }
+      if(center.zoom===canvasZoom)continue;
+      center.zoom=canvasZoom;
+      positions.push([button,center.point]);
     }
+    for(const [button,point] of positions)
+      button.setAttribute('transform',`translate(${point.x} ${point.y}) scale(${1/canvasZoom})`);
   }
   function edgeInsertButton(edge,path) {
     const make=tag=>document.createElementNS(path.namespaceURI,tag);
@@ -1680,7 +1725,9 @@ window.DesktopWorkbench = (() => {
     if (!host) return;
     const focusedId = document.activeElement?.dataset.workflowNode;
     const view=shownGraph();
+    if(canvasDrag)canvasDrag.boxes=null;
     host.replaceChildren(...view.nodes.map(createNodeElement));
+    if(host.firstElementChild)paintedViews.set(host.firstElementChild,view);
     for(const card of host.children)card.classList.toggle('box-selected',Boolean(canvasUI?.contains(card.dataset.workflowNode)));
     $('workflow-canvas-empty').hidden=Boolean(shownGraph().nodes.length);
     $('desktop-workflow-redo').disabled=!redoHistory.length || showingRun();
@@ -2014,10 +2061,9 @@ window.DesktopWorkbench = (() => {
     const details=()=>({label:label.value,detail:$('desktop-node-description').value,failurePolicy:form.elements.failurePolicy.value});
     const feedback=editorActions(form);
     form.oninput=()=>{
-      nodeDrafts.set(node.id,{...details(),config:fields(true)});
+      rememberEditor(node,{...details(),config:fields(true)});
       form.dataset.dirty='';
       feedback.textContent='';
-      dirty=true;persistDraft();updateSaveState();
     };
     form.onsubmit=event=>{
       event.preventDefault();
@@ -2127,10 +2173,9 @@ window.DesktopWorkbench = (() => {
       }});
     const feedback=editorActions(form);
     form.oninput=()=>{
-      nodeDrafts.set(node.id,{label:fields.label.value,detail:fields.detail.value,config:config(true)});
+      rememberEditor(node,{label:fields.label.value,detail:fields.detail.value,config:config(true)});
       form.dataset.dirty='';
       feedback.textContent='';
-      dirty=true;persistDraft();updateSaveState();
     };
     form.onsubmit=event=>{
       event.preventDefault();
@@ -2428,10 +2473,9 @@ window.DesktopWorkbench = (() => {
     editorActions(form);
     sync();form.oninput=()=>{
       sync();
-      nodeDrafts.set(node.id,{...Object.fromEntries(new FormData(form)),contracts:form.workflowBinding?.read().contracts,enabled:form.elements.enabled.checked,
+      rememberEditor(node,{...Object.fromEntries(new FormData(form)),contracts:form.workflowBinding?.read().contracts,enabled:form.elements.enabled.checked,
         include_fact:form.elements.include_fact.checked,required:form.elements.required.checked});
       if(panel)form.dataset.dirty='';
-      dirty=true;persistDraft();updateSaveState();
     };
     form.onsubmit=editNode;
     if(panel && (spec?.input || spec?.output))nodeSection(host,'端口').append(terms([

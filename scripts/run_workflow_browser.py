@@ -47,6 +47,7 @@ STOCK = ("--stock-fixture",)
 GROUPS = {
     "main": (
         Scenario("canvas-actions", "canvas_actions", 18806, "canvasQA", signal="stage"),
+        Scenario("canvas-polling", "canvas_polling", 18802, "workflowCanvasPollingQA", options=("--workflow-trace-fixtures",)),
         Scenario("catalog", "catalog_consistency", 18807),
         Scenario("node-chain", "node_chain", 19780, "workflowChainQA", options=("--node-chain-port", "19781")),
         Scenario("draft-safety", "draft_safety", 19780, "workflowDraftSafetyQA"),

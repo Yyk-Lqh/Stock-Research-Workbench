@@ -142,10 +142,37 @@
       const line=()=>board().querySelector('path[data-source="entry"][data-target="brief"]');
       const firstRoute=line().getAttribute('d');
       assert(firstRoute.includes(' Q '),'被挡住的直线没有绕行');
+      const stable=card('entry'), originalLine=line(), firstButton=originalLine.parentElement.querySelector('[data-edge-insert]');
+      const verifyCenter=()=>{
+        const p=line(), middle=p.getPointAtLength(p.getTotalLength()/2).matrixTransform(p.getScreenCTM());
+        const actual=center(p.parentElement.querySelector('[data-edge-insert]'));
+        assert(Math.hypot(middle.x-actual.x,middle.y-actual.y)<1.2,'连线中点按钮与路径错位');
+      };
+      for(let i=0;i<10;i++){
+        const id=i%2?'entry':'brief';card(id).click();
+        assert(card(id).classList.contains('selected')&&$('desktop-workflow-inspector').dataset.node===id,'选中状态未同步到详情');
+      }
+      assert(stable===card('entry') && originalLine===line() && firstButton.isConnected,'仅切换节点时重建了卡片和连线');
+      for(const deltaY of [40,-40]){
+        board().dispatchEvent(new WheelEvent('wheel',{clientX:800,clientY:530,deltaY,bubbles:true,cancelable:true}));
+        verifyCenter();checkWorkflowGeometry('缩放后');
+      }
+      DesktopWorkbench.fitCanvas();verifyCenter();
       await stage('routed');
       const grab=center(card('reply'));
-      drag(card('reply'),grab,{x:grab.x,y:grab.y+220},board());
+      const capture=board().setPointerCapture;
+      board().setPointerCapture=()=>{};
+      try{
+        pointer(card('reply'),'pointerdown',grab);
+        for(const dy of [220,8,215,6,220]){
+          pointer(board(),'pointermove',{x:grab.x,y:grab.y+dy});
+          checkWorkflowGeometry('连续拖动 '+dy);verifyCenter();
+          assert(line()===originalLine && line().getAttribute('d').includes(dy>100?' C ':' Q '),'连线未随遮挡位置即时恢复');
+        }
+        pointer(board(),'pointerup',{x:grab.x,y:grab.y+220});
+      }finally{board().setPointerCapture=capture;}
       checkWorkflowGeometry('移开第三张卡片后');
+      verifyCenter();
       assert(line().getAttribute('d').includes(' C '),'移开第三张卡片后未恢复直接连线');
       $('desktop-workflow-undo').click();
       checkWorkflowGeometry('撤销移动后');
@@ -154,7 +181,7 @@
       checkWorkflowGeometry('重做移动后');
       assert(line().getAttribute('d').includes(' C '),'重做未恢复直接连线');
       window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true,
-        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample};
+        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample,stableSelections:10};
       return;
     }
     DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();
