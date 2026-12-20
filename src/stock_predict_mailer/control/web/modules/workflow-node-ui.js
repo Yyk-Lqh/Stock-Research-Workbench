@@ -3942,7 +3942,7 @@ window.WorkflowNodeUI = (() => {
         let offset=0;
         do {
           const page=await api('knowledge/documents?limit=100&offset='+offset,'GET',undefined,undefined,selected);
-          if(requested!==generation || !host.isConnected)return;
+          if(requested!==generation || !host.isConnected || !AnalysisMode.current(selected))return;
           docs.push(...page.items);offset+=page.items.length;
           if(!page.items.length || offset>=page.total)break;
         } while(true);
@@ -3952,21 +3952,29 @@ window.WorkflowNodeUI = (() => {
           const selectedIds=Array.isArray(stored)?stored:[];
           field.replaceChildren(...(multiple?[]:[new Option('选择已处理的文件','')]));
           for(const doc of docs) {
-            const option=new Option(doc.filename+' · '+(documentStatus[doc.status] || doc.status)+' · '+(doc.hash || doc.id).slice(0,8),doc.id);
-            option.disabled=doc.status!=='ready';
+            const retired=doc.step==='retired' || doc.status==='retired';
+            const state=retired?'已撤回':documentStatus[doc.status] || doc.status;
+            const option=new Option(doc.filename+' · '+state+' · '+(doc.hash || doc.id).slice(0,8),doc.id);
+            option.disabled=retired || doc.status!=='ready';
             option.selected=!option.disabled && selectedIds.includes(doc.id);
             field.append(option);
           }
-          const available=Array.from(field.options).some(option=>option.value && !option.disabled);
+          const available=new Set(Array.from(field.options).filter(option=>option.value && !option.disabled).map(option=>option.value));
+          const invalid=selectedIds.some(id=>!available.has(id));
           field.disabled=false;
-          status.textContent=selectedIds.some(id=>!Array.from(field.options).some(option=>option.value===id&&!option.disabled))?
-            '原文件不可访问或尚未处理，请重新选择。':available?
+          status.textContent=invalid?
+            '原文件不可访问或尚未处理，已移除失效项，请核对后重新选择。':available.size?
             (multiple?'最多选择 5 个已处理文件。':'请选择已处理文件。'):'请先在所选范围的默认知识库添加并处理文件。';
-          if(reset)changed?.(field.name,'');
+          if(invalid || reset){
+            item.raw=reset?'':inputs.get(field.name).rawValue();
+            resetConsent();changed?.(field.name,item.raw);
+          }
         }
       } catch(error) {
-        if(requested!==generation)return;
-        for(const {status} of fileInputs)status.textContent=error.message;
+        if(requested!==generation || !host.isConnected || !AnalysisMode.current(selected))return;
+        for(const {field,status} of fileInputs){
+          field.replaceChildren();status.textContent=error.message;
+        }
       }
     }
     function parseStored(raw) {
