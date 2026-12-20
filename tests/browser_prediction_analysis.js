@@ -292,6 +292,21 @@
       const result=task.artifacts[0].parts[0].data;
       if(result.mail || !result.analysis?.synthetic && !result.analysis?.prediction?.synthetic)throw Error('退回未保留原合成报告或产生投递');
       state.analysis=result.analysis.analysis_id;
+      const runtime=$('desktop-node-runtime');
+      const groups=[['input','input','合成数据'],['validate','validation','校验通过'],['archive','forecast','修改后的合成来源'],
+        ['prediction_check','tool','mock-v1'],['facts','tool','Mock 行情快照'],['series','tool','12 点'],
+        ['history','tool','6'],['charts','chart','2 张'],['report','report',result.report_sha256],['mail','delivery','退回修改']];
+      await wait(()=>document.querySelector('[data-workflow-node="mail"][data-status="skipped"]'),'等待退回状态');
+      for(const [key,kind,token] of groups){
+        document.querySelector('[data-workflow-node="'+key+'"]').click();$('workflow-node-runtime-tab').click();
+        const item=await wait(()=>runtime.dataset.node===key && runtime.querySelector('[data-prediction-receipt="'+kind+'"]'),'节点回执 '+key);
+        if(!item.innerText.includes(token))throw Error(key+' 专属记录与原输入不符 '+item.innerText);
+        if(['mail','history','report'].includes(key)){
+          item.scrollIntoView({block:'start',behavior:'instant'});
+          await shot('receipt-'+key);
+        }
+      }
+      state.receipts=groups.map(row=>row[0]);
       await shot('result');
     }finally{window.fetch=original;}
     DesktopWorkbench.useDefinition(copy);

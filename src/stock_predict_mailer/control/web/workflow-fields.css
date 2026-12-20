@@ -42,6 +42,18 @@
 }
 [data-workflow-prediction-input] #workflow-prediction-issue { border-inline-start-color: var(--danger,#cf5c55); }
 select[data-prediction-fields] { width: 100%; min-width: 0; }
+.workflow-proof-detail, .workflow-chart-proof {
+  margin: 0; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; min-width: 0;
+  font-size: 12px; line-height: 1.55; overflow-wrap: anywhere;
+}
+.workflow-proof-detail summary { cursor: pointer; font-weight: 600; }
+.workflow-proof-detail[open] > dl { max-height: 42dvh; overflow-y: auto; }
+.workflow-chart-proof img { display: block; width: 100%; background: #fff; border-radius: 5px; }
+.workflow-chart-proof figcaption { margin: 6px 0; }
+.workflow-chart-proof details { padding: 4px 0; border: 0; }
+[data-prediction-setup] .desktop-flow-runtime { margin-block: 0; }
+[data-prediction-receipt] > p.hint { margin: 1px 0; overflow-wrap: anywhere; }
+[data-prediction-receipt] > dl { margin-block: 3px 6px; }
 [data-workflow-prediction-input] { scroll-padding-block-end: 96px; }
 [data-workflow-prediction-input] form { grid-template-columns: minmax(0,1fr); }
 [data-workflow-prediction-input] form > .actions {

@@ -61,6 +61,38 @@
     if(expected)check(JSON.stringify(qa.run)===JSON.stringify(expected),'刷新后原任务、回执和事件数未改变');
     return {task,logs,data};
   }
+  async function inspectReceipts(data,logs){
+    const a=data.analysis,proof=a.forecast_evidence;
+    const groups=[
+      ['prediction','input',['DEMO.SZ','mock-v1','合成数据','2 条','观测 12 点']],
+      ['evidence','validation',['校验通过','1 个来源','预测 3 点']],
+      ['forecast','forecast',['已新建',proof.definition.target_at,proof.definition.timezone,'本机合成基准',proof.forecast_id,proof.integrity_id]],
+      ['context','retrieval',['1 次','3 条','17','保留已有序列']],
+      ['merge','merge',['纳入','主分析','风险复核','建议复核','重复引用','prediction:'+a.prediction.prediction_id]],
+      ['charts','chart',['2 张','同时间点配对 6 组','Mock 历史数据','12 点','CNY']],
+      ['report','report',[data.report_sha256,a.analysis_id,data.report_bytes+' 字节','事实 3','图表 2']],
+      ['delivery','delivery',['本机模拟','1 个收件人','没有外发邮件']],
+    ];
+    for(const [key,kind,terms] of groups){
+      card(key).click();$('workflow-node-runtime-tab').click();
+      const section=await wait(()=>panel().dataset.node===key && one('[data-prediction-receipt="'+kind+'"]',panel()),'缺少专属回执 '+key);
+      const visible=section.cloneNode(true);one('[data-prediction-raw]',visible)?.remove();
+      for(const term of terms)check(visible.textContent.includes(term),key+' 展示 '+term);
+      check(!section.textContent.includes('@example.invalid')&&!section.textContent.includes('report_path'),key+' 不泄露地址或报告路径');
+      if(kind==='chart'){
+        const figures=logs.filter(event=>event.kind==='chart'),images=[...section.querySelectorAll('img')];
+        check(images.length===2 && images.every((img,i)=>decodeURIComponent(img.src.split(',')[1])===figures[i].svg),'按事件中成图逐一预览');
+        await wait(()=>images.every(img=>img.naturalWidth>0),'图表无法解码');
+        one('details',section).open=true;
+      }
+      if(kind==='forecast')one('details',section).open=true;
+      const raw=one('[data-prediction-raw]',section);
+      if(raw)check(!raw.open,key+' 原始摘要默认折叠');
+      section.scrollIntoView({block:'start',behavior:'instant'});
+      check(section.scrollWidth<=section.clientWidth+1 && panel().scrollWidth<=panel().clientWidth+1,key+' 长编号和时间轴可换行');
+      if(!saved || kind==='merge' || kind==='chart')await shot((saved?'replay-':'receipt-')+kind);
+    }
+  }
   const original=window.fetch, posted=[];
   try{
     await wait(()=>memoryKey&&window.WorkflowChat&&consoleConfigState==='ready','初始化');
@@ -122,6 +154,7 @@
     const {task,logs,data}=await verify(id,saved?.run);
     await wait(()=>running()&&card('delivery')?.dataset.status==='completed','交付完成后画布状态');
     await shot(saved?'replay':'result');
+    await inspectReceipts(data,logs);
     check(JSON.stringify(logs)===JSON.stringify(await events(id)) && posted.length===(saved?0:1),
       '查看原件和节点未提交新任务或改变事件');
     if(!saved){

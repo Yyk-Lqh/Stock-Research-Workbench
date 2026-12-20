@@ -297,6 +297,14 @@
   }
   async function inspectInference(output,stage){
     card('registry').click();$('workflow-node-runtime-tab').click();
+    const record=await wait(()=>one('[data-prediction-receipt=trained_prediction]',runtime()),'缺少模型推理回执');
+    check([expected.version,expected.subject,expected.snapshot,'未重新训练',String(output.ranking)].every(value=>record.innerText.includes(value)),
+      stage+' 专属推理回执按实际运行展示评分、版本、标的和快照');
+    record.scrollIntoView({block:'start',behavior:'instant'});
+    await shot(stage+'-receipt');
+    const more=one('[data-prediction-raw]',record);
+    check(!more.open,stage+' 原始推理记录默认折叠');
+    one('summary',more).click();
     const detail=await wait(()=>runtime().dataset.node==='registry'&&
       all('dd',runtime()).find(item=>item.textContent.includes('"training_performed"')),'未显示训练节点的完整推理记录');
     const result=JSON.parse(detail.textContent);

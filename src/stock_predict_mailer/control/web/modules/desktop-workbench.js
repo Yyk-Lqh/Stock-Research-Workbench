@@ -2280,8 +2280,11 @@ window.DesktopWorkbench = (() => {
     }
     const params=nodeSection(form,panel?.[0] || '参数');
     if(panel?.[1])text(params,'p',panel[1],'hint');
+    if(panel)WorkflowPrediction.panel(kind,params,currentTestInput(),settings?.mail,{terms,text});
     if(kind==='input')params.append(makeButton('编辑流程输入',()=>openPredictionInput()));
     if(kind==='validation')params.append(makeButton('检查输入资料',()=>openPredictionInput()));
+    if(kind==='forecast')params.append(makeButton('设置本轮归档口径',()=>openPredictionInput()));
+    if(kind==='chart')params.append(makeButton('核对本轮序列',()=>openPredictionInput()));
     const controls=text(params,'div','','workflow-prediction-fields');
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="193" placeholder="留空继承主 Agent 已授权工具"></label>'+
@@ -2835,6 +2838,11 @@ window.DesktopWorkbench = (() => {
       }
       agentRunData(host,'输出',result ?? (failure?{error:failure}:{}),variant!=='agent');
     }
+    const tools=toolAttempts(events,taskStatus);
+    const specialized=WorkflowPrediction.receipt(host,{
+      node,workflow,events,tools,input,result,data:record.value.artifacts?.[0]?.parts?.[0]?.data,state,
+      typed:NodeUI.isVariable(workflow?.graph || shownGraph()),
+    },{text,terms,nodeSection});
     const summary=nodeSection(host,'执行摘要');
     if(node?.data.type==='answer'){
       const replies=record.events.filter(event=>event.kind==='workflow_reply');
@@ -2864,7 +2872,7 @@ window.DesktopWorkbench = (() => {
         ['返回条数',n===0?'0 条 · 无匹配记录':n+' 条'+(result.has_more?' · 已达上限，另有更多匹配记录':'')],
         ['查询时刻',result.queried_at]]));
     }
-    if(input!=null && !compactRun) nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
+    if(input!=null && !compactRun && !specialized)nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
     if(usedModel)nodeSection(host,'实际模型').append(terms([
       ['模型',usedModel.model_name],['供应商 / 模型',usedModel.provider+' / '+usedModel.model],
       ['模型来源',{node:'节点指定',shared:'共享模型配置',fallback:'备用模型',entry:'运行入口选择',main:'主角色模型',workspace:'工作区默认模型'}[usedModel.model_source]],
@@ -2897,7 +2905,7 @@ window.DesktopWorkbench = (() => {
       ['截止日期',search.as_of],['检索库',search.libraries.map(item=>
         `${item.name} · ${({auto:'自动',lexical:'词法'})[item.retrieval] || item.retrieval} · ${item.candidates} 段`)],
       ['引用',search.citations]]));
-    if(result!=null && !compactRun) {
+    if(result!=null && !compactRun && !specialized) {
       const section=nodeSection(host,'输出摘要');
       if(node?.data.type==='tool' && node.data.config?.binding) {
         ToolMapping.output(section,result);
@@ -2942,8 +2950,7 @@ window.DesktopWorkbench = (() => {
     }
     const receipts=events.map(WorkflowToolFields.receipt).filter(Boolean);
     if(receipts.length)agentRunData(host,node?.data.type==='analysis'?'Agent 回执':'工具回执',receipts,true);
-    const tools=toolAttempts(events,taskStatus);
-    if(tools.length){
+    if(tools.length && !(specialized && node.data.type==='retrieval')){
       const section=nodeSection(host,'工具调用');
       section.classList.add('workflow-tool-attempts');
       section.append(terms(tools.map(event=>[

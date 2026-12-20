@@ -16396,7 +16396,229 @@ window.WorkflowPrediction = (() => {
     return authorize;
   }
 
-  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery};
+  const seriesNames={observed:'观测',forecast:'预测',backtest:'历史预测'};
+  const units={trading_days:'交易日',calendar_days:'自然日',hours:'小时'};
+  const transports={file:'本机文件模拟',mcp:'授权 MCP 服务',smtp:'SMTP 邮件服务'};
+  const mailStates={sent:'已发送',submitted:'已提交给邮件服务',simulated:'本机模拟成功',uncertain:'结果不确定',
+    failed:'投递失败',partial:'各收件人状态不同',canceled:'已取消',not_due:'尚未到重试时间'};
+  const reviewers={main:'主分析',prediction:'预测复核',risk:'风险复核',advice:'建议复核',merge:'汇总'};
+  const codeLabels={MODEL_UP:'上行',MODEL_DOWN:'下行',MODEL_FLAT:'持平',MARKET_RISK:'市场风险',DATA_LIMITED:'资料受限',
+    INSUFFICIENT:'资料不足',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可验证的上下文',MODEL_UNVERIFIED:'模型输出未经独立验证'};
+  const horizon=value=>value?.value!=null?[value.value,units[value.unit] || value.unit].join(' '):null;
+  const origin=synthetic=>synthetic===true?'合成数据':synthetic===false?'上游标记为非合成':'未记录数据标记';
+  const simpleSeries=series=>Object.entries(series || {}).map(([kind,n])=>
+    seriesNames[kind]+' '+n+' 点').join('、');
+  const reference=(ref,unit)=>ref?.value!=null?[ref.value,unit,ref.source].filter(v=>v!=null).join(' · '):null;
+  const join=parts=>parts.filter(item=>item!=null && item!=='').join(' · ');
+
+  function panel(kind,host,raw,policy,{terms,text}){
+    const data=raw?.prediction_id?{prediction:raw}:raw || {};
+    const p=data.prediction, d=data.evaluation_definition;
+    const sample=Array.isArray(data.context?.facts)?data.context.facts.length:0;
+    const series=Object.fromEntries(Object.entries(data.chart_data?.series || {}).filter(
+      ([name,row])=>Object.hasOwn(seriesNames,name) && Array.isArray(row?.points)).map(([name,row])=>[name,row.points.length]));
+    const info=(rows,hint)=>{
+      host.dataset.predictionSetup=kind;
+      if(rows.length)host.append(terms(rows));
+      if(hint)text(host,'p',hint,'hint');
+    };
+    if(['input','validation'].includes(kind))info(p?[
+      ['当前标的',join([p.subject,p.model_version])],['数据标记',origin(p.synthetic)],['生成时刻',p.generated_at],
+      ['预测周期',horizon(p.horizon)],['补充资料',join([sample+' 条事实',simpleSeries(series)])]]:[],
+      kind==='input'?(p?'仅预览当前输入，运行前可替换。':'尚未载入预测，可导入文件或选择已有预测。'):
+      '预测必填或从有效会话读取。事实与序列可选，提供后逐项核对。归档及历史表现检查会拒绝预测生成后才可用的事实。');
+    if(kind==='forecast')info([['归档设置',d?'已提供评价定义，运行时核验':'未提供评价定义，运行时跳过'],
+      ['版本',p?.model_version],['评价指标',join([d?.metric,d?.unit])],['目标时点',d?.target_at],
+      ['评价时区',d?.timezone],['比较基准',reference(d?.reference,d?.unit)],['基准可用',d?.reference?.available_at]],
+      '相同预测与评价定义复用已有归档。变更口径前请核对预测编号，避免与历史记录冲突。');
+    if(kind==='chart')info([['当前输入',simpleSeries(series) || '尚无序列，可由上游补充'],['单位',data.chart_data?.unit]],
+      '走势至少需要两个观测或预测点。历史预测与实际观测按同一时点配对，未配对的点不计入误差。');
+    if(kind==='merge')info([], '只合并相同资料范围下的判断。方向冲突或缺少原预测引用的意见会被排除，重复引用不增加独立证据。');
+    if(kind==='retrieval')info([], '以标的、预测生成时点等契约参数只读补查。保留原有同名序列。可重试的错误在预算内最多补试一次。');
+    if(kind==='report')info([], '按渲染器生成 HTML 与文本。运行记录可查看报告原件、引用、风险及图表。调试仅验证渲染，不保存报告。');
+    if(kind==='delivery')info([['当前通道',transports[policy?.transport] || '未读取配置'],['合成数据',
+      policy?.allow_synthetic==null?'未读取配置':policy.allow_synthetic?'允许投递':'禁止投递']],
+      '单步调试不投递。通知与收件地址仅用于当次运行。结果不确定时先核对回执。');
+  }
+
+  function receipt(host,{node,workflow,events,tools,input,result,data,state,typed},{text,terms,nodeSection}){
+    const kind=node?.data.type;
+    if(!kind || (typed && !['delivery','trained_prediction'].includes(kind)))return false;
+    const system=workflow?.mode==='system';
+    const last=type=>events.findLast(row=>row.kind===type);
+    const analysis=data?.analysis, report=last('report'), archive=last('forecast');
+    const notes=events.filter(row=>row.kind==='adjustment' && row.label);
+    const step=last('step'), skipped=state==='skipped' || step?.status==='skipped';
+    const detail=(base,label,rows)=>{
+      const block=text(base,'details','','workflow-proof-detail');
+      text(block,'summary',label);
+      if(rows?.length)block.append(terms(rows));
+      return block;
+    };
+    let section;
+    function show(title,rows,hint){
+      section=nodeSection(host,title);
+      section.dataset.predictionReceipt=kind;
+      if(rows.length)section.append(terms(rows));
+      if(hint)text(section,'p',hint,'hint');
+    }
+    if(kind==='trained_prediction'){
+      const source=last('trained_prediction') || result?.source;
+      const p=result?.prediction;
+      if(!source && !p)return false;
+      show(workflow?.debug?'临时推理 · 未登记':'训练模型推理',[
+        ['标的',p?.subject || source?.subject],['排序分数',result?.score ?? p?.value],
+        ['周期',horizon(p?.horizon || source?.horizon)],['数据标记',origin(source?.synthetic ?? p?.synthetic)],
+        ['算法',source?.algorithm],['模型版本',source?.model_version ?? p?.model_version],
+        ['数据日期',source?.data_date],['截止时点',source?.cutoff],['快照',source?.snapshot],
+        ['预测编号',p?.prediction_id]],source?.training_performed===false?'本次使用已有训练版本完成推理，未重新训练。':'');
+    }else if(kind==='input' || kind==='validation'){
+      const m=result?.material || step?.summary?.material;
+      if(!m)return false;
+      show(kind==='input'?'已读取的预测资料':'校验通过的资料',[
+        ['标的',join([m.subject,origin(m.synthetic)])],['模型版本',m.model_version],
+        ['生成时刻',m.generated_at],['有效期至',m.valid_until],['周期',horizon(m.horizon)],
+        ['事实',m.facts?m.facts+' 条，来自 '+m.sources+' 个来源':'未提供（可选）'],
+        ['最晚可用',m.latest_available_at],['序列',join([simpleSeries(m.series),m.unit]) || '未提供（可选）'],
+        ['评价定义',m.has_definition?'已提供':'未提供']]);
+    }else if(kind==='forecast'){
+      const value=archive || (result?.forecast_id?result:null);
+      const frozen=value?.forecast_id && value.forecast_id===analysis?.forecast_evidence?.forecast_id?analysis.forecast_evidence:null;
+      const d=frozen?.definition;
+      show('预测归档回执',[
+        ['本次归档',value?.created===true?'已新建':value?.created===false?'复用已有归档':skipped?'已跳过':'尚无归档回执'],
+        ['模型版本',value?.model_version],['生成时刻',value?.generated_at],['归档时刻',value?.registered_at ?? frozen?.registered_at],
+        ['评价指标',join([value?.metric ?? d?.metric,value?.unit ?? d?.unit])],
+        ['目标时点',value?.target_at ?? d?.target_at],['时区',value?.timezone ?? d?.timezone],
+        ['平盘阈值',d?.flat_tolerance],['比较基准',reference(d?.reference,d?.unit)],
+        ['基准可用',value?.reference_available_at ?? d?.reference?.available_at]],
+        skipped?(step?.reason || '本次运行没有执行预测归档。'):'');
+      if(value)detail(section,'核对归档编号',[['预测归档',value.forecast_id],['内容版本',value.forecast_record_id ?? frozen?.integrity_id]]);
+    }else if(kind==='retrieval'){
+      const finished=tools.filter(tool=>tool.status==='completed' && tool.tool_counts);
+      const returned=finished.reduce((sum,item)=>sum+(item.tool_counts?.fact_count ?? 0),0);
+      const series=result?.series;
+      show('上下文补查',[
+        ['工具尝试',tools.length+' 次'],['重试次数',last('node_result')?.retries],
+        ['返回事实',finished.length?returned+' 条':null],
+        ['下游事实',Number.isInteger(result?.facts)?result.facts+' 条':null],
+        ['下游序列',Array.isArray(series)?series.map(row=>seriesNames[row.kind]+' '+row.points+' 点').join('、') || '无':null]],
+        skipped?step?.reason || '本轮未调用上下文工具。':state==='degraded'?'补查未完整返回，后续步骤使用已有资料。':'');
+      for(const row of tools){
+        const count=row.tool_counts;
+        const label=join([row.tool || '工具',({completed:'已返回',failed:'失败',running:'运行中'})[row.status] || row.status,row.code]);
+        const list=detail(section,label,[['输入参数',row.input_keys?.join('、') || (count?count.argument_count+' 项':null)],
+          ['返回事实',count?.fact_count],['返回点数',count?.point_count],['耗时',row.duration_ms!=null?row.duration_ms+' ms':null],
+          ...Object.entries(row.series_use || {}).map(([key,item])=>[seriesNames[key],
+            item.points+' 点 · '+({added:'已补充',kept_input:'保留已有序列',unit_mismatch:'单位不同，未采用'})[item.status]])]);
+        list.open=tools.length===1 || row.status==='failed';
+      }
+    }else if(kind==='tool' && result?.tool && typeof result.ready==='boolean'){
+      const rows={
+        prediction_check:[['标的',result.subject],['版本',result.model_version],['周期',horizon(result.horizon)],
+          ['生成时刻',result.generated_at],['有效期至',result.valid_until],['置信度',result.confidence ?? '未提供']],
+        facts_audit:[['事实条数',result.count],['来源',result.sources?.join('、')],['最近观测',result.latest_observation]],
+        series_audit:[['单位',result.unit],...(result.series || []).map(item=>[seriesNames[item.kind],item.points+' 点 · '+item.source])],
+        forecast_history:[['匹配记录',result.row_count],['标的',result.subject]],
+        forecast_performance:[['评价截止',result.as_of],['归档数量',result.archive_count],['配对样本',result.paired_count],
+          ...(result.facts || []).map(item=>[item.name,item.value+' '+item.unit])],
+        mail_check:[['本轮通知',result.requested?'已授权':'关闭'],['交付通道',transports[result.transport] || result.transport],
+          ['授权地址',result.authorized+' / '+result.recipients],['合成数据',result.synthetic_allowed?'允许':'禁止']],
+      };
+      show(result.label || '工具检查',[['检查结果',result.ready?'资料齐备':'资料不足'],...(rows[result.tool] || [])],result.reason);
+    }else if(kind==='merge'){
+      const review=last('workflow_merge') || (system?analysis?.agent_review:null);
+      if(!review){
+        if(!skipped)return false;
+        show('汇总已跳过',[],step?.reason || '本次没有需要复核的多角色结果。');
+      }else{
+        const name=key=>system?reviewers[key] || key:join([workflow?.graph?.nodes?.find(n=>n.id===key)?.data?.label,key]);
+        const codes=items=>items?.map(code=>codeLabels[code] || code).join('、');
+        const count=status=>review.checks.filter(row=>row.status===status).length;
+        show('证据与取舍',[
+          ['来源步骤',review.entries.length],['判断分组','纳入 '+count('included')+' · 受限 '+count('limited')+' · 排除 '+count('excluded')]],
+          '意见与事实分别记录。重复引用同一条资料不增加独立证据。');
+        for(const row of review.checks){
+          const reason={prediction_match:'引用原预测且方向相符',reviewed:'通过规则校验',insufficient_evidence:'资料不足，列入限制',
+            direction_conflict:'与上游方向冲突',missing_prediction:'未引用原预测'}[row.reason];
+          const label=join([({included:'纳入',excluded:'排除',limited:'受限'})[row.status],codes([row.code])]);
+          const list=detail(section,label,[['依据',reason],['步骤',row.steps.map(name).join('、')],
+            ['证据编号',row.evidence_ids?.join('、')],['重复引用',row.shared_evidence_ids?.join('、')]]);
+          list.open=row.status!=='included' || row===review.checks[0];
+        }
+        const roles=detail(section,'逐步核对来源',review.entries.map(row=>[name(row.step),
+          row.error?'未采纳 · '+row.error:join([codes(row.conclusions),codes(row.uncertainty),row.evidence_ids?.join('、')])]));
+        roles.open=review.entries.some(row=>row.error);
+      }
+    }else if(kind==='chart'){
+      const figures=events.filter(row=>row.kind==='chart');
+      if(!figures.length && !result && !skipped)return false;
+      const count=figures.length || result?.charts || 0;
+      show('本次图表',[],count?count+' 张 · '+(workflow?.debug?'调试预览，未保存报告':'来自本次运行记录'):
+        skipped?'本次跳过绘图。':'没有可绘制的序列。');
+      for(const [index,event] of figures.entries()){
+        const figure=event.figure || (system?analysis?.charts?.[index]:null);
+        const title=figure?.title || event.label || '图表 '+(index+1);
+        const item=text(section,'figure','','workflow-chart-proof');
+        if(event.svg){
+          const image=new Image();image.alt=title;
+          image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(event.svg);
+          item.append(image);
+        }else text(item,'strong',title);
+        if(event.caption)text(item,'figcaption',event.caption,'hint');
+        if(figure){
+          const renderer=figure.renderer || result?.chart_renderer;
+          const info=detail(item,join([figure.unit,renderer,'查看时间轴与来源']),
+            Object.entries(figure.series || {}).map(([key,row])=>{
+              const points=Array.isArray(row.points)?row.points:null;
+              const range=[row.first_at ?? points?.[0]?.at,row.last_at ?? points?.at(-1)?.at].filter(Boolean);
+              return [seriesNames[key] || key,join([(points?.length ?? row.points)+' 点',row.source,range.join(' 至 ')])];
+            }));
+          info.open=figures.length===1;
+        }
+      }
+    }else if(kind==='report'){
+      const value=report || result;
+      const matches=analysis?.analysis_id && value?.analysis_id===analysis.analysis_id;
+      if(!value && !skipped)return false;
+      const digest=value?.report_sha256 || (matches?data.report_sha256:null);
+      const sections=value?.sections;
+      show('报告生成记录',[
+        ['保存情况',workflow?.debug?'调试渲染 · 未保存':skipped?'已跳过':digest?'已保存 · 可核对原件':'未记录原件摘要'],
+        ['渲染器',value?.report_renderer],['HTML 大小',value?.report_bytes!=null?value.report_bytes+' 字节':null],
+        ['文本大小',value?.report_text_bytes!=null?value.report_text_bytes+' 字节':null],
+        ['资料与判断',sections?'事实 '+sections.facts+' · 推断 '+sections.inferences+' · 图表 '+sections.charts:null],
+        ['风险与建议',sections?'风险 '+sections.risks+' · 限制 '+sections.limitations+' · 建议 '+sections.recommendations:null],
+        ['分析编号',value?.analysis_id],['原件 SHA-256',digest]],
+        workflow?.debug?'正式运行生成的报告可以从运行记录查看。':null);
+      if(matches && analysis.knowledge_evidence?.used_ids?.length)
+        detail(section,'实际引用的知识资料',analysis.knowledge_evidence.used_ids.map((id,i)=>['引用 '+(i+1),id]));
+    }else if(kind==='delivery'){
+      const choice=last('delivery_review')?.action || result?.review;
+      const mail=last('mail');
+      const status=mail?.status || result?.mail_status || result?.receipt?.status;
+      const disposition=({send:'确认投递',skip:'仅保留报告',revise:'退回修改',reject:'拒绝投递',timeout:'超时保留报告'})[choice];
+      const waiting=state==='needs_input';
+      const counts=result?.delivery_counts || {};
+      show('邮件交付回执',[
+        ['内容',typed?'变量流程回答':'预测分析报告'],['复核',waiting?'等待本人复核':disposition],
+        ['投递状态',status?mailStates[status] || status:skipped || waiting?'未投递':'暂无投递回执'],
+        ...Object.entries(counts).map(([key,n])=>[mailStates[key] || key,n+' 个收件人']),
+        ['错误码',mail?.code || result?.receipt?.error]],
+        skipped?step?.reason:status==='simulated'?'本机模拟，没有外发邮件。':
+          status==='uncertain' || counts.uncertain?'结果未确定，请先核对原回执，避免重复投递。':
+            status==='submitted'?'邮件服务已受理，最终送达状态未知。':null);
+    }
+    if(!section)return false;
+    for(const note of notes)text(section,'p',note.label,'hint');
+    if(kind!=='delivery' && (input!=null || result!=null)){
+      const info=detail(section,'查看输入与输出摘要',[['输入',input],['输出',result]]);
+      info.dataset.predictionRaw='';
+    }
+    return true;
+  }
+
+  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt};
 })();
 
 /* Desktop professional workflow canvas. Mobile keeps the original shell. */
@@ -18681,8 +18903,11 @@ window.DesktopWorkbench = (() => {
     }
     const params=nodeSection(form,panel?.[0] || '参数');
     if(panel?.[1])text(params,'p',panel[1],'hint');
+    if(panel)WorkflowPrediction.panel(kind,params,currentTestInput(),settings?.mail,{terms,text});
     if(kind==='input')params.append(makeButton('编辑流程输入',()=>openPredictionInput()));
     if(kind==='validation')params.append(makeButton('检查输入资料',()=>openPredictionInput()));
+    if(kind==='forecast')params.append(makeButton('设置本轮归档口径',()=>openPredictionInput()));
+    if(kind==='chart')params.append(makeButton('核对本轮序列',()=>openPredictionInput()));
     const controls=text(params,'div','','workflow-prediction-fields');
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="193" placeholder="留空继承主 Agent 已授权工具"></label>'+
@@ -19236,6 +19461,11 @@ window.DesktopWorkbench = (() => {
       }
       agentRunData(host,'输出',result ?? (failure?{error:failure}:{}),variant!=='agent');
     }
+    const tools=toolAttempts(events,taskStatus);
+    const specialized=WorkflowPrediction.receipt(host,{
+      node,workflow,events,tools,input,result,data:record.value.artifacts?.[0]?.parts?.[0]?.data,state,
+      typed:NodeUI.isVariable(workflow?.graph || shownGraph()),
+    },{text,terms,nodeSection});
     const summary=nodeSection(host,'执行摘要');
     if(node?.data.type==='answer'){
       const replies=record.events.filter(event=>event.kind==='workflow_reply');
@@ -19265,7 +19495,7 @@ window.DesktopWorkbench = (() => {
         ['返回条数',n===0?'0 条 · 无匹配记录':n+' 条'+(result.has_more?' · 已达上限，另有更多匹配记录':'')],
         ['查询时刻',result.queried_at]]));
     }
-    if(input!=null && !compactRun) nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
+    if(input!=null && !compactRun && !specialized)nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
     if(usedModel)nodeSection(host,'实际模型').append(terms([
       ['模型',usedModel.model_name],['供应商 / 模型',usedModel.provider+' / '+usedModel.model],
       ['模型来源',{node:'节点指定',shared:'共享模型配置',fallback:'备用模型',entry:'运行入口选择',main:'主角色模型',workspace:'工作区默认模型'}[usedModel.model_source]],
@@ -19298,7 +19528,7 @@ window.DesktopWorkbench = (() => {
       ['截止日期',search.as_of],['检索库',search.libraries.map(item=>
         `${item.name} · ${({auto:'自动',lexical:'词法'})[item.retrieval] || item.retrieval} · ${item.candidates} 段`)],
       ['引用',search.citations]]));
-    if(result!=null && !compactRun) {
+    if(result!=null && !compactRun && !specialized) {
       const section=nodeSection(host,'输出摘要');
       if(node?.data.type==='tool' && node.data.config?.binding) {
         ToolMapping.output(section,result);
@@ -19343,8 +19573,7 @@ window.DesktopWorkbench = (() => {
     }
     const receipts=events.map(WorkflowToolFields.receipt).filter(Boolean);
     if(receipts.length)agentRunData(host,node?.data.type==='analysis'?'Agent 回执':'工具回执',receipts,true);
-    const tools=toolAttempts(events,taskStatus);
-    if(tools.length){
+    if(tools.length && !(specialized && node.data.type==='retrieval')){
       const section=nodeSection(host,'工具调用');
       section.classList.add('workflow-tool-attempts');
       section.append(terms(tools.map(event=>[
