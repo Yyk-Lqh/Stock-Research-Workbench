@@ -1,7 +1,7 @@
-/* Real Mock task + presentation contracts, disposable :8768 only. No video. */
+/* 仅在一次性回环工作区运行模拟任务并验证普通模式展示。 */
 (async()=>{
   const assert=(ok,label)=>{if(!ok)throw Error(label);};
-  assert(location.port==='8768','Use disposable fixture');window.__hallFlow={state:'running'};
+  assert(location.origin==='http://127.0.0.1:20440','请使用独立的大厅夹具');window.__hallFlow={state:'running'};
   const wait=async fn=>{for(let i=0;i<220;i++){if(await fn())return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('Timed out');};
   await wait(()=>window.PonyOffice?.hall&&window.AnalysisInput&&window.DesktopWorkbench&&memoryKey);
   await DesktopWorkbench.setMode('hall');

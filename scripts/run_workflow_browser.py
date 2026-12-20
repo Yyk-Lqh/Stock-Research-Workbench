@@ -53,6 +53,7 @@ GROUPS = {
         Scenario("draft-safety", "draft_safety", 19780, "workflowDraftSafetyQA"),
         Scenario("node-editing", "node_editing", 19780, "workflowEditingQA", fixture="browser_node_editing_fixture.py"),
         Scenario("node-ports", "node_ports", 19780, "workflowPortsQA"),
+        Scenario("node-views", "node_views", 20439, "workflowNodeViewsQA"),
         Scenario("node-knowledge", "node_knowledge", 19784, "workflowNodeKnowledgeQA", options=SEED_KNOWLEDGE,
                  fixture="browser_node_knowledge_fixture.py"),
         Scenario("node-routes", "node_routes", 20428, "workflowNodeRoutesQA"),
@@ -173,7 +174,7 @@ GROUPS = {
         Scenario("workflow-replay", "browser_workflow_replay.js", 19593, "replayQA", query="#workflow-catalog"),
         Scenario("analysis-data-layout", "browser_analysis_data_layout.js", 8991, "analysisDataLayoutQA", signal="state"),
         Scenario("console-checkboxes", "browser_console_checkboxes.js", 8988, "checkboxQA", signal="state"),
-        Scenario("market-hall", "browser_hall_flow.js", 8768, "__hallFlow", query="#analysis",
+        Scenario("market-hall", "browser_hall_flow.js", 20440, "__hallFlow", query="#analysis",
                  signal="state", success=("done",)),
         Scenario("forecast-archive", "browser_forecasts.js", 19587, "archiveQA", query="#analysis",
                  options=("--forecast-fixtures",)),
@@ -511,6 +512,31 @@ def desktop_checks(scenario, browser):
     raise RuntimeError(f"{scenario.name}: 等待桌面验收回执超时")
 
 
+def check_node_views(browser, folder: Path) -> dict:
+    sizes = ("1600x1000", "375x812", "1024x768", "768x1024", "1280x720",
+             "1920x1080", "1440x900", "1366x768", "430x932", "390x844")
+    stages = ("canvas", "library", "input", "llm", "branch", "iteration", "debug", "runtime")
+    summary = read_object(browser("js", "window.startNodeViews().then(JSON.stringify)"))
+    checked = 0
+    for theme in ("light", "dark"):
+        for size in sizes:
+            browser("viewport", size)
+            for stage in stages:
+                name = f"{stage}-{theme}-{size}"
+                call = f"window.checkNodeView('{stage}','{theme}').then(JSON.stringify)"
+                try:
+                    result = read_object(browser("js", call))
+                finally:
+                    browser("screenshot", "--viewport", str(folder / f"{name}.png"))
+                save_json(folder / f"{name}.json", result)
+                if (result["stage"] != stage or result["theme"] != theme or result["issues"]
+                        or f"{result['width']}x{result['height']}" != size):
+                    raise RuntimeError(f"{name} 不可用 {result}")
+                checked += 1
+            print(f"node-views {theme} {size} passed", flush=True)
+    return {**summary, "checks": checked, "viewports": len(sizes), "stages": stages, "themes": 2}
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
@@ -568,11 +594,14 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", scenario.prepare)
 
     def launch_checks():
-        if scenario.name in ("prediction-panels", "prediction-analysis", "upgrade", "canvas-actions", "node-routes", "node-editing"):
+        if scenario.name in ("prediction-panels", "prediction-analysis", "upgrade", "canvas-actions",
+                             "node-routes", "node-editing", "node-views"):
             browser("eval", "tests/browser_workflow_geometry.js")
         browser("eval", "tests/" + script)
 
     launch_checks()
+    if scenario.name == "node-views":
+        return check_node_views(browser, folder)
     if scenario.dataset_checks:
         result = desktop_checks(scenario, browser)
         view = read_object(browser("js", "JSON.stringify({width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth})"))

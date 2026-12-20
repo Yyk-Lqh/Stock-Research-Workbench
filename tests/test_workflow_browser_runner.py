@@ -74,6 +74,23 @@ class DesktopReceiptTests(unittest.TestCase):
 
 
 class BrowserRunReportTests(unittest.TestCase):
+    def test_browser_fixtures_keep_live_and_local_workspaces_free(self):
+        for cases in runner.GROUPS.values():
+            for case in cases:
+                self.assertNotIn(case.port, (8767, 8768), case.name)
+
+    def test_node_views_reject_wrong_size_or_occluded_control(self):
+        for invalid in ({"width": 375}, {"issues": ["关闭按钮不可达"]}):
+            def browser(*args, invalid=invalid):
+                if args[0] == "js":
+                    if "startNodeViews" in args[1]:
+                        return '{"state":"completed","task":"synthetic"}'
+                    return json.dumps({"stage": "canvas", "theme": "light", "width": 1600, "height": 1000,
+                                       "issues": [], **invalid})
+
+            with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(RuntimeError, "canvas-light-1600x1000"):
+                runner.check_node_views(browser, Path(temp))
+
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
