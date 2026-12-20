@@ -19,6 +19,30 @@ class WorkspaceLockTests(unittest.TestCase):
         self.root = Path(directory.name)
         self.cfg = Config(self.root)
 
+    def test_contender_never_initializes_an_empty_file_owned_by_another_writer(self):
+        for name, writer, error in (("pipeline.lock", lambda: process_lock(self.cfg), RuntimeError),
+                                    (".crawler.lock", lambda: workspace_lock(self.root), DataQualityError)):
+            path = self.root / name
+            with self.subTest(lock=name):
+                # Pause the first writer between taking the lock and writing its marker.
+                with path.open("x+b") as owner:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    with self.assertRaises(error) as caught, writer():
+                        self.fail("concurrent writer acquired the lock")
+                    if name == ".crawler.lock":
+                        self.assertEqual(caught.exception.code, "WORKSPACE_BUSY")
+                    else:
+                        self.assertIn("another pipeline", str(caught.exception))
+                    self.assertEqual(path.stat().st_size, 0)
+                with writer():
+                    self.assertEqual(probes.lock_state(self.root, name), "busy")
+                self.assertEqual(probes.lock_state(self.root, name), "available")
+
     def test_shared_lock_is_not_available_to_probes_or_writers(self):
         for name, factory, error in (("pipeline.lock", lambda: process_lock(self.cfg), RuntimeError),
                                      (".crawler.lock", lambda: workspace_lock(self.root), DataQualityError)):
