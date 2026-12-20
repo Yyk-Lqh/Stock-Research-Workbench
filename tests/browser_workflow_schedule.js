@@ -96,6 +96,11 @@
     await wait(()=>schedule()&&button(schedule(),'查看最近运行'),'Most recent scheduled run not linked');
     press(schedule(),'查看最近运行');
     await wait(()=>runOutput().includes('计划时刻')&&runOutput().includes('定时验收结果'),'Actual scheduled run did not open');
+    const run=canvas().querySelector('.workflow-run-primary');
+    assert(run && !run.checkVisibility(),'只读记录显示了定时入口操作');
+    run.click();
+    assert(!schedule(),'回放打开了当前版本的触发管理');
+    qa.readOnlyTrigger=true;
     qa.stage='timeline';
     await wait(()=>window.workflowScheduleContinue==='timeline','Screenshot gate expired');
     $('desktop-focus').querySelector('[data-workflow-surface=edit]').click();

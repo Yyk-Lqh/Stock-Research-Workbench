@@ -96,7 +96,7 @@ window.DesktopWorkbench = (() => {
     if (workspaceLoaded && !reset) return;
     if (reset) {
       closeDialogs(); closeNodePicker(); canvasUI?.reset();
-      clearArchive(); clearTimeout(validationTimer); ++validationRequest;
+      clearArchive();
       task=null; disconnected=false; runtime.taskId=null; runtime.events=[];
       runtime.states.clear(); runtime.details.clear();
       runtimeStamp=null; checkedGraph=null; diagnostics=[];
@@ -283,6 +283,13 @@ window.DesktopWorkbench = (() => {
   }
 
   let diagnostics=[], checkedGraph=null, validationTimer, validationRequest=0, pendingReview=null, issuesDialog=null;
+  let previewRequest=0, importRequest=0;
+  function invalidateEditorRequests(){
+    // The same graph object may be restored after closing the canvas or viewing a run.
+    clearTimeout(validationTimer);
+    ++validationRequest;++previewRequest;++importRequest;
+    pendingReview=null;
+  }
   function localIssues() {
     if(graph.mode==='system')return [];
     const result=[], variables=NodeUI.isVariable(graph);
@@ -401,6 +408,7 @@ window.DesktopWorkbench = (() => {
     issuesDialog=dialog;document.body.append(dialog);dialog.showModal();
   }
   async function checkWorkflow({show=false, requireClean=false}={}) {
+    if(showingRun())return false;
     clearTimeout(validationTimer);
     const source=graph, scope=AnalysisMode.capture(), review=show||requireClean;
     const model=AnalysisMode.read('model'), tools=AnalysisMode.read('tools')?AnalysisMode.tools():undefined;
@@ -486,7 +494,10 @@ window.DesktopWorkbench = (() => {
   }
 
   function enterRunSurface() {
-    if(!showingRun()) editorView={selected,selectedEdge,inspectorOpen,inspectorTab,canvasPan,canvasZoom};
+    if(!showingRun()){
+      invalidateEditorRequests();
+      editorView={selected,selectedEdge,inspectorOpen,inspectorTab,canvasPan,canvasZoom};
+    }
     workSurface='run';
   }
   function restoreEditorView() {
@@ -1119,12 +1130,14 @@ window.DesktopWorkbench = (() => {
   }
   async function importWorkflow(event) {
     const file=event.target.files?.[0];event.target.value='';if (!file) return;
-    const scope=AnalysisMode.capture(), source=graph;
-    const matching=()=>AnalysisMode.current(scope) && scope.mode===professional && graph===source;
+    if(!canvasVisible() || showingRun())return;
+    const scope=AnalysisMode.capture(), source=graph, id=++importRequest;
+    const matching=()=>id===importRequest && AnalysisMode.current(scope) && graph===source && canvasVisible() && !showingRun();
     try {
       if (file.size>384*1024) throw Error('流程文件超过 384 KiB');
-      const candidate=normalizeGraph({...JSON.parse(await file.text()),mode:'custom'},{imported:true});
+      const contents=await file.text();
       if (!matching()) return;
+      const candidate=normalizeGraph({...JSON.parse(contents),mode:'custom'},{imported:true});
       const blocked=blockedLiteral(candidate,[]);
       if(blocked)throw Error(blocked);
       const keys=new Set(candidate.nodes.map(node=>node.id));
@@ -3553,8 +3566,9 @@ window.DesktopWorkbench = (() => {
       namedField || fieldKey || (namedCase && selector && namedCase.querySelector(selector)) || field || matchingField,message);
   }
   async function previewWorkflow() {
-    const scope = AnalysisMode.capture(), source=graph;
-    const matching=()=>AnalysisMode.current(scope) && graph===source && !showingRun();
+    if(!canvasVisible() || showingRun())return;
+    const scope=AnalysisMode.capture(), source=graph, id=++previewRequest;
+    const matching=()=>id===previewRequest && AnalysisMode.current(scope) && graph===source && canvasVisible() && !showingRun();
     try {
       const variables=NodeUI.isVariable(graph), data=variables ? {model_id:AnalysisMode.read('model'),
         ...(AnalysisMode.read('tools') ? {tools:AnalysisMode.tools()} : {})} : currentTestInput();
@@ -4308,7 +4322,7 @@ window.DesktopWorkbench = (() => {
     return catalogLoading;
   }
   async function runWorkflow() {
-    if(!canvasVisible())return;
+    if(!canvasVisible() || showingRun())return;
     canvasUI?.flush();
     const trigger=NodeUI.entryKind(NodeUI.startConfig(graph));
     if(trigger!=='manual'){openTrigger(trigger);return;}
@@ -4319,6 +4333,7 @@ window.DesktopWorkbench = (() => {
     runVariableCanvas();
   }
   async function openTrigger(kind) {
+    if(showingRun() || !canvasVisible())return;
     if(!definition || definition.mode!=='custom' || dirty || nodeDrafts.size) {
       setMessage('请先保存当前流程版本，再管理触发入口。');return;
     }
@@ -4429,16 +4444,23 @@ window.DesktopWorkbench = (() => {
       replaceGraph(customCopy(defaultGraph()),'模板副本可编辑并执行，可撤销');
     });
     copy.dataset.workflowAction='copy';
-    const library=makeButton('自定义流程',workflowLibrary);library.className='workflow-library-action';
-    const saveToChat=makeButton('保存为可选流程',()=>window.WorkflowChat?.saveCanvas(canvasSnapshot()));
+    const draftButton=(name,action)=>{
+      const button=makeButton(name,()=>{if(!showingRun() && canvasVisible())action();});
+      button.dataset.workflowAction='draft';
+      return button;
+    };
+    const library=draftButton('自定义流程',workflowLibrary);library.className='workflow-library-action';
+    const saveToChat=draftButton('保存为可选流程',()=>window.WorkflowChat?.saveCanvas(canvasSnapshot()));
     saveToChat.className='workflow-library-action';
     const backToDirectory=makeButton('返回流程列表',()=>window.WorkflowChat?.showDirectory());
     backToDirectory.className='workflow-library-action';
-    toolbar.prepend(makeButton('校验流程',()=>checkWorkflow({show:true})),makeButton('校验计划',previewWorkflow),copy,library,saveToChat,backToDirectory);
-    $('desktop-workflow-validation').onclick=()=>checkWorkflow({show:true});
-    $('desktop-workflow-validation').setAttribute('role','button');$('desktop-workflow-validation').tabIndex=0;
-    $('desktop-workflow-validation').onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();checkWorkflow({show:true});}};
-    const run=makeButton('运行流程',runWorkflow);run.className='workflow-run-primary';toolbar.prepend(run);
+    const validate=()=>checkWorkflow({show:true}), indicator=$('desktop-workflow-validation');
+    toolbar.prepend(draftButton('校验流程',validate),draftButton('校验计划',previewWorkflow),copy,library,saveToChat,backToDirectory);
+    indicator.dataset.workflowAction='draft';
+    indicator.onclick=validate;
+    indicator.setAttribute('role','button');indicator.tabIndex=0;
+    indicator.onkeydown=event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();validate();}};
+    const run=draftButton('运行流程',runWorkflow);run.className='workflow-run-primary';toolbar.prepend(run);
     const palette=focus.querySelector('.desktop-flow-palette'), search=document.createElement('input');
     const pickerHeading=document.createElement('div');pickerHeading.className='workflow-picker-heading';
     const title=palette.querySelector('.eyebrow');
@@ -4730,9 +4752,7 @@ window.DesktopWorkbench = (() => {
   }
   function closeDialogs() {
     ++recordRequest;
-    // Returning to the same graph must not revive a run or an error dialog
-    // requested on the previous visit, even if validation is still in flight.
-    clearTimeout(validationTimer);++validationRequest;pendingReview=null;
+    invalidateEditorRequests();
     const dialogs='dialog[open]:is(.workflow-run-dialog,.workflow-llm-prompt-preview,.workflow-knowledge-dialog,'+
       '.workflow-repeat-dialog,.report-page-preview,.workflow-mail-dialog,.workflow-chat-dialog[aria-label="分析报告"])';
     for(const dialog of document.querySelectorAll(dialogs))dialog.close();
