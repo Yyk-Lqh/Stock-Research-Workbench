@@ -931,7 +931,7 @@ window.DesktopWorkbench = (() => {
     if(!persistDraft() && dirty){
       setDraftWarning('本机草稿未保存，暂时保留当前画布。请先保存到流程目录。');return false;
     }
-    canvasUI?.reset();closeNodePicker();
+    closeDialogs();canvasUI?.reset();closeNodePicker();
     persistUI();clearArchive();
     definition = value;blankCanvas=empty;lastRun=null;++lastRunRequest;
     write('canvas-definition', definition);
@@ -2728,7 +2728,7 @@ window.DesktopWorkbench = (() => {
     const archive=showingRun(), value=shownTask();
     const latest=lastRun?.node===node?.id && lastRun?.kind===node?.data.type?lastRun:null;
     const record=archive && value?{value,events:archived?archivedEvents:runtime.events}:latest?.record;
-    const stamp=[archive,canvasVisible(),node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
+    const stamp=[archive,canvasVisible(),definition?.revision,node?.id,record?.value?.id,record?.value?.status?.state,record?.events.at(-1)?.seq,!record&&latest?.pending,latest?.error].join('|');
     const variant=$('desktop-workflow-inspector').dataset.variant;
     const modelRun=['agent','classifier'].includes(variant);
     const logicRun=variant==='branch', knowledgeRun=variant==='knowledge', reviewRun=['human','output','template','code','data','repeat','request','list'].includes(variant);
@@ -2760,6 +2760,13 @@ window.DesktopWorkbench = (() => {
     const workflow=record.value.metadata?.workflow;
     const info=archive && node ? runtimeFor(node.id):{};
     const version=workflow?.flow?.revision || workflow?.version;
+    const previous=!archive && definition?.revision && workflow?.flow?.id===definition.id &&
+      workflow.flow.revision && workflow.flow.revision!==definition.revision;
+    if(previous){
+      const notice=text(host,'p','上次运行来自版本 '+version.slice(0,8)+'，当前编辑版本 '+definition.revision.slice(0,8)+'。以下为历史结果。','hint');
+      notice.dataset.previousRevision=version;
+      notice.setAttribute('role','status');
+    }
     const problem=state==='failed' && taskStatus==='failed'?record.value.metadata?.error:null;
     const failure=problem?[problem.message,problem.code].filter(Boolean).join(' · '):null;
     const input=events.find(event=>event.input_summary!=null)?.input_summary ?? info.input;
@@ -2778,7 +2785,7 @@ window.DesktopWorkbench = (() => {
     };
     if (canvasVisible()) {
       const scope=AnalysisMode.capture(), runId=record.value.id;
-      const current=()=>AnalysisMode.current(scope) && canvasVisible() &&
+      const current=()=>AnalysisMode.current(scope) && canvasVisible() && selected===node?.id && showingRun()===archive &&
         (showingRun()?shownTask()?.id:lastRun?.record?.value?.id)===runId;
       if (archive) {
         const actions=document.createElement('div');
@@ -2815,7 +2822,7 @@ window.DesktopWorkbench = (() => {
           if(debug && readyToSave() && !$('desktop-node-test').hidden)$('desktop-node-test').click();
         }
       });
-      NodeUI.humanAction(host,record.value,events,values=>{
+      if(!previous)NodeUI.humanAction(host,record.value,events,values=>{
         if(!current() || !host.isConnected) throw Error('请重新打开本次运行后确认。');
         return api('tasks/'+encodeURIComponent(runId)+'/continue','POST',values,undefined,scope);
       },scope);
@@ -3760,7 +3767,7 @@ window.DesktopWorkbench = (() => {
     };
     dialog.onclose=()=>{
       if(!tool)write(inputKey, form.elements.request.value,scope);
-      if (AnalysisMode.current(scope)) debugNode=null;
+      if (AnalysisMode.current(scope) && debugDialog===dialog && graph===debugGraph) debugNode=null;
       if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);
       dialog.remove();
     };document.body.append(dialog);dialog.showModal();

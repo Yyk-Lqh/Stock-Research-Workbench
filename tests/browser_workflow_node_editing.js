@@ -319,11 +319,95 @@
     await restore();
     await stage('owner-restored');
   }
+  async function revisionRace(){
+    const base='workflows/definitions', scope=AnalysisMode.capture();
+    const request=(path,method='GET',body)=>api(base+path,method,body,undefined,scope);
+    const initial=structuredClone(snap().graph);
+    // 同版本的未命名草稿运行也会进入唯一匹配的流程历史。让本样本有独立的输出契约。
+    initial.nodes.find(row=>row.id==='target').data.config.fields.push({
+      name:'question',source:'entry.message',type:'text',required:true});
+    const name='同名节点版本验收';
+    const first=await request('','POST',{name,graph:initial});
+    const path='/'+first.id;
+    const use=async item=>{
+      assert(DesktopWorkbench.useDefinition(item),'未切换到指定版本');
+      WorkflowChat.showCanvas();$('workflow-node-config-tab').click();select('alpha');
+      await wait(()=>snap().definition?.revision===item.revision&&message()?.isConnected,'未打开指定版本');
+    };
+    async function run(item,symbol){
+      const receipt=await request(path+'/runs','POST',{revision:item.revision,message:'同名来源核验',key:crypto.randomUUID(),
+        conversation:false,parameters:{stock_code:symbol}});
+      for(let i=0;i<120;i++){
+        const {task}=await request(path+'/runs/'+receipt.id);
+        if(task.status.state==='completed'){
+          const result=task.artifacts[0].parts[0].data.workflow_outputs[0].value;
+          assert(task.metadata.workflow.flow.revision===item.revision&&result.stock===symbol&&result.question==='同名来源核验'&&
+            result.first===(symbol==='OLD.SYN'?'结论甲':'第二版结论甲')&&result.second==='结论乙','版本或标的与提交不符');
+          return task.id;
+        }
+        assert(task.status.state!=='failed','版本任务执行失败 '+(task.metadata?.error?.message||task.status.state));
+        await new Promise(resolve=>setTimeout(resolve,65));
+      }
+      throw Error('版本任务超时');
+    }
+    await use(first);
+    assert((await request(path+'/runs')).items.length===0,'版本测试误用了先前草稿的历史');
+    const prior=await run(first,'OLD.SYN');
+    const next=structuredClone(initial);
+    next.nodes.find(row=>row.id==='alpha').data.config.messages[0].content+=' · 第二版本';
+    const second=await request(path,'PUT',{name,graph:next,base_revision:first.revision});
+    assert(second.id===first.id&&second.revision!==first.revision,'没有产生两个独立版本');
+    const prompt=openPrompt();
+    await hold(prompt.run,'text',async()=>{
+      await use(second);
+      check(!prompt.dialog.open&&message().value.endsWith('第二版本'),'换版本后关闭旧提示词窗口，显示同名节点的新配置');
+    });
+    check(!prompt.result.value&&!draft('alpha')&&message().value.endsWith('第二版本'),'迟到的旧版本生成结果未写入新配置');
+    if(prompt.dialog.open)prompt.dialog.close();
+    const runtime=()=>$('desktop-node-runtime');
+    $('workflow-node-runtime-tab').click();
+    await wait(()=>runtime().textContent.includes(first.revision),'没有读到同流程上个版本的结果');
+    check(one('[data-previous-revision]',runtime())?.textContent.includes(first.revision.slice(0,8)),
+      '同名节点上次运行明确标识来自旧版本');
+    await stage('previous-version');
+    await use(first);
+    const raw=window.fetch;
+    let ready,release,returned=false;
+    const gate=new Promise(resolve=>{release=resolve;});
+    window.fetch=async(url,options)=>{
+      const resp=await raw(url,options);
+      if(!ready&&String(url).includes(base+path+'/runs?node=alpha')){
+        ready=await resp.clone().json();
+        await gate;returned=true;
+      }
+      return resp;
+    };
+    let current;
+    try{
+      $('workflow-node-runtime-tab').click();
+      await wait(()=>ready?.items[0]?.id===prior,'未扣住旧版本回执');
+      current=await run(second,'NEW.SYN');
+      await use(second);
+      $('workflow-node-runtime-tab').click();
+      await wait(()=>runtime().textContent.includes(second.revision),'新版本最近运行未更新');
+    }finally{window.fetch=raw;release();}
+    await wait(()=>returned,'旧版查询没有返回');
+    await new Promise(requestAnimationFrame);
+    check(!runtime().textContent.includes(first.revision)&&runtime().textContent.includes(second.revision)&&
+      !one('[data-previous-revision]',runtime()),'先返回新版本后再返回旧查询，结果没有倒退');
+    const receipts=await request(path+'/runs');
+    check(receipts.items.length===2&&receipts.items.some(r=>r.id===prior)&&receipts.items.some(r=>r.id===current),
+      '两个版本各一次整图运行，切换和回看没有重复提交');
+    qa.revisions=[{id:prior,revision:first.revision},{id:current,revision:second.revision}];
+    await stage('current-version');
+  }
   (async()=>{
     await wait(()=>memoryKey&&window.WorkflowChat&&$('workflow-canvas-nav'),'控制台未初始化');
     await importGraph();await references();await runTwins();await disabled();
     await generation();await switchScope();
     assert(qa.drafts===6,'未完整观察六次生成回执');
+    await revisionRace();
+    assert(qa.drafts===7,'缺少换版本时的生成回执');
     assert(!qa.gaps.length,qa.gaps.join('、'));
     qa.stage='passed';
   })().catch(error=>Object.assign(qa,{phase:qa.stage,stage:'failed',error:error.message,stack:error.stack}));

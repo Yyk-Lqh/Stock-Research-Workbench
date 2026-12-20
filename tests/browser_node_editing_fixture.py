@@ -14,6 +14,8 @@ def generate(request):
     for part in ("甲", "乙"):
         if text.startswith(f"{part}段核对 同名来源核验\n"):
             return json.dumps({"rating": f"结论{part}"})
+    if text.startswith("甲段核对 同名来源核验 · 第二版本\n"):
+        return json.dumps({"rating": "第二版结论甲"})
     if text.startswith("Return a Draft 2020-12 JSON Schema") and "要求最新市场状态" in text:
         return json.dumps({"type": "object", "properties": {"market_state": {"type": "string"}}})
     if text.startswith("Rewrite the supplied prompt"):
@@ -32,5 +34,5 @@ if __name__ == "__main__":
             provider.shutdown()
             thread.join(timeout=5)
         print(f"Editor loopback requests: {len(provider.requests)}")
-        if len(provider.requests) != 8:
-            raise RuntimeError("需收到两次同名节点执行和六次编辑生成调用")
+        if len(provider.requests) != 13:
+            raise RuntimeError("需收到三次整图各两次同名节点执行和七次编辑生成调用")
