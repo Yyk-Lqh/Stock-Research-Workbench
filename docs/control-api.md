@@ -1,5 +1,11 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 可运行版本上的兼容资料
+
+工作流定义的 POST、PUT 和读取接口继续接受现有图格式。无执行器的 `model`、`trained`、`review`、`custom` 与未知类型只允许作为草稿保存。草稿节点的 `data.legacy` 与 `data.modelVersion` 保持原位。可运行定义若含这类资料，响应可附加顶层 `legacy_nodes`，按节点 ID 保存同名编辑字段，纳入所有者的 `revision`。它不参与 `graph_version`，不进入任务图、模型、工具或触发输入。没有旧资料时省略此字段。读取会继续校验两个版本标识。
+
+只改名或图像且回传原图时服务端保留对应记录。显式恢复旧版本时采用来源版本的记录。编辑图内容后提交时，将要保留的记录填回对应节点 `data.legacy` 与 `data.modelVersion`。不要把响应的 `legacy_nodes` 当作顶层写入参数或并入 `config`。同 ID 重新建卡不按名称继承旧资料。原草稿大小、凭据检查与版本冲突规则继续生效。
+
 ## 专业运行记录的增量快照 · 2026-12-20
 
 `GET /api/tasks/{id}/events?after=0&snapshot=1` 供专业画布使用。沿用任务归属和模式校验，需要显式 `X-Analysis-Mode: professional` 和该任务对应的会话权限。在同一个 SQLite 读事务内重新检查归属、任务和事件。无权访问仍拒绝。仅支持单个 `snapshot=1`，附带的 `after` 不可重复。省略 `snapshot` 时沿用原来的仅事件响应。

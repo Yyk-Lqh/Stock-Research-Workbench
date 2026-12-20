@@ -1,6 +1,8 @@
-# 工作台交接与验收 · 2026-12-19
+# 工作台交接与验收 · 2026-12-20
 
 ## 专业节点第 6 批交接 · 2026-12-20
+
+旧卡在可运行版本的旧记录由 workflow_chat.save 单独保存在 legacy_nodes 中。编辑图重建见 workflow_annotations.editor_graph、WorkflowNodeUpgrade.editorGraph，切勿将其重新放进任务配置。改动保存路径时同步验证改名、显式恢复、同 ID 新卡以及旧记录凭据拦截。浏览器另跑 migration、canvas-actions、validation 和 upgrade。对比手动缩放、首次导入、切走后迟到校验和同版重开。
 
 独立克隆 `codex/professional-node-upgrade` 从 `be05a8f` 接续。请保留未合并的本地提交。节点画布和调试主要在 `desktop-workbench.js`，引用与分类表单在 `workflow-node-ui.js`，旧配置转换在 `workflow-node-upgrade.js`。修改模块后运行 `scripts/build_console.py` 并检查预算。旧分类器缺策略时按关键词匹配，新建仍可用模型。复制和升级不要改动来源图、冻结任务和触发器绑定。
 

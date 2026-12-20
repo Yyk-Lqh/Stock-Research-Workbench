@@ -1,5 +1,26 @@
 # 专业工作流节点专项验收
 
+## 第 6 批补测 · 五类旧卡修复后重开
+
+只验证旧卡能保存为草稿会漏掉两类问题。旧表单把配置里的 `type`、`label` 误作表单输入，还允许在通用流程选择预测专用卡。改用当前图、入口与服务端节点目录筛选。草稿修好后，服务端用校验过的执行图生成可运行版本，旧资料随之丢失。复现见 `run-1qcypyzy/migration/failed.png`。在版本上单列只读旧记录，重开时只在编辑图中按原 ID 加回。原执行图、已有快照与已绑定触发器保持原样。提交 `a28756e`。
+
+1. 打开旧流程，选择保留草稿或“检查并替换”。分别取消、确认替换 model、trained、review、custom、unknown_step。预测图另测不能再选第二个入口，也不能改成变量专用模板。
+2. 在变量图中将五张旧卡分别改成一个新模板，手动绑定 `entry.message`。保存后从目录重开，展开“旧版配置”核对原条件、训练版本与 0 值，确认旧凭据已过滤。
+3. 输入合成值 `SYN.A`，检查五个结果分别带原类型后缀。七卡十线共执行一轮，旧稿运行数为 0。重查原版本内容不变，任务和事件没有旧模型配置、模型调用、邮件或工具调用。
+4. 首次重开时面板从旧卡切到模板后变宽，输出卡被遮住一部分。整图适配跟随后续替换，手动缩放不变。提交 `bf5847c`。对比 `run-rylg6ty2/migration/reopened.png`、`run-zm61h5bn/migration/reopened.png`，后者输出卡右侧还余 15 像素。任务 `cf92352e84d84e289d8804ce109fa907` 的 22 条事件和五个结果见同目录的 `result.json`、`five-results.png`。双 Python 分别复测旧卡、目录和回放完整性 34 项。
+
+### 默认画布、长图与离开后的迟到校验
+
+- 目录在画布隐藏时载入完成，首次显示缺少可见区域的测量。空画布导入长图时也可能只露出第一张卡。`aad495f` 在首次显示和整图替换时按可见区域适配，保存过的手动缩放不变。对照 `.tmp/np-lab-check-573w1m9p/preview/canvas.png`、`.tmp/np-lab-check-utv7006k/preview/imported.png`。修复后 `.tmp/np-lab-check-xv1zix9u/preview/` 的 canvas、cold 与 imported 分别对应目录转入、直接打开和导入。1600×1000 下十张系统卡左右余量为 39 和 41 像素，七张示例卡为 13 和 15。`run-gwctuyys` 另测切回目录、手动缩放、迁移长图和撤销，见 canvas-actions、draft-safety、migration。
+- 切回目录不改变正在编辑的图，原校验请求仍以为画布可见。`run-jr505am0/validation/failed.png` 记录了离开画布后弹出的运行表单。`4d71d50` 使离开前的校验失效。`run-lj_vp0n8/validation` 的 left-before-validation 和 result.json 验证校验与运行途中返回目录、重开原图、迟到报错，不弹旧表单，无多余提交。随后从画布、流程对话分别提交，只有这两次同版本运行。
+- 离线示例 `.tmp/专业模式-研究问题分流.json` 从“流程管理 → 导入”加载。首次保存后回到目录，重新点开刚保存的卡片。向同一版分别输入“行情与财报”“财报”“财报已撤回”。结果依次为行情核对、财报复核、其他研究，每次 21 条事件，无模型、工具或邮件事件。见 `.tmp/np-lab-check-xv1zix9u/preview/result.json`。示例与试用配置只在独立克隆本机保存。
+
+### 同样本面板复查
+
+原始测量和修复后测量分别在独立克隆的 `.tmp/np-panels-nb1_waz8/panels`、`.tmp/np-panels-56haf9ki/panels`。同一套 gstack /browse 脚本和 1440×900 视口，共 25 个变量面板、12 个预测面板与 5 类旧卡。合成小图故意保留必填缺项、未绑定模型和独立节点，以查看编辑时的错误。业务结论另见实际运行证据。
+
+对照 `audit.json` 的 ports，按各面板记录的端口方向与端口名计数。取端口矩形中心，检查该点最上层元素所属的端口名。初测 105/134 命中，三张卡存在同中心端口。复查 140/140，42 个面板均未检出重叠中心或横向溢出，浏览器无未处理异常。两版额外端口数量不同。搜索 `market_breadth` 从零结果变为仅命中对应节点。合成历史、侧栏和所有面板的 57 张图同时见 `.tmp/np-view-zw4hn9o4/post6`。
+
 ## 第 6 批 · 画布、调试与历史保护 · 2026-12-20
 
 下表路径相对独立克隆的 `.tmp/workflow-browser/`。PNG 省略扩展名，场景目录中的 `result.json` 保留此次核对项，旧失败目录保留用于对照。浏览器均为 gstack /browse 的模拟视口。任务、私有文件、模型和邮件均使用隔离夹具。
@@ -12,7 +33,7 @@
 | 旧分类器未写策略，导入时会从本地匹配改成模型调用 | 复现见 `.tmp/np-keyword-red.log`。恢复默认关键词并保持原说明。确认改为模型时才生成可审阅的建议。取消、显式切换、原版未改、可用视觉与不可用模型分别验证。升级草稿先产生修改标记又挡住首帧适配，已另行复测全部三卡 | `run-zhuumbqc/classifier/legacy-keyword` 对照 `run-b0fpn9v7/classifier/legacy-keyword`、controls。Python 3.11 与 3.13 各 45 项见 `.tmp/np-six-classifier-*.log` |
 | 同名卡、模式与版本切换期间仍有编辑窗口和旧请求 | 33 项通过，涵盖两套同名配置、7 次延迟生成、光标、选择方向、Escape、撤权与重新可用、普通模式和另一身份、新旧版本结果倒序返回。核对任务 `fcb95b2501fc4fd4939b38cacf4bead9` 和 `a124fc3cbe5b4cb586365099a99cc719`。另有 22 项草稿保护，模拟存储拒绝后仍能恢复 | `run-gxrg2o23/node-editing` 的 twin-picker、source-location、disabled-draft、owner-restored、previous-version、current-version，`draft-safety` 的 import-result、quota-denied、draft-restored |
 | 调试前看不到上游范围，手填 JSON 易丢失类型 | 预测报告单步列出 8 个上游，归档标为跳过，不含下游投递。变量节点填写测试输入，核对 0、false、未提供项、文件和文件列表，取消不建任务。多回复和多输出场景 45 项，3 次运行 | `run-y3bigcdp/prediction-panels/debug-scope`、`node-returns/debug-input`、`debug-preview`、`zero-and-false` 及 `data/debug-files` |
-| 旧卡没有执行器，旧流程的步骤标记不能作为授权依据 | model、trained、review、custom、未知卡均以草稿保存。浏览器导入并重开这五类，实点替换未知卡。每类的拒绝执行、另存、重开与历史隔离分别由 `test_workflow_node_legacy.py` 验证。升级另测旧代码、模板、容器、人工状态和已绑定版本 | `run-y3bigcdp/migration` 的 before-reload、passed 及 `upgrade` 的 directory、editor、runtime、replay。联合演练 60、61 |
+| 旧卡没有执行器，旧流程的步骤标记不能作为授权依据 | model、trained、review、custom、未知卡均以草稿保存。首次浏览器验证在预测图替换未知卡。五类逐一替换、重开与输出见本页第 6 批补测。每类的拒绝执行、另存、重开与历史隔离分别由 `test_workflow_node_legacy.py` 验证。升级另测旧代码、模板、容器、人工状态和已绑定版本 | `run-y3bigcdp/migration` 的 before-reload、passed 及 `upgrade` 的 directory、editor、runtime、replay。联合演练 60、61 |
 | 报告步骤完成时，较早的任务请求还没有产物 | `run-y3bigcdp/node-database/empty-file-result` 与 failed 相隔一次刷新。改为同一读事务返回增量尾页和任务。实测 101 项检查、5 次整图和 1 次单步，推迟终态时不能读取前一次报告，0 条进入本次原件。另验等待人工时游标 0、100、200、300、316、316，整个场景 11 页中 5 个尾页带任务，额外详情读取 0 次，完成后不再轮询 | `run-betolba5/node-database` 的 bounded-count、empty-file-result、empty-report、debug、replay，`run-betolba5/canvas-polling`。双版本各 17 项见 `.tmp/np-snapshot-filter-*.log`，含在任务读取与事件读取间真实提交一次 SQLite 写入 |
 
 ### 双主题页面验收
