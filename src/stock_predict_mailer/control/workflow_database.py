@@ -70,6 +70,10 @@ def _path(store, raw):
         path = candidate.resolve(strict=True)
         if path.anchor.startswith(("//", "\\\\")) or not path.is_file():
             raise OSError()
+        private = (store.root / "private-knowledge").resolve()
+        vault = private / "knowledge.sqlite3"
+        if path.is_relative_to(private) or (vault.is_file() and path.samefile(vault)):
+            raise ServiceError("PERMISSION_DENIED", "私有知识库仅可通过授权的知识检索访问，请选择业务数据库")
         for name in _VAULTS:
             vault = store.root / name
             if vault.is_file() and path.samefile(vault):
@@ -206,9 +210,10 @@ def discover(store, *, scope="common", directory=None):
                             queue.append((candidate, depth + 1))
                         elif (stat.S_ISREG(metadata.st_mode) and candidate.suffix.casefold() in _SUFFIXES
                               and entry.name.casefold() not in _VAULTS):
-                            with candidate.open("rb") as stream:
+                            path = _path(store, str(candidate))
+                            with path.open("rb") as stream:
                                 if stream.read(16) == b"SQLite format 3\x00":
-                                    matches.add(_path(store, str(candidate)))
+                                    matches.add(path)
                     except (OSError, ServiceError):
                         continue
         except (OSError, RuntimeError, ValueError):

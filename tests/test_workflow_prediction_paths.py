@@ -6,7 +6,7 @@ from unittest.mock import patch
 import test_workflow as original
 from stock_predict_mailer.agent_service.adapters import MockContextAdapter
 from stock_predict_mailer.agent_service.contracts import ServiceError, instant
-from stock_predict_mailer.control import forecast_scope, workflow_runtime, workflow_tools
+from stock_predict_mailer.control import forecast_scope, workflow_database, workflow_runtime, workflow_tools
 from stock_predict_mailer.control.workflow import catalog, freeze
 from test_forecast_tasks import completed, inputs
 from test_workflow_nodes import node
@@ -37,6 +37,23 @@ class PredictionPathTests(unittest.TestCase):
         with self.assertRaises(ServiceError) as denied:
             freeze(self.request("ambiguous", value=graph)["workflow"], self.engine, self.store.settings())
         self.assertIn("SINGLE_INPUT", [issue["code"] for issue in denied.exception.issues])
+
+    def test_private_knowledge_database_is_never_a_business_sqlite_source(self):
+        private = self.engine.knowledge.root / "knowledge.sqlite3"
+        self.assertTrue(private.is_file())
+        cfg = {"source": "sqlite", "path": str(private), "table": "documents", "symbol_column": "",
+               "limit": 1, "include_fact": False}
+        for operation, action in (
+            ("inspect", lambda: workflow_database.inspect(self.store, str(private))),
+            ("save", lambda: workflow_database.config_for(cfg, self.store, enabled=True)),
+            ("run", lambda: workflow_database.query(self.store, {}, cfg)),
+        ):
+            with self.subTest(operation=operation):
+                with self.assertRaises(ServiceError) as denied:
+                    action()
+                self.assertEqual(denied.exception.code, "PERMISSION_DENIED")
+        result = workflow_database.discover(self.store, scope="directory", directory=str(private.parent))
+        self.assertEqual(result["files"], [])
 
     def test_database_join_is_valid_only_when_query_does_not_add_facts(self):
         graph = path(node("count", "database", include_fact=False),
