@@ -1,5 +1,13 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 预测资料、原件和回放 · 2026-12-20
+
+- `POST /api/workflows/predictions/validate` 使用当前专业身份，仅检查传入的资料。必填 `prediction`，可选 `evaluation_definition`。仅提供这两项时仍返回 `{"valid":true}`。传入 `context`、`chart_data` 或布尔值 `historical` 任一项时，另返回 `material`，含标的、生成与到期时刻、版本、周期、合成标识、事实和来源计数、最晚可用时点、图表单位、各序列点数及定义标识。无评价定义但需核查历史资料可传 `historical=true`。任务受理独立按实际图判断，不信任预检标志。请求不接受通知、收件人、工具或会话选项。
+- 资料校验失败仍沿用原错误代码，能定位的契约错误在 `error.field` 返回固定字段路径，例如 `chart_data.series.forecast.points.1.lower`。下标从 0 开始，未知键不原样拼入提示。没有对应字段的授权或服务错误按原状态处理。
+- `forecast` 事件保留 `forecast_id`、`forecast_record_id`、`created`、`registered_at` 并携带模型版本、生成时点、目标、单位、时区和基准可用时点。工具的 `series_use` 分组列出 `points` 与 `added`、`kept_input`、`unit_mismatch` 三种状态。按运行实际步骤读取 `workflow_merge` 或系统分析的 `agent_review`。多条来源不得按相同内容抹掉。
+- 图表事件的 `figure` 含渲染器、单位、分组来源、点数和首尾时点。报告摘要列出各节数量及可用的 `report_bytes`、`report_text_bytes`、`report_sha256`。新结果保存 HTML、文本和各自摘要。审批时再次核对原件及待交付内容，材料发生变化时拒绝入队。任务与调试查询隐藏 SQLite 文件路径，有权编辑的版本保留原始配置。
+- `GET /api/tasks/{id}/report` 按原身份和模式授权。含 `analysis` 的预测报告响应头 `X-Report-Source` 为 `original`，或在没有旧版校验记录时为 `reconstructed`。变量流程的回答报告沿用原渲染方式，不提供上述头。已登记原件丢失或不匹配返回 `NOT_READY`。重放和下载不重新分析、调用工具或投递。
+
 ## 专业流程图 v2 的模板预览和数据回执
 
 `POST /api/workflows/template/preview` 要求当前专业会话。只接受 `template`（非空，至多 4,000 字）、可选 `bindings`（别名到 JSON 样例，至多 12 个）和可选 `variables`（以 `节点ID.字段` 为键）。例如 `{"template":"{{ n }} / {{ vars[\"a.score\"] }}","bindings":{"n":0},"variables":{"a.score":2}}` 得到 `{"value":"0 / 2"}`。不读取所选流程、会话值、文件或模型，不创建任务。使用与执行器相同的受限 Jinja2、绑定校验和 UTF-8 计量。样例合计及结果分别最多 12,000 字节，未引用的样例也计入请求预算。拒绝凭据、非有限数、违规表达式和缺失变量。错误沿用流程问题结构，能定位时提供字段与行号。

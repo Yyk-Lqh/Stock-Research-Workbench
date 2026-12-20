@@ -1,5 +1,9 @@
 # 股票研究工作台开发路线与能力矩阵
 
+## 专业节点第 5 批 · 2026-12-20
+
+已把训练评分、资料预检、事前归档、上下文、并行复核、图表、原始报告和模拟交付连到可追溯的运行回执。独立小图验证本机只读库、同业口径和市场覆盖，五种共用节点分别按两类流程核对。结果见[矩阵](professional-node-matrix.md)与[本机复跑入口](professional-node-acceptance.md)。下一批按同样的图容量验证历史、权限、画布交互与性能。
+
 ## 专业节点专项 · 2026-12-20
 
 在 `codex/professional-node-upgrade` 以 32 种节点为范围。第 1 批已验证手动输入、结构化模型与命名输出，补齐端口绑定、复制、版本回看和草稿保护。T1–3 仅用合成触发。余项按[逐节点矩阵](professional-node-matrix.md)和[实施计划](professional-node-plan.md)推进，实测见[节点验收](professional-node-acceptance.md)。

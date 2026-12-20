@@ -1,5 +1,11 @@
 # 工作台交接与验收 · 2026-12-19
 
+## 专业节点第 5 批交接 · 2026-12-20
+
+独立分支 `codex/professional-node-upgrade`。资料分组编辑在 `prediction-material.js`，原文定位、预检、运行回执和系统角色布局在 `workflow-prediction.js`。通过 `scripts/build_console.py` 重建。公开任务图和回放均不返回本机 SQLite 路径，有权编辑的原配置仍由版本接口读取。注意可读文件没有正文要走业务分支，812e42a 修复过一次回归。
+
+复测时向 `scripts/run_workflow_browser.py` 传入 gstack /browse 路径，并按需选择 `node-trained`、`node-prediction`、`prediction-analysis`、`prediction-review`、`prediction-panels`、`node-database`、`node-samples`、`stock-research`、`finance-context-mcp`。按[回执键和截图](professional-node-acceptance.md)核对，勿依赖上轮任务 ID。待验历史版本界面、跨模式延迟、端口与连线、性能、完整测试和安装包。
+
 ## 2026-12-20 专业节点接续
 
 当前开发位于独立克隆的 `codex/professional-node-upgrade`。基线 be05a8f，计划 aff1b8a，首链与草稿 07503dd、77a1ef2、8648450、b233f73、9db4dd0，端口与复制 9655c7f、2bdbfaf，业务值保护 27dbc9a。[回执和复跑范围](professional-node-acceptance.md)按场景分组。继续用隔离服务，保留原开发环境。目录恢复新版本、显示上次运行和启用触发绑定是独立操作。

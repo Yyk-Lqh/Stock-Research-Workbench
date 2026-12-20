@@ -1,5 +1,30 @@
 # 专业工作流节点专项验收
 
+## 第 5 批 · 2026-12-20
+
+路径以独立克隆的 `.tmp/workflow-browser/` 为根。每个场景的 `result.json` 含断言和运行摘要，截图为同目录的 PNG。均用 gstack /browse 访问隔离服务，使用临时训练版本、合成资料、本机 MCP、回环模型与文件邮件。视口尺寸由浏览器模拟。
+
+| 节点及原问题 | 本轮实际结果 | 运行与截图 |
+| --- | --- | --- |
+| N22 训练评分曾可从调试进入登记，长结果会在下游丢失结构 | 本机 Ridge 截止日 2020-10-08，特征日 2020-10-07，直接调试、调输出及整图分数一致。前两次不可当正式预测复用，整图版本可核对。刷新后停用阻止新任务，旧评分不变。70 项断言 | `run-bf271d78/node-trained` 的 configured、wrong-horizon、debug-out、inference、disabled-location、replay-source |
+| N01、23、24、27 原错误只到大段 JSON，编辑时会继承授权 | 载入合成样例，跨组编辑、取消迟到请求、保留前导零、回到预测第 2 点冲突的下界。校验不创建任务，0 成交量与 9.441 观测值进入最终报告。完整模板逐项核对 10 份节点回执，复核退回后无交付。表单和错误各核对 12 个视口 | `run-yz7byuhq/prediction-analysis` 的 material-editor、material-error-375x812、point-error、basis-error、inputs、approval。旧滚动问题见 `run-1s919oey/prediction-analysis/point-error.png` |
+| N04、07、21、25、26 旧版回放把并行委派画成串行，汇总会折叠同内容来源 | 系统预测 235 项断言。已运行输入、资料校验、事前归档、上下文、主分析、三名复核、汇总、图表、报告和交付。知识未选时显式跳过。两条输入事实加一条工具事实。1 次 get_context 返回 17 点，本轮 12 个观测、3 个预测、6 个历史预测未被覆盖。13 张卡片、14 条连接，回放前后 49 个事件未变 | `run-yz7byuhq/node-prediction` 的 receipt-forecast、receipt-retrieval、receipt-child-risk、receipt-merge、replay。原错误见 `run-wbfwmbwq/node-prediction/failed.png` 和 `run-bvdmbg56/node-prediction/failed.png`。MCP 超时、零选择和作用域见 `run-bf271d78/finance-context-mcp/model-and-mcp.json` |
+| N27–29 旧下载会用新渲染逻辑，部分投递与成功难区分 | 合成任务 `be9d82c83324496d857b18915abfab13` 产生 1 份归档、1 份报告、2 张可放大的原图和 1 次模拟交付。报告原件散列前缀 `6fc921789856`。审批前资料被换掉或队列不符时停止。变量回答另测拒绝非授权地址、取消与模拟交付 | 同一目录的 receipt-chart、chart-detail、receipt-report、receipt-delivery。另一条流程见 `run-bf271d78/stock-research` 的 mail-confirm、mail-recipient、canceled-report 和 passed |
+| N30 路径曾随任务图返回，表名与字段错误难定位 | 97 项断言。项目任务库限定本人同模式。临时 SQLite 只读查询按标的返回至多 2 条，另测空表结果和单步。5 次正式查询，历史回放不增加调用。任务回执不含文件位置和原始行 | `run-bf271d78/node-database` 的 sqlite-settings、invalid-table、invalid-limit、bounded-count、empty-file-result、replay |
+| N31、32 输入时点和覆盖不足曾缺少独立提示 | 70 项断言，10 次运行含预期失败。可核验同业 2 家，中位数 −3.2%，差 13.2 个百分点。晚披露只剩 1 家时无中位数。市场清单 8 只，部分样例有效 3 只，涨平跌各 1。补齐后 3 涨、3 平、2 跌。旧表标明未核时点 | `run-bf271d78/node-samples` 的 timed-industry、too-few-peers、timed-breadth、no-valid-quotes、breadth-repaired、compare-replay |
+
+回归发现 N16 的可读空正文提前失败，原记录在 `.tmp/np-empty-filing-red-.venv.log`。812e42a 恢复按空值分支询问用户。空块与纯空白均输出 0 字节，保留文件名，不调模型。导入零字节文件仍拒绝。文档权限与非空提取复测见 `run-up2uqvp_/node-sources` 的 uploaded、document-files 和 retired-blocked。
+
+双版本专项记录见 `.tmp/np-node-prediction-frozen-*.log`，Python 3.11 和 3.13 各 265 项。修复空正文后的增补回归各 62 项通过，见 `.tmp/np-prediction-corrected-*.log`。集合有重叠，不累加。7 个工作流 CJS、Ruff、控制台构建及预算通过。联合演练 58–59 见 `.tmp/scenarios-x8iiramz` 和 `.tmp/scenarios-xqdfeb4f`，63–67 见 `.tmp/scenarios-hnfta11r` 和 `.tmp/scenarios-wkzka8md`。业务演练与浏览器场景使用不同的合成任务。
+
+复跑示例（在独立克隆中设置 `$p` 为隔离 Python，`$B` 为本机 gstack /browse）。
+
+```powershell
+& $p scripts/run_workflow_browser.py --browse $B --case node-prediction --case prediction-analysis --case node-trained
+& $p scripts/run_workflow_browser.py --browse $B --case node-database --case node-samples --case stock-research
+& $p scripts/check_business_scenarios.py --case 58-node-prediction --case 59-node-checks --case 66-node-roles
+```
+
 ## 第 4 批 · 2026-12-20
 
 在独立克隆打开 `.tmp/workflow-browser/run-x38r3t83`。下列目录内的 `result.json` 存放本次断言与运行回执，PNG 为 gstack /browse 实际操作截图。时间涉及本机进程与回环夹具，不用作线上性能数据。
