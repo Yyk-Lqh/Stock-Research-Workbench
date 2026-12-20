@@ -67,5 +67,5 @@ class TestUsageGuide(unittest.TestCase):
                       if e["data-guide-route"] == route and "data-guide-panel" in e}
             self.assertTrue(actual, route)
             self.assertFalse(actual - expected, route)
-            if route in {"settings", "personalization"}:
+            if route in {"settings", "personalization", "tools"}:
                 self.assertEqual(actual, expected)

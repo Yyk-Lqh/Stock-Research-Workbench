@@ -54,13 +54,19 @@
     assert(hit?.dataset.guideNode === 'market_breadth' && hit.getBoundingClientRect().top < innerHeight,
       'Search did not bring the matching node into view');
     await capture('market-node');
-    for (const [query, target] of [
+    for (const [query, target, excerpt] of [
       ['预测归档','forecasts'], ['MAE，RMSE','observations'], ['报告对比','reports'],
       ['本机 Ollama','settings'], ['召回测试，汇总证据','knowledge'], ['IF／ELSE','node-logic'],
-      ['本轮分工','roles'], ['OpenAPI','extensions'], ['魔法日历','profile'], ['模型已删除','help']
+      ['本轮分工','roles'], ['OpenAPI','extensions'], ['魔法日历','profile'], ['模型已删除','help'],
+      ['预测复盘','forecasts','个人预测复盘'], ['导入预测','materials','导入上游预测 JSON'],
+      ['下载报告','reports','查看报告'], ['配置模型','settings','模型服务'], ['模型密钥','settings','API 密钥'],
+      ['模型连接失败','help','基础地址'], ['个人资料','profile','头像'], ['测试连接','settings','计费'],
+      ['行情授权','market','工具'], ['普通分析','analysis','新建分析'], ['发送邮件','mail','投递'],
+      ['取消任务','analysis','停止任务'], ['交易日历','forecasts','导入日历'], ['观测 CSV','observations','synthetic']
     ]) {
       const result = search(query);
       assert(result?.querySelector('a').dataset.guideTopic === target && fits(), 'Unexpected first result for ' + query);
+      if (excerpt) assert(result.querySelector('p').textContent.includes(excerpt), 'Wrong preview for ' + query);
     }
     search('');
     state.stage = 'running';
@@ -126,9 +132,14 @@
     $('guide-next').click();
     await frame();
     assert(selector.value === topics.at(-1).dataset.guideTopic, 'Next chapter');
+    index.scrollTop = 0;
     $('guide-directory').scrollIntoView({block:'end', behavior:'instant'});
     $('guide-directory').click();
     assert(document.activeElement === (small ? selector : topics.at(-1)) && !scrollY, 'Return to table of contents');
+    if (!small) {
+      const current = document.activeElement.getBoundingClientRect(), panel = index.getBoundingClientRect();
+      assert(current.top >= panel.top && current.bottom <= panel.bottom + 1, 'Focused chapter is outside the index');
+    }
     assert(state.chapters.length === topics.length && state.nodes.length === nodes.length, 'Unvisited entries');
     if (!small) assert(state.routes.length === root.querySelectorAll('[data-guide-route]').length, 'Untested shortcuts');
     state.stage = 'passed';

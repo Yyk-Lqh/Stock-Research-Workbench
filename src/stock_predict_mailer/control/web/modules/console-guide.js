@@ -111,6 +111,13 @@ window.ConsoleGuide = (() => {
       .then(page => page.items[0]), value => { recent = value; }));
     await Promise.all(reads);
   }
+  function revealCurrentTopic() {
+    const link = contents.querySelector('[aria-current]');
+    if (!link || !contents.clientHeight) return;
+    const height = Math.min(contents.clientHeight, innerHeight - contents.getBoundingClientRect().top);
+    const y = link.offsetTop - contents.scrollTop;
+    if (y < 0 || y + link.offsetHeight > height) contents.scrollTop = link.offsetTop - Math.max(0, height / 2);
+  }
   function showChapter(id) {
     const next = resolve(id);
     if (guideVisible() && next !== active) remember();
@@ -137,11 +144,7 @@ window.ConsoleGuide = (() => {
     requestAnimationFrame(() => {
       if (!guideVisible() || active !== next) return;
       scrollTo({top: top || 0, behavior: 'instant'});
-      const link = contents.querySelector('[aria-current]');
-      if (!link || !contents.clientHeight) return;
-      const height = Math.min(contents.clientHeight, innerHeight - contents.getBoundingClientRect().top);
-      const y = link.offsetTop - contents.scrollTop;
-      if (y < 0 || y + link.offsetHeight > height) contents.scrollTop = link.offsetTop - Math.max(0, height / 2);
+      revealCurrentTopic();
     });
   }
   function remember() { positions.set(active, scrollY); visit++; returningFocus = null; }
@@ -202,10 +205,11 @@ window.ConsoleGuide = (() => {
         .filter(node => !node.closest('.guide-checks')).map(node => {
           const answer = node.tagName === 'DT' ? ' · ' + node.nextElementSibling.textContent : '';
           const value = (node.textContent + answer).trim().replace(/\s+/g, ' ');
-          const alias = node.dataset.guideNode || '';
+          const aliases = normalize(node.dataset.guideTerms || '').split(/\s+/).filter(Boolean);
+          if (node.dataset.guideNode) aliases.push(node.dataset.guideNode);
           const label = node.tagName === 'DT' ? node.textContent : node.querySelector('strong')?.textContent || '';
           const normalized = normalize(value);
-          return {node, value, normalized, body: normalized + ' ' + alias, label: normalize(label), alias};
+          return {node, value, normalized, body: normalized + ' ' + aliases.join(' '), label: normalize(label), aliases};
         });
       return {id, title, heading, lines, body: heading + ' ' + lines.map(line => line.body).join(' ')};
     });
@@ -217,8 +221,10 @@ window.ConsoleGuide = (() => {
       list.scrollTop = 0;
       if (!terms.length) { status.textContent = ''; return; }
       const hitCount = value => terms.filter(term => value.includes(term)).length;
+      const compact = terms.join('');
+      const exactAlias = line => line.aliases.includes(phrase) || line.aliases.includes(compact);
       // Prefer a complete match, then the named operation or the last qualifier in a multi-part query.
-      const relevance = line => hitCount(line.body) * 4 + (line.alias === phrase ? 8 : 0) +
+      const relevance = line => hitCount(line.body) * 4 + (exactAlias(line) ? 8 : 0) +
         (hitCount(line.label) === terms.length ? 2 : 0) + Number(line.body.includes(terms.at(-1)));
       const matches = index.filter(item => terms.every(term => item.body.includes(term)))
         .map(item => {
@@ -228,7 +234,7 @@ window.ConsoleGuide = (() => {
             if (value > rank) { preview = line; rank = value; }
           }
           const score = (hitCount(normalize(item.title)) === terms.length ? 4 : 0) +
-            (preview.alias === phrase ? 8 : 0) + (hitCount(preview.normalized) === terms.length ? 2 : 0) +
+            (exactAlias(preview) ? 8 : 0) + (hitCount(preview.normalized) === terms.length ? 2 : 0) +
             Number(hitCount(item.heading) === terms.length) + Number(hitCount(preview.label) === terms.length);
           return {...item, preview, score};
         }).sort((first, second) => second.score - first.score);
@@ -275,6 +281,7 @@ window.ConsoleGuide = (() => {
     $('guide-topic').onchange = event => choose(event.target.value);
     $('guide-directory').onclick = () => {
       scrollTo({top:0, behavior:'instant'});
+      revealCurrentTopic();
       const control = contents.clientHeight ? contents.querySelector('[aria-current]') : $('guide-topic');
       control.focus({preventScroll:true});
     };

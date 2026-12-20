@@ -323,7 +323,7 @@
       <div class="guide-articles">
         <article class="card guide-article" data-guide-chapter="start" data-guide-keywords="第一次使用 新手 入门 示例预测 Mock 演示 DEMO.SZ 就绪检查" aria-labelledby="guide-start-title">
           <h2 id="guide-start-title" tabindex="-1">快速上手</h2>
-          <p>第一次使用，可以先生成一份 <code>DEMO.SZ</code> 合成报告。示例使用本机 Mock 模型，无需外部密钥，邮件默认关闭。</p>
+          <p data-guide-terms="使用指引 使用说明 新手教程 入门教程">第一次使用，可以先生成一份 <code>DEMO.SZ</code> 合成报告。示例使用本机 Mock 模型，无需外部密钥，邮件默认关闭。</p>
           <div class="actions guide-start-actions">
             <button type="button" class="btn primary" id="try-sample">用示例预测试一遍</button>
             <button type="button" class="btn" id="start-analysis">打开普通分析工作台</button>
@@ -374,13 +374,13 @@
         </article>
         <article class="card guide-article" data-guide-chapter="analysis" data-guide-keywords="分析前检查 草稿 追问 消息 独立任务 停止任务 重试 小马 打招呼 窄屏 工作进度 复杂度" aria-labelledby="guide-analysis-title" hidden>
           <h2 id="guide-analysis-title" tabindex="-1">普通模式与分析会话</h2>
-          <p>从普通模式左栏「新建分析」开始。要延续上次的上下文，打开「分析会话」选择原会话。只想独立处理一次问题时，可用「独立任务」。</p>
+          <p data-guide-terms="普通分析 发起分析 创建会话 开始分析">从普通模式左栏「新建分析」开始。要延续上次的上下文，打开「分析会话」选择原会话。只想独立处理一次问题时，可用「独立任务」。</p>
           <ol>
             <li><strong>备好资料。</strong>打开「分析资料」，<a href="#overview/materials" data-guide-topic="materials">填写预测和事实</a>。点击橙色分析助理也能打开资料面板。窄屏可先点「打招呼」找到它。</li>
             <li><strong>说明问题。</strong>例如「哪些事实支持这个方向？哪些条件会使结论失效？」在明确约束中逐行写下限制。确认本轮模型、分析目标、复杂度、推理强度和报告格式。</li>
             <li><strong>按需授权。</strong>可切换<a href="#overview/experts" data-guide-topic="experts">专家</a>，选择<a href="#overview/tools" data-guide-topic="tools">本轮工具</a>或<a href="#overview/knowledge" data-guide-topic="knowledge">知识库</a>。需要事后评价时先<a href="#overview/forecasts" data-guide-topic="forecasts">设置归档</a>。需要投递时单独勾选<a href="#overview/mail" data-guide-topic="mail">本轮邮件</a>并核对地址。</li>
             <li><strong>先检查。</strong>从输入栏「＋」或「分析资料」打开「分析前检查」。遇到「需修正」点「去修正」「选模型」或「查工具」。对「待核对」项重查配置。标为「可选」的事实和工具可以留空。检查不会运行分析。</li>
-            <li><strong>再发送。</strong>点「发送消息」，在「工作进度」查看阶段。离开页面后任务仍可继续。要中止时点「停止任务」，到任务记录核对最终状态。</li>
+            <li data-guide-terms="取消任务 停止分析 取消分析"><strong>再发送。</strong>点「发送消息」，在「工作进度」查看阶段。离开页面后任务仍可继续。要中止时点「停止任务」，到任务记录核对最终状态。</li>
           </ol>
           <p><strong>继续追问。</strong>回原会话，核对沿用的标的、约束和预测有效期。过期后换用同标的新预测，邮件按轮确认。草稿随工作区、身份、模式和会话分别保存。</p>
           <p>如果会话读取失败，先重新读取。发送后连接中断时，先查<a href="#overview/records" data-guide-topic="records">任务记录</a>。已有任务就打开原任务。确需重试时，按页面提示从原会话恢复，避免新开会话重复提交。</p>
@@ -395,10 +395,11 @@
           <p>普通模式打开「分析资料 → 填写预测」。上游预测提供方向或数值。对话栏的分析模型负责解读它。请保留原预测的来源和生成时间。</p>
           <ol>
             <li><strong>手填。</strong>填标的、上游模型版本和周期。周期长度为 1 至 365 的整数，选交易日、自然日或小时。方向与数值至少填一项，填数值必须有单位。置信度可留空，填入时用 0 到 1 的数。</li>
-            <li><strong>或导入。</strong>点「导入上游预测 JSON」选原始预测文件。核对生成时间、有效期、单位与合成标记。已有训练版本时，也可<a href="#overview/trained" data-guide-topic="trained">用行情快照生成预测</a>。更换预测后重新核对图表与归档定义。</li>
+            <li data-guide-terms="导入预测 预测文件 JSON导入"><strong>或导入。</strong>点「导入上游预测 JSON」，选不超过 1 MiB 的单份预测文件。核对生成时间、有效期、单位与合成标记。已有训练版本时，也可<a href="#overview/trained" data-guide-topic="trained">用行情快照生成预测</a>。</li>
             <li><strong>补事实。</strong>在客观事实处点「添加一条」，填名称、值、单位和来源。观测时间指事情发生的时刻，可用时间指当时能取得该数据的时刻。这里按浏览器本地时区输入。计划归档时，只用预测生成时已经可用的事实。</li>
             <li><strong>核对有效期。</strong>生成时间不能在未来，距今不能超过 24 小时。「有效期至」必须晚于当前时间。需要复盘时另填<a href="#overview/forecasts" data-guide-topic="forecasts">评价目标时点</a>，然后做「分析前检查」。</li>
           </ol>
+          <p><strong>更换预测后。</strong>只有原资料与新预测标的相同、合成标记一致，才可能保留已有事实。重新核对事实和图表。如需复盘，请重新填写归档定义。</p>
           <p><strong>导入被拒绝。</strong>检查重复字段、缺失的 <code>value_unit</code>、时间偏移和标的。先修正来源文件，再导入。文件读取期间若改动了草稿，核对保留下来的新输入。切勿仅改时间把旧预测当成新预测。</p>
           <p><strong>重复使用相同设置。</strong>在「填写模板」中点「保存当前设置为默认」。以后新建分析会在当前浏览器预填周期、模型版本等设置。点「恢复系统默认」可撤销这项偏好。</p>
           <div class="actions">
@@ -411,7 +412,7 @@
           <h2 id="guide-trained-title" tabindex="-1">数据接入与训练预测</h2>
           <p>想从已登记的行情快照计算预测时，用「已训练模型」。已有上游预测文件时，可直接<a href="#overview/materials" data-guide-topic="materials">导入预测 JSON</a>，省去准备模型和快照的步骤。</p>
           <ol>
-            <li><strong>区分文件和快照。</strong>原始表格可在单独启动的本机「数据接入中心」上传。先核对识别出的类别、日期、证券代码、字段映射和隔离记录。上传完成后，仍需通过项目的数据导入流程把行情登记为当前身份可用的快照。</li>
+            <li data-guide-terms="离线导入 离线数据 导入行情 上传表格"><strong>区分文件和快照。</strong>原始表格可在单独启动的本机「数据接入中心」上传。先核对识别出的类别、日期、证券代码、字段映射和隔离记录。上传完成后，仍需通过项目的数据导入流程把行情登记为当前身份可用的快照。</li>
             <li><strong>选版本。</strong>在「设置 → 模型服务」按来源选「已训练模型」，查看版本、算法、周期、标的范围和产物状态。符合条件时点「启用预测」。若为空，核对训练版本是否已发布或登记到当前身份。</li>
             <li><strong>计算。</strong>回普通模式「分析资料」，展开「使用已训练模型生成预测」。选训练版本、行情快照、标的和数据截止日，点「生成并填入预测」。周期由版本确定，这一步只运行已有模型。</li>
             <li><strong>读结果。</strong>核对版本、特征日期、分数的单位和合成标记。排序分数和价格含义不同。要换版本或截止日，请重新生成，保留来源回执。</li>
@@ -427,9 +428,9 @@
           <h2 id="guide-market-title" tabindex="-1">行情与数据源</h2>
           <p>先分清要看大厅快照、为本轮分析补充价格，还是为到期预测核对收盘价。三个入口分别控制，查看行情不会自动把价格写入预测。</p>
           <ol>
-            <li><strong>看来源。</strong>从「研究首页 → 数据源设置」核对行情源顺序、支持的数据、最近快照来源和上海时间。留意演示标记。暂停「行情大厅」自动刷新只改变本浏览器当前身份的偏好。</li>
+            <li data-guide-terms="获取行情 更新数据 刷新行情"><strong>看来源。</strong>从「研究首页 → 数据源设置」核对行情源顺序、支持的数据、最近快照来源和上海时间。留意演示标记。暂停「行情大厅」自动刷新只改变本浏览器当前身份的偏好。</li>
             <li><strong>装工具。</strong>点「管理金融工具」或打开「工具中心 → 金融股票」，核对适用条件，安装所需工具。已有本轮价格序列时，先确认长度、单位和来源。</li>
-            <li><strong>授权本轮。</strong>用「核对本轮工具」回到普通工作台，核对代码并勾选需要的工具。通用分析可在价格不足时补查收盘价。支持日线的专家需单独确认沪深日线授权。换标的、专家或开始新一轮后重新检查。</li>
+            <li data-guide-terms="行情授权 授权行情"><strong>授权本轮。</strong>用「核对本轮工具」回到普通工作台，核对代码并勾选需要的工具。通用分析可在价格不足时补查收盘价。支持日线的专家需单独确认沪深日线授权。换标的、专家或开始新一轮后重新检查。</li>
             <li><strong>查回执。</strong>到报告看实际调用、数据时间、提供方和采用情况。选中工具后，模型可能没有调用，也可能已有足够资料。<a href="#overview/observations" data-guide-topic="observations">到期观测</a>另需按次查询并明确采用。</li>
           </ol>
           <p>想取消草稿中的行情选择，可在数据源设置点「移除本轮行情」。其他工具和已提交任务保留。需要撤销后续使用时，在工具中心卸载对应工具。已发出的请求无法收回。</p>
@@ -453,6 +454,7 @@
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="settings" data-guide-panel="experts">打开专家目录</button>
             <button type="button" class="btn" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button>
+            <button type="button" class="btn" data-guide-route="tools" data-guide-panel="analysis">查看分析补查工具</button>
             <a href="#overview/records" data-guide-topic="records">回看任务和报告</a>
             <a href="#overview/tools" data-guide-topic="tools">检查工具授权</a>
           </div>
@@ -478,9 +480,9 @@
           <h2 id="guide-reports-title" tabindex="-1">报告中心与对比</h2>
           <p>普通模式的「报告中心」按更新时间从新到旧列出本人的已完成报告。要比较同一证券前后两次分析，先打开该证券的历史报告。</p>
           <ol>
-            <li><strong>筛选。</strong>输入标的，设置上海时间的开始和结束日期，选择分析状态，点「筛选」。空列表先「重置」。点「查看报告」预览或下载可用文件。</li>
+            <li data-guide-terms="下载报告 导出报告 报告导出 报告下载"><strong>筛选和下载。</strong>输入标的，设置上海时间的开始和结束日期，选择分析状态，点「筛选」。空列表先「重置」。点「查看报告」预览或下载可用文件。</li>
             <li><strong>查依据。</strong>区分预测生成时点和任务更新时间，区分上游模型版本和分析模型。出现「分析降级」时，回<a href="#overview/records" data-guide-topic="records">任务详情</a>核对失败的环节、缺失证据和限制。</li>
-            <li><strong>选两份。</strong>点证券代码，给第一份点「选作对比」，再给另一份点「与此对比」。可加载更多，或从自选股、快速查询和「最近研究」进入同一历史列表。</li>
+            <li data-guide-terms="报告对比 对比报告 比较报告"><strong>对比两份报告。</strong>点证券代码，给第一份点「选作对比」，再给另一份点「与此对比」。可加载更多，或从自选股、快速查询和「最近研究」进入同一历史列表。</li>
             <li><strong>读差异。</strong>「交换左右」调整对照顺序。「查看原报告」核对原文。优先比对周期、单位、模型和来源，再看方向与数值。高亮只表示字段不同，预测是否命中要看<a href="#overview/observations" data-guide-topic="observations">实际观测</a>。</li>
           </ol>
           <p>只找到一份报告时，先查日期、交易所和当前身份。要继续追问，请从原会话最新一轮「继续分析」，旧报告可供回看。已应用的筛选和页码在当前标签页保留。</p>
@@ -494,12 +496,13 @@
           <h2 id="guide-forecasts-title" tabindex="-1">预测归档与复盘</h2>
           <p>要在将来验证预测，先在分析前确定「用什么指标、哪一天的值、与什么基准比」。普通模式打开「分析资料」，核对预测后勾选「本轮先归档预测，再进行分析」。每轮单独启用。</p>
           <ol>
-            <li><strong>定时间。</strong>填写含时区的目标时点和时区名称，确保与周期一致。以交易日为周期时，填日历来源和与周期等长的后续交易日，每行一天，目标日期取最后一天。预测有效期决定何时还能提交，目标时点决定何时观测。</li>
-            <li><strong>定口径。</strong>填评价指标、单位和平盘阈值。若确实使用不复权收盘价，可点「按不复权收盘价补全空项」。核对 <code>CNY</code>、<code>Asia/Shanghai</code> 和实际交易日。此操作只补空项，不查询价格。</li>
+            <li><strong>定时间。</strong>目标时点要晚于现在，填写时带时区偏移，并指定时区名称。小时周期从预测生成时间起算，自然日周期按所选时区数日期。有效期决定何时还能提交，目标时点决定何时观测。</li>
+            <li data-guide-terms="交易日历 导入交易日历"><strong>交易日周期另填日历。</strong>点「导入日历」选 UTF-8 文件，最大 64 KiB。JSON 只含来源 <code>source</code> 和日期数组 <code>sessions</code>。单列 CSV 或 TXT 需先填来源。也可逐行填 <code>YYYY-MM-DD</code>。从生成日之后算起，日期递增、数量与周期一致，末日与目标日期一致。</li>
+            <li><strong>定口径。</strong>填评价指标、单位和非负的平盘阈值。例如基准为 10，阈值为 0.1，9.9 到 10.1（含两端）都算平盘。若使用不复权收盘价，可点「按不复权收盘价补全空项」。核对 <code>CNY</code>、<code>Asia/Shanghai</code> 和实际交易日。此操作只补空项，不查询价格。</li>
             <li><strong>留基准。</strong>填写基准值、来源、观测与可用时点，或选符合单位和时点要求的事实，点「用所选事实填写基准」。基准在预测生成时须已可用。复制后再改事实，基准不会随之更新。</li>
             <li><strong>查归档。</strong>做「分析前检查」后手动发送。到「任务记录 → 预测归档」核对标的、目标和基准。改动预测后要重新核对定义。分析中途失败时，也可查是否已完成归档。</li>
           </ol>
-          <p>从研究首页「预测复盘」点状态，或在普通模式预测归档点「个人预测复盘」，按证券、预测生成日期（上海）和状态查询。它只统计本人普通主任务，专业流程请在原模式查看。待同步时按提示刷新。</p>
+          <p data-guide-terms="预测复盘 个人预测复盘">从研究首页「预测复盘」点状态，或在普通模式预测归档点「个人预测复盘」，按证券、预测生成日期（上海）和状态查询。它只统计本人普通主任务，专业流程请在原模式查看。待同步时按提示刷新。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="records" data-guide-panel="forecasts" data-guide-mode="standard">打开普通模式预测归档</button>
             <button type="button" class="btn" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button>
@@ -508,11 +511,12 @@
         </article>
         <article class="card guide-article" data-guide-chapter="observations" data-guide-keywords="待观测 已评估 评估回执 观测预览 日线候选 CSV 修订 保存失败 MAE RMSE 方向命中 误差" aria-labelledby="guide-observations-title" hidden>
           <h2 id="guide-observations-title" tabindex="-1">到期观测与历史表现</h2>
-          <p>从普通模式「预测归档 → 个人预测复盘」筛选「已到期，待观测」。点「查看预测详情」，展开「填写或导入观测并预览」。到期只说明已到目标时间，还需要可核对的实际值。</p>
+          <p data-guide-terms="到期复盘 预测评估 评估预测">从普通模式「预测归档 → 个人预测复盘」筛选「已到期，待观测」。点「查看预测详情」，展开「填写或导入观测并预览」。到期只说明已到目标时间，还需要可核对的实际值。</p>
           <ol>
-            <li><strong>选择来源。</strong>手填实际值、含时区的可用时间与来源，或导入、粘贴 UTF-8 JSON 或单行 CSV。观测时点锁定为目标时间。若实际值稍后才公布，请如实填晚于目标的可用时间。</li>
+            <li data-guide-terms="实际值 登记观测 填写观测"><strong>选择来源。</strong>手填实际值、含时区的可用时间与来源，或选择「导入或粘贴 JSON / CSV」。观测时点锁定为目标时间。若实际值稍后才公布，请如实填写可用时间。</li>
+            <li data-guide-terms="导入观测 观测文件 观测CSV"><strong>导入观测时。</strong>CSV 按「查看观测字段与匹配要求」写一行表头和一条数据，<code>synthetic</code> 填小写 <code>true</code> 或 <code>false</code>。JSON 使用布尔值。文件用 UTF-8，最大 256 KiB。标的、指标、单位、观测时点和合成标记必须与归档一致。</li>
             <li><strong>也可按次查行情。</strong>出现「从授权行情核对收盘价」时，先确认证券和来源，再点「授权本次查询」。核对候选的日期、不复权口径、可用时间和合成标记，再点「采用这条观测」。缺报时不要用其他日期代替。</li>
-            <li><strong>先预览。</strong>点「校验并预览」，对照预测、实际值和原基准，检查方向、误差、单位与时间。预览不写入回执。改过输入、候选失效或历史变动后，需要重新核对并预览。</li>
+            <li data-guide-terms="预览观测 观测预览"><strong>先预览。</strong>「评价截止时点」留空代表现在。点「校验并预览」，对照预测、实际值和原基准，检查方向、误差、单位与时间。预览不写入回执。改过输入、候选失效或历史变动后，需要重新核对并预览。</li>
             <li><strong>确认保存。</strong>点「确认观测并保存评估」，看到正式回执 ID 后再离开。断线时先刷新同一条详情查回执，当前输入会保留。离开详情会清空未保存输入。相同观测重试返回原回执，新的有效观测追加修订。</li>
           </ol>
           <p><strong>读历史表现。</strong>点「历史表现」，按标的、周期、版本、指标与单位等分组看最新回执。先看方向命中数和样本量，再对照预测与基准的平均绝对误差（MAE）和均方根误差（RMSE）。仅有方向时没有数值误差。基准假设参考值不变，结果不代表交易收益。</p>
@@ -639,7 +643,7 @@
             <dt data-guide-node="validation">资料校验</dt><dd>先点「校验资料」，按定位修正标的、事实和序列。预检不创建任务。运行时由资料校验节点把有效输入交给后续步骤，服务还会重新校验。</dd>
             <dt data-guide-node="forecast">预测归档</dt><dd>展开「设置本轮归档口径」，核对目标、指标、单位、平盘阈值、日历和事前基准。缺少评价定义不会生成归档。正式运行后从专业模式的任务记录核对。</dd>
             <dt data-guide-node="retrieval">MCP 上下文</dt><dd>选主 Agent 获准的只读工具，核对标的和实际返回的事实、时间与序列。已有同类序列优先保留，不同单位不能直接合并。也可按需接<a href="#overview/node-market" data-guide-topic="node-market">数据库</a>或知识检索。</dd>
-            <dt data-guide-node="merge">主分析与结果汇总</dt><dd>核对<a href="#overview/node-models" data-guide-topic="node-models">Agent</a>实际使用的模型、参与角色和汇合点。展开汇总看各方引用、分歧与排除原因。多位角色引用同一事实只能算一条来源。</dd>
+            <dt data-guide-node="merge">主分析与结果汇总</dt><dd>核对 <a href="#overview/node-models" data-guide-topic="node-models">Agent</a> 实际使用的模型、参与角色和汇合点。展开汇总看各方引用、分歧与排除原因。多位角色引用同一事实只能算一条来源。</dd>
             <dt data-guide-node="chart">图表</dt><dd>检查实际采用的点、日期、单位与序列来源。在运行记录中放大图表。缺图时先查有无合规序列和本次节点状态。</dd>
             <dt data-guide-node="report">报告</dt><dd>完成后从「查看分析报告」打开本次产物。留意原件或历史重建标识。报告节点完成后，整项任务可能还在等待复核或投递。</dd>
             <dt data-guide-node="delivery">邮件交付</dt><dd>连接报告，按需设置「报告生成后」等待本人复核。本次运行还要授权收件人。只想留存时选「仅保留报告」。变量流程交付回答时按提示先确认意愿再核对地址。</dd>
@@ -765,15 +769,15 @@
         </article>
         <article class="card guide-article" data-guide-chapter="settings" data-guide-keywords="模型服务 模型密钥 API密钥 API Key 模型价格 默认参数 温度 模型已删除 模型已停用 Ollama 添加模型 工作区配置 连接失败" aria-labelledby="guide-settings-title" hidden>
           <h2 id="guide-settings-title" tabindex="-1">设置与个人资料</h2>
-          <p>左侧头像 →「设置」。可以搜索配置名称或字段。先在「模型服务」准备分析模型，再在「默认参数」选择默认值。改名称、头像或生日请到<a href="#overview/profile" data-guide-topic="profile">个人资料</a>。</p>
+          <p data-guide-terms="配置模型 模型配置 模型设置">左侧头像 →「设置」。可以搜索配置名称或字段。先在「模型服务」准备分析模型，再在「默认参数」选择默认值。改名称、头像或生日请到<a href="#overview/profile" data-guide-topic="profile">个人资料</a>。</p>
           <dl class="guide-troubleshooting">
             <dt>Mock 离线模型</dt><dd>只想走通操作时用<a href="#overview" data-guide-topic="start">快速上手</a>。Mock 可离线模拟回答和报告，不验证真实模型的分析能力和外部工具调用。</dd>
             <dt>本机 Ollama</dt><dd>先启动本机模型服务。在「添加模型」中选「本机 Ollama」，展开「从 Ollama 发现并添加模型」，点「检测服务并发现模型」，勾选后「添加选中模型」。逐项测试，核对普通分析与所需能力是否通过。</dd>
-            <dt>外部 API</dt><dd>选择「OpenAI 兼容 API」，填写配置名称、服务模型 ID、含 <code>/v1</code> 的基础地址、API 密钥和每百万 token 的输入与输出单价。地址不加 <code>/chat/completions</code>。使用优先处理时需补齐两项优先报价。</dd>
+            <dt data-guide-terms="模型密钥 API密钥 模型价格">外部 API</dt><dd>选择「OpenAI 兼容 API」，填写配置名称、服务模型 ID、含 <code>/v1</code> 的基础地址、API 密钥和每百万 token 的输入与输出单价。地址不加 <code>/chat/completions</code>。使用优先处理时需补齐两项优先报价。</dd>
             <dt>已训练模型</dt><dd>用于按版本对快照评分。它和负责解读证据的聊天模型分开选择。<a href="#overview/trained" data-guide-topic="trained">查看版本、准备快照并填入预测</a>。</dd>
           </dl>
-          <p><strong>保存和验证。</strong>填好档案后点「保存模型」。在列表核对启用状态，再按需「测试连接」。测试外部模型会发起推理请求，可能计费。修改模型后重新测试所需能力。</p>
-          <p><strong>本轮使用谁。</strong>在「默认参数」选择默认模型和推理强度，检查其他改动后「保存全部设置」。主 Agent 可单独覆盖默认配置。对话栏选定的本轮模型优先，选「使用工作区配置」恢复继承。温度控制生成随机性。</p>
+          <p data-guide-terms="测试连接 模型测试 测试模型 连接测试"><strong>保存和验证。</strong>填好模型信息后点「保存模型」。在列表核对启用状态，再按需「测试连接」。测试外部模型会发起推理请求，可能计费。修改模型后重新测试所需能力。</p>
+          <p data-guide-terms="模型选择 选择模型 切换模型 更换模型"><strong>选择本轮模型。</strong>在「默认参数」选择默认模型和推理强度，检查其他改动后「保存全部设置」。主 Agent 可单独覆盖默认配置。对话栏选定的本轮模型优先，选「使用工作区配置」恢复继承。温度控制生成随机性。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="settings" data-guide-panel="models">打开模型服务</button>
             <button type="button" class="btn" data-guide-route="settings" data-guide-panel="settings">打开默认参数</button>
@@ -804,7 +808,7 @@
           <ol>
             <li><strong>设置通道。</strong>演练可用「本地文件（模拟）」。真实投递可选 SMTP，填写发件人、主机、端口和加密方式，凭据由服务端配置。用 MCP 时选有邮件用途授权的服务和工具。</li>
             <li><strong>核对名单。</strong>在「收件人授权清单」每行填一个地址，检查图表内嵌或附件选项。「允许发送带 synthetic 标记的报告」单独控制合成资料投递。核对修改再「保存全部设置」。</li>
-            <li><strong>普通分析。</strong>打开「邮箱投递」，按需增删邮箱，选「分析完成后投递」。出现「授权以上邮箱并保存」时，确认确实要扩充授权范围。核对所有地址后再提交本轮分析，追问时重新确认。</li>
+            <li data-guide-terms="发送邮件 邮件发送 邮件投递 邮件报告"><strong>普通分析。</strong>打开「邮箱投递」，按需增删邮箱，选「分析完成后投递」。出现「授权以上邮箱并保存」时，确认确实要扩充授权范围。核对所有地址后再提交本轮分析，追问时重新确认。</li>
             <li><strong>专业流程。</strong>配置<a href="#overview/node-prediction" data-guide-topic="node-prediction">邮件交付节点</a>和本轮收件人。启用报告复核后，运行所有者从原运行检查正文、图表和地址，再决定批准或仅保留报告。关闭窗口不会代替审批。</li>
           </ol>
           <p><strong>读回执。</strong>到「任务记录 → 任务详情」逐地址核对。「模拟投递」只写本地文件。「已提交服务器」表示通道受理，最终送达还需查邮箱。「部分投递完成」先查失败的地址。</p>
@@ -833,9 +837,9 @@
         </article>
         <article class="card guide-article" data-guide-chapter="profile" data-guide-keywords="头像 昵称 编辑资料 本机用户 任务活动 活跃天数 生日 纪念日 节日音效 退出登入 本机身份" aria-labelledby="guide-profile-title" hidden>
           <h2 id="guide-profile-title" tabindex="-1">个人资料与魔法日历</h2>
-          <p>点左栏底部头像，选择「个人资料」。普通和专业模式共用本机用户的名称与头像，任务活动随模式切换。窄屏先打开导航。</p>
+          <p data-guide-terms="个人资料">点左栏底部头像，选择「个人资料」。普通和专业模式共用本机用户的名称与头像，任务活动随模式切换。窄屏先打开导航。</p>
           <ol>
-            <li><strong>编辑资料。</strong>显示名称最多 40 个字符，留空恢复默认名。头像可用 PNG、JPEG 或 WebP，最大 512 KiB。查看预览后点「保存资料」，回到头像菜单确认显示效果。</li>
+            <li data-guide-terms="修改昵称 更换头像 修改头像 改名"><strong>编辑资料。</strong>显示名称最多 40 个字符，留空恢复默认名。头像可用 PNG、JPEG 或 WebP，最大 512 KiB。查看预览后点「保存资料」，回到头像菜单确认显示效果。</li>
             <li><strong>核对活动。</strong>「任务活动」按更新时间统计当前身份和模式近 28 个 UTC 日的个人主任务。点活动图或选日期看当日列表。需要查更早的记录，去<a href="#overview/records" data-guide-topic="records">任务记录</a>调整条件。</li>
             <li><strong>设置日历。</strong>在「魔法日历」设置生日月日，或点「管理纪念日」添加名称和日期后保存。选择带圆点的日期查看庆祝效果，按需切换「节日音效」。日历偏好保存在当前浏览器对应的工作区身份下。</li>
           </ol>
@@ -864,10 +868,10 @@
         </article>
         <article class="card guide-article" data-guide-chapter="help" data-guide-keywords="常见问题 无法提交 模型已删除 模型已停用 无法连接 超时 断网 没有命中 不可用 未确认保存 无回执" aria-labelledby="guide-help-title" hidden>
           <h2 id="guide-help-title" tabindex="-1">按症状排查</h2>
-          <p>先找最接近的现象。排查时保留原草稿、任务 ID 和错误码。涉及提交、保存评估或投递时，先核对已有记录，再决定是否重试。</p>
+          <p data-guide-terms="常见问题 程序报错 排查错误">先找最接近的现象。排查时保留原草稿、任务 ID 和错误码。涉及提交、保存评估或投递时，先核对已有记录，再决定是否重试。</p>
           <dl class="guide-troubleshooting">
-            <dt>本轮所选模型已删除或停用</dt><dd>回普通工作台选已启用的模型，或选「使用工作区配置」。原草稿可继续编辑。若沿用的是不可用配置，去<a href="#overview/settings" data-guide-topic="settings">模型服务和默认参数</a>核对绑定。</dd>
-            <dt>连接失败，或就绪状态读取失败</dt><dd>本机 Ollama 先检查服务和本机模型的分析测试。外部 API 核对基础地址、模型 ID、密钥和报价。仅指引读取失败时回<a href="#overview" data-guide-topic="start">快速上手</a>点「重新读取状态」。</dd>
+            <dt data-guide-terms="模型已停用 模型已删除">本轮所选模型已删除或已停用</dt><dd>回普通工作台选已启用的模型，或选「使用工作区配置」。原草稿可继续编辑。若沿用的是不可用配置，去<a href="#overview/settings" data-guide-topic="settings">模型服务和默认参数</a>核对绑定。</dd>
+            <dt data-guide-terms="模型连接失败 测试失败 无法连接 连接失败">连接失败，或就绪状态读取失败</dt><dd>本机 Ollama 先检查服务和本机模型的分析测试。外部 API 核对基础地址、模型 ID、密钥和报价。仅指引读取失败时回<a href="#overview" data-guide-topic="start">快速上手</a>点「重新读取状态」。</dd>
             <dt>导入预测后提示单位或时间错误</dt><dd>回原文件检查数值单位、重复字段和时区。预测过期或生成超过 24 小时时换新预测。<a href="#overview/materials" data-guide-topic="materials">核对预测和事实</a>。</dd>
             <dt>发送按钮不可用，或没收到提交回执</dt><dd>在<a href="#overview/analysis" data-guide-topic="analysis">分析前检查</a>处理需修正项。若已发送，先查<a href="#overview/records" data-guide-topic="records">任务记录</a>和原会话。不要另开会话重复发送同一请求。</dd>
             <dt>看不到个人预测或到期数字不完整</dt><dd>核对身份、普通模式、事前评价定义和归档状态。进入<a href="#overview/forecasts" data-guide-topic="forecasts">个人预测复盘</a>完成同步，重置筛选。单有报告不能证明已归档。</dd>
