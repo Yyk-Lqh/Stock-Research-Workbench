@@ -21420,6 +21420,7 @@ window.DesktopWorkbench = (() => {
     canvasUI?.sync();
   }
 
+  const fittedViews=new WeakMap();
   function keepCardVisible(id) {
     const card=nodeElement(id)?.getBoundingClientRect();
     const board=$('desktop-workflow-canvas')?.getBoundingClientRect();
@@ -21428,6 +21429,15 @@ window.DesktopWorkbench = (() => {
     const rail=focus.querySelector('.workflow-canvas-rail').getBoundingClientRect();
     const inspector=$('desktop-workflow-inspector').getBoundingClientRect();
     const composer=$('analysis-composer').getBoundingClientRect();
+    // The inspector width depends on the node. Honour an explicit whole-graph
+    // fit until the graph changes or the user pans/zooms (new pan object).
+    const fit=fittedViews.get(shownGraph());
+    if(fit?.pan===canvasPan && !narrowCanvas.matches){
+      const left=Math.max(board.left,rail.right,palette.right)-board.left;
+      const right=Math.min(board.right,inspector.width?inspector.left:board.right)-board.left;
+      if(left>fit.left || right<fit.right)fitCanvas();
+      return;
+    }
     const left=Math.max(board.left,rail.right,palette.right)+24;
     const top=Math.max(board.top,focus.querySelector('.desktop-flow-toolbar').getBoundingClientRect().bottom)+20;
     const right=Math.min(inspector.width?inspector.left:board.right,board.right)-24;
@@ -21480,6 +21490,9 @@ window.DesktopWorkbench = (() => {
       x: (viewLeft + viewRight) / 2 - (left + width / 2) * canvasZoom,
       y: (viewTop + viewBottom) / 2 - (top + height / 2) * canvasZoom
     };
+    if(!view)fittedViews.set(shownGraph(),{pan:canvasPan,
+      left:Math.max(rect.left,rail.right,palette.right)-rect.left,
+      right:inspectorLeft>120?inspectorLeft:rect.width});
     applyCanvasViewport();
     saveCanvasViewport();
   }

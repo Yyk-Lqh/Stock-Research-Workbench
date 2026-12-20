@@ -10,7 +10,7 @@
 }
 #desktop-focus .desktop-flow-node[data-variant]:not([data-variant=""]) .workflow-card-inlet > .in,
 #desktop-focus .desktop-flow-node[data-type="llm"] .workflow-card-inlet > .in { left: -11px; }
-#desktop-focus .desktop-flow-node:is([data-variant="knowledge"],[data-variant="template"],[data-variant="code"]) .workflow-card-outlet > .out { right: -11px; }
+#desktop-focus .desktop-flow-node:is([data-variant="knowledge"],[data-variant="template"],[data-variant="code"],[data-variant="classifier"]) .workflow-card-outlet > .out { right: -11px; }
 #desktop-focus .desktop-flow-node:not([data-variant="branch"],[data-variant="classifier"]) .workflow-card-outlet {
   min-height: 25px; line-height: 1.45;
 }

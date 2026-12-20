@@ -554,7 +554,21 @@
     await shot(kind+'-history');
   }
   async function inspectReferenceScope(kind){
+    const zoom=()=>$('desktop-workflow-zoom').textContent;
+    const before=zoom();
+    checkWorkflowGeometry(kind+' 初次适配',{fit:true});
     await select('out');
+    const sample=checkWorkflowGeometry(kind+' 适配状态下打开较宽详情',{fit:true});
+    const fitted=zoom();
+    await select('start');
+    $('desktop-workflow-canvas').dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,
+      clientX:800,clientY:450,deltaY:-100}));
+    const manual=zoom();
+    await select('out');
+    check(manual!==fitted && zoom()===manual,'手动缩放后换节点不重设倍率');
+    DesktopWorkbench.fitCanvas();
+    checkWorkflowGeometry(kind+' 再次整图适配',{fit:true});
+    (qa.geometry ||= []).push({kind,before,fitted,manual,...sample});
     const snapshot=structuredClone(graph());
     const {version,nodes,edges}=snapshot;
     const field=config('out',snapshot).fields[0];
