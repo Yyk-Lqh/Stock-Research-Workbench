@@ -8,7 +8,7 @@ import threading
 from contextlib import contextmanager
 
 from .core import Config
-from .lock_files import open_lock_file
+from .lock_files import initialize_lock_byte, open_lock_file
 
 _owned_locks = set()
 
@@ -45,10 +45,6 @@ def process_lock(cfg: Config):
     cfg.workspace.mkdir(parents=True, exist_ok=True)
     path = cfg.workspace / "pipeline.lock"
     with open_lock_file(path) as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
         handle.seek(0)
         try:
             if os.name == "nt":
@@ -60,6 +56,7 @@ def process_lock(cfg: Config):
         except OSError as exc:
             raise RuntimeError("another pipeline or sender is running") from exc
         try:
+            initialize_lock_byte(handle)
             _owned_locks.add(_lock_owner(cfg))
             yield
         finally:

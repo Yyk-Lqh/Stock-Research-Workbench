@@ -47,3 +47,14 @@ def open_lock_file(path, *, read_only=False):
             raise
     except OSError as exc:
         raise UnsafeLockFile("无法安全打开工作区锁") from exc
+
+
+def initialize_lock_byte(handle):
+    """Write the probe marker only after acquiring the exclusive lock at offset zero."""
+    # Windows can lock a range past EOF. Writing before locking races another
+    # writer's mandatory byte lock, including when a buffered write is flushed.
+    if os.fstat(handle.fileno()).st_size == 0:
+        handle.seek(0)
+        handle.write(b"0")
+        handle.flush()
+        handle.seek(0)

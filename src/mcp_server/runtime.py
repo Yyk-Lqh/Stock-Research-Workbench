@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
 
-from stock_predict_mailer.lock_files import UnsafeLockFile, open_lock_file
+from stock_predict_mailer.lock_files import UnsafeLockFile, initialize_lock_byte, open_lock_file
 
 from .quality import DataQualityError
 
@@ -45,10 +45,6 @@ def workspace_lock(directory):
     try:
         if os.name == "nt":
             import msvcrt
-            stream.seek(0, os.SEEK_END)
-            if stream.tell() == 0:
-                stream.write(b"0")
-                stream.flush()
             stream.seek(0)
             try:
                 msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
@@ -61,6 +57,8 @@ def workspace_lock(directory):
             except OSError:
                 raise DataQualityError("WORKSPACE_BUSY", "该工作区已有采集写入者") from None
         acquired = True
+        if os.name == "nt":
+            initialize_lock_byte(stream)
         _held[key] = stream
         yield
     finally:
