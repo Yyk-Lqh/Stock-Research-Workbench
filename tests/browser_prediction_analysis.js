@@ -14,6 +14,19 @@
     await new Promise(resolve=>setTimeout(resolve,220));
     const dialog=document.querySelector('[data-prediction-basis][open]') || document.querySelector('dialog[open]');
     const rect=dialog.getBoundingClientRect();
+    if(['inputs','history'].includes(state.stage)){
+      const visible=button=>{
+        const box=button.getBoundingClientRect();
+        return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button;
+      };
+      const buttons=[...dialog.querySelectorAll('form > .actions button')];
+      if(buttons.length!==4 || !buttons.every(visible))throw Error('无法直接操作预测输入按钮 '+innerWidth);
+      const prev=dialog.scrollTop, field=dialog.querySelector(state.stage==='inputs'?'[name=reviewTo]':'[name=request]');
+      field.scrollIntoView({block:'center',behavior:'instant'});
+      const area=field.getBoundingClientRect();
+      if(area.bottom>buttons[0].getBoundingClientRect().top || !buttons.every(visible))throw Error('预测输入受遮挡 '+innerWidth);
+      dialog.scrollTop=prev;
+    }
     if(state.stage==='calendar'){
       const use=dialog.querySelector('[data-use-calendar]'), box=use.getBoundingClientRect();
       if(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==use)

@@ -42,3 +42,14 @@
 }
 [data-workflow-prediction-input] #workflow-prediction-issue { border-inline-start-color: var(--danger,#cf5c55); }
 select[data-prediction-fields] { width: 100%; min-width: 0; }
+[data-workflow-prediction-input] { scroll-padding-block-end: 96px; }
+[data-workflow-prediction-input] form { grid-template-columns: minmax(0,1fr); }
+[data-workflow-prediction-input] form > .actions {
+  position: sticky; bottom: -14px; z-index: 1; padding: 8px 0;
+  background: var(--surface); border-top: 1px solid var(--rule);
+}
+[data-workflow-prediction-input] [name=request] { resize: vertical; height: clamp(132px, calc(100dvh - 610px), 265px); }
+@media (max-width: 540px) {
+  [data-workflow-prediction-input] form > .actions { display: grid; grid-template-columns: 1fr 1fr; }
+  [data-workflow-prediction-input] [name=request] { height: 156px; }
+}
