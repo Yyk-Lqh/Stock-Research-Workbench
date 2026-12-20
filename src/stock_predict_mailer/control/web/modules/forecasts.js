@@ -5,7 +5,7 @@ window.ForecastUI = (() => {
   const labels = {pending:'待到期', due:'已到期，待观测', evaluated:'已评估'};
   let base = {}, rows = new Map(), cursor = null, epoch = 0, detailEpoch = 0, busy = false;
   let pages = 0, listState, listScroll = 0, returnFocus, selected = null, detailScroll = 0;
-  let listRequest, detailRequest;
+  let listRequest, detailRequest, refreshDetail;
   const archive = $('forecast-records'), count = () => window.DesktopRecords?.forecastCount(pages ? `${rows.size} 条归档` : '尚未读取归档');
   const scopeContext = () => window.DesktopRecords?.context() || AnalysisMode.capture();
   const storageKey = () => 'forecast-view.' + scopeContext().mode;
@@ -26,7 +26,7 @@ window.ForecastUI = (() => {
       $('forecast-refresh').disabled=$('forecast-more').disabled=false;
     }
     if (!archive.dataset.detail) return;
-    ++detailEpoch; detailRequest?.abort();
+    ++detailEpoch; detailRequest?.abort(); refreshDetail = null;
     window.ObservationPreview?.clear();
     window.DesktopLibrary?.forecastClosed();
     $('forecast-detail').replaceChildren();
@@ -152,7 +152,7 @@ window.ForecastUI = (() => {
   $('task-data').addEventListener('change', () => { try { restore(input()); } catch (_) { /* raw editor owns error */ } });
   function clearList() {
     window.ObservationPreview?.clear();
-    listRequest?.abort(); detailRequest?.abort();
+    listRequest?.abort(); detailRequest?.abort(); refreshDetail = null;
     ++epoch; ++detailEpoch; rows.clear(); cursor = null; busy = false; pages = 0; listState = undefined;
     const stored = AnalysisMode.read(storageKey()) || {};
     $('forecast-state').value = ['pending','due','evaluated'].includes(stored.state) ? stored.state : 'all';
@@ -249,7 +249,7 @@ window.ForecastUI = (() => {
       if (live()) { busy = false; $('forecast-refresh').disabled = false; $('forecast-more').disabled = false; }
     }
   }
-  async function openTask(tid, navigate = true, mode, restore = false) {
+  async function openTask(tid, navigate = true, mode, {restore = false, evaluationId = null} = {}) {
     if (mode && mode !== scopeContext().mode && !window.DesktopRecords?.useRange(mode)) return;
     if (navigate) showView('records');
     window.DesktopRecords?.selectTab('forecasts', false);
@@ -260,14 +260,33 @@ window.ForecastUI = (() => {
     const controller = detailRequest = new AbortController();
     const current = ++detailEpoch, scope = AnalysisMode.capture(), context = scopeContext(), host = $('forecast-detail');
     const live = () => current === detailEpoch && AnalysisMode.current(scope) && context.mode === scopeContext().mode;
+    const read = signal => api(`tasks/${encodeURIComponent(tid)}/forecast`, 'GET', undefined,
+      AbortSignal.any([signal, AbortSignal.timeout(10000)]), context);
     if (host.hidden && !restore) {listScroll = scrollY; detailScroll=0; returnFocus = document.activeElement;}
     selected=tid; persistView();
     archive.dataset.detail = 'true';
-    host.hidden = false; host.replaceChildren(); host.append(action('返回预测列表', close));
+    function renderHeader() {
+      host.replaceChildren(action('返回预测列表', close));
+      if (evaluationId) {
+        const acknowledgement = text(host, 'p', '评估已保存。回执 ID ' + evaluationId, 'hint mono');
+        acknowledgement.setAttribute('role', 'status');
+      }
+    }
+    const reopen = () => openTask(tid, false, context.mode, {evaluationId});
+    refreshDetail = reopen;
+    function showReadError(message) {
+      renderHeader();
+      text(host, 'p', message, 'hint').setAttribute('role', 'status');
+      host.append(action('重试详情', reopen));
+      if (!restore) host.focus({preventScroll:true});
+    }
+    host.hidden = false;
+    renderHeader();
     text(host, 'p', '正在读取预测详情…', 'hint');
     try {
-      const view = await api(`tasks/${encodeURIComponent(tid)}/forecast`, 'GET', undefined, controller.signal, context);
-      if (!live() || view.mode !== context.mode) return;
+      const view = await read(controller.signal);
+      if (!live()) return;
+      if (view.mode !== context.mode) throw Error('预测记录属于其他模式。');
       const r = view.record, d = r.definition, p = r.prediction;
       host.replaceChildren();
       const links = text(host,'div','','actions mt-14');
@@ -276,7 +295,9 @@ window.ForecastUI = (() => {
       }));
       if (view.basis?.has_report) links.append(action('查看原报告', () => WorkflowChat.showTaskReport(tid,context,
         () => live() && !archive.hidden && document.body.dataset.view==='records',controller.signal)));
-      text(host, 'h3', `${p.subject} · ${labels[view.state]}`);
+      const heading = text(host, 'h3', '');
+      const status = text(host, 'p', '', 'hint');
+      status.setAttribute('role', 'status');
       text(host, 'p', p.synthetic ? '合成数据，仅用于演示' : '真实数据，来源为上游声明', 'hint');
       if (!view.basis?.has_report) text(host,'p','本任务没有可回看的原始报告。','hint');
       text(host, 'h4', '预测数据', 'mt-14');
@@ -303,50 +324,81 @@ window.ForecastUI = (() => {
         if (view.basis.fact_count>view.basis.facts.length) text(basis,'p','仅展示前 8 条，完整资料见原报告。','hint');
         for (const note of [...view.basis.limitations,...view.basis.risks]) text(basis,'p',note,'hint');
       }
-      if (!view.evaluations.length) text(host, 'p', view.state === 'pending' ? '目标尚未到期，暂无评估结果。' : '已到期，尚无匹配观测的评估回执。到期不代表预测已验证。', 'hint mt-14');
-      for (const receipt of [...view.evaluations].reverse()) {
-        const m = receipt.metrics, section = document.createElement('section'); section.className = 'forecast-receipt'; host.append(section);
-        section.dataset.evaluation = receipt.evaluation_id; section.tabIndex = -1;
-        text(section, 'h4', `评估回执 · ${ForecastReview.stamp(receipt.evaluated_at)}`);
-        const evidence = text(section,'details','','review-evidence');
-        text(evidence,'summary','核对回执标识和时间');
-        text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
-        text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
-        const kind = receipt.observation.synthetic ? '合成数据' : '来源声明真实';
-        text(section, 'p', `${kind} · ${receipt.observation.source}`);
-        window.ObservationPreview.metrics(section, m, receipt.observation, r);
-        window.ObservationPreview.marketEvidence(section, evidence, receipt.market_evidence, true);
-        section.append(evidence);
+      const receipts = document.createElement('div');
+      host.append(receipts);
+      function renderReceipts(updated) {
+        heading.textContent = p.subject + ' · ' + labels[updated.state];
+        receipts.replaceChildren();
+        if (!updated.evaluations.length) text(receipts, 'p', updated.state === 'pending' ? '目标尚未到期，暂无评估结果。' : '已到期，尚无匹配观测的评估回执。到期不代表预测已验证。', 'hint mt-14');
+        for (const receipt of [...updated.evaluations].reverse()) {
+          const m = receipt.metrics, section = document.createElement('section'); section.className = 'forecast-receipt'; receipts.append(section);
+          section.dataset.evaluation = receipt.evaluation_id; section.tabIndex = -1;
+          text(section, 'h4', `评估回执 · ${ForecastReview.stamp(receipt.evaluated_at)}`);
+          const evidence = text(section,'details','','review-evidence');
+          text(evidence,'summary','核对回执标识和时间');
+          text(evidence,'p',`回执标识 · ${receipt.evaluation_id}`,'mono');
+          text(evidence,'p',`保存 ${receipt.evaluated_at} · 观测时点 ${receipt.observation.observed_at} · 观测可用 ${receipt.observation.available_at} · 评价截止 ${receipt.as_of}`,'hint');
+          const kind = receipt.observation.synthetic ? '合成数据' : '来源声明真实';
+          text(section, 'p', `${kind} · ${receipt.observation.source}`);
+          window.ObservationPreview.metrics(section, m, receipt.observation, r);
+          window.ObservationPreview.marketEvidence(section, evidence, receipt.market_evidence, true);
+          section.append(evidence);
+        }
+        window.DesktopLibrary?.forecastDetail(tid, updated);
       }
+      renderReceipts(view);
       text(host, 'p', '已保存的档案与回执只读。来源与日历未独立认证，摘要仅用于核对一致性。单次评价不代表历史准确率或交易收益。', 'hint mt-14');
       window.ObservationPreview?.mount(host, tid, view, () => live() && !host.hidden && !archive.hidden,
-        async evaluationId => {
-          await openTask(tid, false, context.mode);
-          if (!AnalysisMode.current(scope) || context.mode !== scopeContext().mode) return;
-          if (selected === tid && !host.hidden && !archive.hidden) {
-            const receipt = [...host.querySelectorAll('.forecast-receipt')].find(node => node.dataset.evaluation === evaluationId);
-            receipt?.focus(); receipt?.scrollIntoView({block:'center'});
-          }
-          await load(true);
+        async id => {
+          await openTask(tid, false, context.mode, {evaluationId:id});
+          if (AnalysisMode.current(scope) && context.mode === scopeContext().mode && selected === tid &&
+              !host.hidden && !archive.hidden) await load(true);
         });
-      window.DesktopLibrary?.forecastDetail(tid, view);
-      if (restore) scrollTo(0,detailScroll);
+      refreshDetail = async () => {
+        const request = detailRequest = new AbortController();
+        status.textContent = '正在刷新预测详情…';
+        try {
+          const updated = await read(request.signal);
+          if (!live() || detailRequest !== request) return;
+          if (updated.mode !== context.mode || updated.record.integrity_id !== r.integrity_id) {
+            throw Object.assign(new Error('预测记录或访问范围已变化，请重新读取。'), {status:409});
+          }
+          renderReceipts(updated);
+          status.textContent = '预测详情已刷新。';
+        } catch (error) {
+          if (!live() || detailRequest !== request) return;
+          const reason = error.name === 'TimeoutError' ? '读取超时。' : error.message;
+          if ([401,403,404,409].includes(error.status)) {
+            window.ObservationPreview?.clear();
+            window.DesktopLibrary?.forecastClosed();
+            evaluationId = null;
+            refreshDetail = reopen;
+            showReadError('读取失败 · ' + reason);
+          } else {
+            status.textContent = '刷新详情失败，当前显示上次读取的记录。可再次刷新。' + reason;
+          }
+        } finally { if (detailRequest === request) detailRequest = null; }
+      };
+      const receipt = evaluationId && [...receipts.children].find(node => node.dataset.evaluation === evaluationId);
+      if (receipt) { receipt.focus(); receipt.scrollIntoView({block:'center'}); }
+      else if (evaluationId) status.textContent = '评估已保存。回执 ID ' + evaluationId;
+      else if (restore) scrollTo(0,detailScroll);
       else if (!archive.hidden && document.body.dataset.view==='records') {host.focus({preventScroll:true}); host.scrollIntoView({block:'start'});}
     } catch (error) {
       if (live()) {
-        host.replaceChildren(action('返回预测列表', close));
-        text(host, 'p', `读取失败：${error.message}`, 'hint');
-        host.append(action('重试详情', () => openTask(tid, false, context.mode)));
+        if ([401,403,404,409].includes(error.status)) evaluationId = null;
+        showReadError('读取失败 · ' + (error.name === 'TimeoutError' ? '读取超时。' : error.message));
       }
     } finally { if (detailRequest===controller) detailRequest=null; }
   }
   function close() {
-    detailRequest?.abort();
+    detailRequest?.abort(); refreshDetail = null;
     ++detailEpoch; window.ObservationPreview?.clear(); $('forecast-detail').hidden = true; delete archive.dataset.detail;
     selected=null; detailScroll=0; persistView();
     window.DesktopLibrary?.forecastClosed();
     const target = returnFocus?.isConnected && archive.contains(returnFocus) && returnFocus.checkVisibility()
-      ? returnFocus : $('forecast-list-status');
+      ? returnFocus : $('forecast-records-title');
+    returnFocus = null;
     target.focus({preventScroll:true}); scrollTo(0,listScroll);
   }
   $('forecast-refresh').onclick = () => load(true); $('forecast-more').onclick = () => load();
@@ -363,6 +415,9 @@ window.ForecastUI = (() => {
     enter({restoreDetail=true}={}){
       if (!ForecastReview.active()) count();
       if(!pages&&!busy)load(true);
-      if(restoreDetail && selected && !archive.dataset.detail)openTask(selected,false,undefined,true);
-    },refresh:()=>load(true)};
+      if(restoreDetail && selected && !archive.dataset.detail)openTask(selected,false,undefined,{restore:true});
+    }, refresh(){
+      if ($('forecast-detail').hidden) return load(true);
+      if (!detailRequest && refreshDetail) return Promise.all([refreshDetail(), load(true)]);
+    }};
 })();

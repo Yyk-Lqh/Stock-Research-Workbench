@@ -44,7 +44,7 @@ window.ObservationPreview = (() => {
     const r = view.record, d = r.definition, p = r.prediction;
     const root = document.createElement('details'); root.className = 'observation-preview';
     text(root, 'summary', '填写或导入观测并预览');
-    text(root, 'p', '仅填写来源已公布的实际数据。预览不会保存回执，离开详情或刷新将清空输入。', 'hint mt-14');
+    text(root, 'p', '仅填写来源已公布的实际数据。预览不会保存回执，刷新同一预测时保留输入，离开详情时清空。', 'hint mt-14');
     const form = document.createElement('div'); form.className = 'stack mt-14'; root.append(form);
     const field = (label, tag, id, parent = form) => {
       const box = text(parent, 'label', '', 'field'); text(box, 'span', label);
@@ -255,9 +255,9 @@ window.ObservationPreview = (() => {
               const receipt = await api(path+'/evaluate','POST',{
                 preview:{...request, as_of:result.as_of},
                 forecast_record_id:result.forecast_record_id, observation_id:result.observation_id, preview_id:result.preview_id,
-              },undefined,scope);
+              },AbortSignal.timeout(20000),scope);
               if (!live() || version !== state.version) return;
-              if (!receipt.persisted) throw Error('没有收到正式回执，请重新核对可用时间。');
+              if (!receipt.persisted || !receipt.evaluation?.evaluation_id) throw Error('没有收到正式回执，请重新核对可用时间。');
               ++state.version; save.remove();
               message('评估已保存。'); await saved?.(receipt.evaluation.evaluation_id);
             } catch (error) {
@@ -267,6 +267,8 @@ window.ObservationPreview = (() => {
               } else if (error.code==='FORECAST_CONFLICT') {
                 invalidate();
                 message('预测或历史回执已变化。请核对最新记录，重新预览后再确认。',true);
+              } else if (error.name === 'TimeoutError') {
+                message('保存请求超时，尚未确认保存结果。可重新查看回执或重试同一份观测。',true);
               } else message(`未确认保存结果 · ${error.message} 可重新查看回执或重试同一份观测。`,true);
             } finally {
               state.busy = false;
