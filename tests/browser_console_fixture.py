@@ -455,6 +455,8 @@ def main():
     parser.add_argument("--knowledge-embeddings", action="store_true", help="Require vectors and use the local Ollama model.")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
+    parser.add_argument("--node-chain-port", type=int, help="空画布首链的回环模型端口")
+    parser.add_argument("--node-chain-evidence", type=Path, help="仅保存合成请求的校验结果")
     parser.add_argument("--backup-service", action="store_true")
     parser.add_argument("--contract-history", action="store_true")
     parser.add_argument("--tool-recovery", action="store_true")
@@ -472,6 +474,8 @@ def main():
     parser.add_argument("--mock-delay", type=float, default=0, help="Synthetic model latency in seconds, for cancellation checks (0–5).")
     parser.add_argument("--stop-on-stdin-eof", action="store_true", help="Stop and clean up when the browser runner closes stdin.")
     args = parser.parse_args()
+    if bool(args.node_chain_port) != bool(args.node_chain_evidence):
+        parser.error("--node-chain-port 与 --node-chain-evidence 必须一起指定")
     if not 0 <= args.mock_delay <= 5:
         parser.error("--mock-delay must be between 0 and 5")
     if args.expert_fixture and (args.agent_provider_port or args.agent_prediction):
@@ -595,6 +599,10 @@ def main():
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
+        if args.node_chain_port:
+            from browser_node_chain_fixture import start_provider
+
+            chain_provider = start_provider(server, args.node_chain_port)
         if args.llm_schema_port:
             schema_provider = ThreadingHTTPServer(("127.0.0.1", args.llm_schema_port), Provider)
             schema_provider.requests = []
@@ -715,6 +723,12 @@ def main():
             if schema_provider:
                 schema_provider.shutdown()
                 schema_provider.server_close()
+            if args.node_chain_port:
+                chain_provider.shutdown()
+                chain_provider.server_close()
+                with args.node_chain_evidence.open("x", encoding="utf-8") as evidence:
+                    json.dump({"synthetic": True, "requests": len(chain_provider.requests),
+                               "matched": chain_provider.matched}, evidence)
             if agent_provider:
                 agent_provider.shutdown()
                 agent_provider.server_close()

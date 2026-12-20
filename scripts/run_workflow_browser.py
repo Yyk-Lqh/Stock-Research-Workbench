@@ -48,6 +48,8 @@ GROUPS = {
     "main": (
         Scenario("canvas-actions", "canvas_actions", 18806, "canvasQA", signal="stage"),
         Scenario("catalog", "catalog_consistency", 18807),
+        Scenario("node-chain", "node_chain", 19780, "workflowChainQA", options=("--node-chain-port", "19781")),
+        Scenario("draft-safety", "draft_safety", 19780, "workflowDraftSafetyQA"),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
@@ -1123,6 +1125,8 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
     if scenario.name == "model-services":
         options += ("--model-service-evidence", str(folder / "model-requests.json"))
+    if scenario.name == "node-chain":
+        options += ("--node-chain-evidence", str(folder / "model-observations.json"))
     if scenario.name == "joint-review":
         options += ("--joint-evidence", str(folder / "joint-evidence.json"))
     if scenario.name == "workflow-replay":
@@ -1161,6 +1165,10 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
                     raise
     if fixture.returncode:
         raise RuntimeError(f"Console fixture exited with status {fixture.returncode}; see fixture.log")
+    if scenario.name == "node-chain":
+        result["observed"] = read_object((folder / "model-observations.json").read_text(encoding="utf-8"))
+        if result["observed"] != {"synthetic": True, "requests": 3, "matched": [True, True, True]}:
+            raise RuntimeError("模型调用次数、实际消息、参数或结构化字段与首链不一致")
     if scenario.name == "joint-review":
         expected = {"synthetic": True, "calls": 8, "roles": {"研究": 4, "风控": 4},
                     "same_evidence": True, "independent": True, "no_tools": True}
