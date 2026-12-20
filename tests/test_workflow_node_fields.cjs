@@ -27,6 +27,36 @@ const ui = window.WorkflowNodeUI;
 const node = (id,type,config,label=id) => ({id,data:{label,type,config}});
 const wire = (source,target,output='value',input='value') => ({source,target,output,input});
 const ports = (type,cfg) => Array.from(ui.inputPorts(node('item',type,cfg),true),port=>port.id);
+// A result key called "selected" is not a routing event. Keep explicit parents
+// and port choices separate, especially on parallel paths to the same join.
+const routed=(type,config,output,branch,summary,parents)=>ui.edgeUsed(
+  node('source',type,config),output,{branch,output:summary},parents);
+assert.equal(routed('template',{},'value',null,{selected:'other'},['source']),true);
+assert.equal(routed('template',{},'value',null,null,['other']),false);
+assert.equal(routed('template',{},'value',null,null,[]),false);
+assert.equal(routed('template',{},'value'),true);
+const branches={cases:[{id:'a'},{id:'b'}],fallback:true};
+assert.equal(routed('branch',branches,'b',['a'],{selected:'b'}),false);
+assert.equal(routed('classifier',branches,'b',null,{selected:'a'}),false);
+assert.equal(routed('classifier',branches,'default',['default']),true);
+const formActions={actions:[{id:'ok'},{id:'reject'}],fields:[{name:'note'}]};
+assert.equal(routed('human',formActions,'note',['ok']),true);
+assert.equal(routed('human',formActions,'reject',['ok']),false);
+assert.equal(routed('human',formActions,'note',['timeout']),false);
+assert.equal(routed('human',formActions,'timeout',['timeout']),true);
+for(const [type,port] of [['llm','_llm_error'],['analysis','_agent_error']]){
+  const cfg={fields:[{name:'error',type:'text'}],on_error:{mode:'branch'}};
+  assert.equal(routed(type,cfg,'error',['value']),true);
+  assert.equal(routed(type,cfg,port,['value']),false);
+  assert.equal(routed(type,cfg,port,[port]),true);
+  assert.equal(routed(type,cfg,'error',[port]),false);
+}
+for(const type of ['http','code','tool']){
+  const cfg={on_error:{mode:'branch'}};
+  assert.equal(routed(type,cfg,'value',['error']),false);
+  assert.equal(routed(type,cfg,'error',['error']),true);
+  assert.equal(routed(type,cfg,'other',['value']),true);
+}
 for(const [config,expected] of [[{},'预测数据'],[{fields:[]},'message'],[{fields:[],webhook:{}},'Webhook']]){
   const entry=node('start','input',config);
   assert.ok(ui.summary(entry,{nodes:[entry]}).join(' ').includes(expected),expected+' 入口摘要与流程不符');

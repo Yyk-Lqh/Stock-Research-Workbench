@@ -298,6 +298,7 @@
     click(latest(),'在画布查看本次运行');
     await wait(()=>card(destinations[action])?.dataset.status==='completed','审批结果未重开');
     await view('review');
+    assertTrace(['start','prepared','review',destinations[action]],actions[action]);
     check(outlet('review',action)?.classList.contains('matched')&&all('[data-case].matched',card('review')).length===1&&
       !one('form.workflow-human-action',runtime()),actions[action]+'回放只标实际出口且没有可提交的旧审批表单');
     check(runtime().textContent.includes('处理用时（不含等待）'),actions[action]+'处理用时明确排除人工等待');
@@ -482,6 +483,15 @@
         checks[i].textContent.includes('条件 2')===!short,'短路条件被错误显示为已执行 '+id);
     }
   }
+  function assertTrace(path,description){
+    const links=all('path[data-edge-id]', $('desktop-workflow-edge-paths'));
+    const pairs=links.filter(el=>!el.classList.contains('skipped')).map(el=>el.dataset.source+'→'+el.dataset.target);
+    const route=path.slice(1).map((id,i)=>path[i]+'→'+id);
+    check(links.length===graph().edges.length && eq(pairs.slice().sort(),route.slice().sort()),
+      description+' 实线只经过实际输入路径，未命中的汇合连线也标为跳过');
+    qa.paths??=[];
+    qa.paths.push({description,active:pairs,skipped:links.length-pairs.length});
+  }
   async function evaluateRoute(flow,kind,changed,message,port,index){
     await select('route');
     click($('desktop-focus'),'运行流程');
@@ -509,6 +519,7 @@
     check(result('out')?.value?.result===value&&outputs.length===1&&outputs[0].node==='out'&&
       outputs[0].value.result===value,labels[kind]+(changed?'重排后':'原顺序')+'走 '+port+'，汇合只收到当前激活路径');
     routeChecks(kind,changed,port,message,logs);
+    assertTrace(['start','route',chosen,'merge','out'],labels[kind]+(changed?'重排后':'原顺序')+port);
     const trace=one('[data-route-check]',runtime());
     trace.scrollIntoView({block:'center',behavior:'instant'});
     await shot(kind+'-'+(changed?'new':'old')+'-'+port);
@@ -547,6 +558,7 @@
     await view('route');
     canvasRoutes(false);
     routeChecks(kind,false,'market',overlap,first.logs);
+    assertTrace(['start','route',pathPorts.market,'merge','out'],labels[kind]+'旧版回放');
     const saved=await Promise.all(original.map(row=>receipt(flow,row.id)));
     for(const row of saved)inspectRoutes(kind,false,row.doc);
     check(saved.length===3&&saved.every((row,index)=>row.outputs[0].value.result===original[index].value&&

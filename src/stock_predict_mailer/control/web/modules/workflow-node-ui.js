@@ -219,6 +219,17 @@ window.WorkflowNodeUI = (() => {
     if(error)return {labels:new Map([['value','正常'],[error,'异常']]),choices:id=>[id===error?error:'value'],
       accepts:(choice,field)=>(choice===error)===(field===error)};
   }
+  function edgeUsed(source,port,trace,parents) {
+    if(Array.isArray(parents) && !parents.includes(source.id))return false;
+    const choice=trace.branch ?? (branched(source.data.type)?trace.output?.selected:null);
+    if(choice==null)return true;
+    // Multiple named data ports can share one exit. Older runs may only have
+    // the classifier / branch summary, or no selection evidence at all.
+    const domain=routeDomain(source);
+    if(!domain)return true;
+    const choices=Array.isArray(choice)?choice:[choice];
+    return domain.choices(port || 'value').some(id=>choices.includes(id));
+  }
   function referenceScope(graph,target) {
     const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
     const incoming=new Map(), domains=new Map(), paths=new Map(), visiting=new Set();
@@ -4493,6 +4504,6 @@ window.WorkflowNodeUI = (() => {
     queueMicrotask(()=>{if(dialog.isConnected && reopen.checkVisibility() && !dialog.open)dialog.showModal();});
   }
   return {groups, icon, modelChip, modelSettings, agentFeatures, llmOutputList, agentStrategies, toolBadge, label, appearance, isVariable, flowName, needsLibrary, knowledgeKinds, knowledgeCard, variableTypes, sourceTypes, branched, branchSummary, ports, inputPorts, outputs,
-    defaults, summary, dataCard, settings, types, typeMatches, references, acceptsReference, fieldUsage, upstream, edgeField, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
+    defaults, summary, dataCard, settings, types, typeMatches, references, acceptsReference, fieldUsage, upstream, edgeField, edgeUsed, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
     entryKind, entryNames, githubEvents, startConfig, variableEditors, repeatKinds, requestKinds, locateText};
 })();
