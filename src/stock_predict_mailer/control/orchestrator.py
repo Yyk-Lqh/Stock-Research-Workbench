@@ -161,6 +161,7 @@ class Orchestrator:
         self.active = {}
         self.accepting = True
         self.lock = threading.RLock()
+        self._worker_exit = threading.Condition(self.lock)
         self.pauses = WorkflowPauses(store)
         parked = self.pauses.ids()
         with self.store.db() as con:
@@ -418,6 +419,19 @@ class Orchestrator:
                 self.store.task(tid, a2a_task(tid, "failed", error=error, brief=brief, workflow=workflow, mode=mode))
         return self.store.task(tid)
 
+    def wait_for_canceled_turn(self, owner, cid):
+        """Let a canceled worker finish before a manual retry. Admission still checks capacity and ownership."""
+        with self._worker_exit:
+            if not self.active:
+                return False
+            tid = self.memory.state(owner, cid, PROFESSIONAL).get("task")
+            worker = self.active.get(tid)
+            if not worker or not worker["event"].is_set():
+                return False
+            # Release the admission lock, including the caller's acquisition, until this worker exits.
+            self._worker_exit.wait_for(lambda: self.active.get(tid) is not worker, timeout=1)
+            return True
+
     def _launch(self, tid, request, workflow, settings, *, pending=None, resume=None):
         entry = {"event": threading.Event()}
         self.active[tid] = entry
@@ -437,6 +451,7 @@ class Orchestrator:
                 with self.lock:
                     if self.active.get(tid) is entry:
                         self.active.pop(tid)
+                        self._worker_exit.notify_all()
 
         thread = threading.Thread(target=worker, daemon=True, name="analysis-" + tid[:8])
         try:

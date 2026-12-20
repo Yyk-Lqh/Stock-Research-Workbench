@@ -417,6 +417,9 @@ class WorkflowChat:
                 self.get(owner, flow_id, revision)
             canvas = variables and not raw.get("conversation", True)
             cid = None if canvas else self.engine.memory.flow_conversation(owner, flow_id)
+            if not variables and trigger is None and self.engine.wait_for_canceled_turn(owner, cid):
+                # The workflow could have been deleted while the worker was unwinding.
+                self.get(owner, flow_id, revision)
             ref = {"id": flow_id, "name": flow["name"], "revision": revision,
                    "input": {"message": message.strip(), "parameters": params},
                    "choices": {field: raw[field] for field in ("model_id", "tools", "reasoning_effort") if field in raw}}
