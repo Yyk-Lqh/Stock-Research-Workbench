@@ -204,11 +204,20 @@ class SessionPathTests(unittest.TestCase):
         self.access()
         graph = append_graph()
         flow = self.save("首行追加", graph)
-        self.assertEqual(self.result(self.turn(flow, "", items=[1], other=[2])), [1])
+        task = self.turn(flow, "", items=[1], other=[2])
+        self.assertEqual(self.result(task), [1])
+        rules = next(row["rules"] for row in self.events(task) if row["kind"] == "workflow_assign")
+        self.assertEqual(rules, [
+            {"name": "queue", "scope": "conversation", "type": "list", "operation": "append", "source": "start.items"},
+            {"name": "copy", "scope": "run", "type": "list", "operation": "overwrite", "source": "start.other"},
+        ])
         self.assertEqual(self.result(self.turn(flow, "", items=[3], other=[4])), [1, 3])
         graph["nodes"][1]["data"]["config"]["assignments"][0]["source"] = "start.other"
         explicit = self.save("首行明确引用", graph)
-        self.assertEqual(self.result(self.turn(explicit, "", items=[1], other=[2])), [2])
+        task = self.turn(explicit, "", items=[1], other=[2])
+        self.assertEqual(self.result(task), [2])
+        rules = next(row["rules"] for row in self.events(task) if row["kind"] == "workflow_assign")
+        self.assertEqual(rules[0]["source"], "start.other")
 
     def test_argument_preview_masks_only_real_file_fields_and_cannot_read_saved_session_values(self):
         self.access()
@@ -303,6 +312,11 @@ class SessionPathTests(unittest.TestCase):
         changes = [e for e in self.events(committed) if e["kind"] == "workflow_session" and "name" in e]
         self.assertEqual([(e["step"], e["status"]) for e in changes],
                          [("first", "staged"), ("second", "staged"), ("second", "committed")])
+        self.assertIsNone(changes[0]["previous_step"])
+        self.assertEqual(changes[1]["previous_step"], "first")
+        self.assertEqual(changes[1]["value_type"], "list")
+        self.assertEqual(changes[2]["revision"], changes[1]["revision"] + 1)
+        self.assertNotIn("seed", str(changes))
         failed = add(items=[1], extra=[2], divisor=0)
         self.assertEqual(failed["metadata"]["error"]["code"], "WORKFLOW_EXPRESSION")
         canceled = add(items=[3], cancel=True)

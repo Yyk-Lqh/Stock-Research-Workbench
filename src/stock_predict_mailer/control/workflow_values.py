@@ -1373,6 +1373,47 @@ def compute(kind, config, source, budget, key):
     error(key, f"达到 {config['limit']} 轮上限时仍未满足停止条件", "WORKFLOW_LOOP_LIMIT")
 
 
+def aggregate_receipt(config, links, active, nodes, values):
+    """Mirror the binding order without including a copy of any value."""
+    mode = config.get("mode", "list")
+    wires = [edge for edge in links if edge.get("input") == "sources"]
+    if mode == "object":
+        entries = config["entries"]
+    elif wires:
+        entries = [{"source": edge_reference(nodes[edge["source"]], edge), "inactive": edge not in active}
+                   for edge in wires]
+    else:
+        entries = [{"source": ref} for ref in config["sources"]]
+    sources = []
+    for entry in entries:
+        ref = entry["source"]
+        if entry.get("inactive"):
+            status = "inactive"
+        elif ref in values:
+            status = "hit"
+        else:
+            status = "null" if mode != "exclusive" and config["empty"] == "null" else "omitted"
+        sources.append({"source": ref, "status": status, **({"name": entry["name"]} if "name" in entry else {})})
+    return {"mode": mode, "binding": "port" if wires else "config", "sources": sources}
+
+
+def assignment_receipt(config, bound, active, nodes, values):
+    """Describe each rule, keeping fixed values and session snapshots private."""
+    rules = []
+    for index, row in enumerate(workflow_session.assignments(config)):
+        operation = row.get("operation", "overwrite")
+        rule = {"name": row["name"], "type": row["value_type"], "scope": row.get("scope", "run"),
+                "operation": operation}
+        if operation in ("overwrite", "append"):
+            if index == 0 and "source" in bound:
+                refs = (edge_reference(nodes[edge["source"]], edge) for edge in active if edge.get("input") == "source")
+                rule["source"] = next(ref for ref in refs if ref in values)
+            else:
+                rule["source"] = row["source"]
+        rules.append(rule)
+    return rules
+
+
 def assign_variable(config, bound, values, key, progress, session):
     name, kind = config["name"], config["value_type"]
     operation = config.get("operation", "overwrite")
@@ -1387,9 +1428,11 @@ def assign_variable(config, bound, values, key, progress, session):
         if operation == "append":
             result = session.changes.get(name, {}).get("value", session.initial[name]) + result
             check_value(session.declared[name], result, key, "WORKFLOW_VALUE")
+        previous_step = session.changes.get(name, {}).get("node")
         session.assign(key, config, result)
         progress.emit("workflow_session", step=key, name=name, operation=operation,
-                      status="staged" if session.revision is not None else "temporary", revision=session.revision)
+                      status="staged" if session.revision is not None else "temporary", revision=session.revision,
+                      previous_step=previous_step, value_type=kind)
     elif not matches_type(result, kind):
         error(key, f"赋值需要 {kind}", "WORKFLOW_VALUE", field=name)
     return {name: result}
@@ -1477,20 +1520,21 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
     if kind == "aggregate":
         if cfg.get("mode") == "groups":
             result, selected = {}, {}
-            for group in cfg["groups"]:
+            for index, group in enumerate(cfg["groups"]):
                 name = group["name"]
                 available = [ref for ref in group["sources"] if ref in values]
                 if len(available) != 1 or not matches_type(values[available[0]], group["type"]):
-                    error(key, f"聚合组 {name} 需要恰好一个已激活的 {group['type']} 值", "WORKFLOW_VALUE", field=name)
+                    error(key, f"聚合组 {name} 需要恰好一个已激活的 {group['type']} 值", "WORKFLOW_VALUE",
+                          field=f"groups.{index}")
                 result[name], selected[name] = values[available[0]], available[0]
-            progress.emit("workflow_aggregate", step=key, selected=selected)
+            progress.emit("workflow_aggregate", step=key, mode="groups", selected=selected)
             return {"value": result, **result}
         if cfg.get("mode") == "object":
             result = {}
-            for entry in cfg["entries"]:
+            for index, entry in enumerate(cfg["entries"]):
                 name, ref = entry["name"], entry["source"]
                 if ref in values or cfg["empty"] == "error":
-                    result[name] = resolve(values, ref, key)
+                    result[name] = resolve(values, ref, key, field=f"entries.{index}.source")
                 elif cfg["empty"] == "null":
                     result[name] = None
             return {"value": result, "output": result}
@@ -1498,17 +1542,17 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             found = bound["sources"]
         else:
             found = []
-            for ref in cfg["sources"]:
+            for index, ref in enumerate(cfg["sources"]):
                 if ref in values:
                     found.append(values[ref])
                 elif cfg.get("mode") != "exclusive":
                     if cfg["empty"] == "error":
-                        resolve(values, ref, key)
+                        resolve(values, ref, key, field=f"sources.{index}")
                     elif cfg["empty"] == "null":
                         found.append(None)
         if cfg.get("mode") == "exclusive":
             if len(found) != 1 or not matches_type(found[0], cfg["value_type"]):
-                error(key, f"互斥汇合需要恰好一个已激活的 {cfg['value_type']} 值", "WORKFLOW_VALUE")
+                error(key, f"互斥汇合需要恰好一个已激活的 {cfg['value_type']} 值", "WORKFLOW_VALUE", field="sources")
             return {"value": found[0], "output": found[0]}
         return {"value": found, "output": found}
     if kind == "output" and "fields" in cfg:
@@ -1791,7 +1835,7 @@ def bind_edges(node, links, nodes, values, key, *, tool_trace=None):
         elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "null":
             grouped[port].append(None)
         elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error":
-            resolve(values, ref, key)
+            resolve(values, ref, key, field="sources")
     bound = {}
     for port, items in grouped.items():
         spec = ports[port]
@@ -2024,6 +2068,10 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code, **trace,
                           **({"field": exc.field} if isinstance(exc, FieldError) else {}))
             raise
+        if node["type"] == "aggregate" and node["config"].get("mode") != "groups":
+            progress.emit("workflow_aggregate", step=key, **aggregate_receipt(node["config"], links, active, nodes, values))
+        if node["type"] == "assign":
+            progress.emit("workflow_assign", step=key, rules=assignment_receipt(node["config"], bound, active, nodes, values))
         if node["type"] in ("classifier", "branch"):
             details = {"strategy": node["config"].get("strategy", "keyword")} if node["type"] == "classifier" else {}
             progress.emit("branch", step=key, selected=[output["selected"]], label=node["label"], **details)

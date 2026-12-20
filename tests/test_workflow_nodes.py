@@ -977,6 +977,29 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual((reply["node"], reply["value"], failure["step"]), ("reply", "收到 验收", "calculate"))
         self.assertLess(reply["seq"], failure["seq"])
 
+    def test_aggregate_receipt_distinguishes_missing_sources_from_inactive_wires(self):
+        self.access()
+        graph = classification()
+        graph["nodes"][4]["data"]["config"]["empty"] = "null"
+        configured = self.run_flow(self.save("保留缺失项", graph), "财报")
+        self.assertEqual(self.result(configured), [None, "财报路径：财报"])
+        evidence = next(row for row in self.events(configured) if row["kind"] == "workflow_aggregate")
+        self.assertEqual(evidence["binding"], "config")
+        self.assertEqual(evidence["sources"], [{"source": "quote.value", "status": "null"},
+                                               {"source": "filing.value", "status": "hit"}])
+        for link in graph["edges"]:
+            if link["target"] == "report":
+                link["input"] = "sources"
+        flow = self.save("只收集激活连线", graph)
+        for message, active, expected in (("行情", "quote", "行情路径：2"), ("财报", "filing", "财报路径：财报")):
+            task = self.run_flow(flow, message)
+            self.assertEqual(self.result(task), [expected])
+            evidence = next(row for row in self.events(task) if row["kind"] == "workflow_aggregate")
+            self.assertEqual(evidence["binding"], "port")
+            self.assertEqual(evidence["sources"], [
+                {"source": f"{name}.value", "status": "hit" if name == active else "inactive"}
+                for name in ("quote", "filing")])
+
     def test_named_aggregate_and_list_operations_preserve_typed_values(self):
         self.access()
         value = {"version": 2, "nodes": [
@@ -991,7 +1014,11 @@ class VariableWorkflowTests(unittest.TestCase):
             "edges": [edge("start", key) for key in ("filtered", "sorted", "sliced", "first")] +
             [edge(key, "join") for key in ("filtered", "sorted", "sliced", "first")] + [edge("join", "out")]}
         flow = self.save("列表与对象聚合", value)
-        result = self.result(self.run_flow(flow, "列表", items=[3, 0, 2]))
+        task = self.run_flow(flow, "列表", items=[3, 0, 2])
+        result = self.result(task)
+        receipt = next(row for row in self.events(task) if row["kind"] == "workflow_aggregate")
+        self.assertEqual(receipt["sources"], [{"name": key, "source": f"{key}.value", "status": "hit"}
+                                              for key in ("filtered", "sorted", "sliced", "first")])
         empty = self.result(self.run_flow(flow, "空列表", items=[]))
         for name, expected, expected_empty in (("filtered", [0], []), ("sorted", [0, 2, 3], []),
                                                 ("sliced", [3, 0], []), ("first", 3, None)):
