@@ -20,8 +20,8 @@ class ServiceError(Exception):
 class FieldError(ServiceError):
     """Expose a fixed contract path, never a submitted value or unknown key."""
 
-    def __init__(self, field, message):
-        super().__init__("INVALID_INPUT", message)
+    def __init__(self, field, message, *, code="INVALID_INPUT"):
+        super().__init__(code, message)
         self.field = field
 
     def as_dict(self):
@@ -34,8 +34,19 @@ def fail(message):
     raise ServiceError("INVALID_INPUT", message)
 
 
-def keys(value, required, optional=()):
+def field_value(path, validate, value):
+    """Attach a trusted schema path to scalar contract errors."""
+    try:
+        return validate(value)
+    except ServiceError as exc:
+        raise FieldError(path, exc.message, code=exc.code) from None
+
+
+def keys(value, required, optional=(), *, field=None):
     if not isinstance(value, dict) or set(value) - set(required) - set(optional) or set(required) - set(value):
+        if field:
+            missing = next((name for name in required if name not in value), None) if isinstance(value, dict) else None
+            raise FieldError(f"{field}.{missing}" if missing else field, "对象字段缺失或包含不支持的字段")
         fail("对象字段缺失或包含不支持的字段")
 
 
@@ -84,42 +95,48 @@ def decode(raw, *, max_bytes=1024 * 1024):
 
 def prediction(raw, *, now=None, max_age=86400):
     keys(raw, ("schema_version", "prediction_id", "subject", "generated_at", "valid_until", "horizon", "model_version", "synthetic"),
-         ("direction", "value", "value_unit", "confidence", "metrics"))
+         ("direction", "value", "value_unit", "confidence", "metrics"), field="prediction")
     p = dict(raw)
-    if p["schema_version"] != "1" or type(p["synthetic"]) is not bool:
-        fail("版本或 synthetic 无效")
+    if p["schema_version"] != "1":
+        raise FieldError("prediction.schema_version", "预测版本须为 1")
+    if type(p["synthetic"]) is not bool:
+        raise FieldError("prediction.synthetic", "请用布尔值标明是否为合成数据")
     for field in ("prediction_id", "subject", "model_version"):
-        p[field] = string(p[field])
-    keys(p["horizon"], ("value", "unit"))
+        p[field] = field_value(f"prediction.{field}", string, p[field])
+    keys(p["horizon"], ("value", "unit"), field="prediction.horizon")
     h = p["horizon"]
     if type(h["value"]) is not int or not 1 <= h["value"] <= 365:
         raise FieldError("prediction.horizon.value", "预测周期须为 1 至 365 的整数")
     if h["unit"] not in ("trading_days", "calendar_days", "hours"):
         raise FieldError("prediction.horizon.unit", "周期单位须为交易日、自然日或小时")
     if "direction" not in p and "value" not in p:
-        fail("至少需要预测方向或数值")
+        raise FieldError("prediction", "至少需要预测方向或数值")
     if "direction" in p and p["direction"] not in ("up", "down", "flat"):
-        fail("无效预测方向")
+        raise FieldError("prediction.direction", "预测方向须为 up、down 或 flat")
     if "value" in p:
-        number(p["value"])
-        p["value_unit"] = string(p.get("value_unit"))
+        field_value("prediction.value", number, p["value"])
+        p["value_unit"] = field_value("prediction.value_unit", string, p.get("value_unit"))
     elif "value_unit" in p:
-        fail("value_unit 需要 value")
+        raise FieldError("prediction.value_unit", "value_unit 需要 value")
     p.setdefault("confidence", None)
-    if p["confidence"] is not None and not 0 <= number(p["confidence"]) <= 1:
-        fail("confidence 必须在 0..1")
+    if p["confidence"] is not None and not 0 <= field_value("prediction.confidence", number, p["confidence"]) <= 1:
+        raise FieldError("prediction.confidence", "confidence 必须在 0..1")
     p.setdefault("metrics", {})
     if not isinstance(p["metrics"], dict):
-        fail("metrics 必须为对象")
+        raise FieldError("prediction.metrics", "metrics 必须为对象")
     for k, v in p["metrics"].items():
-        string(k)
-        number(v)
-    generated, expiry = instant(p["generated_at"]), instant(p["valid_until"])
+        field_value("prediction.metrics", string, k)
+        field_value("prediction.metrics", number, v)
+    generated = field_value("prediction.generated_at", instant, p["generated_at"])
+    expiry = field_value("prediction.valid_until", instant, p["valid_until"])
     now = now or utcnow()
-    if generated > now or expiry <= generated:
-        fail("预测时间在未来或有效期无效")
+    if generated > now:
+        raise FieldError("prediction.generated_at", "预测生成时间不能在未来")
+    if expiry <= generated:
+        raise FieldError("prediction.valid_until", "有效期需晚于预测生成时间")
     if now >= expiry or (now - generated).total_seconds() > max_age:
-        raise ServiceError("STALE_RESULT", "预测已过期，请上游重新生成")
+        path = "prediction.valid_until" if now >= expiry else "prediction.generated_at"
+        raise FieldError(path, "预测已过期，请上游重新生成", code="STALE_RESULT")
     p["generated_at"], p["valid_until"] = generated.isoformat(), expiry.isoformat()
     return p
 
@@ -127,29 +144,32 @@ def prediction(raw, *, now=None, max_age=86400):
 def context(raw, subject, *, now=None, max_age=86400):
     if raw is None:
         return None
-    keys(raw, ("schema_version", "context_id", "subject", "facts"))
-    if raw["schema_version"] != "1" or string(raw["subject"]) != subject or not isinstance(raw["facts"], list):
-        fail("上下文版本、对象或 facts 无效")
-    result = {**raw, "context_id": string(raw["context_id"]), "subject": subject, "facts": []}
+    keys(raw, ("schema_version", "context_id", "subject", "facts"), field="context")
+    if raw["schema_version"] != "1":
+        raise FieldError("context.schema_version", "上下文版本须为 1")
+    if field_value("context.subject", string, raw["subject"]) != subject:
+        raise FieldError("context.subject", "资料与预测标的须一致")
+    if not isinstance(raw["facts"], list):
+        raise FieldError("context.facts", "facts 须为事实列表")
+    result = {**raw, "context_id": field_value("context.context_id", string, raw["context_id"]), "subject": subject, "facts": []}
     ids = set()
     now = now or utcnow()
-    for fact in raw["facts"]:
-        keys(fact, ("id", "name", "value", "unit", "source", "observed_at", "available_at"))
+    for index, fact in enumerate(raw["facts"]):
+        path = f"context.facts.{index}"
+        keys(fact, ("id", "name", "value", "unit", "source", "observed_at", "available_at"), field=path)
         f = dict(fact)
         for key in ("id", "name", "unit", "source"):
-            f[key] = string(f[key])
+            f[key] = field_value(f"{path}.{key}", string, f[key])
         if f["id"] in ids:
-            fail("事实 id 重复")
+            raise FieldError(path + ".id", "事实 id 重复")
         ids.add(f["id"])
-        if isinstance(f["value"], str):
-            f["value"] = string(f["value"])
-        else:
-            number(f["value"])
-        observed, available = instant(f["observed_at"]), instant(f["available_at"])
+        f["value"] = field_value(path + ".value", string if isinstance(f["value"], str) else number, f["value"])
+        observed = field_value(path + ".observed_at", instant, f["observed_at"])
+        available = field_value(path + ".available_at", instant, f["available_at"])
         if observed > available or available > now:
-            fail("事实时间顺序无效或尚不可用")
+            raise FieldError(path + ".available_at", "事实可用时刻不得早于观测时刻或晚于当前时间")
         if (now - observed).total_seconds() > max_age:
-            raise ServiceError("STALE_CONTEXT", "上下文事实已过期")
+            raise FieldError(path + ".observed_at", "上下文事实已过期", code="STALE_CONTEXT")
         f["observed_at"], f["available_at"] = observed.isoformat(), available.isoformat()
         result["facts"].append(f)
     return result

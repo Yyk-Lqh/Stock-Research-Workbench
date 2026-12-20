@@ -91,6 +91,41 @@ class PredictionChainTests(unittest.TestCase):
             item = self.engine.knowledge.upload(self.owner, name + ".txt", f"DemoClause {name}".encode(), metadata)
             self.assertEqual(self.engine.knowledge.process_one(target=(self.owner, item["id"]))["status"], "ready")
 
+    def test_invalid_prediction_inputs_report_safe_exact_paths_before_submission(self):
+        payload = self.system_request()
+        payload["context"] = {"schema_version": "1", "context_id": "demo", "subject": self.p["subject"],
+                              "facts": self.context["facts"]}
+        payload["chart_data"] = self.context["chart_data"]
+        payload["chart_data"]["series"]["forecast"]["points"].append(
+            {"at": (self.cutoff + timedelta(minutes=10)).isoformat(), "value": 109})
+        with self.store.db() as con:
+            before = con.execute("SELECT COUNT(*) FROM tasks").fetchone()
+        for location, invalid in (
+            ("prediction.synthetic", "false"), ("prediction.generated_at", "2026-02-30"),
+            ("prediction.confidence", 1.1), ("prediction.value", False), ("prediction.value_unit", ""),
+            ("prediction.metrics", {"private-bad-field": "invalid"}), ("context", []),
+            ("context.facts.0.source", ""), ("context.facts.0.available_at", "not-a-time"),
+            ("context.facts.0.value", False), ("chart_data.series.observed.source", None),
+            ("chart_data.series.forecast.points.1.at", self.definition["target_at"]),
+            ("chart_data.series.forecast.points.0.value", 0), ("chart_data.unit", "USD"),
+            ("chart_data.series", {"private-bad-field": {}}),
+        ):
+            with self.subTest(path=location):
+                request = deepcopy(payload)
+                target = request
+                *parts, key = location.split(".")
+                for part in parts:
+                    target = target[int(part)] if isinstance(target, list) else target[part]
+                target[key] = invalid
+                response = self.client.post("/api/tasks", headers=MODE, json=request)
+                self.assertEqual(response.status_code, 400, response.text)
+                error = response.json()["error"]
+                self.assertEqual(error["code"], "INVALID_INPUT")
+                self.assertEqual(error.get("field"), location, error)
+                self.assertNotIn("private-bad-field", response.text)
+        with self.store.db() as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM tasks").fetchone(), before)
+
     def test_system_prediction_replays_one_archive_one_report_and_one_simulated_delivery(self):
         self.disclosures()
         payload = dict(self.system_request(), knowledge_query="DemoClause", knowledge_to_model=True)

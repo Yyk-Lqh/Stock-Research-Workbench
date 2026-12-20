@@ -16,7 +16,7 @@ from ..agent_service import agent_review
 from ..agent_service.agent_review import RISK_TEXT, UNCERTAINTY
 from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent, identity, validate_analysis, validate_expert_review
 from ..agent_service.charts import build_charts, chart_data, chart_svg
-from ..agent_service.contracts import ServiceError, context, prediction, utcnow
+from ..agent_service.contracts import FieldError, ServiceError, context, prediction, utcnow
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import save_report
 from ..delivery import address
@@ -206,7 +206,10 @@ class Orchestrator:
                 raw["chart_data"] = previous.get("chart_data")
         try:
             request = TaskRequest.model_validate(raw).model_dump()
-        except ValidationError:
+        except ValidationError as exc:
+            location = exc.errors(include_input=False, include_context=False)[0]["loc"]
+            if location and location[0] in TaskRequest.model_fields:
+                raise FieldError(location[0], "任务字段类型或格式无效，请检查输入") from None
             raise ServiceError("INVALID_INPUT", "任务字段无效") from None
         request["_mode"] = mode
         if expert:
@@ -217,7 +220,7 @@ class Orchestrator:
             request["_knowledge_owner"] = knowledge_owner or owner
             self.knowledge.library_owner(request["_knowledge_owner"], request["knowledge_library"])
         if request["prediction"] is None:
-            raise ServiceError("INVALID_INPUT", "请先提供该会话的预测结果")
+            raise FieldError("prediction", "请先提供该会话的预测结果")
         from .prediction_catalog import prepare_basis
 
         request["prediction"], request["evaluation_definition"], receipt = prepare_basis(

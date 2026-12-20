@@ -4,7 +4,7 @@ from math import hypot, sqrt
 from zoneinfo import ZoneInfo
 
 from ..agent_service.charts import backtest_pairs
-from ..agent_service.contracts import ServiceError, instant
+from ..agent_service.contracts import FieldError, ServiceError, instant
 from . import analysis_tools, finance_tools, market_context, workflow_stock
 from .mcp_layer import public_schema
 from .workflow_database import DEFAULTS, query
@@ -78,7 +78,7 @@ def check_forecast_facts(state, *, node=None):
 
                 error(node, f"第 {index + 1} 条事实在预测生成后才可用，请核对可用时间和预测时点",
                       "FORECAST_FUTURE_DATA", field=f"context.facts.{index}.available_at")
-            raise ServiceError("FORECAST_FUTURE_DATA", message)
+            raise FieldError(f"context.facts.{index}.available_at", message, code="FORECAST_FUTURE_DATA")
 
 
 def _performance(engine, state):

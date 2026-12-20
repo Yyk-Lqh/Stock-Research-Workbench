@@ -314,6 +314,8 @@ class PredictionRendererTests(unittest.TestCase):
                     response = self.client.post(f"{BASE}/{flow['id']}/runs", headers=MODE, json=payload)
                     self.assertEqual(response.status_code, 400, response.text)
                     self.assertEqual(response.json()["error"]["code"], "INVALID_INPUT")
+                    field = "chart_data.unit" if kind == "unit" else f"chart_data.series.{kind}.points.0.{next(iter(updates))}"
+                    self.assertEqual(response.json()["error"]["field"], field)
             model.assert_not_called()
             delivery.assert_not_called()
         self.assertEqual(self.read(f"{BASE}/{flow['id']}/runs").json()["items"], [])
