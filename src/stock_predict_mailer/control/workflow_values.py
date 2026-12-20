@@ -1625,10 +1625,11 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             if doc.get("step") == "attachment":
                 error(key, f"第 {index} 份文件仅可作为模型附件，文档提取需要已解析的文本资料", "WORKFLOW_VALUE", field="source")
             content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"]).encode()
-            if not content.strip():
-                error(key, f"第 {index} 份文档没有可提取文本，请检查文件内容", "WORKFLOW_VALUE", field="source")
             lengths.append(len(content))
-            texts.append(content[:limit].decode(errors="ignore"))
+            # A parsed document can be blank. Keep its slot so downstream
+            # availability checks can request a replacement without using a model.
+            text = content[:limit].decode(errors="ignore")
+            texts.append(text if text.strip() else "")
             origins.append({field: doc[field] for field in ("id", "filename", "logical", "hash")})
         progress.emit("workflow_document", step=key, encoding="UTF-8", byte_limit=DOCUMENT_TEXT_BYTES,
                       per_file_limit=limit, extracted_bytes=lengths, files=[

@@ -2781,7 +2781,8 @@ window.DesktopWorkbench = (() => {
               `${document.encoding} · 每份上限 ${document.per_file_limit} 字节 · 以下为读取量 / 解析后总量`:'本次文件列表为空。','hint');
             section.append(terms(document.files.map((file,index)=>{
               const total=document.extracted_bytes[index];
-              return [file.name,`${file.bytes} / ${total} 字节 · ${total>file.bytes?'已截断':'完整读取'}`];
+              const status=file.bytes===0?'未提取到正文':total>file.bytes?'已截断':'完整读取';
+              return [file.name,`${file.bytes} / ${total} 字节 · ${status}`];
             })));
           }else agentRunData(host,'提取记录',{files:document.files},true);
         }
