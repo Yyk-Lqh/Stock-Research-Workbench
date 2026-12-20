@@ -3139,7 +3139,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-node[data-variant="agent"] > .workflow-agent-card-caption {
   display: block; margin: 0; font-size: 10px; line-height: 13px; color: var(--ink-3);
 }
-.desktop-flow-inspector:is([data-variant="agent"],[data-variant="classifier"],[data-variant="branch"],[data-variant="knowledge"],[data-variant="human"],[data-variant="output"],[data-variant="template"],[data-variant="code"]) #desktop-node-description { height: 34px; }
 #desktop-focus .desktop-flow-inspector:is([data-variant="agent"],[data-variant="classifier"],[data-variant="branch"],[data-variant="knowledge"],[data-variant="human"],[data-variant="output"],[data-variant="template"],[data-variant="code"]) .workflow-node-tabs button[aria-selected="true"] {
   position: relative; color: var(--ink); font-weight: 700;
 }

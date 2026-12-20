@@ -3,6 +3,7 @@
   if(location.origin!=='http://127.0.0.1:19780')throw Error('首链只允许一次性本机夹具');
   const marker='workflow-chain-saved', title='证券研究问题核对', modelName='首链本地模型';
   const qa=window.workflowChainQA={stage:'starting',gaps:[],checks:[],confirmations:[]};
+  const outputDescription='输出第一行显示模型结果。\n第二行保留零值和布尔值。';
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
   const check=(ok,message)=>{if(!ok)qa.gaps.push(message);};
   const wait=async(read,message)=>{
@@ -51,6 +52,13 @@
     assert(item.value===value,'字段未接受输入 '+value);
     item.dispatchEvent(new Event('input',{bubbles:true}));
     if(item.tagName==='SELECT')item.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  function inspectDescription(readOnly){
+    const field=$('desktop-node-description'), surface=readOnly?'回放':'编辑';
+    assert(field.checkVisibility()&&field.readOnly===readOnly&&field.value===outputDescription,surface+'输出说明未保留');
+    const fits=field.scrollHeight<=field.clientHeight+1 && field.scrollWidth<=field.clientWidth+1;
+    check(fits,surface+'第二行说明被截断 '+field.clientHeight+'/'+field.scrollHeight);
+    if(fits)qa.checks.push(surface+'完整显示两行节点说明 '+field.clientHeight+'/'+field.scrollHeight);
   }
   function apply(){
     click(one('.workflow-node-save [type=submit]',panel()),'保存节点');
@@ -181,6 +189,7 @@
       click(many('button[aria-label="选择输出变量来源"]',panel()).at(-1),'选择输出变量来源');
       click(one('.workflow-knowledge-popup:popover-open [data-ref="'+node('llm').id+'.'+name+'"]'),'绑定 '+name);
     }
+    set($('desktop-node-description'),outputDescription);
     apply();
     await protectBinding();
     inspectGraph('question',model);
@@ -193,6 +202,7 @@
       assert(source?.textContent.includes(name)&&source.checkVisibility(),'输出字段未标识来源 '+name);
     });
     show(one('[data-field-path="fields.1.source"]',panel()));
+    inspectDescription(false);
     await shot('output-bindings');
     $('desktop-workflow-save').click();
     const form=await wait(()=>one('dialog.workflow-chat-dialog[open] form'),'保存弹窗未打开');
@@ -214,6 +224,7 @@
     const text=runtime().textContent;
     for(const part of needles)check(text.includes(part),kind+' 详情缺少 '+part);
     check(!text.includes('fixture-node-placeholder'),'密钥泄漏到运行面板');
+    if(kind==='output')inspectDescription(true);
     if(stage)await shot(stage);
   }
   async function run(symbol,question,fieldName,index){
