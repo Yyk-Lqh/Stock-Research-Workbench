@@ -410,18 +410,20 @@ window.DesktopWorkbench = (() => {
         AnalysisMode.current(pendingReview.scope))return false;
     const id=++validationRequest;
     pendingReview=review?{id,source,scope,settings}:null;
+    const current=()=>id===validationRequest && graph===source && AnalysisMode.current(scope) &&
+      !showingRun() && (!review || canvasVisible());
     try {
       const data={workflow:graphSubmission(crypto.randomUUID()),include_dependencies:review};
       if(model)data.model_id=model;
       if(tools)data.tools=tools;
       const result=await api('workflows/validate','POST',data,undefined,scope);
-      if(!AnalysisMode.current(scope) || graph!==source || id!==validationRequest || showingRun())return false;
+      if(!current())return false;
       checkedGraph=source;diagnostics=result.issues;markIssues();
       const items=activeIssues(), valid=!items.some(item=>item.severity==='error');
       if(show || requireClean && !valid)showIssues(items,result.dependencies);
       return valid;
     } catch(error) {
-      if(AnalysisMode.current(scope) && graph===source && id===validationRequest && review && !showingRun()) {
+      if(review && current()) {
         showIssues([{severity:'error',message:error.message}]);
       }
       return false;
@@ -4306,6 +4308,7 @@ window.DesktopWorkbench = (() => {
     return catalogLoading;
   }
   async function runWorkflow() {
+    if(!canvasVisible())return;
     canvasUI?.flush();
     const trigger=NodeUI.entryKind(NodeUI.startConfig(graph));
     if(trigger!=='manual'){openTrigger(trigger);return;}
@@ -4727,6 +4730,9 @@ window.DesktopWorkbench = (() => {
   }
   function closeDialogs() {
     ++recordRequest;
+    // Returning to the same graph must not revive a run or an error dialog
+    // requested on the previous visit, even if validation is still in flight.
+    clearTimeout(validationTimer);++validationRequest;pendingReview=null;
     const dialogs='dialog[open]:is(.workflow-run-dialog,.workflow-llm-prompt-preview,.workflow-knowledge-dialog,'+
       '.workflow-repeat-dialog,.report-page-preview,.workflow-mail-dialog,.workflow-chat-dialog[aria-label="分析报告"])';
     for(const dialog of document.querySelectorAll(dialogs))dialog.close();
