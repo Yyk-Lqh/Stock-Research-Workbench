@@ -10784,31 +10784,127 @@ window.WorkflowNodeUI = (() => {
     if (kind === 'output' && cfg.fields) return {value:'object'};
     return {value:kind==='output'?(Array.isArray(cfg.fields)?'object':cfg.format==='json'?'any':'text'):'text'};
   }
-  function upstream(graph, id) {
-    const seen=new Set([id]), queue=[id];
-    const routes=new Map();
-    while(queue.length) {
-      const target=queue.pop();
-      for(const edge of graph.edges.filter(edge=>edge.target===target)) {
-        if(!routes.has(edge.source))routes.set(edge.source,new Set());
-        routes.get(edge.source).add(edge.output || 'value');
-        if(!seen.has(edge.source)){seen.add(edge.source);queue.push(edge.source);}
-      }
+  // Describe the same route choices as workflow_wiring.paths. Only execution
+  // outlets split the path. A named data port usually has no effect on it.
+  function routeDomain(node) {
+    const kind=node.data.type, cfg=node.data.config || {};
+    if(branched(kind) || kind==='tool' && cfg.recovery) {
+      const labels=new Map(ports(node,true).map(port=>[port.id,port.label]));
+      return {labels,choices:id=>labels.has(id)?[id]:[],accepts:(choice,field)=>kind!=='tool'||choice===field};
     }
-    const result=[], names=new Map(), sources=graph.nodes.filter(node=>node.id!==id && seen.has(node.id));
+    if(kind==='human' && Array.isArray(cfg.actions)) {
+      const actions=configRows(cfg.actions).filter(row=>row.id);
+      const labels=new Map(actions.map(row=>[row.id,row.label || row.id]));labels.set('timeout','超时');
+      return {labels,choices:id=>labels.has(id)?[id]:actions.map(row=>row.id),
+        accepts:(choice,field)=>choice!=='timeout'||!configRows(cfg.fields).some(row=>row.name===field)};
+    }
+    const error=['code','http','tool'].includes(kind) && cfg.on_error?.mode==='branch'?'error':
+      (kind==='llm'?llmPorts(cfg):kind==='analysis'?agentPorts(cfg):{}).error?.id;
+    if(error)return {labels:new Map([['value','正常'],[error,'异常']]),choices:id=>[id===error?error:'value'],
+      accepts:(choice,field)=>(choice===error)===(field===error)};
+  }
+  function referenceScope(graph,target) {
+    const nodes=new Map(graph.nodes.map(node=>[node.id,node]));
+    const incoming=new Map(), domains=new Map(), paths=new Map(), visiting=new Set();
+    const hasEntry=graph.nodes.some(node=>node.data.type==='input');
+    for(const edge of graph.edges){
+      if(!incoming.has(edge.target))incoming.set(edge.target,[]);
+      incoming.get(edge.target).push(edge);
+    }
+    // Parallel inputs with identical decisions are all present. Keep at most
+    // one record per distinct decision sequence, not one per possible walk.
+    function reach(id) {
+      if(paths.has(id))return paths.get(id);
+      if(visiting.has(id))return [];
+      visiting.add(id);
+      const groups=new Map(), edges=incoming.get(id) || [];
+      if(!edges.length && (!hasEntry || nodes.get(id)?.data.type==='input'))
+        groups.set('',{choices:new Map(),seen:new Set()});
+      for(const {source,output='value'} of edges){
+        const node=nodes.get(source);
+        if(!node || node.data.enabled===false)continue;
+        if(!domains.has(source))domains.set(source,routeDomain(node));
+        const domain=domains.get(source);
+        const exits=domain?domain.choices(output):[null];
+        for(const path of reach(source)){
+          for(const exit of exits){
+            const choices=new Map(path.choices);
+            if(exit!==null)choices.set(source,exit);
+            const key=JSON.stringify([...choices]);
+            if(!groups.has(key))groups.set(key,{choices,seen:new Set()});
+            const {seen}=groups.get(key);
+            seen.add(source);
+            for(const parent of path.seen)seen.add(parent);
+            if(groups.size>2048)throw limit;
+          }
+        }
+      }
+      visiting.delete(id);
+      const result=[...groups.values()];paths.set(id,result);return result;
+    }
+    const limit=Symbol();
+    let active;
+    try{active=reach(target);}catch(error){if(error===limit)return null;throw error;}
+    // A parallel path may supply a field even when this individual path
+    // doesn't. Subdivide only on decisions not fixed by the current path.
+    let budget=65536;
+    function covered(fixed,candidates){
+      let split;
+      const possible=[];
+      for(const path of candidates){
+        if(--budget<0)throw limit;
+        let unknown, conflict=false;
+        for(const [source,exit] of path.choices){
+          if(!fixed.has(source))unknown=source;
+          else if(fixed.get(source)!==exit){conflict=true;break;}
+        }
+        if(conflict)continue;
+        if(!unknown)return true;
+        possible.push(path);split=unknown;
+      }
+      if(!split)return false;
+      for(const exit of domains.get(split).labels.keys()){
+        if(!covered(new Map(fixed).set(split,exit),possible))return false;
+      }
+      return true;
+    }
+    const cache=new Map();
+    return (source,field)=>{
+      const domain=domains.get(source), paths=active.filter(path=>path.seen.has(source) &&
+        (!domain || domain.accepts(path.choices.get(source),field)));
+      if(!paths.length)return false;
+      if(paths.length===active.length)return {partial:false};
+      const key=source+'/'+(domain?field:'');
+      if(cache.has(key))return cache.get(key);
+      const present=new Set(paths);
+      let partial;
+      try{partial=active.some(path=>!present.has(path)&&!covered(path.choices,paths));}
+      catch(error){if(error===limit)return {unresolved:true};throw error;}
+      const labels=[];
+      if(partial)for(const [id,exit] of paths[0].choices){
+        if(paths.every(path=>path.choices.get(id)===exit))labels.push(domains.get(id).labels.get(exit));
+      }
+      const result={partial,when:labels.join(' → ')};
+      cache.set(key,result);return result;
+    };
+  }
+  function upstream(graph, id) {
+    const result=[], names=new Map(), scope=referenceScope(graph,id);
+    const sources=graph.nodes.filter(node=>node.id!==id && node.data.enabled!==false);
     for(const {data} of sources)names.set(data.label,(names.get(data.label) || 0)+1);
-    for (const node of sources) {
+    for(const node of sources){
       const cfg=node.data.config || {}, kind=node.data.type;
       const nodeLabel=names.get(node.data.label)>1?node.data.label+'（'+node.id+'）':node.data.label;
-      const ports=routes.get(node.id);
-      const timeoutOnly=kind==='human' && Array.isArray(cfg.actions) && ports.size===1 && ports.has('timeout');
-      const error=['code','http','tool'].includes(kind) && cfg.on_error?.mode==='branch'?'error':
-        (kind==='llm'?llmPorts(cfg):kind==='analysis'?agentPorts(cfg):{}).error?.id;
-      for (const [field,type] of Object.entries(outputs(node,true))) {
-        if(timeoutOnly && configRows(cfg.fields).some(item=>item.name===field))continue;
-        if(kind==='tool' && cfg.recovery && !ports.has(field))continue;
-        if(error && ![...ports].some(port=>(port===error)===(field===error)))continue;
-        result.push({ref:node.id+'.'+field,type,kind,nodeLabel,label:nodeLabel+' · '+field+' · '+(types[type] || type)});
+      for(const [field,type] of Object.entries(outputs(node,true))){
+        const status=scope?.(node.id,field);
+        if(!status)continue;
+        const spec=configRows(cfg.fields).find(row=>row.name===field);
+        const optional=spec?.required===false, hasDefault=Boolean(spec && Object.hasOwn(spec,'default'));
+        const detail=[status.unresolved?'请校验路径':status.partial?'部分路径':'全部路径',status.when,
+          spec?(hasDefault?'有默认值':optional?'可选':spec.required?'必填':''):'',
+          kind==='list' && ['first_record','last_record'].includes(field)?'无记录时为空':''].filter(Boolean).join(' · ');
+        result.push({ref:node.id+'.'+field,type,kind,nodeLabel,...status,optional,hasDefault,detail,
+          label:nodeLabel+' · '+field+' · '+(types[type] || type)});
       }
     }
     return result;
@@ -10937,7 +11033,10 @@ window.WorkflowNodeUI = (() => {
       const placeholder=field.options[0]?.textContent || '选择上游变量';
       field.replaceChildren(new Option(placeholder,''));
       for(const item of refs) {
-        if(!kind || [kind].flat().some(expected=>typeMatches(item.type,expected)))field.add(new Option(item.label,item.ref));
+        if(!kind || [kind].flat().some(expected=>typeMatches(item.type,expected))){
+          const option=new Option(item.label+(item.partial?' · 部分路径':''),item.ref);
+          option.title=[item.ref,item.detail].filter(Boolean).join(' · ');field.add(option);
+        }
       }
       const wrongType=refs.find(item=>item.ref===current);
       if(current && !Array.from(field.options).some(option=>option.value===current)) {
@@ -12264,26 +12363,9 @@ window.WorkflowNodeUI = (() => {
       }else pick.textContent=source?'失效引用 · '+source:'{x}　设置变量值';
     };
     syncQuery();
-    const choices=knowledgePopup(query,pick);
-    const search=element('input');search.placeholder='搜索变量';search.ariaLabel='搜索变量';choices.append(search);
-    const results=text(choices,'div','');
-    const selectQuery=value=>{source=value;pick.removeAttribute('aria-invalid');syncQuery();choices.hidePopover();pick.focus();changed();};
-    const drawChoices=()=>{
-      results.replaceChildren();
-      if(wired)knowledgeButton(results,'使用已连接的文本输入',()=>selectQuery(''));
-      const groups=Map.groupBy(upstream.filter(item=>matchesReference(item,search.value)),
-        item=>item.ref.split('.')[0]);
-      for(const items of groups.values()){
-        text(results,'small',items[0].nodeLabel,'hint');
-        for(const item of items) {
-          const name=item.ref.split('.')[1];
-          const choice=knowledgeButton(results,'{x} '+name,()=>selectQuery(item.ref));choice.dataset.ref=item.ref;
-          text(choice,'span',item.type==='text'?'String':'JSON','hint');
-        }
-      }
-      if(!results.children.length)text(results,'p','暂无匹配的上游文本变量','hint');
-    };
-    search.oninput=event=>{event.stopPropagation();drawChoices();};drawChoices();
+    referencePopup(query,pick,upstream,item=>{
+      source=item?.ref || '';pick.removeAttribute('aria-invalid');syncQuery();changed();
+    },{wired,query:true});
 
     const library=text(host,'section','','workflow-knowledge-section');
     const {context, setScope} = knowledgeAccess;
@@ -12454,7 +12536,13 @@ window.WorkflowNodeUI = (() => {
       row.append(name);
       let source=item.source;
       const anchor=knowledgeButton(row,'');anchor.className='workflow-review-value';anchor.ariaLabel='选择输入变量来源';
-      const update=()=>{anchor.textContent=refs.find(entry=>entry.ref===source)?.label || (source?'失效引用 · '+source:'{x}  设置变量值');};
+      const update=()=>{
+        const found=refs.find(entry=>entry.ref===source);
+        anchor.textContent=found?.label || (source?'失效引用 · '+source:'{x}  设置变量值');
+        anchor.title=found?[found.ref,found.detail].filter(Boolean).join(' · '):source?'此变量已失效，请重新选择可达的上游字段。':'';
+        if(source && !found)anchor.setAttribute('aria-invalid','true');
+        else anchor.removeAttribute('aria-invalid');
+      };
       update();
       referencePopup(row,anchor,refs,entry=>{source=entry.ref;update();changed();});
       const remove=knowledgeButton(row,'',()=>{
@@ -12768,27 +12856,56 @@ window.WorkflowNodeUI = (() => {
   }
 
   function matchesReference(item,query) {
-    return (item.label+' '+item.ref).toLowerCase().includes(query.trim().toLowerCase());
+    const content=[item.label,item.ref,item.type,item.detail].join(' ').toLowerCase();
+    return query.trim().toLowerCase().split(/\s+/).every(part=>content.includes(part));
   }
-  function referencePopup(host, anchor, refs, select) {
+  function referencePopup(host,anchor,refs,select,{allowPartial,wired,query=false}={}) {
     const popup=knowledgePopup(host,anchor);
-    const search=element('input');search.placeholder='搜索变量';search.ariaLabel='搜索变量';popup.append(search);
+    popup.classList.add('workflow-reference-picker');
+    const search=element('input');search.placeholder='搜索节点、字段或类型';search.ariaLabel='搜索变量';
+    search.autocomplete='off';popup.append(search);
     const choices=text(popup,'div','');
+    const close=()=>{popup.hidePopover();anchor.focus({preventScroll:true});};
+    const choose=item=>{select(item);close();};
     const draw=()=>{
       choices.replaceChildren();
-      const filtered=refs.filter(item=>matchesReference(item,search.value));
-      for(const items of Map.groupBy(filtered,item=>item.ref.split('.')[0]).values()){
-        text(choices,'small',items[0].nodeLabel || items[0].label.split(' · ')[0],'hint');
+      if(wired)knowledgeButton(choices,'使用已连接的文本输入',()=>choose(null));
+      const exclude=allowPartial && !allowPartial();
+      const filtered=refs.filter(item=>!(exclude&&item.partial) && matchesReference(item,search.value));
+      if(exclude && refs.some(item=>item.partial))
+        text(choices,'small','已隐藏部分路径才有的变量。可先聚合，或设为可选、添加默认值。','hint');
+      for(const [source,items] of Map.groupBy(filtered,item=>item.ref.split('.')[0])){
+        const name=items[0].nodeLabel || items[0].label.split(' · ')[0];
+        text(choices,'small',name===source||name.endsWith('（'+source+'）')?name:name+' · '+source,'hint');
         for(const item of items){
-          const button=knowledgeButton(choices,'{x} '+item.ref.split('.')[1],()=>{
-            select(item);popup.hidePopover();anchor.focus();
-          });
-          button.dataset.ref=item.ref;text(button,'span',types[item.type] || item.type,'hint');
+          const button=knowledgeButton(choices,'{x} '+item.ref.split('.')[1],()=>choose(item));
+          button.dataset.ref=item.ref;
+          text(button,'span',query?(item.type==='text'?'String':'JSON'):types[item.type] || item.type,'hint');
+          const hint=[item.detail,'示例 '+JSON.stringify(exampleFor(item.type))].filter(Boolean).join(' · ');
+          text(button,'small',hint,'hint');button.title=item.ref+' · '+hint;
         }
       }
-      if(!filtered.length)text(choices,'p','暂无匹配的上游变量','hint');
+      if(!filtered.length && !wired)text(choices,'p',query?'暂无匹配的上游文本变量':'暂无匹配的上游变量','hint');
     };
-    search.oninput=event=>{event.stopPropagation();draw();};draw();
+    popup.addEventListener('beforetoggle',event=>{
+      if(event.newState==='open'){search.value='';draw();}
+      anchor.setAttribute('aria-expanded',String(event.newState==='open'));
+    });
+    search.oninput=event=>{event.stopPropagation();draw();};
+    popup.addEventListener('keydown',event=>{
+      if(event.isComposing || !['ArrowDown','ArrowUp','Enter','Escape'].includes(event.key))return;
+      event.preventDefault();event.stopPropagation();
+      if(event.key==='Escape')return close();
+      const buttons=Array.from(choices.querySelectorAll('button'));
+      if(event.key==='Enter'){
+        if(buttons.includes(event.target))event.target.click();
+        else if(buttons.length===1)buttons[0].click();
+        return;
+      }
+      const index=buttons.indexOf(event.target);
+      const next=event.key==='ArrowDown'?Math.min(index+1,buttons.length-1):index<0?buttons.length-1:index-1;
+      (buttons[next] || search).focus();
+    });
     return popup;
   }
   function reviewHeading(host,title,action,label) {
@@ -13355,6 +13472,7 @@ window.WorkflowNodeUI = (() => {
       fallback.placeholder='留空不补值，文本请带双引号';fallback.ariaLabel='输出默认值';fallback.dataset.outputPart='default';
       const editor=text(grid,'div','');
       const hint=text(grid,'small','','hint');
+      const allowPartial=()=>!required.checked || !fallback.parentElement.hidden && Boolean(fallback.value.trim());
       let template;
       const describe=()=>{
         const found=mode.value==='variable' && refs.find(ref=>ref.ref===item.source);
@@ -13386,6 +13504,11 @@ window.WorkflowNodeUI = (() => {
           anchor.textContent=prior?prior.data.label+' / '+edgeField(prior,wire):'等待连线 · '+(name.value.trim() || '请填变量名');
           anchor.title=anchor.textContent;return;
         }
+        if(found?.partial && !allowPartial()){
+          anchor.setAttribute('aria-invalid','true');anchor.textContent='部分路径 · '+item.source;
+          anchor.title=hint.textContent='此来源只在部分路径有值。请改用聚合结果、设为可选或添加默认值。';
+          return;
+        }
         if(item.source && (!found || !typeMatches(found.type,kind.value))){
           anchor.setAttribute('aria-invalid','true');
           anchor.textContent=(found?'类型不匹配':'失效引用')+' · '+item.source;
@@ -13397,14 +13520,15 @@ window.WorkflowNodeUI = (() => {
           const chip=text(anchor,'span','');
           chip.append(label+' / ');text(chip,'b','{x} '+field);
           chip.append(' '+({text:'String',object:'Object',list:'Array',number:'Number',boolean:'Boolean'}[found.type] || types[found.type] || 'JSON'));
-          anchor.title=found.label;
+          anchor.title=found.label+' · '+found.detail;
+          if(found.partial)hint.textContent=found.detail+'。未执行的路径按默认值或可选设置处理。';
         }else anchor.textContent='{x}  设置变量值';
       };
       for(const field of [mode,kind,name,required,fallback])field.addEventListener('input',describe);
       describe();
       const picker=referencePopup(row,anchor,refs,ref=>{
         item.source=ref.ref;kind.value=ref.type;mode.value='variable';describe();changed();
-      });
+      },{allowPartial});
       const choose=anchor.onclick;
       anchor.onclick=()=>{
         if(mode.value==='variable')return choose();
@@ -14260,7 +14384,8 @@ window.WorkflowNodeUI = (() => {
   }
 
   function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess, drafts, previousActions}={}) {
-    const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
+    const kind=node.data.type, cfg={...defaults(kind),...config}, sources=upstream(graph,node.id);
+    const refs=kind==='output'||kind==='aggregate'?sources:sources.filter(ref=>!ref.partial);
     if(kind==='trained_prediction')return trainedSettings(host,config);
     if(kind==='tool' && (cfg.bindings || cfg.recovery || (!cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error))) {
       return ToolMapping.editor({host,inputs,node,graph,cfg,refs,control,refField});

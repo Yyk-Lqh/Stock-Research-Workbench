@@ -74,6 +74,41 @@ branch.edges[0].output='value';
 assert(ui.upstream(branch,'result').some(item=>item.ref==='typed.error'));
 assert(!ui.upstream(branch,'result').some(item=>item.ref==='typed._llm_error'));
 
+// 同一节点的命名值在本分支、互斥合流和并行汇合处有不同的可用范围。
+const origin=node('origin','input',{fields:[{name:'flag',type:'boolean',required:false,default:false}]});
+const fork=node('fork','branch',{cases:[{id:'buy',label:'行情'}],fallback:true});
+const both=node('both','aggregate',{mode:'exclusive',value_type:'text'});
+const scopedGraph={nodes:[origin,fork,first,second,both,result,node('orphan','template',{})],
+  edges:[wire('origin','fork'),wire('fork','left','buy'),wire('fork','right','default'),
+    wire('left','both'),wire('right','both'),wire('both','result'),wire('orphan','result')]};
+const scoped=(ref,target='result')=>ui.upstream(scopedGraph,target).find(item=>item.ref===ref);
+assert.equal(scoped('orphan.value'),undefined);
+assert.equal(scoped('right.text','left'),undefined);
+assert.equal(scoped('left.text','both').partial,true);
+assert.equal(scoped('left.text').partial,true);
+assert.equal(scoped('left.text').when,'行情');
+assert.equal(scoped('both.value').partial,false);
+assert.equal(scoped('fork.label').partial,false);
+assert.equal(scoped('origin.flag').hasDefault,true);
+assert(!scoped('origin.flag').label.includes('false'));
+assert.equal(scoped('origin.flag').optional,true);
+scopedGraph.edges.push(wire('origin','result'));
+assert.equal(scoped('fork.label').partial,false); // 与无条件路径并行，两个出口均覆盖
+scopedGraph.edges.pop();
+scopedGraph.edges.splice(4,1);
+assert.equal(scoped('left.text').partial,false);
+assert.equal(scoped('right.text'),undefined);
+scopedGraph.edges.push(wire('origin','result'));
+assert.equal(scoped('left.text').partial,true);
+assert.equal(scoped('fork.label').partial,true);
+assert.equal(scoped('origin.message').partial,false);
+assert.equal(choices().find(item=>item.ref==='review.comment').partial,true);
+assert.equal(choices().find(item=>item.ref==='review.__action_id').partial,false);
+branch.edges.push(wire('typed','result','_llm_error'));
+assert.equal(ui.upstream(branch,'result').find(item=>item.ref==='typed.error').partial,true);
+assert.equal(ui.upstream(branch,'result').find(item=>item.ref==='typed._llm_error').when,'异常');
+assert.deepEqual(Array.from(ui.upstream({nodes:[origin,first,result],edges:[wire('left','result'),wire('result','left')]},'result')),[]);
+
 for(const [type,names] of Object.entries({
   industry:['target','period','classification','samples'],
   market_breadth:['universe','previous','session','basis','quotes']

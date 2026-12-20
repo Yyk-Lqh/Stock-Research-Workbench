@@ -553,11 +553,60 @@
     one('[data-route-check]',runtime()).scrollIntoView({block:'center',behavior:'instant'});
     await shot(kind+'-history');
   }
+  async function inspectReferenceScope(kind){
+    await select('out');
+    const snapshot=structuredClone(graph());
+    const {version,nodes,edges}=snapshot;
+    const field=config('out',snapshot).fields[0];
+    const validate=async()=>api('workflows/validate','POST',
+      {workflow:{mode:'custom',key:crypto.randomUUID(),graph:{version,nodes,edges}}},undefined,context());
+    field.source='prices.value';
+    check((await validate()).issues.some(issue=>issue.node==='out'&&issue.code==='VARIABLE_PATH'&&issue.field==='fields.0.source'),
+      '后端拒绝把行情专属值当成所有路径必填的输出');
+    field.required=false;
+    check(!(await validate()).issues.some(issue=>issue.severity==='error'),'可选输出可以引用只在一条路径产生的值');
+    const anchor=control('选择输出变量来源'), required=control('输出字段必填');
+    const popup=()=>one('[popover]:popover-open');
+    const options=()=>all('button[data-ref]',popup());
+    const find=ref=>options().find(el=>el.dataset.ref===ref);
+    const key=(target,key)=>target.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    reveal(anchor).click();
+    const first=popup();
+    check(first&&find('merge.value')&&find('start.message')&&!find('prices.value')&&!find('general.value')&&
+      first.textContent.includes('部分路径'),'必填输出只允许使用能覆盖所有进入路径的来源');
+    await shot(kind+'-required-refs');
+    key(document.activeElement,'Escape');
+    check(!popup()&&document.activeElement===anchor,'关闭变量弹窗回到原字段');
+    reveal(required).click();reveal(anchor).click();
+    const search=control('搜索变量',popup());
+    check(find('prices.value')?.textContent.includes('部分路径')&&find('prices.value').textContent.includes('行情速览'),
+      '可选输出显示分支值、稳定来源和命中条件');
+    set(search,'行情处理 value');
+    check(options().length===1&&find('prices.value')&&popup().scrollWidth<=popup().clientWidth+1,
+      '变量搜索按节点和字段交叉过滤且没有横向溢出');
+    await shot(kind+'-partial-ref');
+    key(search,'ArrowDown');check(document.activeElement===find('prices.value'),'方向键进入筛选结果');
+    key(document.activeElement,'Enter');
+    check(!popup()&&anchor.value==='prices.value'&&document.activeElement===anchor,'回车选中分支变量，不提交节点');
+    reveal(required).click();
+    check(anchor.getAttribute('aria-invalid')==='true'&&anchor.textContent.includes('部分路径'),
+      '切换为必填后保留原引用并提示作用域');
+    const fallback=control('输出默认值');
+    set(fallback,'""');
+    check(!anchor.hasAttribute('aria-invalid'),'显式空字符串默认值可以补齐未执行的路径');
+    set(fallback,'');
+    check(anchor.hasAttribute('aria-invalid'),'清空默认值重新检查作用域');
+    reveal(anchor).click();reveal(find('merge.value')).click();
+    click(panel(),'保存节点');
+    check(config('out').fields[0].source==='merge.value'&&!control('选择输出变量来源').hasAttribute('aria-invalid'),
+      '重新选择互斥汇合值后可保存，无同名自动替换');
+  }
   async function routes(){
     for(const kind of ['classifier','branch']){
       applyTheme('light',false);
       const name=labels[kind]+'合流验收';
       await startGraph(name,routedDoc(kind));
+      await inspectReferenceScope(kind);
       const flow=await save(name);
       await open(flow);inspectRoutes(kind,false);canvasRoutes(false);
       const original=[];
