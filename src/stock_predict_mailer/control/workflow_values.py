@@ -169,12 +169,12 @@ def fields(config, key):
         allowed |= {"widget", "options", "prefill"}
     if output:
         allowed.update(("source", "template"))
-    for field in declared:
+    for index, field in enumerate(declared):
         if not isinstance(field, dict) or set(field) - allowed:
-            error(key, "字段配置无效")
+            error(key, "字段配置无效", field=f"fields.{index}.name")
         name, kind = field.get("name"), field.get("type")
         if not isinstance(name, str) or not NAMES.fullmatch(name) or name in names or name in ("__proto__", "constructor", "prototype"):
-            error(key, f"变量名无效或重复 · {name}", field=name if isinstance(name, str) and name else "fields")
+            error(key, f"变量名无效或重复 · {name}", field=f"fields.{index}.name")
         if not isinstance(field.get("label", name), str) or len(field.get("label", name)) > 80:
             error(key, f"{name} 的显示名称须为不超过 80 字的文本", field=name)
         insight = field.get("description", "")
@@ -186,11 +186,11 @@ def fields(config, key):
         if kind not in accepted or type(field.get("required")) is not bool:
             error(key, f"{name} 的类型或必填设置无效", field=name)
         if "source" in field and (not isinstance(field["source"], str) or not REFERENCES.fullmatch(field["source"])):
-            error(key, f"{name} 需要选择上游变量", field=name)
+            error(key, f"{name} 需要选择上游变量", field=f"fields.{index}.source")
         if "template" in field:
             if kind != "text" or "source" in field:
-                error(key, f"{name} 的文本来源配置无效", field=name)
-            template_refs(field["template"], key, name)
+                error(key, f"{name} 的文本来源配置无效", field=f"fields.{index}.template")
+            template_refs(field["template"], key, f"fields.{index}.template")
         widget = field.get("widget")
         if "widget" in field and (kind != "text" or widget not in tuple(TEXT_LIMITS)):
             error(key, f"{name} 的输入控件与字段类型不匹配", field=name)
@@ -939,6 +939,14 @@ def edge_reference(node, edge):
     return edge["source"] + "." + edge.get("field", default)
 
 
+def output_reference_specs(config):
+    for index, field in enumerate(config["fields"]):
+        if "source" in field:
+            yield field["source"], field["type"], f"fields.{index}.source"
+        for ref in VARIABLE.findall(field.get("template", "")):
+            yield ref, "any", f"fields.{index}.template"
+
+
 def reference_requirements(node, bound, key):
     config, kind = node["config"], node["type"]
     if kind == "tool" and "arguments" in config:
@@ -963,8 +971,7 @@ def reference_requirements(node, bound, key):
     if kind == "answer" or kind == "output" and "template" in config:
         return [(ref, "any") for ref in VARIABLE.findall(config["template"])]
     if kind == "output" and "fields" in config:
-        return ([(field["source"], field["type"]) for field in config["fields"] if "source" in field]
-                + [(ref, "any") for field in config["fields"] for ref in VARIABLE.findall(field.get("template", ""))])
+        return [(ref, expected) for ref, expected, _ in output_reference_specs(config)]
     if human_routes(node):
         return [(ref, "any") for ref in VARIABLE.findall(config["prompt"])]
     if kind == "analysis":
@@ -1040,6 +1047,9 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
         located = {"branch": workflow_branch.reference_specs, "list": workflow_list.reference_specs}.get(kind)
         ref_fields = ({(ref, expected): field for ref, expected, field in located(config, bound.get(key, ()))}
                       if located else {})
+        if kind == "output" and "fields" in config:
+            for ref, expected, path in output_reference_specs(config):
+                ref_fields.setdefault((ref, expected), path)
         actual_types = {}
         if kind == "aggregate" and not refs and "sources" not in bound.get(key, ()):
             error(key, "请选择上游聚合来源，或连接聚合端口")
@@ -1061,8 +1071,7 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
                 location = "bindings"
             if kind == "tool" and "arguments" in config:
                 location = next(path for name, path in workflow_tool_fields.references(config) if name == ref)
-            if located:
-                location = ref_fields[(ref, expected)]
+            location = ref_fields.get((ref, expected), location)
             if actual is None:
                 error(key, f"变量引用无效 · {ref}", field=location)
             if context and (nodes[source]["data"]["type"] not in KNOWLEDGE_KINDS or field not in ("result", "hits")):
@@ -1703,7 +1712,9 @@ def bind_edges(node, links, nodes, values, key, *, tool_trace=None):
             bound[port] = items[0]
         else:
             error(key, f"单值端口 {port} 同时收到多个输入", "WORKFLOW_VALUE")
-    if "source" in ports and any(edge.get("input") == "source" for edge in links) and "source" not in bound:
+    # A user-defined output named "source" has its own required/default rules in bind_fields.
+    named_output = node["type"] == "output" and "fields" in node["config"]
+    if not named_output and "source" in ports and any(edge.get("input") == "source" for edge in links) and "source" not in bound:
         if not presence_branch(node):
             error(key, "输入端口 source 缺少值", "WORKFLOW_VARIABLE_MISSING", field="source")
         bound["source"] = None

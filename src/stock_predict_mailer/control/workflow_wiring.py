@@ -301,15 +301,15 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                    for _, other, _ in sources[:offset] for a in cubes for b in other):
                 issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field=field_path))
         if node["type"] != "aggregate" or (config.get("mode") not in ("exclusive", "groups") and config["empty"] == "error"):
-            optional_refs = {item["source"] for item in node["config"].get("fields", [])
-                             if "source" in item and (not item["required"] or "default" in item)} if node["type"] == "output" else set()
-            required_refs = {item["source"] for item in node["config"].get("fields", [])
-                             if "source" in item and item["required"] and "default" not in item} if node["type"] == "output" else set()
-            for ref, _ in values.reference_requirements(node, groups.keys(), key):
-                if ref in optional_refs - required_refs:
-                    continue
+            if node["type"] == "output" and "fields" in config:
+                optional_paths = {f"fields.{i}.source" for i, item in enumerate(config["fields"])
+                            if not item["required"] or "default" in item}
+                required = ((ref, path) for ref, _, path in values.output_reference_specs(config) if path not in optional_paths)
+            else:
+                required = ((ref, ref) for ref, _ in values.reference_requirements(node, groups.keys(), key))
+            for ref, path in required:
                 if isinstance(ref, str) and ref in seen and not available(seen[ref], on[key]):
-                    issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=ref))
+                    issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=path))
         for field in ports[key][2]:
             field_options = options(key, field) if values.error_branches(node) else [universal]
             if values.human_routes(node) and field in {item["name"] for item in node["config"]["fields"]}:
