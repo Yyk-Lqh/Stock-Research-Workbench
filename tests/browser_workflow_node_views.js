@@ -105,6 +105,10 @@
     let host=$('desktop-workflow-canvas');
     if(stage==='library'){
       click(toggle,'打开节点库');host=library();
+      if(innerWidth>760){
+        verify(hit(card('start'))&&box(card('start')).left>=box(host).right,'节点库遮挡入口');
+        window.checkWorkflowGeometry('展开节点库后',{fit:true});
+      }
       const search=find('input[type=search]',host);
       verify(hit(search),'搜索框不可达');
       search.value='IF/ELSE';search.dispatchEvent(new Event('input',{bubbles:true}));
@@ -146,7 +150,10 @@
           verify(hit(element),'首末控件不可达 '+(element?.ariaLabel||element?.name||element?.innerText));
         }
         host.scrollTop=0;
-        if(innerWidth>1050)verify(hit(card(stage==='input'?'start':'middle')),'详情遮挡选中节点');
+        if(innerWidth>760){
+          verify(hit(card(stage==='input'?'start':'middle')),'详情遮挡选中节点');
+          window.checkWorkflowGeometry('展开详情后',{fit:true});
+        }
       }
     }else{
       verify(hit(card('start'))&&hit(card('middle'))&&hit(card('end')),'卡片中心不可点击');

@@ -21144,11 +21144,15 @@ window.DesktopWorkbench = (() => {
       const button=makeButton(label,()=>{
         const open=button.getAttribute('aria-expanded')!=='true';
         if(panel==='library'){
-          if(open)openLibrary(centerCanvas());else {closeNodePicker();showCanvasPanel(panel,false);}
+          if(open){openLibrary();pickerPlacement=centerCanvas();}
+          else {closeNodePicker();showCanvasPanel(panel,false);}
           return;
         }
         showCanvasPanel(panel,open);refreshLibrary();
-        if(panel==='inspector' && inspectorOpen)loadLastRun();
+        if(panel==='inspector' && inspectorOpen){
+          if(desktop.matches && selected)keepCardVisible(selected);
+          loadLastRun();
+        }
       });
       button.id=id;button.setAttribute('aria-controls',target);rail.append(button);
     }
@@ -21205,6 +21209,7 @@ window.DesktopWorkbench = (() => {
     pickerPlacement=position;
     showCanvasPanel('library',true);
     refreshLibrary();
+    if(!position && selected && desktop.matches)keepCardVisible(selected);
     focus.querySelector('.desktop-flow-palette input').focus({preventScroll:true});
   }
   function centerCanvas() {
@@ -21631,7 +21636,7 @@ window.DesktopWorkbench = (() => {
     // The inspector width depends on the node. Honour an explicit whole-graph
     // fit until the graph changes or the user pans/zooms (new pan object).
     const fit=fittedViews.get(shownGraph());
-    if(fit?.pan===canvasPan && !narrowCanvas.matches){
+    if(fit?.pan===canvasPan && desktop.matches){
       const left=Math.max(board.left,rail.right,palette.right)-board.left;
       const right=Math.min(board.right,inspector.width?inspector.left:board.right)-board.left;
       if(left>fit.left || right<fit.right)fitCanvas();
