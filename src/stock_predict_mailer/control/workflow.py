@@ -431,7 +431,7 @@ def freeze(value, engine, settings, *, owner=None):
                 validate_run(engine.store, owner, node["data"]["config"])
             except ServiceError as err:
                 raise workflow_wiring.WiringError([workflow_wiring.issue(
-                    err.code, err.message, node=node["id"], field="version")], err.code) from err
+                    err.code, err.message, node=node["id"], field=getattr(err, "field", "version"))], err.code) from err
     selected = bindings(engine, graph, settings) if mode == "custom" else {}
     return {"mode": mode, "key": key, "debug": debug, "version": identity(graph), "graph": graph, "order": order,
             "configuration_version": identity([settings, selected]), "bindings": selected,

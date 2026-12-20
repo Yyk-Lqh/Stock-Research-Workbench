@@ -76,6 +76,8 @@ CASES = {
     "55-node-document": "test_workflow_node_services.NodeServiceTests.test_document_to_extract_to_code_replays_and_refuses_retired_source",
     "56-node-http": "test_workflow_node_services.NodeServiceTests.test_controlled_http_to_extract_to_template_replays_and_refuses_revoked_target",
     "57-node-recovery": "test_workflow_node_services.NodeServiceTests.test_failed_tool_rechecks_backup_on_approval_and_replays_without_new_calls",
+    "58-node-prediction": "test_workflow_node_prediction_chain.PredictionChainTests.test_system_prediction_replays_one_archive_one_report_and_one_simulated_delivery",
+    "59-node-checks": "test_workflow_node_prediction_chain.PredictionChainTests.test_six_registered_tools_read_only_authorized_evidence_and_replay_their_results",
 }
 
 

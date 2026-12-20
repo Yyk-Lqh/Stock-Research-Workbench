@@ -468,12 +468,13 @@ def validate_aggregate_groups(config, key):
 def validate_config(kind, config, key):
     if not isinstance(config, dict) or kind not in CONFIG or set(config) - CONFIG[kind]:
         error(key, "变量流程节点包含未登记的配置")
-    if kind == "trained_prediction" and (
-        set(config) != CONFIG[kind]
-        or any(not isinstance(config.get(field), str) or not config[field] for field in CONFIG[kind] - {"horizon"})
-        or type(config.get("horizon")) is not int
-    ):
-        error(key, "请选择训练版本、快照、标的、截止日及周期", field="version")
+    if kind == "trained_prediction":
+        from .prediction_catalog import PredictionFieldError, validate_fields
+
+        try:
+            validate_fields(config)
+        except PredictionFieldError as exc:
+            error(key, exc.message, field=exc.field)
     if kind in ("input", "extract"):
         fields({**config, "_input": kind == "input"}, key)
     if kind == "input":
@@ -1413,10 +1414,13 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         ports = workflow_breadth.PORTS if kind == workflow_breadth.KIND else ()
         return {"value": result, **{name: result[name] for name in ports}}
     if kind == "trained_prediction":
-        from .prediction_catalog import run
+        from .prediction_catalog import PredictionFieldError, run
 
         budget.reserve()
-        result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg, persist=not spec.get("debug"))
+        try:
+            result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg, persist=not spec.get("debug"))
+        except PredictionFieldError as exc:
+            error(key, exc.message, exc.code, field=exc.field)
         budget.check()
         progress.emit("trained_prediction", step=key, label="训练模型已生成评分", **result["source"])
         return {"value": result["prediction"], "score": result["prediction"]["value"], **result}

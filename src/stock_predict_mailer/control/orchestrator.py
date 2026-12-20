@@ -1001,15 +1001,17 @@ class Orchestrator:
                           created=forecast["created"])
         budget.check()
         knowledge_result = None
+        cutoff_note = None
         if request.get("knowledge_query"):
             with progress.step("knowledge", "检索已授权的知识资料", count=False):
                 window = knowledge_window(request)
                 knowledge_result = await self.analysis_knowledge(request, **window)
                 if forecast:
-                    notes.append(knowledge_note(window))
+                    cutoff_note = knowledge_note(window)
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
         if tools or financial or market_lookup:
+            notes_before_tools = len(notes)
             with progress.step("tools", f"为 {subject} 补充行情与事实"):
                 if selected is None and checkpoint.get("tools") == tools and "facts" in checkpoint:
                     try:
@@ -1028,10 +1030,11 @@ class Orchestrator:
                     await finance_tools.prefetch(self, request, financial, facts, series, budget, notes, receipts)
                 if forecast:
                     check_forecast_facts({"request": request, "facts": facts})
-                if cid and tools and selected is None and not notes:
+                tools_degraded = len(notes) > notes_before_tools
+                if cid and tools and selected is None and not tools_degraded:
                     self.memory.checkpoint(owner, cid, facts=facts, chart_data=series, tools=tools, completed_step="tools")
             progress.emit("node_result", step="tools", label="本轮工具输出摘要" if financial or market_lookup else "MCP 上下文输出摘要",
-                          status="degraded" if notes else "completed", attempts=progress.tools,
+                          status="degraded" if tools_degraded else "completed", attempts=progress.tools,
                           retries=progress.retries.get("tools", 0), summary=summary({"request": request, "facts": facts, "series": series}))
         c = {"schema_version": "1", "context_id": "task-" + tid, "subject": p["subject"], "facts": facts} if facts else None
         data = {"prediction": p, "facts": facts}
@@ -1207,11 +1210,13 @@ class Orchestrator:
             if figures:
                 analysis["charts"] = figures
             for chart in figures:
-                progress.emit("chart", label=chart["title"] + "已生成", svg=chart_svg(chart), caption=chart["caption"])
+                progress.emit("chart", step="charts", label=chart["title"] + "已生成", svg=chart_svg(chart), caption=chart["caption"])
             if chart_notes:
                 progress.emit("adjustment", step="charts", label=" ".join(chart_notes))
         progress.emit("node_result", step="charts", label="图表输出摘要", status="completed", reason=None if figures else "暂无可绘制的序列",
                       summary=summary({"request": request, "facts": facts, "series": series, "analysis": analysis}))
+        if cutoff_note:
+            analysis["limitations"].append(cutoff_note)
         analysis["limitations"] += notes + chart_notes
         if expert:
             analysis["expert"] = expert

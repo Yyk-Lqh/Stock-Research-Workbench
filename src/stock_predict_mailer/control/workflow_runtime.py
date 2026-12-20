@@ -106,7 +106,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         window = workflow_tools.knowledge_window(request, historical=_historical(spec))
         state["knowledge"] = await engine.analysis_knowledge(request, **window)
         if window["prior_day_only"]:
-            state["notes"] = [*state["notes"], workflow_tools.knowledge_note(window)]
+            state["cutoff_note"] = workflow_tools.knowledge_note(window)
     elif kind == "retrieval":
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
@@ -230,6 +230,8 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         analysis["prediction_run"] = request["_prediction_run"]
     if binding := next((item["model_binding"] for item in reversed(results) if item.get("model_binding")), None):
         analysis["analysis_model"] = binding
+    if state.get("cutoff_note"):
+        analysis["limitations"].append(state["cutoff_note"])
     analysis["limitations"] += notes
     analysis["status"] = "degraded" if notes else "ok"
     analysis["mode"] = "orchestrated_bounded"
