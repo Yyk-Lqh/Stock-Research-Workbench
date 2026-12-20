@@ -66,11 +66,24 @@ def compatible_operation(operation, kind):
     return True
 
 
-def validate_types(config, actual_types, key, wired_kind=None):
+def validate_wired(config, ports, key, wired_kind):
+    """Check a wired operand together with its comparison reference before execution."""
+    comparison_types = {}
+    for test in default_rules(config):
+        if ref := test.get("compare_ref"):
+            source, _, field = ref.partition(".")
+            if source in ports:
+                comparison_types[ref] = ports[source][2].get(field)
+    validate_types(config, comparison_types, key, wired_kind, wired_only=True)
+
+
+def validate_types(config, actual_types, key, wired_kind=None, *, wired_only=False):
     from .workflow_values import error, matches_type
 
     for case in config["cases"]:
         for index, test in enumerate(rules(case)):
+            if wired_only and "source" in test:
+                continue
             ref = test.get("source", config.get("source"))
             kind = wired_kind if wired_kind and "source" not in test else actual_types.get(ref, "any")
             operation = test["operation"]
@@ -87,7 +100,7 @@ def validate_types(config, actual_types, key, wired_kind=None):
 
 
 def check(test, ref, values, key, field, *, legacy):
-    from .workflow_values import equal, error, matches_type, resolve
+    from .workflow_values import equal, error, matches_type
 
     op = test["operation"]
     present = ref in values and values[ref] is not None
@@ -98,8 +111,11 @@ def check(test, ref, values, key, field, *, legacy):
         if actual is not None and not isinstance(actual, (str, list, dict)):
             error(key, "判空条件须使用文本、列表或对象", "WORKFLOW_VALUE", field=field)
         return (not bool(actual)) == (op == "empty")
-    actual = resolve(values, ref, key)
-    wanted = resolve(values, test["compare_ref"], key) if "compare_ref" in test else test["match"]
+    if ref not in values or "compare_ref" in test and test["compare_ref"] not in values:
+        missing = ref if ref not in values else test["compare_ref"]
+        error(key, f"变量 {missing} 缺失，或其分支未执行", "WORKFLOW_VARIABLE_MISSING", field=field)
+    actual = values[ref]
+    wanted = values[test["compare_ref"]] if "compare_ref" in test else test["match"]
     if op in ("equals", "not_equals"):
         return equal(wanted, actual, nested=not legacy) == (op == "equals")
     if legacy:
@@ -120,7 +136,7 @@ def select(config, values, key, progress):
     from .workflow_values import error
 
     checks = []
-    for case in config["cases"]:
+    for position, case in enumerate(config["cases"]):
         tested = []
         logic = case.get("logic", "and")
         for index, test in enumerate(rules(case)):
@@ -132,8 +148,12 @@ def select(config, values, key, progress):
                 break
         matched = any(item["matched"] for item in tested) if logic == "or" else all(item["matched"] for item in tested)
         checks.append({"case": case["id"], "label": case["label"], "logic": logic, "matched": matched, "conditions": tested})
+        if len(tested) < len(rules(case)):
+            checks[-1]["skipped_conditions"] = len(rules(case)) - len(tested)
         if matched:
-            progress.emit("branch_evaluation", step=key, checks=checks, selected=case["id"])
+            skipped = [later["id"] for later in config["cases"][position + 1:]]
+            progress.emit("branch_evaluation", step=key, checks=checks, selected=case["id"],
+                          **({"skipped_cases": skipped} if skipped else {}))
             return case["id"]
     selected = "default" if config["fallback"] else None
     progress.emit("branch_evaluation", step=key, checks=checks, selected=selected)

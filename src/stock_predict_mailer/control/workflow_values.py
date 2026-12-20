@@ -311,7 +311,7 @@ def ports(node):
     if node["type"] == "delivery" or node["type"] == "output" and not node["config"].get("continue_flow"):
         return ()
     if human_routes(node):
-        return (*[action["id"] for action in node["config"]["actions"]], "timeout", "value", *(
+        return (*human_actions(node), "timeout", "value", *(
             field for field in outputs(node) if field != "value"))
     if node["type"] not in ("classifier", "branch"):
         return tuple(dict.fromkeys(("value", *outputs(node))))
@@ -913,11 +913,18 @@ def matches_exit(edge, nodes, selected):
 
 
 def human_routes(node):
-    return node["type"] == "human" and "actions" in node["config"]
+    return node.get("type") == "human" and "actions" in node.get("config", {})
+
+
+def human_actions(node):
+    actions = node["config"]["actions"]
+    if not isinstance(actions, list):
+        return []
+    return [row["id"] for row in actions if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]]
 
 
 def human_choices(node, port):
-    actions = [action["id"] for action in node["config"]["actions"]]
+    actions = human_actions(node)
     return (port,) if port == "timeout" or port in actions else actions
 
 
@@ -934,7 +941,7 @@ def edge_reference(node, edge):
     port = edge.get("output", "value")
     kind = node.get("type")
     default = "label" if kind in ("classifier", "branch") else "message" if kind == "input" and port == "value" else port
-    if human_routes(node) and (port == "timeout" or any(item["id"] == port for item in node["config"]["actions"])):
+    if human_routes(node) and (port == "timeout" or port in human_actions(node)):
         default = "__action_value"
     return edge["source"] + "." + edge.get("field", default)
 

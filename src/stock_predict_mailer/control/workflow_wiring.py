@@ -131,6 +131,10 @@ def topology(graph, registry, conditions, *, debug=None, strict=False, incomplet
             _, target_ports, _ = ports[target]
             if out not in source_ports or nodes[target].get("type") == "input" or port != "value" and port not in target_ports:
                 issues.append(issue("PORT", f"端口不匹配或已删除（{source}.{out} → {target}.{port}）", **where))
+            elif (out == "timeout" and values.human_routes(nodes[source]) and "field" in edge and
+                  any(item.get("name") == edge["field"] for item in nodes[source]["config"].get("fields", ()))):
+                issues.append(issue("VARIABLE_PATH", "超时时尚未提交人工字段，请改用动作标识或从提交分支读取",
+                                    field=edge["field"], **where))
             elif "field" in edge and (edge["field"] not in source_fields or
                   nodes[source].get("type") not in BRANCHES and not values.human_routes(nodes[source])
                   and out != "value" and edge["field"] != out or
@@ -147,7 +151,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False, incomplet
                     issues.append(issue("TYPE", f"端口 {port} 需要 {expected}，当前连接提供 {actual or '未定义字段'}", **where))
                 if strict and actual in values.TYPES and nodes[target]["type"] == "branch" and port == "source":
                     try:
-                        workflow_branch.validate_types(nodes[target]["config"], {}, target, wired_kind=actual)
+                        workflow_branch.validate_wired(nodes[target]["config"], ports, target, actual)
                     except values.FieldError as exc:
                         issues.append(issue("TYPE", exc.message, field=exc.field, **where))
                 bound[target].add(port)
