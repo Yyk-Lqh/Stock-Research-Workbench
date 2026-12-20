@@ -1715,6 +1715,35 @@ def summarize(value, *, structured=False):
     return encoded[:1400] + "…"
 
 
+def prediction_summary(output, prefix=""):
+    # value and prediction are aliases. Keep one complete prediction in the bounded receipt.
+    bounded = {name: output[prefix + name] for name in ("prediction", "score", "source") if prefix + name in output}
+    preview = summarize({prefix + name: value for name, value in bounded.items()})
+    if isinstance(preview, dict):
+        return preview
+    source = bounded.get("source")
+    if isinstance(source, dict):
+        compact = {k: source[k] for k in ("data_date", "channel", "synthetic", "training_performed") if k in source}
+        return summarize({**{prefix + name: value for name, value in bounded.items()}, prefix + "source": compact}, structured=True)
+    return summarize(output, structured=True)
+
+
+def debug_summary(nodes, key, scope):
+    prefix = key + "."
+    kind = nodes[key]["type"]
+    if kind == "tool":
+        return tool_summary(scope, prefix)
+    if kind == "trained_prediction":
+        return prediction_summary(scope, prefix)
+    preview = summarize(scope)
+    if not isinstance(preview, dict) and any(
+        data["type"] == "trained_prediction" and node + ".prediction" in scope for node, data in nodes.items()
+    ):
+        # An ancestor's duplicated score should not crowd the selected step out of its own debug view.
+        return summarize({ref: value for ref, value in scope.items() if ref.startswith(prefix)}, structured=True)
+    return preview
+
+
 def tool_summary(output, prefix=""):
     """Keep named fields usable even if the raw MCP object exceeds the preview limit."""
     preview = summarize(output, structured=True)
@@ -2023,8 +2052,9 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                 preview_output = {**preview_output, port: [{k: row[k] for k in ("round", "tool")} for row in preview_output[port]]}
         if tool_exit in ("empty", "error"):
             status = "degraded"
+        summarize_step = {"tool": tool_summary, "trained_prediction": prediction_summary}.get(node["type"], summarize)
         progress.emit("node_result", step=key, status=status, label=node["label"], **trace,
-                      summary=tool_summary(preview_output) if node["type"] == "tool" else summarize(preview_output),
+                      summary=summarize_step(preview_output),
                       **({"retries": progress.retries.get(key, 0)} if node["type"] == "tool" else {}))
         if node["type"] == "output":
             results.append({"node": key, "label": node["label"], "format": node["config"]["format"], **output})
@@ -2041,7 +2071,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
     if debug:
         scope = scopes.get(debug, {})
         preview_scope = previews.mask(scope)
-        detail = tool_summary(preview_scope, debug + ".") if nodes[debug]["type"] == "tool" else summarize(preview_scope)
+        detail = debug_summary(nodes, debug, preview_scope)
         return {"workflow_debug": True, "node": debug,
                 **({"skipped": True, "reason": "上游出口未命中"} if debug not in scopes else {}),
                 "summary": detail, "usage": budget.snapshot()}

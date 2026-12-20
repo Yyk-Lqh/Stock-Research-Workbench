@@ -372,6 +372,14 @@ class PredictionChainTests(unittest.TestCase):
         config = models.train_fixture(self.store.root)
         models.grant_fixture_snapshot(self.store.root, self.owner, config["snapshot"])
         prediction_catalog.enable(self.store, self.owner, config["version"], {"enabled": True})
+        version = next(item for item in prediction_catalog.entries(self.store, self.owner)["items"]
+                       if item["version"] == config["version"])
+        self.assertTrue(version["available"])
+        self.assertEqual(version["horizon"], config["horizon"])
+        self.assertIn(config["subject"], version["universe"])
+        self.assertTrue(version["features"])
+        self.assertTrue(version["timezone"])
+        self.assertLess(version["train_label_end"], config["cutoff"])
         graph = chain(node("start", "input", fields=[]), node("score", "trained_prediction", **config),
                       node("out", "output", format="json", source="score.score"))
         flow = self.save("本地评分", graph)

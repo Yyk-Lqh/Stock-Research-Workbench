@@ -52,6 +52,14 @@ class PredictionGuardTests(unittest.TestCase):
                 debug = task["artifacts"][0]["parts"][0]["data"]
                 self.assertTrue(debug["workflow_debug"])
                 self.assertEqual(debug["node"], key)
+                trained = next(event["summary"] for event in self.events(task)
+                               if event["kind"] == "node_result" and event["step"] == "trained")
+                self.assertIsInstance(trained, dict)
+                self.assertEqual(trained["prediction"]["value"], trained["score"])
+                self.assertEqual(trained["source"]["snapshot"], config["snapshot"])
+                self.assertEqual(debug["summary"]["trained.prediction" if key == "trained" else "out.value"],
+                                 trained["prediction"])
+                self.assertIn("prediction_id", trained["prediction"])
                 self.assertTrue(any(event["kind"] == "trained_prediction" and event["synthetic"] for event in self.events(task)))
                 self.assertEqual(registered(), [])
 

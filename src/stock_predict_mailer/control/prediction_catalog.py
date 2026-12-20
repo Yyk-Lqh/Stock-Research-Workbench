@@ -81,6 +81,7 @@ def entries(store, owner):
                       "purpose": "prediction", "source": "trained", "enabled": version in enabled,
                       "available": not reason and version in enabled, "reason": reason,
                       "features": contract.get("features"), "horizon": contract.get("horizon"),
+                      "timezone": contract.get("timezone"),
                       "universe": contract.get("universe", []), "benchmark": contract.get("benchmark_id")})
     return {"items": items, "reason": None}
 
