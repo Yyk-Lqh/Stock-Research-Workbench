@@ -180,6 +180,7 @@ GROUPS = {
         Scenario("market-hall", "browser_hall_flow.js", 20440, "__hallFlow", query="#analysis",
                  signal="state", success=("done",)),
         Scenario("console-rejected-save", "browser_console_rejected_save.js", 19901, "consoleRejectedSaveQA", query="#settings"),
+        Scenario("prediction-import", "browser_prediction_import.js", 19881, "predictionImportQA", query="#analysis"),
         Scenario("forecast-archive", "browser_forecasts.js", 19587, "archiveQA", query="#analysis",
                  options=("--forecast-fixtures",)),
         Scenario("observation-preview", "browser_observation_preview.js", 19588, "observationQA", query="#analysis",

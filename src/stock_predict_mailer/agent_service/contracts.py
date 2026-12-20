@@ -115,7 +115,9 @@ def prediction(raw, *, now=None, max_age=86400):
         raise FieldError("prediction.direction", "预测方向须为 up、down 或 flat")
     if "value" in p:
         field_value("prediction.value", number, p["value"])
-        p["value_unit"] = field_value("prediction.value_unit", string, p.get("value_unit"))
+        if "value_unit" not in p:
+            raise FieldError("prediction.value_unit", "预测数值缺少 value_unit（单位）")
+        p["value_unit"] = field_value("prediction.value_unit", string, p["value_unit"])
     elif "value_unit" in p:
         raise FieldError("prediction.value_unit", "value_unit 需要 value")
     p.setdefault("confidence", None)

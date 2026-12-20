@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography.fernet import InvalidToken
 
-from ..agent_service.contracts import ServiceError, decode
+from ..agent_service.contracts import ServiceError, decode, prediction
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import saved_report
 from ..naming import env
@@ -402,6 +402,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 if len(parts) < 2 or parts[0] != "api":
                     raise ServiceError("NOT_FOUND", "接口不存在")
                 kind = parts[1]
+                if parts[1:] == ["predictions", "validate"] and method == "POST":
+                    self.output(prediction(self.body()))
+                    return
                 if kind == "workflows":
                     from .workflow import catalog, freeze, workflow_issues
                     from .workflow_runtime import preview
