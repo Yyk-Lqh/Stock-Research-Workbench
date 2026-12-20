@@ -4,6 +4,8 @@
 
 [节点矩阵](professional-node-matrix.md)按 32 种执行类型对照入口、端口和边界。[实施计划](professional-node-plan.md)列出十条业务链。[实测记录](professional-node-acceptance.md)列出本地运行与截图。使用方法见[专业工作流](professional-workflow.md)。
 
+第 4 批的[输入到结果操作说明](professional-workflow.md)、[预览和事件字段](control-api.md)、[合成链路与拒绝记录](professional-node-acceptance.md)涵盖代码、模板、赋值、聚合、文档、提取、HTTP、列表和只读工具。
+
 第 2、3 批的[检索到回复、分类、人工与循环操作](professional-workflow.md)和[接口语义](control-api.md)已更新。重放、拒绝、取消与实际模型请求分别记录在[本次验收](professional-node-acceptance.md)。
 
 ## 2026-12-19 本机开发与验证

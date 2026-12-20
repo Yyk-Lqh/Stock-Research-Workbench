@@ -173,15 +173,15 @@
 | N10 | 同一运行通过、退回、过期分别核对，重启和重复提交不重做，越权拒绝 | human-output、joint-review | `var-human` | 3e1fda7、c6c94e6、38e51c3 | 通过、退回、计时及旧动作隔离已验 |
 | N11 | 空列表、部分失败、并发保序、取消，重开不丢子图，项结果进入汇总 | repeat、subgraph、subgraph-default | `var-iteration` | 76af5e9、0c8cb4c、38e51c3 | 子图草稿、顺序、失败项与汇总已验 |
 | N12 | 正常达标、上限、退出标记、跨图引用与取消，查逐轮结果 | repeat、subgraph、subgraph-default | `var-loop` | f8ce78e、0c8cb4c、38e51c3 | 初始化、退出、上限、取消和回放已验 |
-| N13 | 命名输出传至下游，重复参数、返回异型、宿主操作、超限均拒绝 | code-template、subgraph | `var-code` | 待记 | 已查基线，待专项验证 |
-| N14 | 条件、循环和转义预览等于实际值，缺变量和超长报出可修正原因 | code-template、input | `var-template` | 待记 | 已查基线，待专项验证 |
-| N15 | 各出口汇合后值正确，空组、类型冲突、互斥冲突和不执行分支无残留 | input、data、branch | `var-aggregate` | 待记 | 已查基线，待专项验证 |
-| N16 | 合成文档和有序列表入提取器。未处理、空内容、删除及另一身份均验证 | data、list、stock-research | `var-document` | 待记 | 已查基线，待专项验证 |
-| N17 | 本轮、会话、局部各测，批量顺序和重置可查，取消或其他会话无污染 | session、subgraph | `var-assign` | 待记 | 已查基线，待专项验证 |
-| N18 | 自然语言、JSON、空值、错误字段和默认处理，检查下游收到的类型和原因 | http、data、code-template | `var-extract` | 待记 | 已查基线，待专项验证 |
-| N19 | 回环 503 后在授权有效时恢复，撤权或更换配置立刻停止。查日志脱敏、大小限制 | http、validation | `var-http` | 待记 | 已查基线，待专项验证 |
-| N20 | 混合与重复项、空集合、文件和类型错误，列表进入迭代并校验顺序 | list、repeat | `var-list` | 待记 | 已查基线，待专项验证 |
-| N21 | 主工具超时后走后备，空值分路，撤权和旧契约阻断，回放不增次数，预测汇合正确 | tool-fields、tool-recovery、tool-mapping、contract-history、prediction-panels | `var-tool`、`pred-tool` | 待记 | 已查基线，待专项验证 |
+| N13 | 命名输出传至下游，重复参数、返回异型、宿主操作、超限均拒绝 | code-template、subgraph | `var-code` | 474c769、b6c7659、eba4a3b | 受限命名返回、行级诊断、重试与下游通过 |
+| N14 | 条件、循环和转义预览等于实际值，缺变量和超长报出可修正原因 | code-template、input | `var-template` | 87e2261、b6c7659、36d62ff | 受限模板预览等于实际结果，缺失与限额已验 |
+| N15 | 各出口汇合后值正确，空组、类型冲突、互斥冲突和不执行分支无残留 | input、data、branch | `var-aggregate` | c1675cf、7a25e15、466c681 | 互斥、分组、对象与列表命中和空位已验 |
+| N16 | 合成文档和有序列表入提取器。未处理、空内容、删除及另一身份均验证 | data、list、stock-research | `var-document` | d8ee0dd、4539791、eba4a3b | 权限与撤回、截断、空文档和多文件已验 |
+| N17 | 本轮、会话、局部各测，批量顺序和重置可查，取消或其他会话无污染 | session、subgraph | `var-assign` | 601c857、c1675cf、7a25e15、466c681 | 批量改序、暂存提交、重启和隔离通过 |
+| N18 | 自然语言、JSON、空值、错误字段和默认处理，检查下游收到的类型和原因 | http、data、code-template | `var-extract` | 79eceaa、9946411、eba4a3b | 模型和 JSON、缺失、类型、默认及下游通过 |
+| N19 | 回环 503 后在授权有效时恢复，撤权或更换配置立刻停止。查日志脱敏、大小限制 | http、validation | `var-http` | edd1a53、4466cd0、9946411 | 受控重试、撤权、解析与脱敏通过 |
+| N20 | 混合与重复项、空集合、文件和类型错误，列表进入迭代并校验顺序 | list、repeat | `var-list` | 2e34eaf、36d62ff、466c681 | 筛选、稳定排序、空首尾、类型拒绝及下游通过 |
+| N21 | 主工具超时后走后备，空值分路，撤权和旧契约阻断，回放不增次数，预测汇合正确 | tool-fields、tool-recovery、tool-mapping、contract-history、prediction-panels | `var-tool`、`pred-tool` | 4466cd0、9946411、eba4a3b | 只读工具映射、恢复、撤权和回放通过，预测分支另验 |
 | N22 | 直接和调下游零写入，正式一次，越权或失效版本拒绝，下游分数可查 | model-services | `var-trained_prediction` | 待记 | 已查基线，待专项验证 |
 | N23 | 合法合成资料进入后续，未来来源、格式或错误序列阻断 | prediction-analysis、prediction-panels | `pred-validation` | 待记 | 已查基线，待专项验证 |
 | N24 | 单步拒绝，调报告无新增，合成整图只归档一次，无定义跳过 | prediction-analysis、prediction-panels | `pred-forecast` | 待记 | 已查基线，待专项验证 |

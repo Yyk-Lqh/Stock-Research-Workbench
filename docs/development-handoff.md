@@ -4,6 +4,8 @@
 
 当前开发位于独立克隆的 `codex/professional-node-upgrade`。基线 be05a8f，计划 aff1b8a，首链与草稿 07503dd、77a1ef2、8648450、b233f73、9db4dd0，端口与复制 9655c7f、2bdbfaf，业务值保护 27dbc9a。[回执和复跑范围](professional-node-acceptance.md)按场景分组。继续用隔离服务，保留原开发环境。目录恢复新版本、显示上次运行和启用触发绑定是独立操作。
 
+第 4 批见 87e2261、b6c7659、4539791、eba4a3b、c1675cf、7a25e15、466c681。用 node-transform、node-routes、node-sources、tool-recovery、tool-mapping 与联合演练 55–57、62 复跑。查看[模板和数据操作](professional-workflow.md)与[数据事件](control-api.md)时保留旧回执无附加字段的兼容路径。
+
 第 2 批检索与授权 297a650、ded3e45、44dd68e，返回与粘贴 9483fbe、06f3859、2e27228，Agent 生效预算 8faa078。第 3 批 3e1fda7、76af5e9、c6c94e6、0c8cb4c、38e51c3。旧卡安全与显式迁移 737b414、3856c0d。切换模型、用户或资料范围后复测当前权限。旧绑定只用临时库预置，禁止以生产调度验证。
 
 ## 上一轮基线

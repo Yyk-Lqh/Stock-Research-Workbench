@@ -1,5 +1,15 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 专业流程图 v2 的模板预览和数据回执
+
+`POST /api/workflows/template/preview` 要求当前专业会话。只接受 `template`（非空，至多 4,000 字）、可选 `bindings`（别名到 JSON 样例，至多 12 个）和可选 `variables`（以 `节点ID.字段` 为键）。例如 `{"template":"{{ n }} / {{ vars[\"a.score\"] }}","bindings":{"n":0},"variables":{"a.score":2}}` 得到 `{"value":"0 / 2"}`。不读取所选流程、会话值、文件或模型，不创建任务。使用与执行器相同的受限 Jinja2、绑定校验和 UTF-8 计量。样例合计及结果分别最多 12,000 字节，未引用的样例也计入请求预算。拒绝凭据、非有限数、违规表达式和缺失变量。错误沿用流程问题结构，能定位时提供字段与行号。
+
+在 `GET /api/tasks/{id}/events` 读取以下增量字段。旧记录没有的字段保持缺省。
+
+- `workflow_document.files[].bytes` 是本轮实际保留的 UTF-8 字节数。`extracted_bytes[]` 是逐文件的解析文本原长，非上传文件大小。另有 `encoding`、`byte_limit` 和 `per_file_limit`。
+- `workflow_aggregate` 保留分组的 `selected`。其他模式按 `binding=port|config` 输出有序 `sources`，每项带引用、状态和可选对象键。状态 `hit` 表示本轮有该字段，`inactive` 为未激活的连线，`omitted` 为缺失且略过，`null` 为按规则补位。
+- `workflow_assign.rules` 仅含顺序、目标名、类型、作用域、操作和适用的来源引用。对话暂存事件 `workflow_session` 增加 `value_type` 和 `previous_step`。同名变量的末次写入随整轮成功提交一次。调试为 `temporary`，不能作为持久化凭证。
+
 ## 图 v2 的检索、策略与恢复
 
 工作流定义的 `draft_edits` 与图中旧版 `data.legacy` 都接受凭据检查。未映射节点、待替换节点或容器内部也不能夹带凭据。错误位置指向节点和配置区，例如 `body.nodes.1.data.legacy`，拒绝后不新增定义或修订。

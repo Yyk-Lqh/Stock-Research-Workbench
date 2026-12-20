@@ -1,5 +1,18 @@
 # 专业工作流节点专项验收
 
+## 第 4 批 · 2026-12-20
+
+在独立克隆打开 `.tmp/workflow-browser/run-x38r3t83`。下列目录内的 `result.json` 存放本次断言与运行回执，PNG 为 gstack /browse 实际操作截图。时间涉及本机进程与回环夹具，不用作线上性能数据。
+
+| 流程与根因 | 结果 | 截图与复测 |
+| --- | --- | --- |
+| N13、14、17、20。原先没有使用正式引擎的样例预览，旧错误定位会被底部重复提示干扰，首尾可空记录能流向必填字段 | node-transform 77 项。7 节点图从列表到受限代码、模板、会话与分组，4 次成功。混入布尔值的一次在列表第 2 项停止，无会话提交。两组预览与实际结果逐字相同，另一次超限拒绝。单步仅 2 次临时赋值，整轮提交 2 个会话变量，本轮变量不入库 | node-transform 的 program-issue、template-issue、preview-values、optional-record、assignment-settings、assign-proof、temporary-assignment、group-proof 和 failure-location。原重复提示见 run-wkvmoh8k |
+| N15。仅分组有命中记录，普通聚合缺失来源与跳过分支难区分，已配置来源仍提示端口必填 | node-routes 38 项。两个路由节点各 3 个出口，重排前后 12 次分别核对生效来源和未走分支。另测连线收集、缺失保留 null、命名对象与分组冲突 | node-routes 的 branch-aggregate、classifier-aggregate。原星号见 run-l1bb21e3/node-routes/branch-aggregate |
+| N16、18、19、21。已撤回的文件仍在旧选择内，字节截断不可见，工具开始与结束曾重复显示 | node-sources 72 项。7 次中 3 次完成，4 次按预期拦截。合成报表换算得到 -125 与 0，布尔 false 保持类型，默认单位 pct。回环 HTTP 的 JSON 对象经模板和提取进入只读工具，最终标的 QA-SAMPLE，价格 27，证据 mcp-close。撤权后拒绝旧绑定 | node-sources 的 retired-blocked、document-files、extract-invalid、extract-default、http-failure、expired-target、expired-tool、tool-result 及 read-replay。原选择问题见 run-zq8_42yy/failed.png |
+| N21。主工具连续失败与后备、单步、重放需分辨实际调用次数 | 原工具 2 次失败，审批后再校验权限。无权时 403，恢复后后备只调用一次。回看历史不产生新调用 | run-49_1_zkk/tool-recovery 下的 recovery-retry、recovery-backup、call-timeline-375x812、call-chain-1366x768，以及 tool-mapping 的结果 |
+
+Python 3.11 与 3.13 各完成 135 项节点、分支、列表、子图和会话测试，另有各 115 项文件与工具相关测试。两轮有重叠。记录见 `.tmp/np-assign-receipts-*.log`、`.tmp/np-fields-complete-*.log`。前端 5 个工作流 CJS、资源重建与预算检查通过。联合演练 55–57 的 JSON 在 `.tmp/scenarios-5dq3boip` 和 `.tmp/scenarios-v1dv5avf`，62 在 `.tmp/scenarios-dsdokccy` 和 `.tmp/scenarios-5whbv5_6`。模型、HTTP、MCP 与邮件均不使用外部真实服务。
+
 ## 第 2、3 批 · 2026-12-20
 
 路径相对独立克隆的 `.tmp/workflow-browser`。全部使用隔离工作区与合成账号。场景中的拒绝、超时、取消均由断言核对。每个目录下的 result.json 为回执，截图按文件名检索。
