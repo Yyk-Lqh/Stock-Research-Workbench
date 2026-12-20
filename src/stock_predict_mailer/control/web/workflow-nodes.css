@@ -62,3 +62,35 @@ dialog.workflow-insert-options > button:focus-visible { outline: 2px solid var(-
   background: var(--surface); border: 1px solid var(--danger); color: var(--danger);
   border-radius: 8px; overflow-wrap: anywhere; pointer-events: none;
 }
+.workflow-route-mode { display: grid; gap: 6px; padding-block: 10px; }
+.workflow-route-mode select, .workflow-classifier-case > label input { width: 100%; min-height: 32px; }
+#desktop-focus .workflow-route-order:not([hidden]) {
+  display: flex; align-items: center; gap: 6px; min-width: 0; grid-column: 1 / -1;
+}
+.workflow-route-order code {
+  flex: 1; font-size: 11px; color: var(--ink-2); overflow-wrap: anywhere;
+}
+#desktop-focus .workflow-route-order button {
+  min-height: 29px; padding: 3px 8px; border: 1px solid var(--rule); border-radius: 6px; font-size: 12px;
+}
+#desktop-focus .workflow-route-order button:disabled { opacity: .48; cursor: default; }
+#desktop-focus .workflow-classifier-form [hidden],
+.keyword-case > label, .keyword-case .workflow-llm-message-tools > :is(label:not(.workflow-classifier-name),small,button:not(.workflow-classifier-remove)),
+.keyword-case > :not(.workflow-llm-message-tools) { display: none !important; }
+.workflow-route-trace div { padding: 5px 0; overflow-wrap: anywhere; }
+.workflow-route-trace small { display: block; color: var(--ink-2); }
+.workflow-route-trace [data-matched=true] { color: var(--accent); font-weight: 650; }
+.desktop-flow-node[data-variant=classifier] .workflow-llm-card-model { position: relative; }
+#desktop-focus .desktop-flow-node[data-variant=classifier] .workflow-llm-card-model > .in {
+  left: -12px; top: 50%; height: 26px; width: 24px;
+}
+.workflow-branch-group { grid-template-columns: max-content minmax(0,1fr) auto; }
+.workflow-branch-group-heading { grid-column: 1 / 3; grid-template-columns: auto minmax(0,1fr); gap: 8px; align-items: center; }
+#desktop-focus .workflow-branch-group .workflow-route-order:not([hidden]) { grid-column: 2 / -1; grid-row: 2; }
+.workflow-branch-add-condition { grid-column: 1; grid-row: 2; white-space: nowrap; }
+.workflow-branch-conditions { grid-column: 1 / -1; }
+.workflow-branch-condition { grid-template-columns: minmax(85px,.6fr) minmax(70px,1fr) 23px; }
+.workflow-branch-condition > label:first-child { grid-column: 1 / 3; }
+.workflow-branch-condition > label:nth-child(3) { grid-column: 2 / -1; }
+.workflow-branch-condition label { min-width: 0; }
+.workflow-classifier-case .workflow-llm-message-field.keyword-case { min-height: 0; margin-bottom: 4px; }

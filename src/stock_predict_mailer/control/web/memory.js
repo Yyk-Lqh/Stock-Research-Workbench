@@ -10685,7 +10685,7 @@ window.WorkflowNodeUI = (() => {
     if (variables && kind === 'output' && !cfg.continue_flow || kind === 'delivery') return [];
     if (variables && kind==='human' && Array.isArray(cfg.actions)) {
       return [...cfg.actions.filter(item=>typeof item?.id==='string' && item.id)
-        .map(item=>({id:item.id,label:item.id.toUpperCase(),route:true})),
+        .map(item=>({id:item.id,label:item.label?.trim() || item.id.toUpperCase(),route:true})),
         {id:'timeout',label:'TIMEOUT',route:true},{id:'value',label:'输出',type:'object'},
         ...Object.entries(outputs(node,true)).filter(([id])=>id!=='value').map(([id,type])=>({id,label:id,type}))];
     }
@@ -10705,7 +10705,7 @@ window.WorkflowNodeUI = (() => {
     if(variables && kind==='output' && Object.hasOwn(cfg,'template'))return [{id:'value',label:'依赖',type:'any'}];
     if(variables && kind==='assign' && cfg.operation==='reset')return [{id:'value',label:'依赖',type:'any'}];
     const first=cfg.assignments?.[0];
-    const type=kind==='loop' && Array.isArray(cfg.variables)?null:kind==='assign' ? first?.source || first && first.operation!=='overwrite'?'any':first?.value_type || cfg.value_type || 'any' :
+    const type=kind==='loop' && Array.isArray(cfg.variables)?null:kind==='assign' ? first?.source || first && !['overwrite','append'].includes(first.operation)?'any':first?.value_type || cfg.value_type || 'any' :
       kind==='document' ? cfg.source_mode==='variable'?'any':cfg.mode==='list'?'file_list':'file' :
       kind==='list' && cfg.pipeline?.item_type==='file' ? 'file_list' :
       kind==='branch' && configRows(cfg.cases).some(item=>item.operation==='contains') ? 'text' :
@@ -11829,8 +11829,37 @@ window.WorkflowNodeUI = (() => {
     icon.classList.toggle('google',google);icon.title=name;
   }
 
+  function routeMoves(host,id,move) {
+    const tools=text(host,'div','','workflow-route-order');
+    text(tools,'code',id).title=id;
+    for(const [direction,title,step] of [['up','上移',-1],['down','下移',1]]){
+      const action=knowledgeButton(tools,title,()=>move(step));
+      action.dataset.routeMove=direction;action.dataset.routeId=id;
+      action.setAttribute('aria-label',title+'出口 '+id);
+    }
+    return (index,count)=>{
+      tools.hidden=count<2;
+      tools.querySelector('[data-route-move=up]').disabled=index===0;
+      tools.querySelector('[data-route-move=down]').disabled=index+1===count;
+    };
+  }
   function classifierSettings(sections,cfg,refs,models,linked) {
     const form=sections.model.closest('form');
+    const modeBox=text(form,'section','','workflow-route-mode');
+    sections.model.before(modeBox);
+    const mode=control(modeBox,'分类方式','select',cfg.strategy || 'model',{model:'模型分类',keyword:'关键词匹配'});
+    mode.dataset.configKey='strategy';mode.setAttribute('aria-label','分类方式');
+    const modeHint=text(modeBox,'small','','hint');
+    let currentMode=mode.value;
+    mode.addEventListener('input',event=>{
+      if(currentMode===mode.value)return;
+      const note=mode.value==='keyword'?'保存后移除该节点的模型、视觉和指令设置，按关键词顺序匹配。':
+        '保存后移除匹配关键词，按分类说明请求模型。';
+      if(!confirm(note+'保留出口标识和现有连线。继续吗？')){
+        mode.value=currentMode;event.stopPropagation();return;
+      }
+      currentMode=mode.value;
+    });
     const binding=modelSettings(sections.model,sections.modelParameters,null,cfg,models,'分类模型');
     const modelPicker=sections.model.querySelector('[data-config-key=model]');
     const source=refField(sections.input,'',refs,linked && cfg.source_mode!=='variable'?'':cfg.source,'text');
@@ -11860,9 +11889,13 @@ window.WorkflowNodeUI = (() => {
       agentPromptPreview(field,refs);
       container.querySelector('[data-reference]').addEventListener('change',()=>{promptVariables=true;},{capture:true});
     };
-    const refresh=()=>{add.disabled=editors.size>=8;};
+    const refresh=()=>{
+      add.disabled=editors.size>=8;
+      Array.from(list.children).forEach((row,index)=>editors.get(row)?.order(index,editors.size));
+    };
     function addCase(item){
       const row=text(list,'div','','workflow-classifier-case');
+      row.dataset.routeId=item.id;
       const description=templateField(row,item.label,item.description,refs,false,true);
       description.rows=2;description.maxLength=200;
       description.placeholder='在这里输入你的主题内容';description.dataset.configKey='cases.'+item.id;
@@ -11879,6 +11912,15 @@ window.WorkflowNodeUI = (() => {
         if(editors.size===1)return;
         editors.delete(row);row.remove();refresh();change();
       };
+      const match=control(row,'匹配关键词','input',item.match || '');
+      match.placeholder='多个词用英文逗号分隔';match.maxLength=240;
+      match.setAttribute('aria-label','匹配关键词');match.dataset.configKey='cases.'+item.id+'.match';
+      const order=routeMoves(row,item.id,step=>{
+        const other=step<0?row.previousElementSibling:row.nextElementSibling;
+        if(!other)return;
+        if(step<0)other.before(row);else other.after(row);
+        change();name.focus();
+      });
       prompt(description,row);
       toolbar.draggable=true;
       toolbar.ondragstart=event=>{dragging=row;event.dataTransfer.setData('text/plain',item.id);};
@@ -11900,15 +11942,23 @@ window.WorkflowNodeUI = (() => {
         else other.after(row);
         name.focus();change();
       };
-      editors.set(row,{name,description,remove,read:()=>({id:item.id,label:name.value.trim(),description:description.value.trim()})});
+      editors.set(row,{name,description,match,remove,order,read:()=>({id:item.id,label:name.value.trim(),
+        description:description.value.trim(),...(mode.value==='keyword'?{match:match.value.trim()}:{})})});
     }
     function sync(){
       const supported=supportsVision();
+      const local=mode.value==='keyword';
+      modeHint.textContent=local?'从上到下匹配，忽略大小写。任一关键词出现即走该出口。未命中时使用已启用的默认出口。':
+        '模型根据分类标题和说明选择一个出口。排序不会更改出口标识。';
+      sections.model.hidden=sections.vision.hidden=local;
+      instruction.closest('.workflow-llm-message-field').hidden=local;
       file.parentElement.hidden=detail.parentElement.hidden=!vision.checked;
-      file.required=vision.checked && supported;
+      file.required=!local && vision.checked && supported;
       visionHint.hidden=supported || !vision.checked;
-      for(const {description,remove} of editors.values()){
-        description.required=true;
+      for(const {description,match,remove} of editors.values()){
+        description.required=!local;
+        description.closest('.workflow-llm-message-field').classList.toggle('keyword-case',local);
+        match.parentElement.hidden=!local;match.required=local;
         remove.disabled=editors.size===1;
       }
       refresh();
@@ -11928,15 +11978,20 @@ window.WorkflowNodeUI = (() => {
           if(!field.value.trim())throw Object.assign(Error(message),{field});
         };
         if(!linked)requireValue(source,'请选择要分类的上游文本。');
-        if(vision.checked){
+        if(mode.value==='model' && vision.checked){
           if(!supportsVision())throw Object.assign(Error(visionHint.textContent),{field:modelPicker});
           requireValue(file,'请选择视觉文件变量。');
         }
         for(const item of editors.values()){
           requireValue(item.name,'请填写分类标题。');
-          requireValue(item.description,'请填写分类说明。');
+          if(mode.value==='model')requireValue(item.description,'请填写分类说明。');
+          else if(!item.match.value.split(',').some(word=>word.trim()))
+            throw Object.assign(Error('请填写至少一个关键词。'),{field:item.match});
         }
       }
+      if(mode.value==='keyword')return {source:source.value || (linked?cfg.source || '':''),
+        ...(source.value && (linked || cfg.source_mode==='variable')?{source_mode:'variable'}:{}),
+        cases:Array.from(list.children,row=>editors.get(row).read()),fallback:fallback.checked,strategy:'keyword'};
       const {model,shared_model,parameters}=binding;
       const config={source:source.value || (linked?cfg.source || '':''),
         ...(source.value && (linked || cfg.source_mode==='variable')?{source_mode:'variable'}:{}),
@@ -11965,16 +12020,36 @@ window.WorkflowNodeUI = (() => {
     const inherited=Boolean(defaultRef);
     const change=()=>form.dispatchEvent(new Event('input',{bubbles:true}));
     const groups=[];
-    function read(draft){
-      return {source:cfg.source || '',cases:groups.map(group=>group(draft)),fallback:cfg.fallback===true};
+    text(host,'small','按画布顺序检查。首个命中的分支执行，其余分支不再检查。','hint');
+    function refreshOrder(){
+      groups.forEach((group,index)=>{
+        group.title.textContent=index===0?'IF':'ELIF';
+        group.order(index,groups.length);
+      });
     }
-    for(const [index,item] of cases.entries()){
+    function read(draft){
+      return {source:cfg.source || '',cases:groups.map(group=>group.read(draft)),fallback:cfg.fallback===true};
+    }
+    for(const item of cases){
       const group=text(host,'div','','workflow-branch-group');
       const header=text(group,'div','','workflow-branch-group-heading');
-      text(header,'strong',index===0?'IF':'ELIF');
+      group.dataset.routeId=item.id;
+      const title=text(header,'strong','');
       const label=control(header,'','input',item.label);
       label.maxLength=80;label.setAttribute('aria-label','分支名称');
-      label.parentElement.hidden=cases.length===1 && item.label==='CASE 1';
+      label.dataset.fieldPath='cases.'+item.id+'.label';
+      const move=step=>{
+        const from=groups.findIndex(entry=>entry.group===group), to=from+step;
+        if(to<0 || to>=groups.length)return;
+        const neighbor=groups[to].group;
+        if(step<0)neighbor.before(group);else neighbor.after(group);
+        groups.splice(to,0,...groups.splice(from,1));refreshOrder();change();label.focus();
+      };
+      label.onkeydown=event=>{
+        if(!event.altKey || !['ArrowUp','ArrowDown'].includes(event.key))return;
+        event.preventDefault();move(event.key==='ArrowUp'?-1:1);
+      };
+      const order=routeMoves(group,item.id,move);
       const add=text(group,'button','＋ 添加条件','workflow-branch-add-condition');add.type='button';
       const list=text(group,'div','','workflow-branch-conditions');
       const logic=control(list,'组合条件','select',item.logic || 'and',{and:'AND · 全部满足',or:'OR · 任一满足'});
@@ -11983,6 +12058,10 @@ window.WorkflowNodeUI = (() => {
         logic.parentElement.hidden=entries.size<2;
         add.disabled=entries.size>=8;
         group.classList.toggle('has-conditions',entries.size>0);
+        for(const [index,row] of [...entries.keys()].entries()){
+          const path='cases.'+item.id+'.'+index;
+          for(const field of row.querySelectorAll('input,select'))field.dataset.configKey=path;
+        }
       };
       function condition(test){
         const row=text(list,'div','','workflow-branch-condition');
@@ -12040,17 +12119,19 @@ window.WorkflowNodeUI = (() => {
         const remove=text(group,'button','移除','workflow-branch-remove-group');
         remove.type='button';remove.setAttribute('aria-label','移除分支 '+item.label);
         remove.onclick=()=>{
-          const next=read(true);next.cases.splice(index,1);structure(next,'已移除分支');
+          const next=read(true);
+          next.cases=next.cases.filter(entry=>entry.id!==item.id);structure(next,'已移除分支');
         };
       }
-      groups.push(draft=>{
+      groups.push({group,title,order,read:draft=>{
         if(!draft && !entries.size)throw Object.assign(Error('请为此分支添加条件。'),{field:add});
         if(!draft && !label.value.trim())throw Object.assign(Error('请输入分支名称。'),{field:label});
         return {id:item.id,label:label.value.trim(),...(item.description?{description:item.description}:{}),
           logic:logic.value,conditions:Array.from(entries.values(),(entry,position)=>entry(draft,position))};
-      });
+      }});
       sync();
     }
+    refreshOrder();
     const append=text(host,'button','＋ ELIF','workflow-branch-add-group');append.type='button';append.disabled=cases.length>=8;
     append.onclick=()=>{
       const next=read(true), used=new Set(next.cases.map(item=>item.label));
@@ -12064,6 +12145,8 @@ window.WorkflowNodeUI = (() => {
     if(!cfg.fallback){
       const enable=text(otherwise,'button','启用 ELSE');enable.type='button';
       enable.onclick=()=>structure({...read(true),fallback:true},'已启用 ELSE 分支');
+    }else{
+      knowledgeButton(otherwise,'关闭 ELSE',()=>structure({...read(true),fallback:false},'已关闭 ELSE，未命中时流程会停止'));
     }
     return read;
   }
@@ -12589,7 +12672,11 @@ window.WorkflowNodeUI = (() => {
     const list=text(host,'div','','workflow-data-rows');
     const sync=()=>{
       empty.hidden=rows.length>0;add.disabled=rows.length>=12;
-      rows.forEach(({row},index)=>row.dataset.configKey='assignments.'+index);
+      rows.forEach(({row,source},index)=>{
+        row.dataset.configKey='assignments.'+index;
+        source.dataset.fieldPath=row.dataset.configKey+'.source';
+        source.options[0].textContent=wired && !index?'沿用已连接的变量':'选择参数来源';
+      });
     };
     function append(item) {
       const row=text(list,'section','','workflow-data-rule');
@@ -12623,12 +12710,12 @@ window.WorkflowNodeUI = (() => {
         constant.closest('label').hidden=operation.value!=='set';
         source.updateReferenceTypes(type);updatePicker();
       };
-      const entry={row,read(draft){
+      const entry={row,source,read(draft){
         const session=scope.value==='conversation', op=operation.value, id=(session?target.value:name.value).trim();
         const index=rows.indexOf(entry);
         if(!draft && (!/^[A-Za-z_][A-Za-z_0-9]{0,39}$/.test(id) || session && !declared.some(spec=>spec.name===id)))
           throw Object.assign(Error('请选择有效的目标变量。'),{field:session?target:name});
-        if(!draft && ['overwrite','append'].includes(op) && ((!source.value && !(wired && index===0 && op==='overwrite')) || source.getAttribute('aria-invalid')==='true'))
+        if(!draft && ['overwrite','append'].includes(op) && ((!source.value && !(wired && index===0)) || source.getAttribute('aria-invalid')==='true'))
           throw Object.assign(Error('请选择类型匹配的上游变量。'),{field:source});
         let fixed;
         if(!draft && op==='set'){
@@ -13052,7 +13139,7 @@ window.WorkflowNodeUI = (() => {
       return {format:'json',fields,...(next.checked?{continue_flow:true}:{})};
     };
   }
-  function humanSettings(host,cfg,refs,structure) {
+  function humanSettings(host,cfg,refs,structure,previousActions) {
     const changed=()=>host.dispatchEvent(new Event('input',{bubbles:true}));
     let channel=cfg.channel || '';
     const contact=text(host,'section','','workflow-review-section');
@@ -13125,7 +13212,10 @@ window.WorkflowNodeUI = (() => {
       let index=actions.length+1;
       while(actions.some(row=>row.id.value==='action_'+index))index++;
       syncChannel();
-      const model=append({id:'action_'+index,label:'Button Text '+index,style:'default'});
+      const used=new Set([...(previousActions?.() || []),...actions.map(row=>row.id.value.trim())]);
+      let id='action_'+index;
+      while(used.has(id))id='action_'+crypto.randomUUID().slice(0,8);
+      const model=append({id,label:'Button Text '+index,style:'default'});
       updateActions();structure(read(true),'已添加用户操作',items=>[...items,{id:model.id.value,label:model.label.value,style:model.style}]);
     },'添加用户操作');
     actionSection.prepend(actionBar);actionSection.append(actionList);
@@ -13756,7 +13846,7 @@ window.WorkflowNodeUI = (() => {
       horizon:selected()?.horizon || saved.horizon || 0});
   }
 
-  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess, drafts}={}) {
+  function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess, drafts, previousActions}={}) {
     const kind=node.data.type, cfg={...defaults(kind),...config}, refs=upstream(graph,node.id);
     if(kind==='trained_prediction')return trainedSettings(host,config);
     if(kind==='tool' && (cfg.bindings || cfg.recovery || (!cfg.contracts && !cfg.arguments && !cfg.outputs && !cfg.timeout && !cfg.retry && !cfg.on_error))) {
@@ -13771,7 +13861,7 @@ window.WorkflowNodeUI = (() => {
     if(kind==='classifier')return classifierSettings(sections,{...config},refs,models,
       graph.edges.some(edge=>edge.target===node.id && edge.input==='source'));
     if(knowledgeKinds.includes(kind))return knowledgeSettings(host,node,graph,config,cfg,refs,knowledgeAccess);
-    if(kind==='human')return humanSettings(host,config,refs,structure);
+    if(kind==='human')return humanSettings(host,config,refs,structure,previousActions);
     if(kind==='delivery'){
       const source=refField(host,'邮件正文',refs,cfg.source,'text');
       const recipient=refField(host,'收件邮箱',refs.filter(item=>item.kind==='human' && item.ref.endsWith('.recipient')),cfg.recipient,'text');
@@ -14424,7 +14514,7 @@ window.WorkflowNodeUpgrade = (() => {
       return {...rest,messages};
     }
     if(kind==='analysis' && !cfg.strategy)return {...cfg,strategy:'fixed'};
-    if(kind==='classifier' && cfg.strategy!=='model'){
+    if(kind==='classifier' && !cfg.strategy){
       return {...cfg,strategy:'model',cases:rows(cfg.cases).map(item=>{
         if(!item || typeof item!=='object')return item;
         const {match,...data}=item;
@@ -16856,7 +16946,7 @@ window.DesktopWorkbench = (() => {
       const model=text(article,'div','','workflow-llm-card-model');
       if(!keyword && (service || used || profile))NodeUI.modelChip(model,name,service?.name || used?.model || profile?.model,service?'A2A':'CHAT');
       else text(model,'span',name,'workflow-llm-model-name');
-      model.title=[name,service?'A2A':used?.model || profile?.model].filter(Boolean).join(' · ');
+      model.title=keyword?name:[name,service?'A2A':used?.model || profile?.model].filter(Boolean).join(' · ');
       if(!keyword && !used && !(service?service.enabled:profile?.enabled))article.dataset.configState='missing';
       if(agent) {
         text(article,'small','工具箱','workflow-agent-card-caption');
@@ -16950,6 +17040,9 @@ window.DesktopWorkbench = (() => {
     }
     for(const port of NodeUI.inputPorts(node,variables)) {
       if(port.id==='value')article.append(makePort('in',port));
+      else if(classifier && port.id==='source'){
+        article.querySelector('.workflow-llm-card-model').append(makePort('in',{...port,label:'待分类文本'}));
+      }
       else {
         const row=text(article,'div','','workflow-card-inlet');
         const label=text(row,'span',port.label+(port.required?' *':''));
@@ -16987,7 +17080,8 @@ window.DesktopWorkbench = (() => {
       if(classifier) {
         row.dataset.case=port.id;row.title=port.label;
         row.classList.toggle('matched',Boolean(details.branch?.includes(port.id)));
-        const description=node.data.config.cases?.find(item=>item.id===port.id)?.description;
+        const entry=node.data.config.cases?.find(item=>item.id===port.id);
+        const description=node.data.config.strategy==='keyword'?entry?.match:entry?.description;
         const summary=text(row,'div','','workflow-classifier-case-preview');
         text(summary,'strong',port.label);
         if(description)text(summary,'small',description);
@@ -17361,7 +17455,7 @@ window.DesktopWorkbench = (() => {
       }
       if(!compactModel || port.id!=='value')text(links,'small',(transform || requestNode) && port.id==='error'?'异常分支':
         logic && !port.legacy?(port.id==='default'?'ELSE':node.data.config.cases.length===1?'IF':port.label):
-          classifier && port.id!=='default' && !port.legacy?'分类 '+(index+1):port.label);
+          classifier && port.id!=='default' && !port.legacy?'分类 '+(index+1)+' · '+port.label:port.label);
       for(const edge of edges)connectionRow(links,edge,edge.target,variables);
       if(!port.legacy && workflowCatalog?.nodes[node.data.type]) {
         const label=compactModel && (port.id==='value' || classifier || logic || human)?(edges.length?'＋ 添加并行节点':'＋ 选择下一个节点'):'+ 添加下游';
@@ -17379,7 +17473,7 @@ window.DesktopWorkbench = (() => {
     form.innerHTML='<label>从<select name="source"></select></label><label>到<select name="target"></select></label>'+
       '<label>源端口<select name="output"></select></label><label>目标端口<select name="input"></select></label><label>条件<select name="condition"></select></label><button type="submit">连接节点</button>';
     const {source,target}=form.elements;
-    for(const item of graph.nodes) source.add(new Option(item.data.label,item.id));
+    for(const item of graph.nodes) source.add(new Option(nodeCaption(item),item.id));
 
     form.elements.condition.closest('label').hidden=variables;
     form.elements.output.closest('label').hidden=!variables;
@@ -17396,13 +17490,17 @@ window.DesktopWorkbench = (() => {
     (source.onchange=()=>{
       form.elements.condition.replaceChildren(...connectionConditions(source.value));
       const previous=target.value, candidates=graph.nodes.filter(item=>item.id!==source.value);
-      target.replaceChildren(...candidates.map(item=>new Option(item.data.label,item.id)));
+      target.replaceChildren(...candidates.map(item=>new Option(nodeCaption(item),item.id)));
       target.value=(candidates.find(item=>item.id===previous) || candidates.find(item=>item.data.type!=='input') || candidates[0])?.id || '';
       form.querySelector('button').disabled=!target.value;choices();
     })();
     form.onsubmit=connectNodes;manual.append(form);section.append(manual);
   }
 
+  function nodeCaption(item) {
+    const label=item.data.label;
+    return graph.nodes.some(other=>other.id!==item.id && other.data.label===label)?label+'（'+item.id+'）':label;
+  }
   function connectionConditions(source) {
     const options=nodeById(source)?.data.type==='tool'?workflowCatalog?.conditions || EDGE_CONDITIONS:EDGE_CONDITIONS;
     return Object.entries(options).map(([key,name])=>new Option(name,key));
@@ -17410,7 +17508,7 @@ window.DesktopWorkbench = (() => {
   function connectionRow(host,edge,id,variables) {
     const target=nodeById(id), row=text(host,'div','','desktop-flow-connection');
     row.dataset.connectionId=edge.id;
-    const label=target?.data.label || id;
+    const label=target?nodeCaption(target):id;
     const jump=makeButton('',()=>focusDownstream(id));
     jump.className='workflow-next-node';jump.disabled=!target;jump.title=label;
     jump.append(NodeUI.icon(target?.data.type));text(jump,'span',label);row.append(jump);
@@ -17685,11 +17783,16 @@ window.DesktopWorkbench = (() => {
       const removed=graph.edges.filter(edge=>edge.source===node.id && !ports.has(edge.output || 'value'));
       if(removed.length && !confirm(`移除分支会断开 ${removed.length} 条连线。可以撤销此操作。继续吗？`))return;
       const draft=nodeDrafts.has(node.id)?{label:fields.label.value,detail:fields.detail.value,config:next}:null;
-      const config=draft?next:{...next,cases:next.cases.map(item=>original?.cases?.find(previous=>previous.id===item.id) || item)};
+      const config={...original,fallback:next.fallback,cases:next.cases.map(item=>
+        original?.cases?.find(previous=>previous.id===item.id) || {id:item.id,label:item.label,logic:'and',conditions:[]})};
       commit({...graph,nodes:graph.nodes.map(item=>item.id===node.id?{...item,data:{...item.data,config}}:item),
         edges:graph.edges.filter(edge=>!removed.includes(edge))},description,node.id,draft);
     };
     const config=NodeUI.settings(parameters,node,graph,configured,{inputs:sections.toolSource || inputs || parameters,sections,models,drafts:nodeDrafts,
+      previousActions:()=>[savedGraph,...history,...redoHistory].flatMap(snapshot=>{
+        const actions=snapshot?.nodes?.find(item=>item.id===node.id)?.data?.config?.actions;
+        return Array.isArray(actions)?actions.map(action=>action?.id):[];
+      }),
       knowledgeAccess:{context:knowledgeContext,setScope:setKnowledgeScope},
       options:workflowCatalog?.nodes[kind]?.options,structure,importBody:raw=>{
         const {version,nodes,edges}=normalizeGraph(safeLegacy(raw),{historical:true});
@@ -18104,6 +18207,36 @@ window.DesktopWorkbench = (() => {
     const step=workflow?.mode==='system'?(node.data.actualKey || Object.keys(STEP_TO_KEY).find(key=>STEP_TO_KEY[key]===node.id)):node.id;
     return record.events.filter(event=>event.step===step);
   }
+  function showRouteChecks(host,node,evaluation,branch){
+    const selected=evaluation?.selected ?? branch?.selected?.[0], cases=node.data.config?.cases || [];
+    let checks=evaluation?.checks || [], skipped=evaluation?.skipped_cases || [];
+    if(!evaluation && branch?.strategy==='keyword' && selected){
+      const last=selected==='default'?cases.length:cases.findIndex(item=>item.id===selected);
+      if(last<0)return;
+      checks=cases.slice(0,last+1).map(item=>({case:item.id,label:item.label,matched:item.id===selected}));
+      skipped=cases.slice(last+1).map(item=>item.id);
+    }
+    if(!checks.length && !selected)return;
+    const panel=nodeSection(host,'出口判定');
+    panel.classList.add('workflow-route-trace');
+    const caption=id=>cases.find(item=>item.id===id)?.label || id;
+    for(const entry of checks){
+      const line=text(panel,'div',(entry.label || caption(entry.case))+' · '+(entry.matched?'命中':'未命中'));
+      line.dataset.routeCheck=entry.case;line.dataset.matched=String(entry.matched);
+      if(entry.conditions){
+        const tests=entry.conditions.map(test=>'条件 '+test.condition+(test.matched?' 满足':' 不满足'));
+        text(line,'small',[(entry.logic || 'and').toUpperCase(),...tests,
+          ...(entry.skipped_conditions?['未检查 '+entry.skipped_conditions+' 项']:[])].join(' · '));
+      }
+    }
+    for(const id of skipped){
+      text(panel,'div',caption(id)+' · 前序出口已命中，未检查','hint').dataset.routeSkipped=id;
+    }
+    if(selected && !checks.some(entry=>entry.case===selected)){
+      const line=text(panel,'div',selected==='default'?'默认出口 · 已采用':caption(selected)+' · 已选中');
+      line.dataset.routeCheck=selected;line.dataset.matched='true';
+    }
+  }
   function agentRunData(host,title,value,highlight=false) {
     const section=text(host,'details','','workflow-agent-run-data');
     section.open=true;
@@ -18251,7 +18384,8 @@ window.DesktopWorkbench = (() => {
       banner.classList.toggle('workflow-branch-run-banner',!modelRun);
       for(const [title,value] of [['状态',handled?{branch:'异常出口',default:'默认值',degrade:'降级继续'}[handled.policy]:
         ({completed:'SUCCESS',failed:'FAIL',canceled:'CANCELED',running:'RUNNING',skipped:'SKIPPED'})[state] || (STATUS_LABEL[state] || '未执行')],
-        ['运行时间',duration==null?'—':(duration/1000).toFixed(3)+'s'],...(modelRun?[['总 TOKEN 数',usage==null?'未返回':usage+' Tokens']]:[])]) {
+        [variant==='human'?'处理用时（不含等待）':'运行时间',duration==null?'—':(duration/1000).toFixed(3)+'s'],
+        ...(modelRun?[['总 TOKEN 数',usage==null?'未返回':usage+' Tokens']]:[])]) {
         const item=text(banner,'div','');
         text(item,'small',title);text(item,'strong',String(value));
       }
@@ -18303,12 +18437,15 @@ window.DesktopWorkbench = (() => {
         const evaluation=events.findLast(event=>event.kind==='branch_evaluation');
         const previous=events.findLast(event=>event.kind==='branch');
         agentRunData(host,'输入',input ?? {},true);
-        agentRunData(host,'数据处理',{checks:evaluation?.checks,selected:evaluation?.selected ?? previous?.selected},true);
+        showRouteChecks(host,node,evaluation,previous);
+        agentRunData(host,'数据处理',{checks:evaluation?.checks,skipped_cases:evaluation?.skipped_cases,
+          selected:evaluation?.selected ?? previous?.selected},true);
       } else if(variant==='classifier') {
         const receipt=events.findLast(event=>event.kind==='classifier_request');
         const branch=events.findLast(event=>event.kind==='branch');
         const attachments=events.findLast(event=>event.kind==='model_attachments');
         agentRunData(host,'输入',{input,source:receipt?.source,input_length:receipt?.input_length,model_name:usedModel?.model_name},true);
+        showRouteChecks(host,node,null,branch);
         agentRunData(host,'数据处理',{strategy:branch?.strategy || node.data.config?.strategy || 'keyword',
           response_mode:usedModel?.response_mode,cases:receipt?.cases,selected:branch?.selected,files:attachments?.files},true);
       } else {

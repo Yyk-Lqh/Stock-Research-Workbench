@@ -34,7 +34,7 @@ window.WorkflowNodeUpgrade = (() => {
       return {...rest,messages};
     }
     if(kind==='analysis' && !cfg.strategy)return {...cfg,strategy:'fixed'};
-    if(kind==='classifier' && cfg.strategy!=='model'){
+    if(kind==='classifier' && !cfg.strategy){
       return {...cfg,strategy:'model',cases:rows(cfg.cases).map(item=>{
         if(!item || typeof item!=='object')return item;
         const {match,...data}=item;
