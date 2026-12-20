@@ -2817,8 +2817,12 @@ window.DesktopWorkbench = (() => {
     const events=record?nodeEvents(record,node):[];
     const step=events.findLast(event=>event.kind==='step');
     const output=events.findLast(event=>event.kind==='node_result');
+    const handled=events.findLast(event=>['agent_failure','workflow_http_failure'].includes(event.kind));
+    // A failure policy can arrive before its exit and result in separate polls.
+    const resolvingFailure=handled && !output && isActiveRun(record.value) && NodeUI.isVariable(record.value.metadata?.workflow?.graph || shownGraph());
     const reported=archive && node?statusFor(node.id):output?.status || step?.status;
-    const state=['running','needs_input'].includes(reported) && ['failed','canceled'].includes(taskStatus)?taskStatus:reported;
+    const state=resolvingFailure?'running':
+      ['running','needs_input'].includes(reported) && ['failed','canceled'].includes(taskStatus)?taskStatus:reported;
     put('desktop-node-state',node?STATUS_LABEL[state] || statusText(node.id):'');
     if(stamp===runtimeStamp)return;
     if(host.dataset.node!==node?.id)host.scrollTop=0;
@@ -2917,11 +2921,11 @@ window.DesktopWorkbench = (() => {
       const attempt=events.findLast(event=>event.kind==='model_attempt' && event.usage);
       const usage=(final?.usage || attempt?.usage)?.total_tokens;
       const duration=step?.duration_ms ?? info.duration;
-      const handled=events.findLast(event=>['agent_failure','workflow_http_failure'].includes(event.kind));
+      const resolved=handled && ['completed','degraded'].includes(state);
       const banner=text(host,'div','','workflow-agent-run-banner');
-      banner.dataset.state=handled?'handled':state || '';
+      banner.dataset.state=resolved?'handled':state || '';
       banner.classList.toggle('workflow-branch-run-banner',!modelRun);
-      for(const [title,value] of [['状态',handled?{branch:'异常出口',default:'默认值',degrade:'降级继续'}[handled.policy]:
+      for(const [title,value] of [['状态',resolved?{branch:'异常出口',default:'默认值',degrade:'降级继续'}[handled.policy]:
         ({completed:'SUCCESS',failed:'FAIL',canceled:'CANCELED',running:'RUNNING',skipped:'SKIPPED'})[state] || (STATUS_LABEL[state] || '未执行')],
         [variant==='human'?'处理用时（不含等待）':'运行时间',duration==null?'—':(duration/1000).toFixed(3)+'s'],
         ...(modelRun && (variant!=='classifier' || usedModel || events.some(event=>event.kind==='classifier_request'))?
@@ -3012,7 +3016,10 @@ window.DesktopWorkbench = (() => {
         agentRunData(host,'输入',input ?? (setup?{strategy:setup.strategy,query_size:setup.query_size,tools:setup.tools}:{}));
         agentRunData(host,'数据处理',processing);
       }
-      agentRunData(host,'输出',result ?? (failure?{error:failure}:{}),variant!=='agent');
+      if(result==null && !failure && ['running','waiting','needs_input','skipped','canceled'].includes(state)) {
+        const hint={skipped:'本次未执行',canceled:'已取消，未产生输出',needs_input:'等待人工处理'};
+        text(nodeSection(host,'输出'),'p',hint[state] || '等待节点输出','hint');
+      } else agentRunData(host,'输出',result ?? (failure?{error:failure}:{}),variant!=='agent');
     }
     const tools=toolAttempts(events,taskStatus);
     const specialized=WorkflowPrediction.receipt(host,{

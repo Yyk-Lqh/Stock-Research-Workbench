@@ -52,6 +52,57 @@
     set(form.elements.message,message);form.requestSubmit();
     await wait(()=>document.querySelector('[data-workflow-surface=run][aria-pressed=true]'),'Run timeline did not open');
   };
+  async function verifyFailure(agent){
+    const ordinary=graph().edges.find(edge=>edge.source===agent.id && edge.output!=='error').target;
+    const handler=graph().edges.find(edge=>edge.source===agent.id && edge.output==='error').target;
+    const before=window.fetch;
+    let submission,release,partial;
+    const gate=new Promise(resolve=>{release=resolve;});
+    try {
+      window.fetch=async(url,options)=>{
+        const path=String(url);
+        if(partial && path.startsWith('/api/tasks/'+submission.id+'/events?'))await gate;
+        const response=await before(url,options);
+        if(options?.method==='POST' && path==='/api/tasks' && response.ok)submission=await response.clone().json();
+        if(partial || !submission || !path.startsWith('/api/tasks/'+submission.id+'/events?'))return response;
+        const page=await response.clone().json();
+        const index=page.events.findIndex(e=>e.kind==='agent_failure' && e.step===agent.id);
+        if(index<0)return response;
+        // Split a real event page at the failure. Resume with the server cursor,
+        // so the selected port, node results and final task are never synthesized.
+        partial=page.events[index];
+        return Response.json({...page,events:page.events.slice(0,index+1),task:submission});
+      };
+      await run('测试异常出口');
+      card(agent).click();
+      await wait(()=>history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'Agent failure record missing');
+      assert(partial?.policy==='branch' && card(agent).dataset.status==='running','未截取到出口确定前的中间状态');
+      await stage('failure-pending');
+      assert(history().querySelector('.workflow-agent-run-banner').dataset.state==='running' &&
+        history().textContent.includes('等待节点输出') && !history().textContent.includes('实际出口'),
+        '异常处理尚未完成就提前显示了实际出口或空对象');
+    } finally {window.fetch=before;release();}
+    await wait(()=>card({id:handler})?.dataset.status==='completed' && card({id:ordinary})?.dataset.status==='skipped',
+      '异常出口没有完成或普通出口未跳过');
+    assert(history().textContent.includes('error') && history().textContent.includes('异常出口') &&
+      history().textContent.includes('实际出口') && !history().textContent.includes('等待节点输出'),'Agent failure route missing');
+    await stage('failure');
+    const get=part=>api('tasks/'+submission.id+part,'GET',undefined,undefined,AnalysisMode.capture());
+    const {events,task}=await get('/events?after=0&snapshot=1');
+    const outputs=task?.artifacts[0]?.parts[0]?.data.workflow_outputs;
+    const exit=events.find(e=>e.step===agent.id && e.kind==='model_exit');
+    const result=events.find(e=>e.step===handler && e.kind==='node_result');
+    assert(exit?.selected==='error' && partial.seq<exit.seq && exit.seq<result?.seq &&
+      events.filter(e=>e.step===agent.id && e.kind==='agent_failure').length===1 &&
+      result.summary.value.result.code==='WORKFLOW_AGENT_LIMIT' && task.status.state==='completed' &&
+      outputs?.length===1 && outputs[0].node===handler && outputs[0].value.result.code==='WORKFLOW_AGENT_LIMIT',
+      '异常原因、实际出口、下游或任务原件不一致');
+    card({id:handler}).click();
+    assert(history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'异常出口未交付结构化原因');
+    await stage('failure-output');
+    return {id:task.id,events:events.length,sequence:[partial.seq,exit.seq,result.seq],output:handler,
+      skipped:ordinary,code:outputs[0].value.result.code};
+  }
   window.workflowAgentQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
@@ -72,13 +123,9 @@
       set(field('on_error'),'branch');set(field('max_iterations'),'1');save();
       add(agent,'output','error');
       selectOutput(agent.id+'.error');save();
-      await run('测试异常出口');
-      card(agent).click();
-      await wait(()=>history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'Agent failure record missing');
-      assert(history().textContent.includes('error'),'Agent failure route missing');
-      await stage('failure');
+      const failure=await verifyFailure(agent);
       sessionStorage.removeItem('agent-acceptance-saved');
-      window.workflowAgentQA={stage:'completed',checks:['settings','strategy','tool','parameters','debug','workflow','reload','history','error branch']};
+      window.workflowAgentQA={stage:'completed',failure,checks:['settings','strategy','tool','parameters','debug','workflow','reload','history','error branch','pending failure','named error output']};
       return;
     }
     DesktopWorkbench.setMode('focus');
