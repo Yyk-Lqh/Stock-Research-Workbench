@@ -1,5 +1,11 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 如何使用事件还原节点路径
+
+沿用现有事件格式。变量流程的 `step.active_parents` 是本次实际进入的上游节点 ID 集合。区分同一来源的多个出口时，结合 `branch.selected`、`model_exit.selected` 与快照端口。普通命名字段可以叫 selected 或 error。不要把任意业务字段当成分支信号。旧的条件和分类记录缺少分支事件时，可以核对该节点结果内的 selected。没有证据时保留未知状态。
+
+`agent_failure`、`workflow_http_failure` 可先于实际出口和 `node_result` 出现。它们表明一次失败及处理策略。需继续读取同一任务的后续事件以判断路径、最终状态和输出。临时缺失的结果不能当成空对象交给下游。
+
 ## 可运行版本上的兼容资料
 
 工作流定义的 POST、PUT 和读取接口继续接受现有图格式。无执行器的 `model`、`trained`、`review`、`custom` 与未知类型只允许作为草稿保存。草稿节点的 `data.legacy` 与 `data.modelVersion` 保持原位。可运行定义若含这类资料，响应可附加顶层 `legacy_nodes`，按节点 ID 保存同名编辑字段，纳入所有者的 `revision`。它不参与 `graph_version`，不进入任务图、模型、工具或触发输入。没有旧资料时省略此字段。读取会继续校验两个版本标识。

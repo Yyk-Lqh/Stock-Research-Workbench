@@ -2,7 +2,7 @@
 
 ## 2026-12-20 专业节点开发
 
-[节点矩阵](professional-node-matrix.md)按 32 种执行类型对照入口、端口和边界。[实施计划](professional-node-plan.md)列出十条业务链。[实测记录](professional-node-acceptance.md)列出本地运行与截图。使用方法见[专业工作流](professional-workflow.md)。
+[节点矩阵](professional-node-matrix.md)按 32 种执行类型对照入口、端口和边界。[实施计划](professional-node-plan.md)列出十条业务链。[实测记录](professional-node-acceptance.md)列出本地运行与截图，含回放路径、错误处理时序及并发场景隔离。使用方法见[专业工作流](professional-workflow.md)。
 
 第 6 批的[画布、调试与回放操作](professional-workflow.md)和[专业事件尾页接口](control-api.md)与[兼容、并发及视口复测](professional-node-acceptance.md)对应，包含同名卡片、旧关键词分类、迟到任务、人工等待及跨版本恢复。 另见[旧卡替换与原资料核对](professional-workflow.md)和[晚到校验与导入长图复测](professional-node-acceptance.md)。
 

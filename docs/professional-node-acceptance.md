@@ -1,5 +1,21 @@
 # 专业工作流节点专项验收
 
+## 回放和并发补测 · 2026-12-20
+
+下文的 `run-*` 目录均相对于独立克隆的 `.tmp/workflow-browser/`。每个场景都有独立 `result.json`。以下为各次专项复测，另计完整回归。
+
+| 复现和原因 | 修复和实际检查 | 截图、运行和提交 |
+| --- | --- | --- |
+| 校验计划或导入文件尚未结束，返回目录再重开同一画布。仅检查图的引用仍会命中。只读回放还显示编辑中流程的操作 | 切走或查看运行记录时作废旧请求。六次延迟校验和一次延迟文件读取均未覆盖画布或多提交任务。回放不向草稿请求运行计划、校验或打开定时管理。切回编辑可校验原流程，画布和流程对话各执行一次同一版本 | 修复前看 `run-6qov149p`、`run-9p9d6ljj` 和 `run-axxqtr2f` 的 validation/failed.png。修复后看 `run-mob5xbdk` 的 validation/run.png、schedule/timeline.png，另测 draft-safety、migration。提交 `0c0c89f` |
+| Agent 先记录错误处理策略，稍后才确定出口。首轮在收到原因时立即查出口，界面还把缺失结果显示为 `{}` | 用实际响应分两页交给界面，先停在 agent_failure。此时显示等待输出。按实际游标取余下事件，正常出口跳过，异常出口的命名结果和任务原件均含 WORKFLOW_AGENT_LIMIT，错误事件仅一次 | 首次见 `run-fxstic8f/agent/failed.png`，稳定复现见 `run-5e8z092c/agent/failure-pending.png`。修复后见 `run-omyc1tvr/agent` 的 failure-pending、failure、failure-output。任务 `3e694149ed4c493494ce8028a5bbd998` 共 16 条事件，原因、出口、下游结果序号 48、50、55。提交 `e40ec4f` |
+| 分类或条件命中一路，互斥汇合只收一路，其他模板指向汇合的边仍是实线。此前只看目标和来源摘要里的 selected | 利用活动来源、实际出口及节点状态区分执行路径。验证默认、重排、历史版本共 14 条路径，每次八条边只留四条实线。人工通过、退回、超时共三条路径。另测同名错误字段、共用出口、普通数据字段 selected 和旧记录 | 对照 `run-mqitsmuj/node-routes/failed.png` 和 `run-6fxoquvb/node-routes/classifier-old-market.png`。后者 node-routes 79 项，node-review 32 项，agent、prediction-agent 同批通过。提交 `0b3d348` |
+
+### 同一克隆并行验收
+
+两个 prediction-agent 夹具同时使用固定回环端口，`run-fxstic8f` 的该场景通过，`run-omyc1tvr` 的同一场景在读取演示工具时收到会话拒绝。因此后者仅引用单独通过的 agent、http 记录。错开后 `run-6fxoquvb` 四项全部通过。测试器按端口递增顺序获取本克隆的进程锁，包含指定的模拟服务，结束或中断由系统关闭文件释放锁。控制台身份规则未变。提交 `d74711f`。
+
+双 Python 各跑 38 项夹具及渲染测试。另由 Python 3.11 保持模拟服务 9428 的验收锁，3.13 领取 9328 的锁后等待 1.5 秒，未提前启动服务。释放后 `run-ec7yf373/prediction-agent` 通过，两个端口的锁都可再次领取。见 `.tmp/np-port-isolation.log`。该锁只协调同一独立克隆的浏览器脚本。
+
 ## 第 6 批补测 · 五类旧卡修复后重开
 
 只验证旧卡能保存为草稿会漏掉两类问题。旧表单把配置里的 `type`、`label` 误作表单输入，还允许在通用流程选择预测专用卡。改用当前图、入口与服务端节点目录筛选。草稿修好后，服务端用校验过的执行图生成可运行版本，旧资料随之丢失。复现见 `run-1qcypyzy/migration/failed.png`。在版本上单列只读旧记录，重开时只在编辑图中按原 ID 加回。原执行图、已有快照与已绑定触发器保持原样。提交 `a28756e`。
