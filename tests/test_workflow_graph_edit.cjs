@@ -12,6 +12,34 @@ for(const file of ['workflow-node-ui','workflow-node-upgrade','workflow-graph-ed
 const edit=window.WorkflowGraphEdit, ui=window.WorkflowNodeUI;
 const node=(id,type,config,x=10,y=5)=>({id,position:{x,y},data:{label:'同名',type,config}});
 const start=node('start','input',{fields:[{name:'value',type:'number'},{name:'symbol',type:'text'}]});
+{
+  const upgrade=window.WorkflowNodeUpgrade;
+  const cases=[{id:'notice',label:'公告',description:'原说明',match:'公告,变更'}];
+  const cfg={source:'start.message',cases,fallback:true};
+  const origin={version:2,nodes:[start,node('route','classifier',cfg)],edges:[{source:'start',target:'route'}]};
+  const original=JSON.stringify(origin);
+  const migrated=upgrade.graph(origin);
+  const route=migrated.nodes[1].data.config;
+  assert.equal(route.strategy,'keyword','未写策略的旧分类器不能自动改为外部模型');
+  assert.deepEqual(route.cases,cases);
+  const originalCase=cases[0];
+  const converted=upgrade.asModelClass(originalCase);
+  assert.equal(converted.description,'原说明\n参考关键词：公告,变更');
+  assert.equal(converted.id,'notice');
+  assert.equal(Object.hasOwn(converted,'match'),false);
+  for(const match of ['阅'.repeat(240),'{{start.symbol}}','   ']){
+    assert.equal(upgrade.asModelClass({...originalCase,match}).description,'原说明');
+  }
+  assert.equal(upgrade.asModelClass({...originalCase,...converted}).description,converted.description);
+  assert.equal(upgrade.asModelClass({...originalCase,description:'很'.repeat(199)}).description,'很'.repeat(199));
+  assert.equal(upgrade.needsUpgrade(migrated),false);
+  assert.equal(JSON.stringify(origin),original);
+  assert.equal(ui.defaults('classifier').strategy,'model');
+  for(const strategy of ['keyword','model']){
+    const declared={...origin,nodes:[start,node('route','classifier',{...cfg,strategy})]};
+    assert.equal(upgrade.needsUpgrade(declared),false);
+  }
+}
 const end=node('end','output',{format:'json',fields:[{name:'ticker',type:'text',required:true},{name:'score',type:'number'}]},501);
 const old={id:'a',source:'start',target:'end',output:'value',input:'ticker'};
 assert.equal(ui.edgeField(start,old),'message');

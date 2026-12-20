@@ -60,8 +60,27 @@
       {source:'route',target:'out',output:'match_case'}]};
     const definition=await api('workflows/definitions','POST',{name:'旧版分类器控件回归',graph:legacy});
     DesktopWorkbench.useDefinition(definition);WorkflowChat.showCanvas();
-    const classifier=await wait(()=>node('classifier')?.id==='route' && node('classifier'),'Legacy classifier did not open');
+    let classifier=await wait(()=>node('classifier')?.id==='route' && node('classifier'),'Legacy classifier did not open');
     select(classifier);
+    assert(classifier.data.config.strategy==='keyword'&&field('strategy').value==='keyword'&&
+      classifier.data.config.cases[0].match==='行情'&&field('cases.match_case.match').value==='行情'&&
+      !field('model').checkVisibility(),'打开旧分类器不应切为模型或丢掉原关键词');
+    await stage('legacy-keyword');
+    const notices=[],previousConfirm=window.confirm;
+    try{
+      window.confirm=message=>{notices.push(message);return notices.length===2;};
+      set(field('strategy'),'model');
+      assert(field('strategy').value==='keyword'&&field('cases.match_case').value==='有关行情和股票价格','取消后说明或策略被修改');
+      set(field('strategy'),'model');
+      assert(notices.length===2&&notices[0]===notices[1]&&notices[1].includes('请求模型')&&
+        node('classifier').data.config.strategy==='keyword','显式确认前不得更改执行方式');
+    }finally{window.confirm=previousConfirm;}
+    save();classifier=node('classifier');select(classifier);
+    assert(classifier.data.config.cases[0].description==='有关行情和股票价格\n参考关键词：行情'&&
+      !Object.hasOwn(classifier.data.config.cases[0],'match'),'确认后分类描述未保留原关键词');
+    const old=await api('workflows/definitions/'+definition.id);
+    assert(old.revision===definition.revision && JSON.stringify(old.graph)===JSON.stringify(definition.graph),
+      '升级后改写了原始版本');
     assert(classifier.data.config.strategy==='model' && classifier.data.config.cases[0].id==='match_case',
       'Old classifier was not upgraded with its original outlet');
     const operable=element=>{

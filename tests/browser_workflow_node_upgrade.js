@@ -53,7 +53,10 @@
     const updated=WorkflowNodeUpgrade.graph(preview), values=Object.fromEntries(updated.nodes.map(node=>[node.id,node.data.config]));
     assert(values.llm.messages.map(item=>item.role).join(',')==='system,assistant,user' && !Object.hasOwn(values.llm,'template'),'LLM messages were not upgraded in order');
     assert(values.agent.strategy==='fixed','The Agent was not configured with the current strategy');
-    assert(values.classify.strategy==='model' && values.classify.cases[0].id==='blue' && values.classify.cases[0].description.includes('参考关键词'),
+    assert(values.classify.strategy==='keyword' && values.classify.cases[0].match==='蓝' && values.classify.cases[0].id==='blue',
+      '旧图未声明策略时应与后端一致，保留关键词、标签和出口');
+    const explicit=WorkflowNodeUpgrade.asModelClass(values.classify.cases[0]);
+    assert(explicit.id==='blue' && explicit.description==='蓝色\n参考关键词：蓝' && !Object.hasOwn(explicit,'match'),
       'Classifier output or keywords were lost while switching to the model');
     assert(values.branch.cases[0].conditions[0].operation==='contains'&&values.branch.cases[0].id==='case1','Legacy branch did not retain its choice');
     assert(values.knowledge.libraries[0]==='default'&&!Object.hasOwn(values.knowledge,'library'),'Knowledge used the single-library settings');

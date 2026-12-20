@@ -390,7 +390,9 @@
     await shot('classifier-mode');
     const restored=confirmAction(change('keyword'),true);
     check(restored.length===1&&restored[0].includes('模型')&&restored[0].includes('视觉')&&mode.value==='keyword'&&
-      eq(words().map(el=>el.value),ids.map(id=>combos[id])),'未保存切回关键词保留两个分类的草稿');
+      eq(words().map(el=>el.value),ids.map(id=>combos[id]))&&ids.every(id=>
+        one('[data-config-key="cases.'+id+'"]',panel()).value===captions[0][id]+'说明'),
+      '未保存切回关键词保留两个分类的关键词及原说明');
     const word=words()[1];
     set(word,' , , ');click(panel(),'保存节点');
     check(document.activeElement===word&&word.getAttribute('aria-invalid')==='true'&&
@@ -619,7 +621,14 @@
     for(const kind of ['classifier','branch']){
       applyTheme('light',false);
       const name=labels[kind]+'合流验收';
-      await startGraph(name,routedDoc(kind));
+      const diagram=routedDoc(kind);
+      if(kind==='classifier')delete config('route',diagram).strategy;
+      await startGraph(name,diagram);
+      if(kind==='classifier'){
+        inspectRoutes(kind,false);
+        check(!Object.hasOwn(config('route',diagram),'strategy')&&config('route').strategy==='keyword',
+          '旧版导入缺省策略只按关键词执行，无模型调用');
+      }
       await inspectReferenceScope(kind);
       const flow=await save(name);
       await open(flow);inspectRoutes(kind,false);canvasRoutes(false);

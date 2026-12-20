@@ -1408,16 +1408,28 @@ window.WorkflowNodeUI = (() => {
     const form=sections.model.closest('form');
     const modeBox=text(form,'section','','workflow-route-mode');
     sections.model.before(modeBox);
-    const mode=control(modeBox,'分类方式','select',cfg.strategy || 'model',{model:'模型分类',keyword:'关键词匹配'});
+    const mode=control(modeBox,'分类方式','select',cfg.strategy || 'keyword',{model:'模型分类',keyword:'关键词匹配'});
     mode.dataset.configKey='strategy';mode.setAttribute('aria-label','分类方式');
     const modeHint=text(modeBox,'small','','hint');
     let currentMode=mode.value;
     mode.addEventListener('input',event=>{
       if(currentMode===mode.value)return;
       const note=mode.value==='keyword'?'保存后移除该节点的模型、视觉和指令设置，按关键词顺序匹配。':
-        '保存后移除匹配关键词，按分类说明请求模型。';
+        '保存后按说明请求模型。关键词不再参与匹配，仅在说明可容纳且无变量标记时附作参考，请核对。';
       if(!confirm(note+'保留出口标识和现有连线。继续吗？')){
         mode.value=currentMode;event.stopPropagation();return;
+      }
+      for(const item of editors.values()){
+        const {description,match,name}=item;
+        if(mode.value==='model'){
+          const before=description.value;
+          const next=window.WorkflowNodeUpgrade.asModelClass({label:name.value,description:before,match:match.value});
+          item.suggestion={before,after:next.description};
+          description.value=next.description;
+        }else if(item.suggestion && description.value===item.suggestion.after){
+          description.value=item.suggestion.before;
+        }
+        description.dispatchEvent(new Event('input'));
       }
       currentMode=mode.value;
     });

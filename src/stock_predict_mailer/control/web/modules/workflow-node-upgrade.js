@@ -24,6 +24,16 @@ window.WorkflowNodeUpgrade = (() => {
     return (id,port)=>{const refs=inputs.get(id+'.'+port);return refs?refs.length===1?refs[0]:null:undefined;};
   }
 
+  // Only used after a user chooses model classification. Opening an old
+  // definition must keep the executor's local keyword fallback.
+  function asModelClass({match,...item}) {
+    const description=item.description || item.label;
+    const hint=match?.trim() && '参考关键词：'+match.trim();
+    const combined=hint && description+'\n'+hint;
+    const fits=combined && combined.length<=200 && !description.endsWith(hint) && !match.includes('{{');
+    return {...item,description:fits?combined:description};
+  }
+
   function convert(node, inputs) {
     const kind=node.data.type, cfg=node.data.config || {};
     if(kind==='llm' && !Array.isArray(cfg.messages)){
@@ -34,13 +44,7 @@ window.WorkflowNodeUpgrade = (() => {
       return {...rest,messages};
     }
     if(kind==='analysis' && !cfg.strategy)return {...cfg,strategy:'fixed'};
-    if(kind==='classifier' && !cfg.strategy){
-      return {...cfg,strategy:'model',cases:rows(cfg.cases).map(item=>{
-        if(!item || typeof item!=='object')return item;
-        const {match,...data}=item;
-        return {...data,description:[data.description || data.label,match && '参考关键词：'+match].filter(Boolean).join('\n').slice(0,200)};
-      })};
-    }
+    if(kind==='classifier' && !Object.hasOwn(cfg,'strategy'))return {...cfg,strategy:'keyword'};
     if(kind==='branch' && Array.isArray(cfg.cases) && cfg.cases.some(item=>item && !Array.isArray(item.conditions))){
       return {...cfg,cases:cfg.cases.map(item=>{
         if(!item || Array.isArray(item.conditions))return item;
@@ -143,5 +147,5 @@ window.WorkflowNodeUpgrade = (() => {
     return {...config,body:upgraded,...(output && !Array.isArray(output.data.config?.fields) && upgraded!==body?{result_field:'result'}:{})};
   }
 
-  return {graph, upgradeBody, rewriteReferences, needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
+  return {graph, upgradeBody, rewriteReferences, asModelClass, needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
 })();
