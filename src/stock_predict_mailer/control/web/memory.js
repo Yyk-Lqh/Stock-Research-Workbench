@@ -14027,8 +14027,16 @@ window.WorkflowNodeUI = (() => {
         markRequired(field);
         fields[name]=field;
       }
-      text(host,'p',daily ? '行情表首行依次为代码、对照日、对照收盘、复盘日、当日收盘、复权、来源。用英文逗号或制表符分隔，最多 16 行。' :
-        '样本表首行依次为代码、行业、报告期、口径、营收同比(%)、来源。用英文逗号或制表符分隔，最多 16 行。','hint');
+      const contract=text(host,'details','','workflow-sample-format');contract.open=true;
+      text(contract,'summary',daily?'行情表与快照时间':'样本表与披露时间');
+      const basic=daily?'代码,对照日,对照收盘,复盘日,当日收盘,复权,来源':'代码,行业,报告期,口径,营收同比(%),来源';
+      const header=basic+(daily?',对照快照时间,复盘快照时间':',披露时间,比较截止时间');
+      text(contract,'p','使用英文逗号或制表符分隔。保留表头，最多 16 条数据，入口长文本最多 4,000 字。','hint');
+      const title=control(contract,'带时点的完整表头','textarea',header);
+      title.readOnly=true;title.rows=3;title.ariaLabel='带时点的完整表头';title.onfocus=()=>title.select();
+      text(contract,'small',daily?'两次快照须分别落在对应日期的收盘后，按上海时间核对。示例 2025-11-26T15:05:00+08:00。系统不推断交易日。':
+        '两列都须带时区。各行使用同一比较截止时间，晚于该时点的披露排除。示例 2026-04-30T19:00:00+08:00。','hint');
+      text(contract,'p','兼容省去最后两列的旧表。运行结果会注明时点未经核验，明细见 value.timing_note。','hint');
       text(host,'p',daily ? '仅统计两日、口径和来源均符合要求的证券。可用 status 区分 complete、partial、unavailable，按覆盖情况分支。' :
         '按目标所属行业和累计报表口径筛选。至少两家同业才计算中位数，目标不计入样本。','hint');
       return ()=>Object.fromEntries(Object.entries(fields).map(([name,field])=>[name,field.value]));
