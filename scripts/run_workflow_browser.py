@@ -57,6 +57,7 @@ GROUPS = {
         Scenario("node-routes", "node_routes", 20428, "workflowNodeRoutesQA"),
         Scenario("node-review", "node_routes", 20429, "workflowNodeRoutesQA", query="?review=1"),
         Scenario("node-repeat", "node_repeat", 20430, "workflowNodeRepeatQA"),
+        Scenario("node-returns", "node_returns", 20431, "workflowNodeReturnsQA"),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
