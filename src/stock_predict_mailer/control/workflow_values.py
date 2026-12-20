@@ -1045,8 +1045,12 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
                           field=f"assignments.{index}" if "assignments" in config else "name")
         refs = reference_requirements(node, bound.get(key, ()), key)
         located = {"branch": workflow_branch.reference_specs, "list": workflow_list.reference_specs}.get(kind)
-        ref_fields = ({(ref, expected): field for ref, expected, field in located(config, bound.get(key, ()))}
-                      if located else {})
+        if kind == "loop" and "variables" in config:
+            located = workflow_subgraph.reference_specs
+        ref_fields = {}
+        if located:
+            for ref, expected, path in located(config, bound.get(key, ())):
+                ref_fields.setdefault((ref, expected), path)
         if kind == "output" and "fields" in config:
             for ref, expected, path in output_reference_specs(config):
                 ref_fields.setdefault((ref, expected), path)
