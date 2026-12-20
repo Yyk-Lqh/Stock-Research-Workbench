@@ -60,6 +60,7 @@
     transfer.items.add(new File([JSON.stringify(graphV1())],'legacy-variable.json',{type:'application/json'}));
     const input=$('desktop-workflow-file');input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
     await wait(()=>card('final')&&types.every((_,i)=>card(key(i))?.hasAttribute('data-draft')),'五张旧卡导入失败');
+    checkSides();
     const title='五类旧卡修复验收';
     $('desktop-workflow-save').click();
     const box=await wait(()=>document.querySelector('dialog[open] form:has([name=name])'),'未提示保存新草稿');
@@ -233,6 +234,11 @@
     const transfer=new DataTransfer();transfer.items.add(new File([JSON.stringify(migrated)],'legacy.json',{type:'application/json'}));
     const file=$('desktop-workflow-file');file.files=transfer.files;file.dispatchEvent(new Event('change',{bubbles:true}));
     await wait(()=>card('unknown-old')?.hasAttribute('data-draft'),'版本 1 导入未保留未知节点');
+    const left=document.querySelector('.desktop-flow-palette').getBoundingClientRect().right;
+    const right=$('desktop-workflow-inspector').getBoundingClientRect().left;
+    assert(card('entry').getBoundingClientRect().left>left && card('custom-old').getBoundingClientRect().right<right,
+      '空白画布导入长图后首尾节点未适配可见区域');
+    await shot('imported-wide');
     $('desktop-workflow-save').click();
     const form=await wait(()=>document.querySelector('dialog[open] form:has([name=name])'),'草稿保存表单未打开');
     form.elements.name.value='旧版节点兼容验收';form.requestSubmit();

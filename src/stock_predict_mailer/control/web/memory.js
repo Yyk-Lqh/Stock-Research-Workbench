@@ -18077,12 +18077,14 @@ window.DesktopWorkbench = (() => {
     return clone({...graph,formState:{fields:[...nodeDrafts],selected,selectedEdge,inspectorTab}});
   }
   function replaceGraph(next, label) {
+    const refit=desktop.matches && (!hasViewport || fittedViews.get(graph)?.pan===canvasPan);
     canvasUI?.flush();canvasUI?.reset();closeNodePicker();
     history=[...history.slice(-19),fullSnapshot()];redoHistory=[];
     graph=next;nodeDrafts.clear();dirty=true;workSurface='edit';
     selected=graph.nodes[0]?.id || '';selectedEdge=null;inspectorTab='config';
     persistDraft();setMessage(label);updateWorkspaceTabs();renderCanvas();renderInspector();persistUI();
-    if(selected)keepCardVisible(selected);
+    if(refit)fitCanvas();
+    else if(selected)keepCardVisible(selected);
   }
   function restoreEdit(from,to,message) {
     if(showingRun() || !from.length) return;
@@ -18159,9 +18161,7 @@ window.DesktopWorkbench = (() => {
     if(value?.builtin && !hasViewport && graph.nodes.length>12){
       libraryOpen=inspectorOpen=false;syncCanvasPanels();
     }
-    if(!hasViewport && graph.nodes.length)requestAnimationFrame(()=>{
-      if(definition===value && !hasViewport && !showingRun() && canvasVisible())fitCanvas();
-    });
+    scheduleFirstFit();
     loadLastRun();
     setMessage(value?.upgrade ? value.name+' · 已载入新版节点，请保存新版本' :
       value ? value.name + ' · 已打开可编辑草稿' : '已打开本机画布');
@@ -21508,7 +21508,7 @@ window.DesktopWorkbench = (() => {
         workflowCatalog=data;systemTemplate=data.system;catalogFailed=false;
         if(graph.mode==='system' && !dirty){
           graph=savedGraph=defaultGraph();
-          requestAnimationFrame(()=>{if(mode==='focus' && !hasViewport) fitCanvas();});
+          scheduleFirstFit();
         }
         renderCanvas();renderInspector();
       } catch(error) {
@@ -21727,11 +21727,20 @@ window.DesktopWorkbench = (() => {
   }
 
   const fittedViews=new WeakMap();
+  function scheduleFirstFit() {
+    // A catalogue or hash navigation may have loaded the template while the
+    // board was hidden. Measure only after the destination becomes visible.
+    if(hasViewport || !graph.nodes.length || showingRun())return;
+    const source=graph;
+    requestAnimationFrame(()=>{
+      if(source===graph && !hasViewport && !showingRun() && canvasVisible())fitCanvas();
+    });
+  }
   function keepCardVisible(id) {
     // A click can precede the first frame scheduled by useDefinition.
     // Fit the revision before a selection-induced pan becomes its saved view.
     // An upgraded copy is dirty before the first frame, even without a user edit.
-    if(!hasViewport && definition && !showingRun() && desktop.matches){
+    if(!hasViewport && (definition || graph.mode==='system') && !showingRun() && desktop.matches){
       fitCanvas();return;
     }
     const card=nodeElement(id)?.getBoundingClientRect();
@@ -21953,6 +21962,7 @@ window.DesktopWorkbench = (() => {
     }
     setMessage(message || '选择节点查看详情。');
     updateWorkspaceTabs();renderInspector();
+    scheduleFirstFit();
     if(!archived || isActiveRun(archived))scheduleArchive(0);
     if(inspectorTab==='runtime'&&!showingRun())loadLastRun();
     if (debugNode && workSurface === 'debug' && !debugDialog?.open) {

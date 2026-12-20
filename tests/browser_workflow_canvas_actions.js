@@ -49,6 +49,30 @@
   const activeNote=()=>board().querySelector('[data-canvas-note][data-active]');
   const format=label=>board().querySelector(`.canvas-note-tools [aria-label="${label}"]`);
   const focus=()=>board().focus({preventScroll:true});
+  async function verifyFirstVisit(){
+    const visit=value=>ConsoleNavigation.navigate('workflow-'+value);
+    const frame=()=>new Promise(requestAnimationFrame);
+    const transform=()=>$('desktop-workflow-surface').style.transform;
+    visit('catalog');
+    await wait(()=>document.querySelector('.wfcat-card h3')?.checkVisibility(),'流程目录没有加载');
+    await frame();await frame();
+    visit('canvas');
+    await wait(()=>card('prediction')?.checkVisibility()&&card('delivery'),'默认分析画布未打开');
+    await frame();await frame();
+    const left=document.querySelector('.desktop-flow-palette').getBoundingClientRect().right;
+    const right=$('desktop-workflow-inspector').getBoundingClientRect().left;
+    const rects=graph().nodes.map(node=>card(node.id).getBoundingClientRect());
+    const margins=[Math.min(...rects.map(r=>r.left))-left,right-Math.max(...rects.map(r=>r.right))].map(Math.round);
+    assert(rects.length===10&&left&&margins.every(gap=>gap>0),'首次打开画布被面板挡住 '+margins.join('/'));
+    await stage('first-fit');
+    const fitted=transform();
+    document.querySelector('[data-viewport-action=zoom-out]').click();
+    const manual=transform();
+    assert(manual!==fitted,'缩放没有更新');
+    visit('catalog');await frame();visit('canvas');await frame();await frame();
+    assert(transform()===manual,'离开目录后重置了手动视口');
+    sessionStorage.setItem(storage+'.margins',JSON.stringify(margins));
+  }
   window.verifyCanvasNarrow=()=>{
     const canvas=board().getBoundingClientRect();
     assert(tool('note').getBoundingClientRect().height>0,'Toolbar is missing');
@@ -195,9 +219,12 @@
       assert(port&&Math.hypot(start.x-center(port).x,start.y-center(port).y)<1,'命名输出连线没有从 text 端口引出');
       await stage('named');
       window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true,
-        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample,namedRoute,stableSelections:10};
+        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample,namedRoute,stableSelections:10,
+        firstVisit:JSON.parse(sessionStorage.getItem(storage+'.margins'))};
+      sessionStorage.removeItem(storage+'.margins');
       return;
     }
+    await verifyFirstVisit();
     DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();
     const nodes=[newNode('input','entry',70,145,{fields:[{name:'subject',type:'text',required:true}]}),
       newNode('template','brief',410,145,{template:'{{entry.message}}'}),newNode('output','reply',760,145,{source:'brief.value',format:'text'})];
