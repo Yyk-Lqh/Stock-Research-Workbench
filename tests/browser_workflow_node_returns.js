@@ -291,7 +291,35 @@
     await edit('follow');reveal($('desktop-node-test')).click();
     const form=await wait(()=>one('dialog.workflow-run-dialog[open] form'),'无法打开单节点调试');
     const input={...inputs[0],message:'仅调试'};
-    set(form.elements.request,JSON.stringify(input));
+    const packet=form.elements.request;
+    set(packet,'{');
+    press(form,'填写测试输入');
+    check(!one('dialog[data-debug-input][open]')&&one('[role=status]',form).textContent.includes('JSON')&&
+      packet.value==='{','原始测试任务格式错误时保留原文，不覆盖参数');
+    set(packet,JSON.stringify({message:'原消息',parameters:{},model_id:AnalysisMode.read('model')}));
+    const fill=()=>{
+      press(form,'填写测试输入');
+      const fields=one('dialog[data-debug-input][open] form');
+      assert(fields,'缺少单步输入表单');
+      return fields;
+    };
+    const fields=fill();
+    set(fields.querySelector('[data-debug-message]'),input.message);
+    set(fields.elements.reviewed,'false');
+    press(fields,'应用输入');
+    check(fields.elements.score.getAttribute('aria-invalid')==='true'&&document.activeElement===fields.elements.score&&
+      JSON.parse(packet.value).message==='原消息','调试表单定位缺失数值，未应用时不覆盖原始任务');
+    set(fields.elements.score,'0');
+    check(!one('[role=status]',fields).textContent&&!fields.elements.score.hasAttribute('aria-invalid'),'填写数值后清除旧校验提示');
+    await shot('debug-input');
+    press(fields,'应用输入');
+    const updated=packet.value, saved=JSON.parse(updated);
+    check(eq(saved.parameters,input.parameters)&&saved.message===input.message&&saved.model_id===AnalysisMode.read('model'),
+      '结构化调试输入保留 0、false 和原模型，省略空选填项');
+    const reopen=fill();
+    check(reopen.elements.score.value==='0'&&reopen.elements.reviewed.value==='false','测试表单重开后值准确');
+    set(reopen.elements.score,'19');press(reopen,'取消');
+    check(updated===packet.value,'取消修改保留原始调试输入');
     const original=window.fetch, created=[];
     window.fetch=async(url,options)=>{
       const response=await original(url,options);

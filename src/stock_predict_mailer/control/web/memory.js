@@ -20888,7 +20888,7 @@ window.DesktopWorkbench = (() => {
     for(const {data} of nodes){
       if(data.enabled===false)continue;
       const kind=data.type;
-      if(['analysis','merge','llm','extract'].includes(kind) || kind==='classifier' && data.config.strategy==='model')
+      if(['analysis','merge','llm'].includes(kind) || ['classifier','extract'].includes(kind) && data.config?.strategy==='model')
         access.add('模型');
       if(['analysis','retrieval','tool'].includes(kind))access.add('工具');
       if(kind==='http')access.add('HTTP 服务');
@@ -20906,6 +20906,41 @@ window.DesktopWorkbench = (() => {
     text(host,'div','使用当前草稿和下方输入，跳过归档和邮件投递。'+
       (access.size?'可能实际调用已授权的'+[...access].join('、')+'，请先确认配置。':''));
   }
+  function editDebugInput(dialog,request,scope,fields,status){
+    let raw;
+    try{raw=JSON.parse(request.value);}catch(_){}
+    if(!raw || typeof raw!=='object' || Array.isArray(raw) ||
+       raw.parameters!==undefined && (!raw.parameters || typeof raw.parameters!=='object' || Array.isArray(raw.parameters))){
+      status.textContent='请先修正测试任务 JSON，任务和 parameters 都应为对象。';request.focus();return;
+    }
+    status.textContent='';
+    const sheet=document.createElement('dialog');
+    sheet.className='plugin-dialog workflow-run-dialog';sheet.dataset.debugInput='';
+    sheet.setAttribute('aria-label','填写测试输入');
+    sheet.innerHTML='<form><h3>填写测试输入</h3><p class="hint">使用入口字段生成 parameters。应用后可核对测试任务，此处不会执行节点。</p>'+
+      '<label>测试消息<textarea data-debug-message rows="2"></textarea></label><div data-workflow-run-fields></div>'+
+      '<div class="actions"><button type="submit" class="btn primary">应用输入</button>'+
+      '<button type="button" class="btn" data-dismiss>取消</button></div><p role="status"></p></form>';
+    const message=sheet.querySelector('[data-debug-message]'), original=graph;
+    message.value=typeof raw.message==='string'?raw.message:'';
+    const inputs=NodeUI.runFields(sheet.querySelector('[data-workflow-run-fields]'),fields,{...raw.parameters},
+      {context:()=>scope,showPrefill:true,idPrefix:'debug-input-'});
+    sheet.addEventListener('input',()=>{sheet.querySelector('[role=status]').textContent='';});
+    message.oninput=inputs.resetConsent;
+    sheet.querySelector('[data-dismiss]').onclick=()=>sheet.close();
+    sheet.addEventListener('submit',event=>{
+      event.preventDefault();
+      if(!dialog.open || !sheet.open || graph!==original || !AnalysisMode.current(scope))return;
+      try{
+        const parameters=inputs.read();
+        request.value=JSON.stringify({...raw,message:message.value,parameters},null,2);
+        request.dispatchEvent(new Event('input',{bubbles:true}));
+        sheet.close();
+      }catch(error){sheet.querySelector('[role=status]').textContent=error.message;}
+    });
+    sheet.onclose=()=>sheet.remove();
+    dialog.append(sheet);sheet.showModal();inputs.loadFiles();
+  }
   function openDebug(node) {
     if(debugDialog?.open) return;
     const reason=debugReason(node);
@@ -20914,9 +20949,10 @@ window.DesktopWorkbench = (() => {
     const dialog=document.createElement('dialog');debugDialog=dialog;dialog.className='plugin-dialog workflow-run-dialog';
     dialog.innerHTML='<form><h3></h3><div class="hint" data-debug-scope></div>'+
       '<label>测试任务 JSON<textarea name="request" rows="10" required></textarea></label>'+
-      '<button type="submit">运行节点测试</button><button type="button" data-close>关闭</button><p role="status"></p></form>';
+      '<button type="submit" class="btn primary">运行节点测试</button><button type="button" class="btn" data-close>关闭</button><p role="status"></p></form>';
     const form=dialog.querySelector('form'), status=dialog.querySelector('[role=status]');
     dialog.querySelector('h3').textContent='单节点调试 · '+node.data.label;
+    dialog.setAttribute('aria-label',dialog.querySelector('h3').textContent);
     debugScope(form.querySelector('[data-debug-scope]'),node);
     const declared=graph.nodes.find(item=>item.data.type==='input')?.data.config.fields;
     const required=Array.isArray(declared)?declared.filter(field=>field?.required && !Object.hasOwn(field,'default')):[];
@@ -20928,7 +20964,10 @@ window.DesktopWorkbench = (() => {
     const tool=node.data.type==='tool' && NodeUI.isVariable(graph);
     if(!tool || node.data.config.arguments){
       form.elements.request.value = read(inputKey) ?? form.elements.request.value;
-      form.elements.request.oninput = () => write(inputKey, form.elements.request.value,scope);
+      form.elements.request.oninput=()=>{
+        if(!form.querySelector('[type=submit]').disabled)status.textContent='';
+        write(inputKey,form.elements.request.value,scope);
+      };
     }
     const readTool=tool && ToolMapping.debug(form,node,()=>canvasSnapshot().graph,scope);
     debugNode = node.id;
@@ -20937,8 +20976,16 @@ window.DesktopWorkbench = (() => {
     const cancel=makeButton('取消调试',async()=>{
       try {if(currentId) await api(`tasks/${currentId}/cancel`,'POST',{},undefined,scope);} catch(error){status.textContent=error.message;}
     });
-    cancel.disabled=true;
-    form.append(cancel);
+    cancel.className='btn';cancel.disabled=cancel.hidden=true;
+    const actions=document.createElement('div');actions.className='actions';
+    actions.append(form.querySelector('[type=submit]'),cancel,form.querySelector('[data-close]'));
+    status.before(actions);
+    const edit=!tool && Array.isArray(declared) && makeButton('填写测试输入',()=>{
+      if(graph===debugGraph && AnalysisMode.current(scope))editDebugInput(dialog,form.elements.request,scope,declared,status);
+    });
+    if(edit){
+      edit.className='btn';form.elements.request.closest('label').before(edit);
+    }
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
     form.onsubmit=async event=>{
       event.preventDefault();const submit=form.querySelector('[type=submit]');
@@ -20949,6 +20996,7 @@ window.DesktopWorkbench = (() => {
           throw Error('画布或工作区已切换，请重新打开单节点调试。');
         const reason=debugReason(node);
         if(reason)throw Error(reason);
+        if(edit)edit.disabled=true;
         const raw=tool?readTool():JSON.parse(form.elements.request.value);
         if(tool && AnalysisMode.read('tools'))raw.tools=AnalysisMode.tools();
         const text=tool?JSON.stringify(raw):form.elements.request.value;
@@ -20966,7 +21014,7 @@ window.DesktopWorkbench = (() => {
         }
         clearArchive();
         currentId=archivedId=created.id;enterRunSurface();debugNode=null;persistUI();
-        cancel.disabled=false;status.textContent='调试执行中';
+        cancel.disabled=cancel.hidden=false;status.textContent='调试执行中';
         let record=await loadRun(currentId,scope);
         while (ownsDebug() && ['submitted','working'].includes(record.value.status.state)) {
           const waiting=record.events.findLast(event=>event.kind==='step' && event.status==='needs_input');
@@ -20977,10 +21025,15 @@ window.DesktopWorkbench = (() => {
           if(ownsDebug())record=await loadRun(currentId,scope,record.events);
         }
         if(ownsDebug()){dialog.close();showRun(record.value,record.events);}
-      } catch(error){status.textContent=error.message;}
-      finally{submit.disabled=false;cancel.disabled=true;}
+      } catch(error){
+        status.textContent=error instanceof SyntaxError?'请检查测试任务 JSON 格式。':error.message;
+      } finally{
+        submit.disabled=false;cancel.disabled=cancel.hidden=true;
+        if(edit)edit.disabled=false;
+      }
     };
     dialog.onclose=()=>{
+      dialog.querySelector('dialog[open]')?.close();
       if(!tool)write(inputKey, form.elements.request.value,scope);
       if (AnalysisMode.current(scope) && debugDialog===dialog && graph===debugGraph) debugNode=null;
       if (currentId && archivedId===currentId && AnalysisMode.active() === professional && !archived) scheduleArchive(0);

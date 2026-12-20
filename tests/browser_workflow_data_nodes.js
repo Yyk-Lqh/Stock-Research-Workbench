@@ -95,7 +95,19 @@
     for(const [id,evidence] of [['extract','提取记录'],['assign','false'],['merge','各组命中来源']]){
       select(id);$('desktop-node-test').click();
       const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug did not open for '+id);
-      set(debug.elements.request,JSON.stringify({message:'单节点调试',parameters:{files:[doc.id]}}));debug.requestSubmit();
+      if(id==='extract'){
+        click(debug,'填写测试输入');
+        const editor=await wait(()=>document.querySelector('dialog[data-debug-input][open] form'),'Missing document debug inputs');
+        set(editor.querySelector('[data-debug-message]'),'单节点调试');
+        const files=editor.elements.files;
+        const option=await wait(()=>!files.disabled&&[...files.options].find(opt=>opt.value===doc.id&&!opt.disabled),'No usable test document');
+        option.selected=true;files.dispatchEvent(new Event('input',{bubbles:true}));
+        await stage('debug-files');
+        click(editor,'应用输入');
+        const packet=JSON.parse(debug.elements.request.value);
+        assert(packet.message==='单节点调试'&&packet.parameters.files.length===1&&packet.parameters.files[0]===doc.id,'Wrong debug file');
+      }else set(debug.elements.request,JSON.stringify({message:'单节点调试',parameters:{files:[doc.id]}}));
+      debug.requestSubmit();
       await wait(()=>runtime().textContent.includes(evidence) && runtime().textContent.includes('SUCCESS'),'Debug did not complete for '+id);
       if(id==='extract')await stage('debug');
       document.querySelector('[data-workflow-surface=edit]').click();

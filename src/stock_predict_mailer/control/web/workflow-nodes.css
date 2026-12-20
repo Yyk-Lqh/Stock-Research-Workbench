@@ -104,3 +104,6 @@ dialog.workflow-insert-options > button:focus-visible { outline: 2px solid var(-
   min-height: 31px; border: 1px solid var(--rule); padding: 4px 9px; border-radius: 7px;
 }
 .workflow-repeat-dialog > .actions:last-child button { color: var(--surface); background: var(--accent); }
+[data-debug-scope] { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+[data-debug-scope] details { padding: 6px 8px; background: var(--surface-2); border-radius: 6px; }
+[data-debug-scope] summary { cursor: pointer; }
