@@ -69,6 +69,8 @@ GROUPS = {
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
         Scenario("knowledge-single", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE),
         Scenario("prediction-panels", "prediction_panels", 18796, "predictionPanelsQA"),
+        Scenario("node-database", "node_database", 20437, "workflowNodeDatabaseQA",
+                 fixture="browser_node_database_fixture.py"),
         Scenario("migration", "migration", 18796, "legacyNodesQA"),
         Scenario("upgrade", "node_upgrade", 18796, "workflowUpgradeQA"),
         Scenario("branch", "branch", 18796, "workflowBranchQA"),

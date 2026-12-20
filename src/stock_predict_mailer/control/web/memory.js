@@ -17972,10 +17972,15 @@ window.DesktopWorkbench = (() => {
     $('desktop-node-description').oninput=()=>form.oninput?.();
     form.addEventListener('input',event=>{
       if(event.target.validity?.valid && !event.target.matches('[data-reference],[data-model-validation],[data-path-error]'))event.target.removeAttribute('aria-invalid');
+      if(feedback.textContent && !form.querySelector('[aria-invalid="true"]:not(:disabled)')) {
+        feedback.textContent='';
+        feedback.hidden=false;
+      }
       put('desktop-node-heading',form.elements.label.value || '未命名节点');
     });
     form.addEventListener('invalid',event=>{
       revealField(event.target,event.target.validationMessage);
+      feedback.hidden=false;
       feedback.textContent='请检查标记的必填项和参数。';
     },true);
     return feedback;
@@ -17993,8 +17998,13 @@ window.DesktopWorkbench = (() => {
     if(label && message) {
       let error=label.querySelector('.workflow-field-error');
       if(!error)error=text(label,'small','','warn workflow-field-error');
-      error.textContent=message;error.id ||= 'workflow-field-error-'+crypto.randomUUID();field.setAttribute('aria-describedby',error.id);
-      field.addEventListener('input',()=>{error.remove();field.removeAttribute('aria-describedby');field.removeAttribute('aria-invalid');},{once:true});
+      error.textContent=message;error.id ||= 'workflow-field-error-'+crypto.randomUUID();
+      const refs=(field.getAttribute('aria-describedby') || '').split(/\s+/).filter(id=>id && id!==error.id);
+      field.setAttribute('aria-describedby',[...refs,error.id].join(' '));
+      field.addEventListener('input',()=>{
+        error.remove();field.removeAttribute('aria-invalid');
+        if(refs.length)field.setAttribute('aria-describedby',refs.join(' '));else field.removeAttribute('aria-describedby');
+      },{once:true});
     }else field.addEventListener('input',()=>field.removeAttribute('aria-invalid'),{once:true});
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -18305,7 +18315,7 @@ window.DesktopWorkbench = (() => {
     form.elements.limit.max=database.max_results;
     form.elements.limit.value=fields.limit ?? database.defaults.limit;
     form.elements.include_fact.checked=fields.include_fact ?? database.defaults.include_fact;
-    const tables=form.querySelector('datalist'), status=form.querySelector('[data-database-status]');
+    const tables=form.querySelector('#workflow-database-tables'), status=form.querySelector('[data-database-status]');
     const button=form.querySelector('[data-database-inspect]');
     const picker=form.querySelector('[data-database-files]'), refresh=form.querySelector('[data-database-refresh]');
     const scanStatus=form.querySelector('[data-database-scan-status]');
@@ -18329,10 +18339,12 @@ window.DesktopWorkbench = (() => {
         databaseScan=selection;
         const loading=selection.scope==='common'?api('workflows/database/discover'):
           api('workflows/database/discover','POST',selection);
-        databaseFiles=loading.catch(error=>{databaseFiles=null;throw error;});
+        const cached=loading.catch(error=>{if(databaseFiles===cached)databaseFiles=null;throw error;});
+        databaseFiles=cached;
       }
       try {
-        const data=await databaseFiles;
+        const request=databaseFiles, data=await request;
+        if(!form.isConnected || request!==databaseFiles)return;
         picker.replaceChildren(new Option('选择已发现的文件',''));
         for (const file of data.files) picker.add(new Option(`${file.name} · ${file.path}`,file.path));
         picker.value=form.elements.path.value;
@@ -18360,8 +18372,8 @@ window.DesktopWorkbench = (() => {
       button.disabled=true;status.textContent='正在读取数据表…';
       try {
         const result=await api('workflows/database/inspect','POST',{path});
-        if (form.elements.path.value.trim()!==path) return;
-        tables.replaceChildren(...result.tables.map(name=>new Option(name)));
+        if (!form.isConnected || form.elements.path.value.trim()!==path || form.elements.source.value!=='sqlite') return;
+        tables.replaceChildren(...result.tables.map(name=>new Option(name,name)));
         status.textContent=result.tables.length ? `连接成功，找到 ${result.tables.length}${result.has_more?'+':''} 张表。可在数据表字段中选择。` : '连接成功，暂无可查询的表';
       } catch(error) {
         if (form.elements.path.value.trim()===path) status.textContent=error.message;
@@ -18415,6 +18427,7 @@ window.DesktopWorkbench = (() => {
       '<label data-node-config="model">分析模型<select name="model"></select></label>'+
       '<label data-node-config="renderer">渲染插件<select name="renderer"></select></label>'+
       '<label data-node-config="database">数据来源<select name="source" required></select></label>'+
+      '<p data-node-config="database" class="workflow-database-scope hint"></p>'+
       '<label data-node-config="tasks">查询类型<select name="query" required></select></label>'+
       '<label data-node-config="tasks">标的范围<select name="scope" required></select></label>'+
       '<label data-node-config="sqlite">已发现的数据库<select data-database-files><option value="">选择已发现的文件</option></select></label>'+
@@ -18494,7 +18507,13 @@ window.DesktopWorkbench = (() => {
         const control=label.querySelector('input,select,textarea');
         if(control) control.disabled=label.hidden;
       }
-      if(form.elements.type.value==='database' && form.elements.source.value==='sqlite') scanDatabases();
+      if(nodeType==='database') {
+        const local=form.elements.source.value==='sqlite';
+        form.querySelector('.workflow-database-scope').textContent=local?
+          '只读查询授权的本机 SQLite 文件，仅返回计数。填写标的列后按当前标的过滤，留空则统计全表。':
+          '只读查询当前用户在本模式下可访问的已完成任务。可筛选已归档预测，结果限于所选标的范围。';
+        if(local)scanDatabases();
+      }
       if(form.elements.type.value==='retrieval') fillMcpTools(form);
       const spec=tools[form.elements.tool.value];
       form.querySelector('[data-tool-detail]').textContent=spec?`${spec.detail}。拦截情形：${spec.requirement}。`:'';
@@ -18903,6 +18922,15 @@ window.DesktopWorkbench = (() => {
       ['来源',info.source || step?.source],['错误码',state==='canceled'?null:problem?.code || step?.code],
       state==='canceled'?['中止原因','任务已取消']:['错误或跳过原因',output?.reason || step?.reason || problem?.message || info.failure],
       ['运行时间',workflow?.started_at || record.value.status.timestamp]]));
+    if(node?.data.type==='database' && Number.isInteger(result?.row_count)){
+      const section=nodeSection(host,'只读查询结果'), n=result.row_count;
+      section.classList.add('workflow-database-receipt');
+      const options=workflowCatalog?.nodes.database?.options;
+      section.append(terms([['来源',result.table?'本机 SQLite 文件':'项目任务库'],
+        ['范围',result.table || options?.queries?.[result.query]],['标的',result.subject || (result.table?'全表':'全部可访问标的')],
+        ['返回条数',n===0?'0 条 · 无匹配记录':n+' 条'+(result.has_more?' · 已达上限，另有更多匹配记录':'')],
+        ['查询时刻',result.queried_at]]));
+    }
     if(input!=null && !compactRun) nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
     if(usedModel)nodeSection(host,'实际模型').append(terms([
       ['模型',usedModel.model_name],['供应商 / 模型',usedModel.provider+' / '+usedModel.model],
@@ -19381,6 +19409,7 @@ window.DesktopWorkbench = (() => {
       [/结束索引/,'[data-config-key="end"]'],[/索引/,'[data-config-key="start"]'],[/输出格式|JSON 输出/,'[data-config-key="format"]']];
     const selector=groups.find(([pattern])=>pattern.test(message))?.[1];
     const pathField=fieldName && (form.querySelector('[data-field-path="'+CSS.escape(fieldName)+'"]') ||
+      form.querySelector('[data-node-config]:not([hidden]) [name="'+CSS.escape(fieldName)+'"]:not(:disabled)') ||
       fieldName.endsWith('.template') && form.querySelector('[data-field-path="'+CSS.escape(fieldName.slice(0,-8)+'source')+'"]'));
     const messageIndex=fieldName?.match(/^messages\.(\d+)$/)?.[1];
     const fieldKey=fieldName && (messageIndex===undefined?form.querySelector('[data-config-key="'+CSS.escape(fieldName)+'"]'):
@@ -19390,7 +19419,9 @@ window.DesktopWorkbench = (() => {
     const matchingField=selector && [...form.querySelectorAll(selector)].find(item=>!item.disabled && !item.closest('[hidden]'));
     revealField(pathField || (namedField && selector && namedField.closest('details')?.querySelector(selector)) ||
       namedField || fieldKey || (namedCase && selector && namedCase.querySelector(selector)) || field || matchingField,message);
-    form.querySelector('.workflow-node-feedback').textContent=message;
+    const feedback=form.querySelector('.workflow-node-feedback');
+    feedback.textContent=message;
+    feedback.hidden=[...form.querySelectorAll('.workflow-field-error')].some(el=>el.textContent===message);
   }
   async function previewWorkflow() {
     const scope = AnalysisMode.capture(), source=graph;
