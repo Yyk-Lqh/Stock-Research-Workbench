@@ -66,7 +66,9 @@ window.WorkflowPrediction = (() => {
     problem.className='warn';problem.id='workflow-prediction-issue';
     problem.setAttribute('role','alert');problem.hidden=true;
     field.closest('label').before(label,problem);
+    let invalidate;
     function reset(){
+      invalidate?.();
       problem.hidden=true;problem.textContent='';
       delete field.dataset.errorPath;
       field.removeAttribute('aria-invalid');field.removeAttribute('aria-errormessage');
@@ -92,7 +94,7 @@ window.WorkflowPrediction = (() => {
     list.onchange=()=>{if(list.value)select(field,list.value);list.value='';};
     field.addEventListener('input',reset);
     reset();
-    return {anchor:label,reset,show(error){
+    return {anchor:label,reset,onReset(handler){invalidate=handler;},show(error){
       const path=error.field, message=error.message.replace(/^INVALID_INPUT · /,'');
       problem.hidden=false;field.dataset.errorPath=path;
       field.setAttribute('aria-invalid','true');
@@ -107,5 +109,51 @@ window.WorkflowPrediction = (() => {
     }};
   }
 
-  return {locate,inputNavigation};
+  function preflight(form, field, navigation, graph, scope, current, onError) {
+    const historical=graph.nodes.some(node=>node.data.enabled!==false && node.data.type==='tool' &&
+      node.data.config?.tool==='forecast_performance');
+    const dialog=form.closest('dialog'), check=form.querySelector('[data-preflight]');
+    const detail=document.createElement('p');
+    detail.dataset.materialStatus='';detail.setAttribute('aria-live','polite');
+    detail.className='hint';detail.hidden=true;
+    navigation.anchor.before(detail);
+    let ticket;
+    const clear=()=>{
+      ticket?.abort();ticket=null;
+      check.disabled=false;detail.hidden=true;detail.textContent='';
+    };
+    navigation.onReset(clear);
+    dialog.addEventListener('close',clear,{once:true});
+    check.onclick=async()=>{
+      if(!current() || ticket || form.querySelector('[type=submit]').disabled)return;
+      const original=field.value;
+      navigation.reset();
+      const operation=ticket=new AbortController();
+      const valid=()=>current() && ticket===operation && dialog.open && field.value===original;
+      check.disabled=true;detail.hidden=false;
+      detail.textContent='正在校验预测、事实和图表…';
+      try{
+        const value=JSON.parse(original);
+        const {prediction,evaluation_definition,context,chart_data}=value?.prediction_id?{prediction:value}:value || {};
+        if(!prediction)throw Error('请先载入预测。只读校验不读取会话中的历史输入。');
+        const signal=AbortSignal.any([operation.signal,AbortSignal.timeout(10000)]);
+        const result=await api('workflows/predictions/validate','POST',{prediction,evaluation_definition,context,chart_data,historical},signal,scope);
+        if(!valid())return;
+        const m=result.material;
+        const series=Object.entries(m.series).map(([kind,n])=>({observed:'观测',forecast:'预测',backtest:'回测'}[kind]+' '+n+' 点'));
+        detail.textContent=['资料通过校验，未创建任务',m.facts?m.facts+' 条事实，'+m.sources+' 个来源':'未提供事实（可选）',
+          series.length?series.join('、'):'未提供图表（可选）',
+          m.has_definition || historical?'已核对预测时点':'本轮无需归档时点检查'].join(' · ');
+        detail.scrollIntoView({block:'nearest'});
+      }catch(error){
+        if(!valid())return;
+        detail.hidden=true;onError(error);
+      }finally{
+        if(ticket===operation){ticket=null;check.disabled=false;}
+      }
+    };
+    return clear;
+  }
+
+  return {locate,inputNavigation,preflight};
 })();

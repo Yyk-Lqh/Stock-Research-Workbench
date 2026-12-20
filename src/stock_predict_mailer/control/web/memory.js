@@ -16280,7 +16280,9 @@ window.WorkflowPrediction = (() => {
     problem.className='warn';problem.id='workflow-prediction-issue';
     problem.setAttribute('role','alert');problem.hidden=true;
     field.closest('label').before(label,problem);
+    let invalidate;
     function reset(){
+      invalidate?.();
       problem.hidden=true;problem.textContent='';
       delete field.dataset.errorPath;
       field.removeAttribute('aria-invalid');field.removeAttribute('aria-errormessage');
@@ -16306,7 +16308,7 @@ window.WorkflowPrediction = (() => {
     list.onchange=()=>{if(list.value)select(field,list.value);list.value='';};
     field.addEventListener('input',reset);
     reset();
-    return {anchor:label,reset,show(error){
+    return {anchor:label,reset,onReset(handler){invalidate=handler;},show(error){
       const path=error.field, message=error.message.replace(/^INVALID_INPUT · /,'');
       problem.hidden=false;field.dataset.errorPath=path;
       field.setAttribute('aria-invalid','true');
@@ -16321,7 +16323,53 @@ window.WorkflowPrediction = (() => {
     }};
   }
 
-  return {locate,inputNavigation};
+  function preflight(form, field, navigation, graph, scope, current, onError) {
+    const historical=graph.nodes.some(node=>node.data.enabled!==false && node.data.type==='tool' &&
+      node.data.config?.tool==='forecast_performance');
+    const dialog=form.closest('dialog'), check=form.querySelector('[data-preflight]');
+    const detail=document.createElement('p');
+    detail.dataset.materialStatus='';detail.setAttribute('aria-live','polite');
+    detail.className='hint';detail.hidden=true;
+    navigation.anchor.before(detail);
+    let ticket;
+    const clear=()=>{
+      ticket?.abort();ticket=null;
+      check.disabled=false;detail.hidden=true;detail.textContent='';
+    };
+    navigation.onReset(clear);
+    dialog.addEventListener('close',clear,{once:true});
+    check.onclick=async()=>{
+      if(!current() || ticket || form.querySelector('[type=submit]').disabled)return;
+      const original=field.value;
+      navigation.reset();
+      const operation=ticket=new AbortController();
+      const valid=()=>current() && ticket===operation && dialog.open && field.value===original;
+      check.disabled=true;detail.hidden=false;
+      detail.textContent='正在校验预测、事实和图表…';
+      try{
+        const value=JSON.parse(original);
+        const {prediction,evaluation_definition,context,chart_data}=value?.prediction_id?{prediction:value}:value || {};
+        if(!prediction)throw Error('请先载入预测。只读校验不读取会话中的历史输入。');
+        const signal=AbortSignal.any([operation.signal,AbortSignal.timeout(10000)]);
+        const result=await api('workflows/predictions/validate','POST',{prediction,evaluation_definition,context,chart_data,historical},signal,scope);
+        if(!valid())return;
+        const m=result.material;
+        const series=Object.entries(m.series).map(([kind,n])=>({observed:'观测',forecast:'预测',backtest:'回测'}[kind]+' '+n+' 点'));
+        detail.textContent=['资料通过校验，未创建任务',m.facts?m.facts+' 条事实，'+m.sources+' 个来源':'未提供事实（可选）',
+          series.length?series.join('、'):'未提供图表（可选）',
+          m.has_definition || historical?'已核对预测时点':'本轮无需归档时点检查'].join(' · ');
+        detail.scrollIntoView({block:'nearest'});
+      }catch(error){
+        if(!valid())return;
+        detail.hidden=true;onError(error);
+      }finally{
+        if(ticket===operation){ticket=null;check.disabled=false;}
+      }
+    };
+    return clear;
+  }
+
+  return {locate,inputNavigation,preflight};
 })();
 
 /* Desktop professional workflow canvas. Mobile keeps the original shell. */
@@ -18607,6 +18655,7 @@ window.DesktopWorkbench = (() => {
     const params=nodeSection(form,panel?.[0] || '参数');
     if(panel?.[1])text(params,'p',panel[1],'hint');
     if(kind==='input')params.append(makeButton('编辑流程输入',()=>openPredictionInput()));
+    if(kind==='validation')params.append(makeButton('检查输入资料',()=>openPredictionInput()));
     const controls=text(params,'div','','workflow-prediction-fields');
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="193" placeholder="留空继承主 Agent 已授权工具"></label>'+
@@ -19551,6 +19600,7 @@ window.DesktopWorkbench = (() => {
       <p class="hint">粘贴上游预测 JSON 或完整预测任务 JSON。可在任务 JSON 中附上研究问题与资料。</p>
       <label>预测输入 JSON<textarea name="request" rows="12" required autofocus></textarea></label>
       <div class="actions"><button type="submit" class="btn primary">${run?'开始运行':'保存输入'}</button>
+      <button type="button" class="btn" data-preflight>校验资料</button>
       <button type="button" class="btn" data-sample>载入合成示例</button>
       <button type="button" class="btn" data-close>关闭</button></div><p role="status"></p></form>`;
     const form=dialog.querySelector('form'), field=form.elements.request, status=form.querySelector('[role=status]');
@@ -19566,10 +19616,23 @@ window.DesktopWorkbench = (() => {
     const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
     const navigation=WorkflowPrediction.inputNavigation(form,field);
     const replaceInput=predictionSources(form,scope,ownsCanvas,navigation);
+    const inputProblem=error=>{
+      status.textContent=error instanceof SyntaxError?'预测输入 JSON 无法解析，请检查格式':
+        error.name==='TimeoutError'?'校验超时，资料已保留，请重试。':error.message;
+      if(error.field && !document.querySelector('[data-prediction-basis][open]')){
+        status.textContent='';
+        if(/^(prediction\.horizon\.(unit|value)|evaluation_definition\..+)$/.test(error.field)){
+          try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
+          catch { navigation.show(error); }
+        }else navigation.show(error);
+      }
+    };
+    const clearPreview=WorkflowPrediction.preflight(form,field,navigation,snapshot.graph,scope,ownsCanvas,inputProblem);
     let signature, key, newConversation;
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || !dialog.open || !ownsCanvas()) return;
+      clearPreview();
       const submitted=field.value;
       try {
         const parsed=JSON.parse(submitted);
@@ -19611,14 +19674,8 @@ window.DesktopWorkbench = (() => {
         scheduleArchive(0);
       } catch(error) {
         if (!dialog.open || !ownsCanvas() || field.value!==submitted) return;
-        status.textContent=error instanceof SyntaxError ? '预测输入 JSON 无法解析，请检查格式' : error.message;
-        if(error.field && !document.querySelector('[data-prediction-basis][open]')){
-          status.textContent='';
-          if(/^(prediction\.horizon\.(unit|value)|evaluation_definition\..+)$/.test(error.field)){
-            try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
-            catch { navigation.show(error); }
-          }else navigation.show(error);
-        } else if (run && !error.field) explainError(error);
+        inputProblem(error);
+        if(run && !error.field)explainError(error);
       } finally { submit.disabled=false; }
     };
     document.body.append(dialog);

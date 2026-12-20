@@ -2281,6 +2281,7 @@ window.DesktopWorkbench = (() => {
     const params=nodeSection(form,panel?.[0] || '参数');
     if(panel?.[1])text(params,'p',panel[1],'hint');
     if(kind==='input')params.append(makeButton('编辑流程输入',()=>openPredictionInput()));
+    if(kind==='validation')params.append(makeButton('检查输入资料',()=>openPredictionInput()));
     const controls=text(params,'div','','workflow-prediction-fields');
     controls.innerHTML=(panel?'<input type="hidden" name="type">':'<label>节点类型<select name="type"></select></label>')+
       '<label data-node-config="binding">授权 MCP 工具<input name="binding" list="workflow-mcp-tools" maxlength="193" placeholder="留空继承主 Agent 已授权工具"></label>'+
@@ -3225,6 +3226,7 @@ window.DesktopWorkbench = (() => {
       <p class="hint">粘贴上游预测 JSON 或完整预测任务 JSON。可在任务 JSON 中附上研究问题与资料。</p>
       <label>预测输入 JSON<textarea name="request" rows="12" required autofocus></textarea></label>
       <div class="actions"><button type="submit" class="btn primary">${run?'开始运行':'保存输入'}</button>
+      <button type="button" class="btn" data-preflight>校验资料</button>
       <button type="button" class="btn" data-sample>载入合成示例</button>
       <button type="button" class="btn" data-close>关闭</button></div><p role="status"></p></form>`;
     const form=dialog.querySelector('form'), field=form.elements.request, status=form.querySelector('[role=status]');
@@ -3240,10 +3242,23 @@ window.DesktopWorkbench = (() => {
     const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
     const navigation=WorkflowPrediction.inputNavigation(form,field);
     const replaceInput=predictionSources(form,scope,ownsCanvas,navigation);
+    const inputProblem=error=>{
+      status.textContent=error instanceof SyntaxError?'预测输入 JSON 无法解析，请检查格式':
+        error.name==='TimeoutError'?'校验超时，资料已保留，请重试。':error.message;
+      if(error.field && !document.querySelector('[data-prediction-basis][open]')){
+        status.textContent='';
+        if(/^(prediction\.horizon\.(unit|value)|evaluation_definition\..+)$/.test(error.field)){
+          try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
+          catch { navigation.show(error); }
+        }else navigation.show(error);
+      }
+    };
+    const clearPreview=WorkflowPrediction.preflight(form,field,navigation,snapshot.graph,scope,ownsCanvas,inputProblem);
     let signature, key, newConversation;
     form.onsubmit=async event=>{
       event.preventDefault();
       if (submit.disabled || !dialog.open || !ownsCanvas()) return;
+      clearPreview();
       const submitted=field.value;
       try {
         const parsed=JSON.parse(submitted);
@@ -3285,14 +3300,8 @@ window.DesktopWorkbench = (() => {
         scheduleArchive(0);
       } catch(error) {
         if (!dialog.open || !ownsCanvas() || field.value!==submitted) return;
-        status.textContent=error instanceof SyntaxError ? '预测输入 JSON 无法解析，请检查格式' : error.message;
-        if(error.field && !document.querySelector('[data-prediction-basis][open]')){
-          status.textContent='';
-          if(/^(prediction\.horizon\.(unit|value)|evaluation_definition\..+)$/.test(error.field)){
-            try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
-            catch { navigation.show(error); }
-          }else navigation.show(error);
-        } else if (run && !error.field) explainError(error);
+        inputProblem(error);
+        if(run && !error.field)explainError(error);
       } finally { submit.disabled=false; }
     };
     document.body.append(dialog);

@@ -181,6 +181,38 @@
       if(form.elements.request.value!==prior)throw Error('取消后写回输入');
     }finally{window.fetch=rawFetch;}
     const textField=form.elements.request, jump=form.querySelector('[data-prediction-fields]');
+    const checkOnly=form.querySelector('[data-preflight]'), notice=form.querySelector('[data-material-status]');
+    const submitted=[];
+    let finishPreflight;
+    window.fetch=async(url,init)=>{
+      if(url==='/api/workflows/predictions/validate'){
+        submitted.push(JSON.parse(init.body));
+        if(submitted.length===1)return new Promise(resolve=>{finishPreflight=()=>resolve(Response.json({material:{facts:99,series:{}}}));});
+      }
+      if(['/api/conversations','/api/tasks'].includes(url)&&init?.method==='POST')submitted.push('unexpected task');
+      return rawFetch(url,init);
+    };
+    try{
+      checkOnly.click();checkOnly.click();
+      await wait(()=>finishPreflight,'校验资料未发起');
+      set(textField,JSON.stringify({...edited,context:null,chart_data:null}));
+      finishPreflight();
+      await new Promise(resolve=>setTimeout(resolve,80));
+      if(!notice.hidden || checkOnly.disabled || submitted.length!==1)throw Error('迟到的资料回执错误覆盖了新输入');
+      checkOnly.click();
+      await wait(()=>notice.textContent.includes('未提供事实')&&notice.textContent.includes('未提供图表'),'可选资料误报为阻断');
+      set(textField,JSON.stringify(edited,null,2));checkOnly.click();
+      const series=edited.chart_data.series, facts=edited.context.facts;
+      const counts=['未创建任务',facts.length+' 条事实','1 个来源','已核对预测时点',
+        '观测 '+series.observed.points.length+' 点','预测 '+series.forecast.points.length+' 点',
+        '回测 '+series.backtest.points.length+' 点'];
+      await wait(()=>counts.every(item=>notice.textContent.includes(item)),'图表、来源回执与当前输入不一致');
+      if(submitted.length!==3 || submitted.some(item=>Object.keys(item).some(k=>
+          !['prediction','evaluation_definition','context','chart_data','historical'].includes(k))))
+        throw Error('预检重复创建任务或提交了无关授权');
+      state.preflight=notice.textContent;
+      await shot('material');
+    }finally{window.fetch=rawFetch;}
     const selection=()=>textField.value.slice(textField.selectionStart,textField.selectionEnd);
     jump.value='context.facts';jump.dispatchEvent(new Event('change',{bubbles:true}));
     if(document.activeElement!==textField || JSON.stringify(JSON.parse(selection()))!==JSON.stringify(edited.context.facts))

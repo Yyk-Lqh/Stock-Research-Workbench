@@ -36,3 +36,9 @@
 .workflow-chat-dialog.workflow-report-view { width: min(984px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
 .workflow-report-view .wfchat-report { height: clamp(200px, calc(100dvh - 228px), 780px); }
 .workflow-report-view [data-report-source] { margin: 0 0 10px; }
+[data-workflow-prediction-input] :is([data-material-status],#workflow-prediction-issue) {
+  margin: 0; padding: 7px 10px; border-radius: 6px; background: var(--paper-2);
+  border-inline-start: 3px solid var(--accent); line-height: 1.55; overflow-wrap: anywhere;
+}
+[data-workflow-prediction-input] #workflow-prediction-issue { border-inline-start-color: var(--danger,#cf5c55); }
+select[data-prediction-fields] { width: 100%; min-width: 0; }
