@@ -14,7 +14,7 @@
   const node=(id,type,config)=>({id,data:{type,label:id,config}});
   const approval='polling-approval';
   const definition='workflows/definitions';
-  const fetchBefore=window.fetch, cursors=[];
+  const fetchBefore=window.fetch, cursors=[], snapshots=[], separate=[];
   const graph={version:2,nodes:[node('entry','input',{fields:[]}),node(approval,'human',{
     prompt:'检查长轨迹后继续',wait_seconds:150,fields:[{name:'reviewer',type:'text',required:true}]
   }),node('reply','output',{source:approval+'.reviewer',format:'text'})],
@@ -26,10 +26,18 @@
     const scope=AnalysisMode.capture();
     const flow=await api(definition,'POST',{name:'长轨迹轮询验收',graph},undefined,scope);
     DesktopWorkbench.useDefinition(flow);WorkflowChat.showCanvas();
-    window.fetch=(url,options)=>{
+    window.fetch=async(url,options)=>{
       const match=String(url).match(/\/tasks\/([a-z0-9]+)\/events\?after=(\d+)/);
       if(match)cursors.push({id:match[1],after:Number(match[2])});
-      return fetchBefore(url,options);
+      const detail=String(url).match(/^\/api\/tasks\/([a-z0-9]+)$/);
+      if(detail)separate.push(detail[1]);
+      const response=await fetchBefore(url,options);
+      if(match&&response.ok){
+        const page=await response.clone().json();
+        snapshots.push({id:match[1],requested:String(url).includes('&snapshot=1'),count:page.events.length,
+          state:page.task?.status?.state,same:page.task?.id===match[1],output:Boolean(page.task?.artifacts?.length)});
+      }
+      return response;
     };
     document.querySelector('.workflow-run-primary').click();
     const form=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Canvas run form did not open');
@@ -56,7 +64,14 @@
     const beforeNodeIdle=requested().length;
     await new Promise(resolve=>setTimeout(resolve,5600));
     assert(requested().length===beforeNodeIdle,'Terminal node inspector kept reading events');
-    window.workflowCanvasPollingQA={stage:'passed',duringPause,beforeIdle,beforeNodeIdle};
+    const pages=snapshots.filter(item=>item.id===id);
+    assert(pages.length===beforeNodeIdle&&pages.every(page=>page.requested&&(page.count===100?!page.state:page.same)),
+      '长轨迹须在尾页一次返回任务和事件，整页不重复下载任务');
+    assert(pages.some(page=>page.state==='working')&&pages.at(-1)?.state==='completed'&&pages.at(-1)?.output,
+      '未取得等待和完成两种状态及最终输出');
+    assert(!separate.includes(id),'轮询期间额外单独读取了任务');
+    window.workflowCanvasPollingQA={stage:'passed',duringPause,beforeIdle,beforeNodeIdle,
+      pages:pages.length,snapshots:pages.filter(page=>page.same).length,extraTaskReads:separate.filter(key=>key===id).length};
   })().catch(error=>{window.workflowCanvasPollingQA={stage:'failed',error:error.stack,cursors};})
     .finally(()=>{window.fetch=fetchBefore;});
   return 'Canvas polling checks started';

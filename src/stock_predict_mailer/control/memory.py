@@ -352,16 +352,20 @@ class Memory:
                         (self.seal(state), utcnow().isoformat(), owner, cid))
 
     def task_owner(self, tid):
+        with self.store.db() as con:
+            return self.read_task_owner(con, tid)
+
+    @staticmethod
+    def read_task_owner(con, tid):
         # Check binding, durable owner and damaged identity in one snapshot,
         # including requests that do not send an analysis-mode header.
-        with self.store.db() as con:
-            owner, private, expected, invalid = con.execute(f"""
-                SELECT m.owner,p.id IS NOT NULL,p.body,t.rowid IS NOT NULL
-                  FROM (SELECT ? AS tid) r
-                  LEFT JOIN memory_tasks m ON m.task=r.tid
-                  LEFT JOIN state p ON p.id=?||r.tid
-                  LEFT JOIN tasks t INDEXED BY invalid_task_shape ON t.id=r.tid AND ({TASK_SHAPE_SQL}) IS NOT 1
-            """, (tid, PRIVATE)).fetchone()
+        owner, private, expected, invalid = con.execute(f"""
+            SELECT m.owner,p.id IS NOT NULL,p.body,t.rowid IS NOT NULL
+              FROM (SELECT ? AS tid) r
+              LEFT JOIN memory_tasks m ON m.task=r.tid
+              LEFT JOIN state p ON p.id=?||r.tid
+              LEFT JOIN tasks t INDEXED BY invalid_task_shape ON t.id=r.tid AND ({TASK_SHAPE_SQL}) IS NOT 1
+        """, (tid, PRIVATE)).fetchone()
         if invalid:
             raise ServiceError("NOT_FOUND", "任务记录无法读取")
         if private and (not owner or owner != expected):

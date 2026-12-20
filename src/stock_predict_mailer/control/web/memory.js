@@ -20008,7 +20008,12 @@ window.DesktopWorkbench = (() => {
           actions.append(makeButton('查看流程输出',()=>{if(current())window.WorkflowChat.showOutputs(data);}));
         if (data?.analysis)
           actions.append(makeButton('查看分析报告',()=>window.WorkflowChat.showTaskReport(runId,scope,current)));
-        for (const button of actions.children) button.className='btn tiny';
+        else if(isActiveRun(record.value) && shownGraph().nodes.some(item=>
+          item.data.type==='report' && statusFor(item.id)==='completed')){
+          const pending=text(actions,'span','报告步骤已完成，正在等待任务回执。','hint');
+          pending.setAttribute('role','status');pending.dataset.waitingForReport='';
+        }
+        for (const button of actions.querySelectorAll('button')) button.className='btn tiny';
         host.append(actions);
       }
       if(node?.data.type==='tool' && node.data.config?.binding) ToolTrace.render(host,{
@@ -20696,20 +20701,23 @@ window.DesktopWorkbench = (() => {
     } catch(error){if (matching()) explainError(error);}
   }
   const isActiveRun=value=>['submitted','working'].includes(value?.status.state);
-  async function loadRun(id, scope, previousEvents) {
-    const value=await api('tasks/'+encodeURIComponent(id),'GET',undefined,undefined,scope);
-    return {value,events:await loadRunEvents(id,scope,previousEvents)};
-  }
-  async function loadRunEvents(id, scope, previousEvents=[]) {
+  async function loadRun(id, scope, previousEvents=[], frozen=null) {
+    const path='tasks/'+encodeURIComponent(id);
     const events=[];
     let after=previousEvents.at(-1)?.seq ?? 0;
     while (AnalysisMode.current(scope)) {
-      const page=await api(`tasks/${encodeURIComponent(id)}/events?after=${after}`,'GET',undefined,undefined,scope);
+      const page=await api(path+'/events?after='+after+(frozen?'':'&snapshot=1'),'GET',undefined,undefined,scope);
+      if(!AnalysisMode.current(scope))break;
       events.push(...page.events);
-      if(page.events.length<100) break;
+      if(page.events.length<100){
+        // An older console may ignore the snapshot query parameter.
+        const value=frozen || page.task || await api(path,'GET',undefined,undefined,scope);
+        if(value.id!==id || taskMode(value)!==professional)throw Error('运行记录与当前流程不符');
+        return {value,events:events.length?previousEvents.concat(events):previousEvents};
+      }
       after=page.events.at(-1).seq;
     }
-    return events.length ? previousEvents.concat(events) : previousEvents;
+    throw Error('已切换工作区，原运行记录未载入');
   }
   function rememberRun(id,key,scope = professional) {
     write(key,[id,...(read(key,scope)||[]).filter(value=>value!==id)].slice(0,24),scope);
@@ -20779,11 +20787,12 @@ window.DesktopWorkbench = (() => {
       (flowId ? definition?.id===flowId : graph===source);
     try {
       const key=encodeURIComponent(id);
-      const value=flowId
+      const linked=flowId
         ? (await api('workflows/definitions/'+encodeURIComponent(flowId)+'/runs/'+key,'GET',undefined,undefined,scope)).task
-        : await api('tasks/'+key,'GET',undefined,undefined,scope);
-      if(!matches() || taskMode(value)!==professional || !value.metadata?.workflow)return;
-      const events=await loadRunEvents(id,scope);
+        : null;
+      if(!matches() || flowId && (linked?.id!==id || !linked.metadata?.workflow))return;
+      const {value,events}=await loadRun(id,scope,[],linked && !isActiveRun(linked)?linked:null);
+      if(!value.metadata?.workflow)return;
       if(matches()) {
         showRun(value,events);
         requestAnimationFrame(()=>{if(matches() && archivedId===id)fitCanvas();});

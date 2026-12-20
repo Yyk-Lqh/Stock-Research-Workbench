@@ -274,7 +274,35 @@
     await shot(stage);
   }
   async function run(index){
-    const test=expectations[index],task=await submit(test),logs=await events(task.id);
+    const test=expectations[index];
+    if(index!==4)return runAndInspect(test,index);
+    const read=window.fetch;
+    let held,release;
+    const gate=new Promise(resolve=>{release=resolve;});
+    window.fetch=async(url,options)=>{
+      const response=await read(url,options);
+      if(!held&&String(url).includes('/events?after=')&&String(url).includes('&snapshot=1')){
+        const {task}=await response.clone().json();
+        if(task?.status?.state==='completed'&&task.metadata?.workflow?.graph?.nodes?.some(n=>n.id==='lookup')){
+          held=task;
+          await gate;
+        }
+      }
+      return response;
+    };
+    try{
+      const task=await submit(test);
+      await wait(()=>held?.id===task.id,'未取得与当前查询对应的最终快照');
+      check(held.artifacts[0].parts[0].data.analysis.facts[0].id===task.artifacts[0].parts[0].data.analysis.facts[0].id&&
+        noLocalFile(held)&&missing(held,privateData),'迟到的终态快照保留当前查询事实，无其他身份数据或文件位置');
+      await sleep(180);
+      check(!action(runtime(),'查看分析报告'),'终态到达前不展示旧任务的报告入口');
+      release();
+      return await runAndInspect(test,index,task);
+    }finally{release();window.fetch=read;}
+  }
+  async function runAndInspect(test,index,completed){
+    const task=completed||await submit(test),logs=await events(task.id);
     const row=inspect(task,logs,test);
     qa.runs.push({label:test.label,count:row.row_count,more:row.has_more,events:logs.length,forwarded:test.config.include_fact});
     await showReceipt(row,test.label);
@@ -283,6 +311,11 @@
   }
   async function report(test,task){
     const fact=task.artifacts[0].parts[0].data.analysis.facts[0];
+    if(!action(runtime(),'查看分析报告')){
+      check(one('[data-waiting-for-report]',runtime())?.checkVisibility(),'报告步骤已结束，须提示正在等待任务回执');
+      await wait(()=>action(runtime(),'查看分析报告'),'任务终态未提供报告入口');
+    }
+    check(!one('[data-waiting-for-report]',runtime()),'报告可用时清除等待提示 · '+test.label);
     press(runtime(),'查看分析报告');
     const frame=await wait(()=>one('dialog[open] iframe.wfchat-report'),'报告预览未加载');
     check(one('[data-report-source="original"]',frame.closest('dialog'))?.innerText.includes('已核验原件'),

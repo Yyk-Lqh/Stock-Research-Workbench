@@ -1040,13 +1040,33 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     elif method == "GET" and len(parts) == 3:
                         self.output(public_task(analysis_tools.attach_activity(store, with_task_mode(store.task(parts[2])))))
                     elif method == "GET" and len(parts) == 4 and parts[3] == "events":
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         try:
-                            after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
+                            after = int(next((item for item in query.get("after", []) if item), "0"))
                             if not 0 <= after <= 2**63 - 1:
                                 raise ValueError()
                         except ValueError:
                             raise ServiceError("INVALID_INPUT", "进度游标无效") from None
-                        self.output({"events": [public_event(event) for event in store.events(parts[2], after)]})
+                        if "snapshot" not in query:
+                            self.output({"events": [public_event(event) for event in store.events(parts[2], after)]})
+                            return
+                        if query["snapshot"] != ["1"] or len(query.get("after", [])) > 1:
+                            raise ServiceError("INVALID_INPUT", "快照参数无效")
+                        require_mode(mode, PROFESSIONAL)
+                        # A task can finish between two requests. Read the authorization,
+                        # task and tail of its event stream from one SQLite snapshot.
+                        tid = parts[2]
+                        with store.db() as con:
+                            con.execute("BEGIN")
+                            if engine.memory.read_task_owner(con, tid) != owner:
+                                raise ServiceError("FORBIDDEN", "此任务归属已变更")
+                            snapshot = store.read_task(con, tid)
+                            require_mode(task_mode(snapshot), PROFESSIONAL)
+                            events = store.read_events(con, tid, after)
+                        page = {"events": [public_event(event) for event in events]}
+                        if len(events) < 100:
+                            page["task"] = public_task(analysis_tools.attach_activity(store, with_task_mode(snapshot)))
+                        self.output(page)
                     elif method == "POST" and len(parts) == 4 and parts[3] == "cancel":
                         self.output(public_task(engine.cancel(parts[2], self.request_mode(write=True))))
                     elif method == "POST" and len(parts) == 4 and parts[3] == "continue":

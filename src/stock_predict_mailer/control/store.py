@@ -318,7 +318,11 @@ class Store:
                 con.execute("""INSERT INTO tasks (id,body) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
                     WHERE NOT ? OR json_extract(tasks.body,'$.status.state') NOT IN ('completed','failed','canceled')""",
                             (tid, json.dumps(value, ensure_ascii=False), keep_terminal))
-            row = con.execute("SELECT body FROM tasks WHERE id=?", (tid,)).fetchone()
+            return self.read_task(con, tid)
+
+    @staticmethod
+    def read_task(con, tid):
+        row = con.execute("SELECT body FROM tasks WHERE id=?", (tid,)).fetchone()
         if row is None:
             raise ServiceError("NOT_FOUND", "任务不存在")
         try:
@@ -336,7 +340,11 @@ class Store:
     def events(self, tid, after=0):
         self.task(tid)
         with self.db() as con:
-            rows = con.execute("SELECT seq,body FROM task_events WHERE task_id=? AND seq>? ORDER BY seq LIMIT 100", (tid, after)).fetchall()
+            return self.read_events(con, tid, after)
+
+    @staticmethod
+    def read_events(con, tid, after):
+        rows = con.execute("SELECT seq,body FROM task_events WHERE task_id=? AND seq>? ORDER BY seq LIMIT 100", (tid, after)).fetchall()
         return [{"seq": seq, **json.loads(body)} for seq, body in rows]
 
     def tool_activity_events(self, tid):
