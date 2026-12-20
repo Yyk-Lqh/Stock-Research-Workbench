@@ -1357,6 +1357,8 @@ def assign_variable(config, bound, values, key, progress, session):
 
 async def evaluate(engine, node, request, values, settings, budget, spec, key, bound, progress, session, *, tool_trace=None):
     kind, cfg = node["type"], node["config"]
+    if uses_model(kind, cfg):
+        values, _ = await workflow_knowledge.model_scope(engine, request, values, budget, spec, key, kind, cfg)
     if kind == "input":
         output = {"message": request["message"], **request["parameters"]}
         if session:

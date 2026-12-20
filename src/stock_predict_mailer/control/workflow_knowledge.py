@@ -100,6 +100,39 @@ async def model_context(knowledge, owner, hits, budget, key, reference):
     return selected
 
 
+async def model_scope(engine, request, values, budget, spec, key, kind, config):
+    """Recheck direct retrieval references before rendering any model message."""
+    from .workflow_values import KNOWLEDGE_KINDS, reference_requirements, resolve
+
+    sources = {node["id"] for node in spec.get("graph", {}).get("nodes", ())
+               if node["data"]["type"] in KNOWLEDGE_KINDS}
+    dedicated = config.get("context")
+    if not sources and not dedicated:
+        return values, None
+    # A pause round-trips values through JSON, so identify aliases by their
+    # producing node and port, never by object identity or by payload shape.
+    references = {}
+    if dedicated:
+        references[dedicated.partition(".")[0]] = dedicated
+    for ref, _ in reference_requirements({"type": kind, "config": config}, {}, key):
+        if ref and ref in values:
+            source, _, port = ref.partition(".")
+            if source in sources and port in ("hits", "result"):
+                references.setdefault(source, ref)
+    scope, context = dict(values), None
+    for source, ref in references.items():
+        hits = resolve(values, ref, key)
+        selected = await model_context(engine.knowledge, request["_knowledge_owner"], hits, budget, key, ref)
+        if ref == dedicated:
+            context = selected
+            selected = "[See the separately supplied knowledge excerpts.]"
+        for port in ("hits", "result"):
+            name = f"{source}.{port}"
+            if name in scope:
+                scope[name] = selected
+    return scope, context
+
+
 def emit_search(budget, key, as_of, filters, searched, hits, config, **details):
     budget.progress.emit("knowledge_search", step=key, as_of=as_of, filters=filters, libraries=searched,
                          preset=config.get("preset", "stock"),

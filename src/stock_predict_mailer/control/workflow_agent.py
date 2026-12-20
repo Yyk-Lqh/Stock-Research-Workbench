@@ -266,18 +266,14 @@ def make_output(config, text, usage, records, key):
 
 
 async def execute(engine, config, request, values, settings, budget, spec, key, bound, *, reply_preview=None):
-    from .workflow_values import json_text, resolve, tool_arguments, workflow_model
+    from .workflow_values import json_text, tool_arguments, workflow_model
 
     strategy = config.get("strategy", "fixed")
     model, source = workflow_model(engine, config, request, settings, spec, key)
     profile = engine.store.get("models", model)
     validate_profile(config, profile, settings, key)
     tools = choose_tools(config, values, key)
-    context = resolve(values, config["context"], key) if "context" in config else None
-    if context is not None:
-        context = await workflow_knowledge.model_context(engine.knowledge, request["_knowledge_owner"],
-                                                         context, budget, key, config["context"])
-    scope = {**values, config["context"]: "[See the separately supplied knowledge excerpts.]"} if context is not None else values
+    scope, context = await workflow_knowledge.model_scope(engine, request, values, budget, spec, key, "analysis", config)
     query = workflow_llm.render_message(config["template"], "plain", scope, key, "template", budget)
     system = workflow_llm.render_message(config.get("instruction", ""), config.get("instruction_mode", "plain"), scope,
                                          key, "instruction", budget)

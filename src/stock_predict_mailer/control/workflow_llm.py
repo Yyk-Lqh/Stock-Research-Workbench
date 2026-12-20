@@ -330,16 +330,11 @@ def attachment_parts(engine, cfg, profile, request, values, key):
 
 
 async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *, reply_preview=None):
-    from .workflow_values import json_text, resolve, workflow_model
+    from .workflow_values import json_text, workflow_model
 
-    context = resolve(values, cfg["context"], key) if "context" in cfg else None
-    if context is not None:
-        context = await workflow_knowledge.model_context(engine.knowledge, request["_knowledge_owner"],
-                                                         context, budget, key, cfg["context"])
+    scope, context = await workflow_knowledge.model_scope(engine, request, values, budget, spec, key, "llm", cfg)
     messages, system, assistant = None, "", ""
     history_scope = memory_scope(cfg, request, spec)
-    # Keep retrieval excerpts in a dedicated data message, even when the prompt cites that variable.
-    scope = {**values, cfg["context"]: "[See the separately supplied knowledge excerpts.]"} if context is not None else values
     if "messages" in cfg:
         messages = [{"role": item["role"], "content": render_message(item["content"], item["mode"], scope, key,
                                                                      f"messages.{i}", budget)}
