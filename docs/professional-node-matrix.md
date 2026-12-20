@@ -1,5 +1,25 @@
 # 专业工作流节点能力与验收矩阵
 
+## 本轮结论与复测索引 · 2026-12-20
+
+按可执行类型互斥统计。N01–32 都有针对节点或其使用链的实质改动与验证，逐行见下方“正反例和验收账”。以下数字只针对本地契约，不将官方云服务、新的外部连接器、真实发送或实盘表现算入完成项。执行类型不因切换入口、提示词、工具或另一个流程而增加。
+
+| 已改并验证 | 原有能力只做回归 | 部分实现 | 未开始 | 受外部条件限制 | 不适用 |
+| --- | --- | --- | --- | --- | --- |
+| 32 | 0 | 0 | 0 | 0 | 0 |
+
+另按能力保留独立证据。T1–3 复测原调度与签名、去重和绑定行为，F1–6 逐项验内置检查，L1–5 验旧卡只读与显式替换，不作为独立执行器。另见“未独立实现和不适用”。正式服务、真机、付费模型、真实邮件和外部订阅未验。
+
+| 问题 | 修复依据与结论 | 证据入口 |
+| --- | --- | --- |
+| X1 | 07503dd、27dbc9a、737b414、3856c0d。伪装系统图按自定义图校验，保留非敏感业务键。拒绝嵌套凭据和缺执行器的卡片 | draft-safety、migration、联合演练 60、61 |
+| X2 | 77a1ef2、8648450。复制、导入和恢复默认均测试未应用字段的撤销与重做。存储写入失败可见，拒绝破坏性切换 | draft-safety、node-editing |
+| X3 | 9655c7f、2bdbfaf、f50b8de、0ac4e9f。命名口、依赖和实际传值分开。候选不唯一时选择或取消 | node-ports、canvas-actions |
+| X4 | 16bbede、4001d57。按用途筛库，按稳定 ID 与可达范围筛字段。可选来源与默认值逐条复测 | catalog、node-routes、node-editing |
+| X5 | 526b5c8、8664c44、8b0bdd9、c92ded9。旧配置和事件不自动改写，同名节点、版本、模式和身份的迟到结果不回填 | node-editing、classifier、upgrade、canvas-polling、node-database |
+| X6 | 9655c7f、2e27228。重建所选组内引用、边与位置，保留外部来源并提示补接 | node-ports、canvas-actions |
+| X7 | cb30660、e23179d、835d299、948627e、48bfad1、2579bd0、7dc65d7、1767ccc、bdaf1a8。调试列出上游，首帧适配、焦点、键盘与命中检查通过 | node-views、node-returns、data、prediction-panels、classifier |
+
 2026-12-20 · 独立克隆 · `codex/professional-node-upgrade` · 修改前基线 `be05a8f` · [分批计划](professional-node-plan.md) · [专项验收](professional-node-acceptance.md)
 
 ## 从目录到执行
@@ -58,7 +78,7 @@
 | 05 | 直接回复 `answer` | 变 · D10 | 手动对话、模板、流式预览及继续执行。U3162、V1968、reply | 上游模板 → 文本 value、workflow_replies，可继续。自动入口禁用 | 预览与最终事件有重复显示风险，按实际事件核对。旧 template 原样可读 |
 | 06 | 输出 `output` | 变、子 · D11 | 具名字段、排序、模板、继续执行。U2219、V604/823/1960 | 来源、模板或同名输入 → value 和 workflow_outputs 分项。继续开启才有下游 | 同名 source 可选缺值被判必填。旧单值和多输出分项保持，诊断提供字段位置 |
 | 07 | Agent／主分析 `analysis` | 双 · D12 | 顺序、ReAct、函数调用及角色。U874、agent:276、D1788 | 上游指令、授权工具和可选对象 → value、命名字段、公开工具摘要、可选异常出口 | 检索别名也能绕过 context 复核。保留旧固定策略，禁止借用旧授权 |
-| 08 | 问题分类器 `classifier` | 变 · D13 | 模型分类、描述、标题、旧关键词、重排。U1119、V1163 | 文本 → 分类 ID 或 default，selected、label、class_name、class_label、class_id、usage 按策略 | 未见标题改名导致断线证据。旧关键词只对可编辑副本升级，回放按原 ID |
+| 08 | 问题分类器 `classifier` | 变 · D13 | 模型分类、描述、标题、旧关键词、重排。U1119、V1163 | 文本 → 分类 ID 或 default，selected、label、class_name、class_label、class_id、usage 按策略 | 未见标题改名导致断线证据。原版缺省策略会被自动改成模型。可编辑副本改为保留关键词，回放按原 ID |
 | 09 | 条件分支 `branch` | 变、子 · D14 | 类型操作符、组合条件、首命中和默认。U1246、branch:69/119 | 变量或主端口 → 命中 ID 或默认，label、selected → 互斥分支 | 主输入经边绑定时与 compare_ref 异型仍通过。联合验型，兼容旧单条件 |
 | 10 | 人工介入 `human` | 变 · D15 | 所有者表单、动作、检查点和超时。U2305、V1856、pauses | 表单 → 动作 ID 或 timeout，动作字段、渲染摘要、填写值仅限可达路径 | 半填动作可导致异常。超时引用应提前拒绝。旧审批失效仍须重新验证 |
 | 11 | 迭代 `iteration` | 变 · D16 | 并发、顺序收集、展开、项失败策略及回看。U1976、subgraph:136 | 列表 → 局部 item、index → value 列表、processed、skipped。子图只见局部 | 分支后插入不应代选首路。兼容历史表达式，逐项状态与输出按序 |
@@ -162,14 +182,14 @@
 | 问题 | 正反例与验收条件 | 浏览器场景入口 | 基线截图和回执键 | 提交 | 当前结论 |
 | --- | --- | --- | --- | --- | --- |
 | N01 | 输入 A 与消息 B 传值，确认 0、false、空数组和对象，不接收跨人文件 | input、node-chain、schedule、webhook、github-push、github-release | `var-input`、`pred-input` | 77a1ef2、9655c7f、27dbc9a、9d81242 | 变量与预测供值、合成入口、资料分组编辑、取消和重新授权均已验证 |
-| N02 | 证券和问题到回环实际消息与命名结果，删字段定位，错误 Schema 走策略，撤权不出站 | llm、node-chain、knowledge-multi | `var-llm` | 77a1ef2、8648450、9db4dd0 | 结构化首链与迟到建议已验证，多库链单列 |
-| N03 | 多库去重、来源到模型和回复，空命中可解释，任一库越权失败 | knowledge-multi、chat | `var-knowledge-retrieval-v2` | 297a650、ded3e45、44dd68e | 多库授权、记忆过滤、空集和撤回回看通过 |
+| N02 | 证券和问题到回环实际消息与命名结果，删字段定位，错误 Schema 走策略，撤权不出站 | llm、node-chain、knowledge-multi | `var-llm` | 77a1ef2、8648450、9db4dd0、0ac4e9f、526b5c8 | 结构化首链、多库链、命名出口、同名卡、版本和迟到结果已验证 |
+| N03 | 多库去重、来源到模型和回复，空命中可解释，任一库越权失败 | knowledge-multi、chat | `var-knowledge-retrieval-v2` | 297a650、ded3e45、44dd68e、8b0bdd9 | 多库授权、记忆过滤、空集、撤回与只含引用编号的旧记录已验证 |
 | N04 | 单库文本及预测截止前后各跑，撤权与无结果分开，核对引用版本 | knowledge-single、knowledge-time | `var-knowledge`、`pred-knowledge` | e3a1e8f、297a650、2d016bd | 两种流程已验，时间窗说明与资料不可用分开。预测侧见 58、knowledge-time |
 | N05 | 两段回复按模板有序，失败重试无重复消息，自动触发拒绝 | llm、chat、knowledge-multi | `var-answer` | 9483fbe、06f3859 | 连续回复、单步隔离、重复提交与恢复已验证 |
 | N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | human-output、node-chain | `var-output` | b233f73、9483fbe、06f3859、2e27228 | 具名行、类型默认、继续执行和多输出已验证 |
 | N07 | 工具失败、上限、取消、撤权，核对模型收到的资料及实际调用次数 | agent、prediction-agent、joint-review | `var-analysis`、`pred-analysis` | 3ce2a81、8faa078、6bd4877 | 通用策略、主分析、实际模型、并行委派和只读重放通过 |
-| N08 | 两类加未命中各运行，改名和重排后核对每条连线与新旧运行 | classifier、upgrade | `var-classifier` | 3e1fda7、c6c94e6、38e51c3 | 模型与关键词、出口排序、默认和回放通过 |
-| N09 | 数值与文本误比拒绝。重排前后双命中、单命中与默认，查冻结图 | branch、input、revisions | `var-branch` | 3e1fda7、c6c94e6、38e51c3 | 类型、短路、重排及聚合来源通过 |
+| N08 | 两类加未命中各运行，改名和重排后核对每条连线与新旧运行 | classifier、upgrade | `var-classifier` | 3e1fda7、c6c94e6、38e51c3、8664c44、bdaf1a8 | 未声明策略的旧版导入继续按关键词。显式模型、重排、旧图首屏及出口与回放通过 |
+| N09 | 数值与文本误比拒绝。重排前后双命中、单命中与默认，查冻结图 | branch、input、revisions | `var-branch` | 3e1fda7、c6c94e6、38e51c3、16bbede、e23179d | 类型、短路、可见范围、重排、默认出口、互斥汇合及旧版本已验 |
 | N10 | 同一运行通过、退回、过期分别核对，重启和重复提交不重做，越权拒绝 | human-output、joint-review | `var-human` | 3e1fda7、c6c94e6、38e51c3 | 通过、退回、计时及旧动作隔离已验 |
 | N11 | 空列表、部分失败、并发保序、取消，重开不丢子图，项结果进入汇总 | repeat、subgraph、subgraph-default | `var-iteration` | 76af5e9、0c8cb4c、38e51c3 | 子图草稿、顺序、失败项与汇总已验 |
 | N12 | 正常达标、上限、退出标记、跨图引用与取消，查逐轮结果 | repeat、subgraph、subgraph-default | `var-loop` | f8ce78e、0c8cb4c、38e51c3 | 初始化、退出、上限、取消和回放已验 |
@@ -190,7 +210,7 @@
 | N27 | 同源序列更换渲染器后成图，缺序列和非法时点分别处理 | prediction-panels、prediction-analysis | `pred-chart` | 0263556、b0ad24f、6bd4877、9d81242 | 三组分项校验，条形与折线、空结果、区间、缩放和原件对照已验 |
 | N28 | 核对三个渲染器与上游引用，坏输入拒绝，历史导出后调用数不变 | prediction-analysis、workflow-replay、prediction-panels | `pred-report` | c9c0e56、896fc4b、b0ad24f、97f0d72 | 三类报告布局及原件校验、历史重建标记、变更阻断与复核一致性已验 |
 | N29 | 仅训练样例也受合成策略约束，未授权、重复和单步均无外发，模拟文件一次 | stock-research、prediction-review | `var-delivery`、`pred-delivery` | 1a0496e、c9c0e56、7d97187、3ad1d3f | 预测和回答分别走授权链。单步、撤回、重复与部分投递已验，仅本地模拟 |
-| N30 | 临时只读库与任务库分别运行，上限与空集，非法语句或越权拒绝 | prediction-panels | `pred-database` | c946b55、d43524a、4b979d6 | node-database 已验两种来源、计数、空集、路径遮蔽、内部库拒绝和重放 |
+| N30 | 临时只读库与任务库分别运行，上限与空集，非法语句或越权拒绝 | prediction-panels | `pred-database` | c946b55、d43524a、4b979d6、c92ded9 | 两类来源、计数、空集和路径遮蔽通过。延迟任务快照与报告原件在 node-database 已核对 |
 | N31 | 有效中位数与百分点差，跨期、同业不足、重复和晚披露场景，重开引用一致 | library、upgrade | `var-industry` | 7e3ce0b、06ba568 | node-samples 已验旧表、晚披露、截止不一致、排除详情、中位数及样本不足 |
 | N32 | 上涨平盘下跌计数，重复、清单外、日期错、缺报与零有效，重开引用一致 | library、upgrade | `var-market_breadth` | 7e3ce0b、06ba568 | node-samples 已验旧表、错日、复权、缺报、重复、零有效及完整清单 |
 

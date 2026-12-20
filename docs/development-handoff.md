@@ -1,5 +1,11 @@
 # 工作台交接与验收 · 2026-12-19
 
+## 专业节点第 6 批交接 · 2026-12-20
+
+独立克隆 `codex/professional-node-upgrade` 从 `be05a8f` 接续。请保留未合并的本地提交。节点画布和调试主要在 `desktop-workbench.js`，引用与分类表单在 `workflow-node-ui.js`，旧配置转换在 `workflow-node-upgrade.js`。修改模块后运行 `scripts/build_console.py` 并检查预算。旧分类器缺策略时按关键词匹配，新建仍可用模型。复制和升级不要改动来源图、冻结任务和触发器绑定。
+
+读取运行记录使用 `events?after=…&snapshot=1`。满页继续读，末页带同一读事务的公开任务。回归入口为 `test_workflow_run_snapshot`、`test_workflow_knowledge_guards`、`test_workflow_node_legacy`、`canvas-polling`、`node-database`。重点检查终态到达前不回显旧报告，迟到建议不覆盖手改内容。另见[分批复测与截图键](professional-node-acceptance.md)。市场大厅浏览器夹具固定在 20440，避开本机 8767、8768。
+
 ## 专业节点第 5 批交接 · 2026-12-20
 
 独立分支 `codex/professional-node-upgrade`。资料分组编辑在 `prediction-material.js`，原文定位、预检、运行回执和系统角色布局在 `workflow-prediction.js`。通过 `scripts/build_console.py` 重建。公开任务图和回放均不返回本机 SQLite 路径，有权编辑的原配置仍由版本接口读取。注意可读文件没有正文要走业务分支，812e42a 修复过一次回归。

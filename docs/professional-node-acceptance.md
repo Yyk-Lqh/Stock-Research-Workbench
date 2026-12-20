@@ -1,5 +1,32 @@
 # 专业工作流节点专项验收
 
+## 第 6 批 · 画布、调试与历史保护 · 2026-12-20
+
+下表路径相对独立克隆的 `.tmp/workflow-browser/`。PNG 省略扩展名，场景目录中的 `result.json` 保留此次核对项，旧失败目录保留用于对照。浏览器均为 gstack /browse 的模拟视口。任务、私有文件、模型和邮件均使用隔离夹具。
+
+| 问题与根因 | 操作与修复结果 | 证据 |
+| --- | --- | --- |
+| 重叠旧卡和系统模板沿用原始坐标，端口测量早于画布显示 | 首次打开在可见区域安排可编辑副本，保留原版本和手调视口。实测撤销重做后 3 卡 2 线的 413 个采样点一致，10 次切换复用原卡。另测命名出口 161 点。预测模板 10 卡 9 边、12 个面板 | 原图 `run-_n7hsow9/upgrade/editor`，撤销偏差 `run-pfei754z/canvas-actions`。修复见 `run-y3bigcdp/upgrade/editor`、`runtime`，`run-gxrg2o23/canvas-actions` 和 `run-y3bigcdp/prediction-panels` |
+| 端口推荐顺序、键盘焦点和用途关键词不一致 | 32 种执行类型和 3 种自动入口共查 100 个词，另查 24 节点上限。命名端口直连、插入模板、选择或取消多出口、框选复制、撤销重做、重开和两次传值，29 项通过。内部引用指向副本，外部来源不被改名 | `run-gxrg2o23/catalog` 与 `node-ports` 的 recommendations、named-ports、through-template、branch-options、copies、reopened |
+| 显示了只有部分路径提供的必填值，提交时却报 VARIABLE_PATH | 必填只选能覆盖目标的来源。设为可选或补默认值后可用。分类与条件的同一条输入在调序前后各跑三条出口，12 次运行、65 项断言。分类和条件连线分别采样 391、397 点。打开详情后整图 69% 调为 65%，手调 73% 保留 | 原问题 `run-51nqo_5w/node-routes`。复测 `run-6v8jfq0f/node-routes` 的 branch-required-refs、branch-partial-ref、classifier-keyword-error、classifier-history |
+| 旧分类器未写策略，导入时会从本地匹配改成模型调用 | 复现见 `.tmp/np-keyword-red.log`。恢复默认关键词并保持原说明。确认改为模型时才生成可审阅的建议。取消、显式切换、原版未改、可用视觉与不可用模型分别验证。升级草稿先产生修改标记又挡住首帧适配，已另行复测全部三卡 | `run-zhuumbqc/classifier/legacy-keyword` 对照 `run-b0fpn9v7/classifier/legacy-keyword`、controls。Python 3.11 与 3.13 各 45 项见 `.tmp/np-six-classifier-*.log` |
+| 同名卡、模式与版本切换期间仍有编辑窗口和旧请求 | 33 项通过，涵盖两套同名配置、7 次延迟生成、光标、选择方向、Escape、撤权与重新可用、普通模式和另一身份、新旧版本结果倒序返回。核对任务 `fcb95b2501fc4fd4939b38cacf4bead9` 和 `a124fc3cbe5b4cb586365099a99cc719`。另有 22 项草稿保护，模拟存储拒绝后仍能恢复 | `run-gxrg2o23/node-editing` 的 twin-picker、source-location、disabled-draft、owner-restored、previous-version、current-version，`draft-safety` 的 import-result、quota-denied、draft-restored |
+| 调试前看不到上游范围，手填 JSON 易丢失类型 | 预测报告单步列出 8 个上游，归档标为跳过，不含下游投递。变量节点填写测试输入，核对 0、false、未提供项、文件和文件列表，取消不建任务。多回复和多输出场景 45 项，3 次运行 | `run-y3bigcdp/prediction-panels/debug-scope`、`node-returns/debug-input`、`debug-preview`、`zero-and-false` 及 `data/debug-files` |
+| 旧卡没有执行器，旧流程的步骤标记不能作为授权依据 | model、trained、review、custom、未知卡均以草稿保存。浏览器导入并重开这五类，实点替换未知卡。每类的拒绝执行、另存、重开与历史隔离分别由 `test_workflow_node_legacy.py` 验证。升级另测旧代码、模板、容器、人工状态和已绑定版本 | `run-y3bigcdp/migration` 的 before-reload、passed 及 `upgrade` 的 directory、editor、runtime、replay。联合演练 60、61 |
+| 报告步骤完成时，较早的任务请求还没有产物 | `run-y3bigcdp/node-database/empty-file-result` 与 failed 相隔一次刷新。改为同一读事务返回增量尾页和任务。实测 101 项检查、5 次整图和 1 次单步，推迟终态时不能读取前一次报告，0 条进入本次原件。另验等待人工时游标 0、100、200、300、316、316，整个场景 11 页中 5 个尾页带任务，额外详情读取 0 次，完成后不再轮询 | `run-betolba5/node-database` 的 bounded-count、empty-file-result、empty-report、debug、replay，`run-betolba5/canvas-polling`。双版本各 17 项见 `.tmp/np-snapshot-filter-*.log`，含在任务读取与事件读取间真实提交一次 SQLite 写入 |
+
+### 双主题页面验收
+
+`run-gxrg2o23/node-views` 的任务 `baacf05ab6bd4f68b4df4b711b4e76b5` 已完成。在 1920×1080、1600×1000、1440×900、1366×768、1280×720、1024×768、768×1024、430×932、390×844、375×812，深浅各测画布、节点库、输入、LLM、分支、迭代、调试和运行详情，共 160 种组合。逐项检查相应控件、首末行、焦点和几何边界。查看本机截图时发现 375 像素的长名溢出和中等宽度下节点库挡住起点，已将命中检查纳入回归。对照 `run-trvev3kq/node-views`、`run-qmpx48hd/node-views/library-light-1280x720` 与 `run-gxrg2o23/node-views/library-light-1280x720`、`branch-dark-768x1024`、`llm-dark-375x812`。窄屏允许抽屉覆盖画布，检查关闭、返回和再次选择。不代表真机或读屏器认证。
+
+复跑时使用本地隔离 Python 和 gstack /browse。主工作台端口不作为浏览器夹具，市场大厅验收已迁至 20440。
+
+```powershell
+& $p scripts/run_workflow_browser.py --browse $B --case canvas-actions --case catalog --case node-ports --case node-views
+& $p scripts/run_workflow_browser.py --browse $B --case node-editing --case node-routes --case migration --case upgrade --case classifier
+& $p scripts/run_workflow_browser.py --browse $B --case canvas-polling --case node-database --case prediction-panels
+```
+
 ## 第 5 批 · 2026-12-20
 
 路径以独立克隆的 `.tmp/workflow-browser/` 为根。每个场景的 `result.json` 含断言和运行摘要，截图为同目录的 PNG。均用 gstack /browse 访问隔离服务，使用临时训练版本、合成资料、本机 MCP、回环模型与文件邮件。视口尺寸由浏览器模拟。
