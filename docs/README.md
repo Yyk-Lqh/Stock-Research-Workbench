@@ -1,5 +1,9 @@
 # Documentation / 文档索引
 
+## 2026-12-20 专业节点开发
+
+[节点矩阵](professional-node-matrix.md)按 32 种执行类型对照入口、端口和边界。[实施计划](professional-node-plan.md)列出十条业务链。[实测记录](professional-node-acceptance.md)列出本地运行与截图。使用方法见[专业工作流](professional-workflow.md)。
+
 ## 2026-12-19 本机开发与验证
 
 [个人预测复盘与到期评价](workbench-48-forecast-review.md) · [历史时点与行业成分](workbench-44-offline-data.md) · [联合演练](workbench-51.md) · [本地发布检查](workbench-52.md)

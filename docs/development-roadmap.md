@@ -1,5 +1,11 @@
 # 股票研究工作台开发路线与能力矩阵
 
+## 专业节点专项 · 2026-12-20
+
+在 `codex/professional-node-upgrade` 以 32 种节点为范围。第 1 批已验证手动输入、结构化模型与命名输出，补齐端口绑定、复制、版本回看和草稿保护。T1–3 仅用合成触发。余项按[逐节点矩阵](professional-node-matrix.md)和[实施计划](professional-node-plan.md)推进，实测见[节点验收](professional-node-acceptance.md)。
+
+## 此前的第二轮工作
+
 2026-12-19 · 本地分支 `codex/forecast-review-center` · [验收与后续交接](development-handoff.md)
 
 ## 第二轮深化 · 从 1b7fd5e 继续

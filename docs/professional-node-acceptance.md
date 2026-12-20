@@ -1,5 +1,20 @@
 # 专业工作流节点专项验收
 
+## 第 1 批 · 入口与结构化输出 · 2026-12-20
+
+本轮独立克隆的证据根目录为 `.tmp/workflow-browser/`。每个场景有 result.json、夹具日志与截图。不在仓库中保存运行文件。已通过 gstack /browse 查看首链、错误定位、端口、草稿、迟到响应与入口截图，包括 `.tmp/np-view-dapsh04t/entries` 和 `.tmp/np-view-c00kuavp/ports`。
+
+| 问题、入口与预期 | 实际核验 | 证据目录与文件 |
+| --- | --- | --- |
+| 新建空画布，用户输入 → LLM → 输出。消息引用证券和研究问题，模型声明文本、数值和布尔字段 | 刷新重开后发出 3 次匹配的回环请求。2 次成功，0 和 false 保持类型。1 次返回错误类型，WORKFLOW_MODEL_SCHEMA 阻止下游。停用模型无法通过校验 | run-ryldylrw/node-chain，messages.png、model-schema.png、model-observations.json、output-runtime.png、type-error.png |
+| 编辑入口，把 question 改为 inquiry | 先显示引用影响。按诊断返回 messages.1，重新选变量并保存新版本，再次运行成功。历史冻结图和事件不变 | 同目录 broken-reference.png、located-message.png、repaired-runtime.png、frozen-run.png、history.png |
+| 同名模型、切换模式和身份，故意让模型建议晚于表单变更 | 28 项通过。两条路径分别返回结论甲和结论乙，stock 为 SYN.A。6 次延时建议不能覆盖新的草稿，展开编辑器保留光标与选区 | run-ryldylrw/node-editing，twin-picker.png、source-location.png、twin-output.png、owner-restored.png |
+| 多个输出入口叠在一起，value 误读消息，复制组覆盖原图 | 25 项通过，2 次实跑。命名入口分行，显式 value 传 0，旧线仍传正文。插入模板保持数据，插入分支先选择出口。修正高度后原图与副本 8 个数据口均可命中。保存重开保持端点、字段和模板引用 | 复现 run-w7n0x4gu/node-ports/copies.png。通过 run-suv96o2a/node-ports 与 run-ryldylrw/node-ports，through-template.png、branch-options.png、copies.png、reopened.png |
+| 导入自称系统的自定义图、本机配额失败，业务键和凭据草稿 | 22 项通过。只运行导入的两个节点。保留嵌套 headers、environment、token_count、0 和 false。疑似凭据不落盘不提交。恢复写入后刷新仍可编辑。替换画布支持表单撤销 | run-w1rg_alp/draft-safety，import-validation.png、import-result.png、quota-denied.png、draft-restored.png |
+| 手动、每日定时、Webhook、GitHub 推送与发布 | 仅本机隔离目录和模拟事件，按实际保存版本验证输出和入口时间线。自动入口仍需独立配置和启用 | run-ryldylrw 下 input、schedule、webhook、github-push、github-release 的 timeline.png 与 result.json |
+
+分组复跑 `run-ryldylrw` 14 个场景通过。凭据修补后 `run-w1rg_alp` 的 node-chain、node-ports、draft-safety、migration、http 5 个通过。浏览器拖动使用真实 DOM 上的 PointerEvent，结合中心命中、实际连线和输出验证。键盘使用 gstack。Python 3.11.15 和 3.13.9 分别运行 test_workflow_literals、test_workflow_tool_contract、test_workflow_mapping 共 33 项通过，5 个 test_workflow*.cjs 通过。不同批次的重复场景不累计。性能以第 0 批为对照，完成共用面板改造后复测。
+
 [能力矩阵](professional-node-matrix.md) · [实施计划](professional-node-plan.md) · [专业工作流](professional-workflow.md)
 
 ## 第 0 批 · 2026-12-20 修改前

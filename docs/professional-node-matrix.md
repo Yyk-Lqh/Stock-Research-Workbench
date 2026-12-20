@@ -161,12 +161,12 @@
 
 | 问题 | 正反例与验收条件 | 浏览器场景入口 | 基线截图和回执键 | 提交 | 当前结论 |
 | --- | --- | --- | --- | --- | --- |
-| N01 | 输入 A 与消息 B 传值，确认 0、false、空数组和对象，不接收跨人文件 | input、node-chain、schedule、webhook、github-push、github-release | `var-input`、`pred-input` | 待记 | 已查基线，待专项验证 |
-| N02 | 证券和问题到回环实际消息与命名结果，删字段定位，错误 Schema 走策略，撤权不出站 | llm、node-chain、knowledge-multi | `var-llm` | 待记 | 已查基线，待专项验证 |
+| N01 | 输入 A 与消息 B 传值，确认 0、false、空数组和对象，不接收跨人文件 | input、node-chain、schedule、webhook、github-push、github-release | `var-input`、`pred-input` | 77a1ef2、9655c7f、27dbc9a | 手动与触发入口、业务默认值已验证，预测入口另验 |
+| N02 | 证券和问题到回环实际消息与命名结果，删字段定位，错误 Schema 走策略，撤权不出站 | llm、node-chain、knowledge-multi | `var-llm` | 77a1ef2、8648450、9db4dd0 | 结构化首链与迟到建议已验证，多库链单列 |
 | N03 | 多库去重、来源到模型和回复，空命中可解释，任一库越权失败 | knowledge-multi、chat | `var-knowledge-retrieval-v2` | 待记 | 已查基线，待专项验证 |
 | N04 | 单库文本及预测截止前后各跑，撤权与无结果分开，核对引用版本 | knowledge-single、knowledge-time | `var-knowledge`、`pred-knowledge` | 待记 | 已查基线，待专项验证 |
 | N05 | 两段回复按模板有序，失败重试无重复消息，自动触发拒绝 | llm、chat、knowledge-multi | `var-answer` | 待记 | 已查基线，待专项验证 |
-| N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | human-output、node-chain | `var-output` | 待记 | 已查基线，待专项验证 |
+| N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | human-output、node-chain | `var-output` | b233f73、9655c7f、2bdbfaf | 命名端口与修复后重开已验证，继续执行另验 |
 | N07 | 工具失败、上限、取消、撤权，核对模型收到的资料及实际调用次数 | agent、prediction-agent、joint-review | `var-analysis`、`pred-analysis` | 待记 | 已查基线，待专项验证 |
 | N08 | 两类加未命中各运行，改名和重排后核对每条连线与新旧运行 | classifier、upgrade | `var-classifier` | 待记 | 已查基线，待专项验证 |
 | N09 | 数值与文本误比拒绝。重排前后双命中、单命中与默认，查冻结图 | branch、input、revisions | `var-branch` | 待记 | 已查基线，待专项验证 |

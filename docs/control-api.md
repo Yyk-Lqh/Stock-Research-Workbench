@@ -1,5 +1,13 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 专业节点图 v2 · 2026-12-20
+
+`POST /api/workflows/validate` 按当前模式校验。保存定义用 `/api/workflows/definitions`，更新时保留 base_revision。结构合法的语义缺失项可随 draft 和 draft_edits 进入目录，存在问题时不能执行。未完成节点同样检查默认值、参数和局部子图里的凭据。字段错误返回 issues，包含可确定的 node、field 或 edge_index 等定位信息。导入的图作为自定义副本处理。
+
+输入节点旧连线省略 field 且 output 为 value 时取 message。需要把名为 value 的声明字段接到下游时显式传 `"field":"value"`。依赖边与命名参数映射分别判断。输出 source 或 template 的定位分别为 fields.i.source 和 fields.i.template。可选、默认值、0、false 和显式 JSON null 按声明的类型区分。详见[业务复测](professional-node-acceptance.md)。
+
+## 运行记录
+
 两种保存版运行详情均会返回 [trace](workbench-37.md)。它是按首次步骤排序的节点数组，无顺序证据的节点排在末尾。id 与 state 对应历史节点。parents 为经图校验的实际来源，null 表示缺少可核实记录，空数组表示记录明确为空。calls、call 分别是可见终态调用数及最近事件编号字符串。retries 只统计工具及 HTTP 的后续尝试，models、tokens、duration_ms、code、shape 分别为关联模型记录数、用量、步骤耗时、错误码和摘要顶层类型计数。未知量可能为 null 或省略。调用编号不能单独作为访问凭证。
 
 工具接口的增量契约见[工具开发与接入](plugin-development.md)。`GET /api/workflows/tools/mcp` 兼容原有字段，新增 `definitions`。`GET /api/memory/tools/{binding}/history` 返回当前身份和模式下的近期调用摘要。绑定标识按单个路径段编码，专业模式发送 `X-Analysis-Mode: professional`。

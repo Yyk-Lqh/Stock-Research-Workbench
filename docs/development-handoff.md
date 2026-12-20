@@ -1,5 +1,11 @@
 # 工作台交接与验收 · 2026-12-19
 
+## 2026-12-20 专业节点接续
+
+当前开发位于独立克隆的 `codex/professional-node-upgrade`。基线 be05a8f，计划 aff1b8a，首链与草稿 07503dd、77a1ef2、8648450、b233f73、9db4dd0，端口与复制 9655c7f、2bdbfaf，业务值保护 27dbc9a。[回执和复跑范围](professional-node-acceptance.md)按场景分组。继续用隔离服务，保留原开发环境。目录恢复新版本、显示上次运行和启用触发绑定是独立操作。
+
+## 上一轮基线
+
 已用 git ls-remote 核实 GitHub main 为 `1b7fd5eca3e1ef6559c07858f7e55552d705d1d7`。此前从 f86def3 快进合并普通模式的 27 笔提交，[对应 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/50434547048) 七项成功。本轮在独立克隆 .tmp/workbench-37 的 codex/forecast-review-center 分支本地开发，未推送或部署。原工作区保留历史修改，正式服务 8767 不参与测试。
 
 [阶段索引](README.md) · [路线与来源](development-roadmap.md) · [执行链](workbench-37.md) · [运行调试](workbench-38.md) · [业务回执](workbench-51.md) · [发布前限制](workbench-52.md)
