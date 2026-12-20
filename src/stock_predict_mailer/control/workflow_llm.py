@@ -373,7 +373,7 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
             messages=[dict(item) for item in messages] if messages is not None else None,
             schema=cfg.get("schema"), rich=True, separate=cfg.get("separate_reasoning", False),
             stream=cfg.get("stream", False), retry={"count": 0} if fallback else cfg.get("retry"), attachments=files,
-            reply_preview=reply_preview,
+            reply_preview=reply_preview, **workflow_knowledge.send_options(scope),
         )
         return to_output(cfg, response, key), response
 

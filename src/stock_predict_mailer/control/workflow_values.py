@@ -1158,6 +1158,7 @@ async def classify(engine, config, text, request, values, settings, budget, spec
     response = await engine.models.workflow_generate(
         model, json_text({"text": text}), "json", settings, budget, key, system=system, model_source=source,
         mock_json={"selected": categories[0]["id"]}, rich=True, overrides=config.get("parameters"), attachments=attachments,
+        **workflow_knowledge.send_options(values),
     )
     try:
         answer = decode(response["text"].encode())
@@ -1190,7 +1191,7 @@ async def extract_with_model(engine, config, source, request, values, settings, 
     prompt = json_text({"text": source})
     if not {"diagnostics", "inference", "vision", "memory_turns", "parameters"} & config.keys():
         parsed = await engine.models.workflow_generate(model, prompt, "json", settings, budget, key, system=system,
-                                                       model_source=model_origin, mock_json={})
+                                                       model_source=model_origin, mock_json={}, **workflow_knowledge.send_options(values))
         return parsed, response_usage({})
     options = {}
     if config.get("vision"):
@@ -1218,6 +1219,7 @@ async def extract_with_model(engine, config, source, request, values, settings, 
     response = await engine.models.workflow_generate(
         model, prompt, "text" if tool else "json", settings, budget, key, system=system,
         model_source=model_origin, mock_json={}, rich=True, overrides=config.get("parameters"), **options,
+        **workflow_knowledge.send_options(values),
     )
     try:
         if tool:
@@ -1423,7 +1425,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
                 expected = [{k: field[k] for k in ("name", "type", "required", "description") if k in field}
                             for field in cfg["fields"]]
                 content += "\nReturn only a JSON object matching these fields: " + json_text(expected)
-            options = {"model_source": source}
+            options = {"model_source": source, **workflow_knowledge.send_options(values)}
             content = await engine.models.workflow_generate(model, content, cfg["format"], settings, budget, key, **options)
             if "fields" in cfg:
                 if not isinstance(content, dict):

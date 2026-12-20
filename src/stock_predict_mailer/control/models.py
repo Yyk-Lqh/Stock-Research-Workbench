@@ -437,7 +437,7 @@ class ModelAdapter:
                                 overrides=None, system="", assistant="", context=None, model_source=None, mock_json=None,
                                 messages=None, schema=None, rich=False, separate=False, stream=False, retry=None,
                                 attachments=(), tool_definitions=None, tool_choice=None, reply_preview=None,
-                                recover_truncated_json=False):
+                                recover_truncated_json=False, before_send=None):
         profile = self.profile(pid, settings)
         context_text = json.dumps(context, ensure_ascii=False) if context else ""
         if sum(len(part.encode()) for part in (prompt, system, assistant, context_text)) > 12_000:
@@ -487,6 +487,8 @@ class ModelAdapter:
             user = next(item for item in reversed(messages) if item["role"] == "user")
             user["content"] = [{"type": "text", "text": user["content"]}, *attachments]
         if profile["provider"] == "mock":
+            if before_send:
+                await before_send()
             budget.reserve()
             if budget.progress:
                 budget.progress.emit("model", step=step, label="使用 Mock 模型", temperature=temp, attempt=1, **details)
@@ -504,12 +506,12 @@ class ModelAdapter:
                                       step=step, params=params, details=details, rich=rich, separate=separate, stream=stream,
                                       retry=retry, has_attachments=bool(attachments), tool_definitions=tool_definitions,
                                       tool_choice=tool_choice, reply_preview=reply_preview, diagnostic_stream=diagnostic_stream,
-                                      recover_truncated_json=recover_truncated_json)
+                                      recover_truncated_json=recover_truncated_json, before_send=before_send)
 
     async def _completion(self, profile, messages, temp, settings, budget, role, output_format, *,
                           step=None, params=None, details=None, rich=False, separate=False, stream=False, retry=None,
                           has_attachments=False, tool_definitions=None, tool_choice=None, reply_preview=None,
-                          diagnostic_stream=True, recover_truncated_json=False):
+                          diagnostic_stream=True, recover_truncated_json=False, before_send=None):
         local = profile["provider"] == "ollama"
         secret = "" if local else self.store.secret("models", profile["id"]).get("api_key", "")
         if not local and not secret:
@@ -554,6 +556,8 @@ class ModelAdapter:
                 raise ServiceError("INPUT_TOO_LARGE", "模型输入超过本地预算上限")
             out_limit = payload[limit_key]
             reserve = completion_reserve(pricing, raw_size, out_limit)
+            if before_send:
+                await before_send()
             budget.reserve(reserve)
             began = time.monotonic()
             number += 1

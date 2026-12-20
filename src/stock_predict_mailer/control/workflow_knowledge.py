@@ -100,30 +100,104 @@ async def model_context(knowledge, owner, hits, budget, key, reference):
     return selected
 
 
-async def model_scope(engine, request, values, budget, spec, key, kind, config):
-    """Recheck direct retrieval references before rendering any model message."""
-    from .workflow_values import KNOWLEDGE_KINDS, reference_requirements, resolve
+def _model_sources(graph, key, kind, config, values):
+    """Follow variable bindings only. An ordering edge alone carries no data."""
+    from .workflow_values import (
+        KNOWLEDGE_KINDS,
+        edge_reference,
+        explicit_variable_source,
+        input_ports,
+        reference_requirements,
+    )
 
-    sources = {node["id"] for node in spec.get("graph", {}).get("nodes", ())
-               if node["data"]["type"] in KNOWLEDGE_KINDS}
-    dedicated = config.get("context")
-    if not sources and not dedicated:
-        return values, None
+    nodes = {node["id"]: node["data"] for node in graph.get("nodes", ())}
+    references, derived = {}, set()
+    if dedicated := config.get("context"):
+        references[dedicated.partition(".")[0]] = dedicated
+    if not any(node["type"] in KNOWLEDGE_KINDS for node in nodes.values()):
+        return references, derived
+    nodes[key] = {"type": kind, "config": config}
+    bindings = {}
+    for edge in graph.get("edges", ()):
+        if port := edge.get("input"):
+            bindings.setdefault(edge["target"], []).append((port, edge))
+
+    def inputs(name):
+        node = nodes[name]
+        ports = {} if explicit_variable_source(node) else input_ports(node)
+        bound = set()
+        for port, edge in bindings.get(name, ()):
+            if port in ports:
+                bound.add(port)
+                yield edge_reference(nodes[edge["source"]], edge)
+        yield from (ref for ref, _ in reference_requirements(node, bound, name))
+
     # A pause round-trips values through JSON, so identify aliases by their
     # producing node and port, never by object identity or by payload shape.
-    references = {}
-    if dedicated:
-        references[dedicated.partition(".")[0]] = dedicated
-    for ref, _ in reference_requirements({"type": kind, "config": config}, {}, key):
-        if ref and ref in values:
+    pending, visited = [key], set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        for ref in inputs(name):
+            if not ref or ref not in values:
+                continue
             source, _, port = ref.partition(".")
-            if source in sources and port in ("hits", "result"):
+            if source not in nodes:
+                continue
+            if nodes[source]["type"] in KNOWLEDGE_KINDS and port in ("hits", "result"):
                 references.setdefault(source, ref)
-    scope, context = dict(values), None
+                if name != key:
+                    derived.add(source)
+            else:
+                pending.append(source)
+    return references, derived
+
+
+def _changed(key, ref):
+    from .workflow_values import error
+
+    error(key, f"知识来源 {ref} 已失效，无法安全发送已生成的内容，请重新检索", "FORBIDDEN", field=ref)
+
+
+class _ModelScope(dict):
+    """Keep the send check local to this render, outside the serializable variables."""
+
+    def __init__(self, values, knowledge, owner, key):
+        super().__init__(values)
+        self.knowledge, self.owner, self.key = knowledge, owner, key
+        self.checked = {}
+
+    async def before_send(self):
+        for ref, hits in self.checked.items():
+            if len(await asyncio.to_thread(_available_context, self.knowledge, self.owner, hits)) != len(hits):
+                _changed(self.key, ref)
+
+
+def send_options(scope):
+    return {"before_send": scope.before_send} if isinstance(scope, _ModelScope) and scope.checked else {}
+
+
+async def model_scope(engine, request, values, budget, spec, key, kind, config):
+    """Recheck retrieval references before rendering any model message."""
+    from .workflow_values import resolve
+
+    references, derived = _model_sources(spec.get("graph", {}), key, kind, config, values)
+    if not references:
+        return values, None
+    scope = _ModelScope(values, engine.knowledge, request["_knowledge_owner"], key)
+    context = None
     for source, ref in references.items():
         hits = resolve(values, ref, key)
         selected = await model_context(engine.knowledge, request["_knowledge_owner"], hits, budget, key, ref)
-        if ref == dedicated:
+        if source in derived and len(selected) != len(hits):
+            # A template or calculation may have copied an excerpt. We cannot
+            # safely regenerate or remove it from an arbitrary transformed value.
+            _changed(key, ref)
+        if selected:
+            scope.checked[ref] = selected
+        if ref == config.get("context"):
             context = selected
             selected = "[See the separately supplied knowledge excerpts.]"
         for port in ("hits", "result"):

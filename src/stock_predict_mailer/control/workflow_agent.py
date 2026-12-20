@@ -287,7 +287,7 @@ async def execute(engine, config, request, values, settings, budget, spec, key, 
     elif config["format"] == "json":
         system += "\nThe final answer must be a JSON object."
     options = {"model_source": source, "overrides": config.get("parameters"), "context": context, "attachments": files,
-               "rich": True, "reply_preview": reply_preview}
+               "rich": True, "reply_preview": reply_preview, **workflow_knowledge.send_options(scope)}
     if strategy == "fixed":
         start_cost = record_strategy(budget, key, config, tools, query, system, model)
         evidence, records = [], []
