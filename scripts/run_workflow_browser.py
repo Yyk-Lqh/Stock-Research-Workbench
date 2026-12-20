@@ -568,7 +568,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", scenario.prepare)
 
     def launch_checks():
-        if scenario.name in ("prediction-panels", "prediction-analysis", "upgrade", "canvas-actions", "node-routes"):
+        if scenario.name in ("prediction-panels", "prediction-analysis", "upgrade", "canvas-actions", "node-routes", "node-editing"):
             browser("eval", "tests/browser_workflow_geometry.js")
         browser("eval", "tests/" + script)
 

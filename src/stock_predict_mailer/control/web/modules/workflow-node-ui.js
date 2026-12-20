@@ -387,9 +387,11 @@ window.WorkflowNodeUI = (() => {
       return [];
     }
     if(kind==='input') return [...(cfg.schedule?[`每日 ${cfg.schedule.time} · ${cfg.schedule.timezone}`]:[]),
+      ...(cfg.webhook?['Webhook · 触发消息']:[]),
       ...(cfg.integration?[cfg.integration.repository || '待配置 · 仓库',githubEvents[cfg.integration.event || 'push']] : []),
       ...(configRows(cfg.fields).length?[
-        `${cfg.fields.length} 个字段 · ${configRows(cfg.fields).filter(item=>item.required).length} 项必填`]:[])];
+        `${cfg.fields.length} 个字段 · ${configRows(cfg.fields).filter(item=>item.required).length} 项必填`]:
+        entryKind(cfg)==='manual'?['对话消息 · message']:[])];
     if(branched(kind)) return [...(kind==='classifier'?[cfg.strategy==='model'?model(cfg.model):'关键词匹配']:[]),
       ...(!cfg.source?['待配置 · 上游变量']:[]),...(!cfg.cases?.length?['待配置 · 添加出口']:[])];
     if(kind==='llm'||kind==='analysis') return [model(cfg.model),

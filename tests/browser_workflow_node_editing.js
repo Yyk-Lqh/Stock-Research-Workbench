@@ -361,6 +361,7 @@
     await hold(prompt.run,'text',async()=>{
       await use(second);
       check(!prompt.dialog.open&&message().value.endsWith('第二版本'),'换版本后关闭旧提示词窗口，显示同名节点的新配置');
+      qa.versionGeometry=checkWorkflowGeometry('切换到新版本立即选中节点',{fit:true});
     });
     check(!prompt.result.value&&!draft('alpha')&&message().value.endsWith('第二版本'),'迟到的旧版本生成结果未写入新配置');
     if(prompt.dialog.open)prompt.dialog.close();

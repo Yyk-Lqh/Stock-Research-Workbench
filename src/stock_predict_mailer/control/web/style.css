@@ -3156,7 +3156,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-node[data-variant="agent"] > .in[data-port="source"] { top: 68%; }
 #desktop-focus .desktop-flow-node[data-variant="agent"] > .in[data-port="source"]:not(.connected) { opacity: 0; }
 #desktop-focus .desktop-flow-node[data-variant="agent"]:is(:hover,.selected,:focus-within) > .in[data-port="source"] { opacity: 1; }
-#desktop-focus .desktop-flow-node[data-variant="agent"] .workflow-llm-card-outlets:not(:hover):not(:focus-within) .desktop-flow-port:not(.connected) { opacity: 0; }
 .workflow-agent-tool-icon {
   display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px;
   border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: #155eef;

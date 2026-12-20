@@ -180,8 +180,22 @@
       $('desktop-workflow-redo').click();
       checkWorkflowGeometry('重做移动后');
       assert(line().getAttribute('d').includes(' C '),'重做未恢复直接连线');
+      const named={version:2,nodes:[
+        newNode('input','entry',60,300,{fields:[]}),
+        newNode('llm','research',365,300,{format:'text',messages:[{role:'user',mode:'plain',content:'{{entry.message}}'}]}),
+        newNode('output','reply',705,100,{format:'json',fields:[{name:'summary',type:'text',required:true}]})
+      ],edges:[edge('entry','research'),{...edge('research','reply','text'),input:'summary'}]};
+      DesktopWorkbench.useDefinition({...model,id:'canvas-named',graph:named,draft_edits:[]});
+      WorkflowChat.showCanvas();DesktopWorkbench.fitCanvas();
+      const namedRoute=checkWorkflowGeometry('LLM 底部命名输出到右上字段',{fit:true});
+      assert(card('entry').querySelector('.workflow-card-summary')?.textContent.includes('message'),'未配置附加字段时应显示入口默认消息');
+      const port=card('research').querySelector('.out[data-port="text"].connected');
+      const span=board().querySelector('path[data-source="research"][data-target="reply"]');
+      const start=span.getPointAtLength(0).matrixTransform(span.getScreenCTM());
+      assert(port&&Math.hypot(start.x-center(port).x,start.y-center(port).y)<1,'命名输出连线没有从 text 端口引出');
+      await stage('named');
       window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true,
-        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample,stableSelections:10};
+        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample,namedRoute,stableSelections:10};
       return;
     }
     DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();

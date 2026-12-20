@@ -27,6 +27,10 @@ const ui = window.WorkflowNodeUI;
 const node = (id,type,config,label=id) => ({id,data:{label,type,config}});
 const wire = (source,target,output='value',input='value') => ({source,target,output,input});
 const ports = (type,cfg) => Array.from(ui.inputPorts(node('item',type,cfg),true),port=>port.id);
+for(const [config,expected] of [[{},'预测数据'],[{fields:[]},'message'],[{fields:[],webhook:{}},'Webhook']]){
+  const entry=node('start','input',config);
+  assert.ok(ui.summary(entry,{nodes:[entry]}).join(' ').includes(expected),expected+' 入口摘要与流程不符');
+}
 assert.deepEqual(ports('tool',{arguments:{}}),['value']);
 assert.deepEqual(ports('tool',{bindings:[]}),['value']);
 assert.deepEqual(ports('tool',{binding:'local:test'}),['value','source']);

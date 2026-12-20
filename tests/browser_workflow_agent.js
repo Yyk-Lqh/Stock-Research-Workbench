@@ -129,6 +129,15 @@
     assert(field('tools').querySelector('input:checked'),'Tool selection lost on node save');
     if(!$('workflow-node-library').hidden)$('workflow-library-toggle').click();
     $('desktop-focus').querySelector('[data-viewport-action=fit]').click();
+    const bounds=card(agent).getBoundingClientRect();
+    const anchors=card(agent).querySelectorAll('.in[data-port="source"],.workflow-llm-card-outlets .out');
+    assert(anchors.length>=4,'智能体的参数或输出端口缺失');
+    for(const port of anchors){
+      const rect=port.getBoundingClientRect(), x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+      assert(x>=bounds.left-8 && x<=bounds.right+8 && y>=bounds.top-8 && y<=bounds.bottom+8,
+        port.title+' 端口超出卡片');
+      assert(Number(getComputedStyle(port).opacity)>0 && document.elementFromPoint(x,y)===port,port.title+' 选中后端口不可见或无法点击');
+    }
     await stage('settings');
     const dependencies=()=>document.querySelector('dialog.workflow-issues[open] [data-dependency="ready"]');
     click($('desktop-focus'),'校验流程');

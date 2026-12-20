@@ -10971,9 +10971,11 @@ window.WorkflowNodeUI = (() => {
       return [];
     }
     if(kind==='input') return [...(cfg.schedule?[`每日 ${cfg.schedule.time} · ${cfg.schedule.timezone}`]:[]),
+      ...(cfg.webhook?['Webhook · 触发消息']:[]),
       ...(cfg.integration?[cfg.integration.repository || '待配置 · 仓库',githubEvents[cfg.integration.event || 'push']] : []),
       ...(configRows(cfg.fields).length?[
-        `${cfg.fields.length} 个字段 · ${configRows(cfg.fields).filter(item=>item.required).length} 项必填`]:[])];
+        `${cfg.fields.length} 个字段 · ${configRows(cfg.fields).filter(item=>item.required).length} 项必填`]:
+        entryKind(cfg)==='manual'?['对话消息 · message']:[])];
     if(branched(kind)) return [...(kind==='classifier'?[cfg.strategy==='model'?model(cfg.model):'关键词匹配']:[]),
       ...(!cfg.source?['待配置 · 上游变量']:[]),...(!cfg.cases?.length?['待配置 · 添加出口']:[])];
     if(kind==='llm'||kind==='analysis') return [model(cfg.model),
@@ -15542,8 +15544,8 @@ window.WorkflowCanvasUI = (() => {
   function edgeRouter(boxes){
     const tracks=[];
     return (from,to)=>{
-      if(to.x>from.x && clearSegment(from,to,boxes,from.id,to.id))return null;
-      const a=lead(from,1,boxes), b=lead(to,-1,boxes);
+      if(!from.bottom && to.x>from.x && clearSegment(from,to,boxes,from.id,to.id))return null;
+      const a=from.bottom?from:lead(from,1,boxes), b=lead(to,-1,boxes);
       const left=Math.min(a.x,b.x), right=Math.max(a.x,b.x);
       const candidates=new Set([(a.y+b.y)/2]);
       for(const box of boxes){
@@ -15553,10 +15555,11 @@ window.WorkflowCanvasUI = (() => {
       }
       let best, score=Infinity;
       for(const y of candidates){
+        if(from.bottom && y<a.y+12)continue;
         const run=Math.abs(y-a.y)+Math.abs(y-b.y);
         if(run>=score || Math.min(Math.abs(y-a.y),Math.abs(y-b.y))<10)continue;
         const p={x:a.x,y}, q={x:b.x,y};
-        if(!clearSegment(a,p,boxes) || !clearSegment(q,b,boxes) || !clearSegment(p,q,boxes))continue;
+        if(!clearSegment(a,p,boxes,from.bottom?from.id:undefined) || !clearSegment(q,b,boxes) || !clearSegment(p,q,boxes))continue;
         const shares=tracks.filter(t=>t.left<right && t.right>left && Math.abs(y-t.y)<16);
         const near=boxes.some(box=>box.left<right && box.right>left &&
           (Math.abs(box.top-y)<20 || Math.abs(box.bottom-y)<20));
@@ -18503,7 +18506,7 @@ window.DesktopWorkbench = (() => {
       return port;
     }
     for(const port of NodeUI.inputPorts(node,variables)) {
-      if(port.id==='value')article.append(makePort('in',port));
+      if(port.id==='value' || agent && port.id==='source')article.append(makePort('in',port));
       else if(classifier && port.id==='source'){
         article.querySelector('.workflow-llm-card-model').append(makePort('in',{...port,label:'待分类文本'}));
       }
@@ -18609,12 +18612,14 @@ window.DesktopWorkbench = (() => {
       let offset=box.ports.get(key);
       if(!offset){
         box.bounds??=box.element?.getBoundingClientRect();
-        const port=box.element?.querySelector(`.desktop-flow-port.${direction}[data-port="${CSS.escape(portId)}"]`)?.getBoundingClientRect();
+        const button=box.element?.querySelector(`.desktop-flow-port.${direction}[data-port="${CSS.escape(portId)}"]`);
+        const port=button?.getBoundingClientRect();
         offset=port?.width?{x:local(port.left+port.width/2-box.bounds.left),
-          y:local(port.top+port.height/2-box.bounds.top)}:{x:direction==='out'?box.width:0,y:box.height/2};
+          y:local(port.top+port.height/2-box.bounds.top),
+          bottom:button.parentElement.classList.contains('workflow-llm-card-outlets')}:{x:direction==='out'?box.width:0,y:box.height/2};
         box.ports.set(key,offset);
       }
-      return {id,x:box.left+offset.x,y:box.top+offset.y};
+      return {id,x:box.left+offset.x,y:box.top+offset.y,bottom:offset.bottom};
     }
     return edge=>{
       const from=anchor(edge.source,'out',edge.output), to=anchor(edge.target,'in',edge.input);
@@ -21473,6 +21478,11 @@ window.DesktopWorkbench = (() => {
 
   const fittedViews=new WeakMap();
   function keepCardVisible(id) {
+    // A click can precede the first frame scheduled by useDefinition.
+    // Fit the revision before a selection-induced pan becomes its saved view.
+    if(!hasViewport && definition && !dirty && !showingRun() && !narrowCanvas.matches){
+      fitCanvas();return;
+    }
     const card=nodeElement(id)?.getBoundingClientRect();
     const board=$('desktop-workflow-canvas')?.getBoundingClientRect();
     if(!card || !board?.width)return;
