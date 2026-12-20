@@ -27,6 +27,8 @@
     input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));
   }
   const marker='workflow-draft-safety', fieldName='research_note';
+  const noStorageWarning=()=>!one('[data-draft-warning]')?.checkVisibility()&&
+    !$('desktop-workflow-message').textContent.includes('本机草稿未保存');
   const entry=()=>snap().graph.nodes[0].id;
   const getDraft=()=>snap().edits.find(([id])=>id===entry())?.[1]?.config.fields?.[0];
   const name=()=>one('[data-config-key=fields]',panel());
@@ -150,7 +152,7 @@
     }finally{Storage.prototype.setItem=realSet;}
     set(original(),'"恢复写入后"');
     await wait(()=>JSON.stringify(read()).includes('恢复写入后'),'重新编辑后未恢复写入');
-    verify(!warning()?.checkVisibility(),'存储恢复后不再误报未保存');
+    verify(noStorageWarning(),'存储恢复后告警与画布标题均不再误报未保存');
   }
   (async()=>{
     await wait(()=>memoryKey&&window.WorkflowChat&&$('workflow-canvas-nav'),'控制台未初始化');
@@ -160,6 +162,10 @@
       qa.gaps=saved.gaps;qa.checks=saved.checks;
       await wait(()=>name()&&original(),'刷新后没有恢复未应用表单');
       verify(original().value==='"恢复写入后"'&&name().value===fieldName,'刷新后恢复了最近可写的草稿');
+      verify(noStorageWarning(),'刷新后不再恢复过期的存储错误');
+      const row=original().closest('details');
+      if(!row.open)one('summary',row).click();
+      original().scrollIntoView({block:'center',behavior:'instant'});
       await shot('draft-restored');
       sessionStorage.removeItem(marker);
       assert(!qa.gaps.length,qa.gaps.join('、'));
