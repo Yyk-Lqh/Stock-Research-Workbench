@@ -886,7 +886,7 @@ def explicit_variable_source(node):
     kind, config = node["type"], node["config"]
     if kind == "assign" and config.get("assignments"):
         first = config["assignments"][0]
-        return bool(first.get("source")) or first["operation"] != "overwrite"
+        return bool(first.get("source")) or first["operation"] not in ("overwrite", "append")
     return kind in ("classifier", "document", "extract", "list", *KNOWLEDGE_KINDS) and config.get("source_mode") == "variable"
 
 
@@ -1029,9 +1029,7 @@ def reference_requirements(node, bound, key):
             return [(item["source"], "any") for item in config["entries"]]
         return [] if "sources" in bound else [(ref, config.get("value_type", "any")) for ref in config.get("sources", [])]
     if kind == "assign" and "assignments" in config:
-        return [(item.get("source"), item["value_type"]) for index, item in enumerate(config["assignments"])
-                if item["operation"] in ("overwrite", "append") and
-                (index or item.get("source") or "source" not in bound)]
+        return [(ref, expected) for ref, expected, _ in workflow_session.reference_specs(config, bound)]
     if kind == "loop" and "variables" in config:
         return list(workflow_subgraph.repeat_references(config))
     if "source" in input_ports(node) and ("source" not in bound or explicit_variable_source(node)):
@@ -1066,6 +1064,8 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
                           field=f"assignments.{index}" if "assignments" in config else "name")
         refs = reference_requirements(node, bound.get(key, ()), key)
         located = {"branch": workflow_branch.reference_specs, "list": workflow_list.reference_specs}.get(kind)
+        if kind == "assign" and "assignments" in config:
+            located = workflow_session.reference_specs
         if kind == "loop" and "variables" in config:
             located = workflow_subgraph.reference_specs
         ref_fields = {}
@@ -1081,7 +1081,9 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
         for ref, expected in refs:
             context = kind in ("llm", "analysis") and "context" in config and ref == config["context"]
             if not isinstance(ref, str) or not REFERENCES.fullmatch(ref):
-                error(key, "请选择有效的上游变量", field="context" if context else "sources" if kind == "aggregate" else "source")
+                default = "context" if context else "sources" if kind == "aggregate" else "source"
+                field = ref_fields.get((ref if isinstance(ref, str) else None, expected), default)
+                error(key, "请选择有效的上游变量", field=field)
             source, field = ref.split(".")
             actual = outputs(nodes[source]["data"]).get(field) if source in upstream else None
             location = ("context" if context else "vision" if expected == "attachment" else
@@ -1880,6 +1882,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                       execution={"effort": level, "label": LABELS[level], "limits": budget.limits},
                       steps=[{"id": key, "label": nodes[key]["label"]} for key in order])
         scopes, selected, results, replies = {}, {}, [], []
+    previews = workflow_session.previews(spec, session, resume)
     for index, key in enumerate(order[start:], start):
         budget.check()
         node, links = nodes[key], incoming[key]
@@ -1890,7 +1893,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         values = {ref: value for edge in active for ref, value in scopes[edge["source"]].items()}
         restored = resume is not None and index == start
         details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract", "tool", "analysis") else
-                   summarize(session.mask(values) if session else values)}
+                   summarize(previews.mask(values))}
         # Record the actual input set, including simultaneous arrivals at a join.
         details["active_parents"] = list(dict.fromkeys(edge["source"] for edge in active))
         trace = {"tool_trace": []} if node["type"] == "tool" else {}
@@ -2001,10 +2004,10 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         status = "degraded" if node["type"] == "delivery" and output["receipt"]["status"] not in ("submitted", "simulated") else "completed"
         if node["type"] == "tool" and "error" in output:
             status = "degraded"
-        preview_output = session.mask(output, key) if session else output
+        preview_output = previews.output(key, active, values, output)
         if node["type"] == "analysis" and workflow_agent.active(node["config"]):
             port = workflow_agent.outputs(node["config"])["json"][0]
-            if port in preview_output:
+            if isinstance(preview_output.get(port), list):
                 preview_output = {**preview_output, port: [{k: row[k] for k in ("round", "tool")} for row in preview_output[port]]}
         if tool_exit in ("empty", "error"):
             status = "degraded"
@@ -2025,7 +2028,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             progress.emit("workflow_reply", step=key, **reply)
     if debug:
         scope = scopes.get(debug, {})
-        preview_scope = session.mask(scope) if session else scope
+        preview_scope = previews.mask(scope)
         detail = tool_summary(preview_scope, debug + ".") if nodes[debug]["type"] == "tool" else summarize(preview_scope)
         return {"workflow_debug": True, "node": debug,
                 **({"skipped": True, "reason": "上游出口未命中"} if debug not in scopes else {}),
