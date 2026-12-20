@@ -6,7 +6,7 @@ from .memory import LOCAL_KNOWLEDGE_OWNER
 def config(graph, kind):
     for node in graph["nodes"]:
         data = node["data"]
-        if data["type"] == "input":
+        if data.get("type") == "input":
             return data.get("config", {}).get(kind)
     return None
 

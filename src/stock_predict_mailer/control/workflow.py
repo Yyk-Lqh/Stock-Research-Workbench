@@ -367,14 +367,17 @@ def workflow_issues(value, engine, settings, *, owner=None):
         except ServiceError as error:
             return [workflow_wiring.issue(error.code, error.message)]
         if not debug:
-            issues, _, _, _, _ = workflow_wiring.topology(graph, NODES, CONDITIONS)
+            errors = []
             dataflow = workflow_values.dataflow(graph)
             for node in graph["nodes"]:
                 try:
                     validate_node(node, engine, settings, dataflow)
                 except ServiceError as error:
                     location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
-                    issues.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
+                    errors.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
+            issues, _, _, _, _ = workflow_wiring.topology(
+                graph, NODES, CONDITIONS, incomplete={error["node"] for error in errors})
+            issues.extend(errors)
             if any(item["severity"] == "error" for item in issues):
                 return issues
     else:
@@ -408,6 +411,8 @@ def freeze(value, engine, settings, *, owner=None):
     try:
         graph, order = (catalog()["system"], list(SYSTEM_STEPS)) if mode == "system" else validate_graph(
             value.get("graph"), engine, settings, debug=debug)
+        if mode == "system" and "graph" in value and value["graph"] != graph:
+            graph_error("画布内容与系统流程不一致，请另存为自定义流程后再运行")
     except workflow_wiring.WiringError:
         raise
     except workflow_values.FieldError as error:

@@ -89,11 +89,11 @@ def schema(node):
         return set(), {}, {}
 
 
-def topology(graph, registry, conditions, *, debug=None, strict=False):
+def topology(graph, registry, conditions, *, debug=None, strict=False, incomplete=()):
     """Return structured issues and the executable edge order when it is defined."""
     nodes, edges = {item["id"]: item["data"] for item in graph["nodes"]}, graph["edges"]
     typed = values.dataflow(graph)
-    ports = {key: schema(node) for key, node in nodes.items()} if typed else {}
+    ports = {key: schema(node) for key, node in nodes.items() if key not in incomplete} if typed else {}
     parents = {key: [] for key in nodes}
     outgoing, incoming, bound = defaultdict(list), defaultdict(list), defaultdict(set)
     seen, issues, clean = set(), [], []
@@ -107,7 +107,9 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
         if source not in nodes or target not in nodes:
             issues.append(issue("MISSING_NODE", "连线指向不存在的节点", **where))
             continue
-        field = values.edge_reference(nodes[source], edge) if typed and (port != "value" or "field" in edge) else None
+        # Keep cycle and endpoint diagnostics even if a draft action or assignment has no schema yet.
+        check_ports = source in ports and target in ports
+        field = values.edge_reference(nodes[source], edge) if check_ports and (port != "value" or "field" in edge) else edge.get("field")
         identity = (source, out, field, target, port) if typed else (source, target)
         if identity in seen:
             issues.append(issue("DUPLICATE_EDGE", "同一端口组合已有连线", **where))
@@ -124,7 +126,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
         if not typed and condition in ("tool_ready", "tool_not_ready") and (
                 nodes[source].get("type") != "tool" or not nodes[source].get("enabled", True)):
             issues.append(issue("CONDITION", "仅启用的内置工具可按检查结果分支", **where))
-        if typed:
+        if check_ports:
             source_ports, _, source_fields = ports[source]
             _, target_ports, _ = ports[target]
             if out not in source_ports or nodes[target].get("type") == "input" or port != "value" and port not in target_ports:
@@ -154,7 +156,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
                 item["input"] = port
             if "field" in edge:
                 item["field"] = edge["field"]
-        else:
+        elif not typed:
             actual = registry.get(nodes[source].get("type"), (None, None))[1]
             expected = registry.get(nodes[target].get("type"), (None, None))[0]
             if actual is None or actual != expected or out not in ("value", actual) or port not in ("value", expected) or "field" in edge:
@@ -286,7 +288,7 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         if node["type"] == "aggregate" and config.get("mode") == "groups":
             checks = [(f"groups.{index}", group["sources"]) for index, group in enumerate(config["groups"])]
         elif node["type"] == "aggregate" and config.get("mode") == "exclusive" and not groups.get("sources"):
-            checks = [("sources", config["sources"])]
+            checks = [("sources", config.get("sources", []))]
         for field_path, refs in checks:
             sources = []
             for ref in refs:
