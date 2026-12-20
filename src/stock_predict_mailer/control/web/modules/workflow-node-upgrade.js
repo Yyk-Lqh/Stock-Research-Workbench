@@ -73,13 +73,15 @@ window.WorkflowNodeUpgrade = (() => {
     return cfg;
   }
 
-  function rewriteReferences(config, aliases) {
+  function rewriteReferences(config, aliases, kind) {
     if(!aliases.size)return config;
     const ref=value=>aliases.get(value) || value;
     const template=value=>typeof value==='string'?value
       .replace(placeholder,(whole,key)=>aliases.has(key)?'{{'+aliases.get(key)+'}}':whole)
       .replace(/(\bvars\s*\[\s*['"])([\w-]+\.[A-Za-z_]\w*)(['"]\s*\])/g,(_,start,key,end)=>start+ref(key)+end):value;
-    for(const key of ['source','context','allowed_tools'])if(reference.test(config[key] || ''))config[key]=ref(config[key]);
+    const sampleKeys=kind==='industry'?['target','period','classification','samples']:
+      kind==='market_breadth'?['universe','previous','session','basis','quotes']:[];
+    for(const key of ['source','context','allowed_tools','recipient',...sampleKeys])if(reference.test(config[key] || ''))config[key]=ref(config[key]);
     for(const key of ['template','instruction','system','assistant','prompt'])if(typeof config[key]==='string')config[key]=template(config[key]);
     for(const mapping of Object.values(config.arguments||{})){
       if(mapping?.source)mapping.source=ref(mapping.source);
@@ -106,6 +108,7 @@ window.WorkflowNodeUpgrade = (() => {
       for(const test of rows(item?.conditions)){
         if(test?.source)test.source=ref(test.source);
         if(test?.compare_ref)test.compare_ref=ref(test.compare_ref);
+        if(typeof test?.matchRaw==='string')test.matchRaw=template(test.matchRaw);
       }
     }
     return config;
@@ -131,7 +134,7 @@ window.WorkflowNodeUpgrade = (() => {
       return next;
     });
     return {...value,nodes:nodes.map(node=>({...node,data:{...node.data,
-      config:rewriteReferences(structuredClone(node.data.config),aliases)}})),edges};
+      config:rewriteReferences(structuredClone(node.data.config),aliases,node.data.type)}})),edges};
   }
 
   function upgradeBody(config) {
@@ -140,5 +143,5 @@ window.WorkflowNodeUpgrade = (() => {
     return {...config,body:upgraded,...(output && !Array.isArray(output.data.config?.fields) && upgraded!==body?{result_field:'result'}:{})};
   }
 
-  return {graph, upgradeBody, needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
+  return {graph, upgradeBody, rewriteReferences, needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
 })();

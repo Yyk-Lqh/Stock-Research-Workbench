@@ -33,6 +33,29 @@
 .workflow-input-preview [data-preview-field]:disabled { opacity: 1; color: var(--ink-2); }
 #desktop-focus [data-field-path][aria-invalid="true"] { border-color: var(--danger); outline-color: var(--danger); }
 .workflow-field-error { overflow-wrap: anywhere; }
+dialog.workflow-issues .desktop-flow-issue {
+  display: block; width: 100%; margin-block: 4px; padding: 9px 12px;
+  background: var(--surface-2); color: var(--ink); border: 1px solid var(--rule);
+  border-inline-start: 3px solid var(--danger); border-radius: 7px; line-height: 1.55;
+}
+dialog.workflow-issues .desktop-flow-issue[data-severity="warning"] { border-inline-start-color: var(--accent); }
+dialog.workflow-issues .desktop-flow-issue:is(:hover,:focus-visible) { background: var(--surface); border-color: var(--accent); }
+dialog.workflow-insert-options[open] {
+  display: grid; gap: 12px; width: min(480px,calc(100% - 32px));
+  max-height: calc(100dvh - 40px); overflow: auto; padding: 20px;
+  border: 1px solid var(--rule); border-radius: 14px; color: var(--ink); background: var(--surface);
+}
+dialog.workflow-insert-options :is(h3,p) { margin: 0; line-height: 1.55; overflow-wrap: anywhere; }
+dialog.workflow-insert-options > button {
+  min-height: 40px; min-width: 0; border-radius: 8px; border: 1px solid var(--rule);
+  background: var(--surface-2); color: var(--ink); padding: 9px 12px;
+  overflow-wrap: anywhere; cursor: pointer; text-align: start;
+}
+dialog.workflow-insert-options > button:last-child { background: transparent; text-align: center; }
+dialog.workflow-insert-options > button:is(:hover,:focus-visible) { border-color: var(--accent); }
+dialog.workflow-insert-options > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#desktop-focus .workflow-node-save { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.workflow-node-save #workflow-node-apply-hint { order: -1; flex: 1 1 120px; font-size: 11px; line-height: 1.5; text-align: start; }
 #desktop-focus [data-draft-warning]:not([hidden]) {
   position: absolute; z-index: 15; top: 64px; left: 50%; transform: translateX(-50%);
   width: min(420px,calc(100% - 30px)); padding: 8px 12px; font-size: 13px;

@@ -286,8 +286,15 @@ window.WorkflowCanvasUI = (() => {
       }
       dock(menu,anchor.x,anchor.y);menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
     }
+    const selectedGroup=node=>selection.length>1 && selection.includes(node.id)?selection:null;
     function saveCopy(node) {
-      clipboard={owner:api.owner(),node:api.copy(node)};api.message('已拷贝节点，可在画布中粘贴');
+      const group=selectedGroup(node);
+      clipboard={owner:api.owner(),node:api.copy(node,group)};
+      api.message(group?`已拷贝 ${group.length} 个节点，可在本画布粘贴`:'已拷贝节点，可在画布中粘贴');
+    }
+    function duplicateSelected(node){
+      const group=selectedGroup(node);
+      api.duplicate(group?api.copy(node,group):node);
     }
     function paste(location) {
       if(clipboard?.owner===api.owner())api.duplicate(clipboard.node,location);
@@ -358,7 +365,9 @@ window.WorkflowCanvasUI = (() => {
       const location=api.world({clientX:anchor.x,clientY:anchor.y});
       if(node){
         if(selection.length>1 && selection.includes(node.id)){
-          showMenu([deleteSelection(),['取消框选','Esc',()=>{selection=[];api.boxSelect(selection);}]],anchor);
+          showMenu([['拷贝选中节点','Ctrl/Cmd + C',()=>saveCopy(node)],
+            ['复制选中节点','Ctrl/Cmd + D',()=>duplicateSelected(node)],
+            deleteSelection(),['取消框选','Esc',()=>{selection=[];api.boxSelect(selection);}]],anchor);
           return;
         }
         api.select(node.id);
@@ -412,7 +421,7 @@ window.WorkflowCanvasUI = (() => {
       if(event.altKey && key==='r')action=api.run;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
       else if(modified && key==='c' && node && !active)action=()=>saveCopy(node);
-      else if(modified && key==='d' && node && !active)action=()=>api.duplicate(node);
+      else if(modified && key==='d' && node && !active)action=()=>duplicateSelected(node);
       else if(modified && ['z','y'].includes(key))action=key==='y'||event.shiftKey?api.redo:api.undo;
       else if(key==='delete'){
         const edge=menuEdge || edgeAt(event.target);
@@ -458,10 +467,10 @@ window.WorkflowCanvasUI = (() => {
         for(const item of rail.querySelectorAll('[data-canvas-tool="note"],[data-canvas-tool="more"]'))item.disabled=!data;
         if(drawn!==data)draw();else sync();
       },sync,flush,
-      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];setBoxTool(false);setSpaceHeld(false);},
+      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];clipboard=null;setBoxTool(false);setSpaceHeld(false);},
       panning:()=>spaceHeld, boxSelecting:()=>boxTool,
       takeClick(){const value=suppressClick;suppressClick=false;return value;},
-      deselect(){selection=[];},contains:id=>selection.includes(id),
+      deselect(){selection=[];},selectGroup(ids){selection=[...ids];},contains:id=>selection.includes(id),
       clearSelection(){selection=[];api.boxSelect(selection);},
       marquee(from,to,finish=false){
         const x=Math.min(from.x,to.x),y=Math.min(from.y,to.y),w=Math.abs(from.x-to.x),h=Math.abs(from.y-to.y);
@@ -470,7 +479,7 @@ window.WorkflowCanvasUI = (() => {
         const rect=bounds();selection=w+h<5?[]:[...board.querySelectorAll('[data-workflow-node]')].filter(card=>{
           const b=card.getBoundingClientRect();return b.right>=rect.left+x && b.left<=rect.left+x+w && b.bottom>=rect.top+y && b.top<=rect.top+y+h;
         }).map(card=>card.dataset.workflowNode);
-        api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动或按 Delete 删除`);
+        api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动、复制或按 Delete 删除`);
       },ignoreClick(){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);}};
   }
   return {install,normalize,decorate,markdown,layout};
