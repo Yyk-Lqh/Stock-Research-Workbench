@@ -2635,7 +2635,8 @@ window.DesktopWorkbench = (() => {
       for(const [title,value] of [['状态',handled?{branch:'异常出口',default:'默认值',degrade:'降级继续'}[handled.policy]:
         ({completed:'SUCCESS',failed:'FAIL',canceled:'CANCELED',running:'RUNNING',skipped:'SKIPPED'})[state] || (STATUS_LABEL[state] || '未执行')],
         [variant==='human'?'处理用时（不含等待）':'运行时间',duration==null?'—':(duration/1000).toFixed(3)+'s'],
-        ...(modelRun?[['总 TOKEN 数',usage==null?'未返回':usage+' Tokens']]:[])]) {
+        ...(modelRun && (variant!=='classifier' || usedModel || events.some(event=>event.kind==='classifier_request'))?
+          [['总 TOKEN 数',usage==null?'未返回':usage+' Tokens']]:[])]) {
         const item=text(banner,'div','');
         text(item,'small',title);text(item,'strong',String(value));
       }
@@ -2717,8 +2718,8 @@ window.DesktopWorkbench = (() => {
       ['来源仓库',trigger?.event?.repository],['GitHub 事件',NodeUI.githubEvents[trigger?.event?.type]],
       ['分支',trigger?.event?.branch],['标签',trigger?.event?.tag],
       ['耗时',(step?.duration_ms ?? info.duration)==null?null:(step?.duration_ms ?? info.duration)+' ms'],
-      ['来源',info.source || step?.source],['错误码',problem?.code || step?.code],
-      ['错误或跳过原因',output?.reason || step?.reason || problem?.message || info.failure],
+      ['来源',info.source || step?.source],['错误码',state==='canceled'?null:problem?.code || step?.code],
+      state==='canceled'?['中止原因','任务已取消']:['错误或跳过原因',output?.reason || step?.reason || problem?.message || info.failure],
       ['运行时间',workflow?.started_at || record.value.status.timestamp]]));
     if(input!=null && !compactRun) nodeSection(host,output?.tool_trace?'可用变量':'输入摘要').append(terms([['输入',input]]));
     if(usedModel)nodeSection(host,'实际模型').append(terms([
@@ -2797,7 +2798,8 @@ window.DesktopWorkbench = (() => {
           [NodeUI.types[summary.type] || summary.type,summary.size==null?'':'长度 '+summary.size].filter(Boolean).join(' · '):'旧记录未采集';
         const result=round.output?.protected?'已保护':round.output===null?'null':round.output;
         details.append(terms([['输入 · '+local,describe],[counter,round.input_summary?.[counter] ?? round.index],
-          ['结果',result],['错误节点',round.child_node],['错误字段',round.child_field],['错误',round.reason || round.code],
+          ['结果',result],[round.status==='canceled'?'中止节点':'错误节点',round.child_node],['错误字段',round.child_field],
+          round.status==='canceled'?['中止原因','任务已取消']:['错误',round.reason || round.code],
           ['节点',steps]]));
       }
     }
