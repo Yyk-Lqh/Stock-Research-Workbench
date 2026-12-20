@@ -1,0 +1,129 @@
+// 在 Node 中核对变量候选、端口、草稿影响和预览。无需浏览器或模型服务。
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const vm = require('node:vm');
+const window = {};
+class Element {
+  constructor(tagName){this.tagName=tagName;this.dataset={};this.children=[];}
+  append(...children){
+    for(const child of children)if(typeof child==='object')child.parentElement=this;
+    this.children.push(...children);
+  }
+  setAttribute(key,value){this[key]=value;}
+  addEventListener(){}
+}
+const document={createElement:tag=>new Element(tag),createTextNode:value=>value};
+const text=(host,tag,caption)=>{
+  const field=new Element(tag);field.textContent=caption;host.append(field);
+  return field;
+};
+class Option {
+  constructor(label,value){this.label=label;this.value=value;}
+}
+const source = join(__dirname,'../src/stock_predict_mailer/control/web/modules/workflow-node-ui.js');
+vm.runInNewContext(readFileSync(source,'utf8'),{window,TextEncoder,document,Option,text});
+const ui = window.WorkflowNodeUI;
+const node = (id,type,config,label=id) => ({id,data:{label,type,config}});
+const wire = (source,target,output='value',input='value') => ({source,target,output,input});
+const ports = (type,cfg) => Array.from(ui.inputPorts(node('item',type,cfg),true),port=>port.id);
+assert.deepEqual(ports('tool',{arguments:{}}),['value']);
+assert.deepEqual(ports('tool',{bindings:[]}),['value']);
+assert.deepEqual(ports('tool',{binding:'local:test'}),['value','source']);
+for(const mode of ['groups','exclusive','list']){
+  const input=ui.inputPorts(node('a','aggregate',{mode}),true).find(port=>port.id==='sources');
+  assert.equal(input.required,mode!=='groups');
+}
+
+const reviewer=node('review','human',{actions:[{id:'allow',label:'接受'}],fields:[{name:'comment',type:'text'}]});
+const first=node('left','llm',{format:'text'},'研究'), second=node('right','llm',{format:'text'},'研究');
+const result=node('result','output',{fields:[]});
+const graph={nodes:[first,second,reviewer,result],edges:[wire('review','result','timeout'),wire('left','result'),wire('right','result')]};
+const choices=()=>ui.upstream(graph,'result');
+const ids=()=>Array.from(choices(),item=>item.ref);
+assert(!ids().includes('review.comment'));
+assert(ids().includes('review.__action_id'));
+const a=choices().find(item=>item.ref==='left.text'), b=choices().find(item=>item.ref==='right.text');
+assert.notEqual(a.label,b.label);
+assert(a.label.includes('left') && b.label.includes('right'));
+graph.edges[0].output='allow';
+assert(ids().includes('review.comment'));
+graph.edges.push(wire('review','result','timeout'));
+assert(ids().includes('review.comment'));
+
+// 命名字段与模型内置端口重名时，变量选择器展示后端分配的端口。
+const aliased=node('typed','llm',{format:'json',schema:{type:'object'},on_error:{mode:'branch'},
+  fields:[{name:'text',type:'number'},{name:'structured',type:'boolean'},{name:'error',type:'text'}]});
+const namedOutputs=ui.outputs(aliased,true);
+assert.equal(namedOutputs.text,'number');
+assert.equal(namedOutputs._llm_text,'text');
+assert.equal(namedOutputs.structured,'boolean');
+assert.equal(namedOutputs._llm_structured,'object');
+const branch={nodes:[aliased,result],edges:[wire('typed','result','_llm_error')]};
+assert.deepEqual(Array.from(ui.upstream(branch,'result'),item=>item.ref),['typed._llm_error']);
+branch.edges[0].output='value';
+assert(ui.upstream(branch,'result').some(item=>item.ref==='typed.error'));
+assert(!ui.upstream(branch,'result').some(item=>item.ref==='typed._llm_error'));
+
+for(const [type,names] of Object.entries({
+  industry:['target','period','classification','samples'],
+  market_breadth:['universe','previous','session','basis','quotes']
+})){
+  const config=Object.fromEntries(names.map(name=>[name,'entry.'+name]));
+  assert.deepEqual(Array.from(ui.references(config)).sort(),Object.values(config).sort());
+  for(const ref of Object.values(config)){
+    const accepts=kind=>ui.acceptsReference(node('data',type,config),config,ref,kind);
+    assert(accepts('text') && !accepts('number') && !accepts('object') && !accepts(undefined));
+  }
+}
+assert.deepEqual(Array.from(ui.references({target:'service.query',source:'entry.body'})),['entry.body']);
+
+const entry=node('entry','input',{fields:[{name:'symbol',type:'text'}]});
+const model=node('main','llm',{messages:[{role:'user',content:'证券 {{entry.symbol}}'}]});
+const sink=node('sink','output',{fields:[{name:'code',source:'entry.symbol',type:'text'}]});
+const flow={nodes:[entry,model,sink],edges:[wire('entry','main'),wire('entry','sink','symbol','code')]};
+const drafts=new Map([['main',{config:{messages:[{mode:'jinja2',content:'{{ vars["entry.topic"] }}'}]}}]]);
+const original=JSON.stringify([flow,[...drafts]]);
+const usage=ui.fieldUsage(flow,entry,'symbol',drafts).join('\n');
+assert(usage.includes('main') && usage.includes('messages.0'));
+assert(usage.includes('sink') && usage.includes('fields.0.source') && usage.includes('code'));
+assert(ui.fieldUsage(flow,entry,'topic',drafts).join('').includes('main'));
+assert.equal(ui.fieldUsage(flow,entry,'other',drafts).length,0);
+assert.equal(JSON.stringify([flow,[...drafts]]),original);
+
+// 预览只构造表单。没有身份、文件 API 或运行事件时也不会尝试取数或提交。
+const preview=new Element('div');
+const specs=[
+  {name:'count',type:'number',required:true,defaultRaw:'0'},
+  {name:'open',type:'boolean',prefill:true,defaultRaw:'false'},
+  {name:'policy',type:'object',defaultRaw:'{}'},
+  {name:'items',type:'list',defaultRaw:'[]'},
+  {name:'files',type:'file_list'},
+  {name:'required',type:'text',required:true},
+  {name:'invalid',type:'object',defaultRaw:'{'}
+];
+const before=JSON.stringify(specs);
+ui.runFields(preview,specs,{},{preview:'manual',showPrefill:true});
+const controls=preview.children.map(row=>row.children.find(child=>child.dataset?.previewField));
+assert.deepEqual(controls.map(input=>input.dataset.previewField),specs.map(spec=>spec.name));
+assert(controls.every(input=>input.disabled && !input.name));
+assert.deepEqual(controls.slice(0,4).map(input=>input.value),['0','false','{}','[]']);
+const status=index=>preview.children[index].children.at(-1).textContent;
+assert.match(status(1),/隐藏/);
+assert.match(status(4),/文件/);
+assert.match(status(5),/待填写/);
+assert.match(status(6),/JSON/);
+assert.equal(JSON.stringify(specs),before);
+const scheduled=new Element('div');
+ui.runFields(scheduled,[specs[5],{...specs[5],prefill:true}],{},{preview:'schedule',showPrefill:true});
+assert.match(scheduled.children[0].children.at(-1).textContent,/自动入口/);
+assert.match(scheduled.children[1].children.at(-1).textContent,/隐藏预填/);
+
+const actual=specs.slice(0,4).map(({defaultRaw,...item})=>({...item,default:JSON.parse(defaultRaw)}));
+const run=new Element('div');
+const form=ui.runFields(run,actual,{});
+assert.equal(run.children.length,3);
+assert.deepEqual(JSON.parse(JSON.stringify(form.read())),{count:0,policy:{},items:[]});
+const debug=ui.runFields(new Element('div'),actual.map(item=>({...item,prefill:false})),{});
+assert.deepEqual(JSON.parse(JSON.stringify(debug.read())),{count:0,open:false,policy:{},items:[]});
+console.log('节点端口、引用范围、字段影响与入口预览通过');

@@ -1,0 +1,41 @@
+/* The control dependency stays at the header. Data ports have separate, labelled rows. */
+#desktop-focus .workflow-card-inlet {
+  display: flex; align-items: center; gap: 5px; min-height: 26px;
+  padding-block: 3px; line-height: 1.45; overflow-wrap: anywhere;
+}
+.workflow-card-inlet span { flex: 1; min-width: 0; }
+.workflow-card-inlet small { flex: none; }
+#desktop-focus .workflow-card-inlet .desktop-flow-port {
+  top: 50%; width: min(var(--workflow-port-size,24px),30px); height: 28px;
+}
+#desktop-focus .desktop-flow-node[data-variant]:not([data-variant=""]) .workflow-card-inlet > .in,
+#desktop-focus .desktop-flow-node[data-type="llm"] .workflow-card-inlet > .in { left: -11px; }
+#desktop-focus .desktop-flow-node:is([data-variant="knowledge"],[data-variant="template"],[data-variant="code"]) .workflow-card-outlet > .out { right: -11px; }
+#desktop-focus .desktop-flow-node:not([data-variant="branch"],[data-variant="classifier"]) .workflow-card-outlet {
+  min-height: 25px; line-height: 1.45;
+}
+#desktop-focus .desktop-flow-node .desktop-flow-port:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+.workflow-field-usage, [data-message-references], .workflow-node-feedback, .workflow-input-preview {
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
+}
+.workflow-field-usage, [data-message-references] {
+  grid-column: 1 / -1; font-size: 12px; line-height: 1.55; color: var(--ink-2);
+}
+.workflow-field-usage:empty, [data-message-references]:empty { display: none; }
+.workflow-input-preview {
+  margin-block: 8px; border: 1px solid var(--rule); background: var(--surface-2); border-radius: 9px;
+}
+.workflow-input-preview > summary { padding: 9px 11px; cursor: pointer; font-weight: 600; }
+.workflow-input-preview [data-preview-fields] { display: grid; gap: 9px; padding: 0 11px 12px; }
+.workflow-input-preview [data-preview-fields] label { min-width: 0; }
+.workflow-input-preview [data-preview-field]:disabled { opacity: 1; color: var(--ink-2); }
+#desktop-focus [data-field-path][aria-invalid="true"] { border-color: var(--danger); outline-color: var(--danger); }
+.workflow-field-error { overflow-wrap: anywhere; }
+#desktop-focus [data-draft-warning]:not([hidden]) {
+  position: absolute; z-index: 15; top: 64px; left: 50%; transform: translateX(-50%);
+  width: min(420px,calc(100% - 30px)); padding: 8px 12px; font-size: 13px;
+  background: var(--surface); border: 1px solid var(--danger); color: var(--danger);
+  border-radius: 8px; overflow-wrap: anywhere; pointer-events: none;
+}

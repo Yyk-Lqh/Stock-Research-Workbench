@@ -2793,7 +2793,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-node[data-variant="knowledge"] header .workflow-node-glyph { width: 21px; height: 21px; }
 #desktop-focus .desktop-flow-node[data-variant="knowledge"] > .desktop-flow-port { top: 15px; }
 #desktop-focus .desktop-flow-node[data-variant="knowledge"] > .desktop-flow-port[data-port="value"] { z-index: 2; }
-#desktop-focus .desktop-flow-node[data-variant="knowledge"] > .desktop-flow-port:not([data-port="value"]):not(:focus-visible) { opacity: 0; }
 .workflow-knowledge-card:empty { display: none; }
 .workflow-knowledge-card { display: grid; gap: 3px; margin-top: 8px; }
 .workflow-knowledge-library {

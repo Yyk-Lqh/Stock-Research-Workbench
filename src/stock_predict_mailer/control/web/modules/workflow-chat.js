@@ -316,7 +316,7 @@ window.WorkflowChat = (() => {
     if (value?.invalid) { showRevisions(value); return false; }
     window.DesktopWorkbench?.setMode('focus');
     if (!window.DesktopWorkbench?.useDefinition(value || null, options)) {
-      state().error = '画布尚未加载，请重试。';
+      state().error = document.querySelector('[data-draft-warning]:not([hidden])')?.textContent || '画布尚未加载，请重试。';
       if (active()) renderFeedback(); return;
     }
     setSurface('canvas');
