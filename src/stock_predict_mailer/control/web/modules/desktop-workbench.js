@@ -3202,7 +3202,7 @@ window.DesktopWorkbench = (() => {
     origin = event.currentTarget;
     $('analysis-tab-' + pane).focus();
   }
-  function chooseModel() { origin = document.activeElement; if (safeProfiles().some(item => item.enabled && item.id === AnalysisMode.model())) window.ComposerControls.openModels(); else { window.ConsoleNavigation.navigate('settings',{panel:'models'}); $('model-name').focus(); } }
+  function chooseModel() { origin = document.activeElement; if (ordinaryModelIssue() || safeProfiles().some(item => item.enabled && item.id === AnalysisMode.model())) window.ComposerControls.openModels(); else { window.ConsoleNavigation.navigate('settings',{panel:'models'}); $('model-name').focus(); } }
   async function sample() {
     if (sampling) return;
     sampling = true; update();
@@ -4851,7 +4851,7 @@ window.DesktopWorkbench = (() => {
       : failed ? '上一轮分析失败。' : canceled ? '上一轮任务已取消。'
       : result?.analysis?.status === 'degraded' ? '上一轮分析已降级，报告可查看。'
       : result ? '上一轮报告已生成。' : viewTask ? '本任务没有可读取的报告。' : '';
-    let feedbackText = outcome || (!model ? '先选择模型，或准备离线示例。' : input.detail || '请填写本轮分析资料。');
+    let feedbackText = outcome || ordinaryModelIssue()?.message || (!model ? '先选择模型，或准备离线示例。' : input.detail || '请填写本轮分析资料。');
     if (active && disconnected) feedbackText = '进度读取中断，任务可能仍在运行。';
     if (configPending) feedbackText = '正在读取运行配置…';
     if (configFailed) feedbackText = '运行配置读取失败，请重试。';

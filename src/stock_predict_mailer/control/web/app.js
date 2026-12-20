@@ -681,6 +681,15 @@ document.addEventListener('click', event => {
 /* ---------- load ---------- */
 let configRead = 0;
 let consoleConfigState = 'loading';
+function ordinaryModelIssue(id = AnalysisMode.read('model')) {
+  if (!id || AnalysisMode.active() !== 'standard' || consoleConfigState !== 'ready') return;
+  const selected = profiles.find(profile => profile.id === id);
+  if (!selected?.enabled) {
+    const label = selected ? '模型已停用' : '模型已删除';
+    const subject = selected ? '模型「' + selected.name + '」已停用' : '本轮所选模型已删除';
+    return {label, message:subject + '。请选择其他模型，或使用工作区配置。'};
+  }
+}
 async function refresh() {
   const revision = ++configRead;
   consoleConfigState = 'loading';
@@ -1978,7 +1987,12 @@ $('task-form').onsubmit = async event => {
   let extension, canvasReceipt, pendingRun, receiptScope = start;
   try {
     window.AnalysisInput?.validate();
-    if (start.mode === 'standard') window.ModelDirectory?.checkSelection();
+    const modelIssue = ordinaryModelIssue();
+    if (start.mode === 'standard' && !modelIssue) window.ModelDirectory?.checkSelection();
+    if (modelIssue && !AnalysisMode.read('submission.' + $('conversation-id').value, start)) {
+      ComposerControls.openModels();
+      throw Error(modelIssue.message);
+    }
     window.ForecastUI?.validate();
     window.KnowledgeUI?.validateTaskSelection();
     const input = JSON.parse($('task-data').value);
@@ -2032,7 +2046,12 @@ $('task-form').onsubmit = async event => {
         new TextEncoder().encode(JSON.stringify([scope.knowledgeScope, body]))))).join('.');
       if (!AnalysisMode.sameOwner(scope)) return;
       const previous = AnalysisMode.read(submissionKey, scope);
-      body.submission_id = previous?.fingerprint === fingerprint ? previous.id : crypto.randomUUID();
+      const replay = previous?.fingerprint === fingerprint;
+      if (!replay && modelIssue) {
+        if (sameSelection() && AnalysisMode.current(scope)) ComposerControls.openModels();
+        throw Error(modelIssue.message);
+      }
+      body.submission_id = replay ? previous.id : crypto.randomUUID();
       AnalysisMode.write(submissionKey, {fingerprint, id:body.submission_id}, scope);
     }
     pendingRun = {conversation:cid, request:body.submission_id || crypto.randomUUID()};
@@ -2072,6 +2091,14 @@ $('task-form').onsubmit = async event => {
     if ((AnalysisMode.sameOwner(start) || pendingSubmissions.get(start.mode) === start && !start.key) && sameSelection()) {
       if (AnalysisMode.active() === start.mode) {
         if (extension?.workflow) window.DesktopWorkbench.explainError(error);
+        if (start.mode === 'standard' && error.code === 'MODEL_REQUIRED') {
+          const key = pendingRun && 'submission.' + pendingRun.conversation;
+          if (key && AnalysisMode.read(key, receiptScope)?.id === pendingRun.request) AnalysisMode.write(key, null, receiptScope);
+          refresh().then(() => {
+            if (sameSelection() && AnalysisMode.current(receiptScope) && document.body.dataset.view === 'analysis' &&
+                ordinaryModelIssue()) ComposerControls.openModels();
+          }).catch(() => {});
+        }
         if (start.mode === 'standard' && /TOOL_UNAVAILABLE|TOOL_CONTRACT_CHANGED/.test(error.message)) ToolsCenter.loadInstalled(true).catch(() => {});
         notice(error.message, true);
       } else submitErrors.set(start.mode, error.message);

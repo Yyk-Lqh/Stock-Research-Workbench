@@ -117,7 +117,7 @@ window.ComposerControls = (() => {
     query.oninput = draw;
     draw();
     directory?.refresh().then(() => { if (host.isConnected && !results.contains(document.activeElement)) draw(); });
-    if (AnalysisMode.read('model')) row('使用全局默认模型',()=>select(null),false,actions);
+    if (AnalysisMode.read('model')) row('使用工作区配置',()=>select(null),false,actions);
     row('管理模型…',()=>settingsPage('models'),false,actions);
   }
   function fieldChoices(host,id) {
@@ -742,8 +742,9 @@ window.ComposerControls = (() => {
     expertButton.setAttribute('aria-label','选择专家，当前：'+expertLabel);
     expertButton.title=expertLabel;
     const selected=profiles.find(p=>p.enabled&&p.id===AnalysisMode.model());
-    const issue = selected && window.ModelDirectory?.readiness(selected, 'analysis');
-    modelName.textContent=selected ? selected.name + (issue ? ' · 待配置' : '') : '选择模型';
+    const missingModel = ordinaryModelIssue();
+    const issue = missingModel?.message || (selected && window.ModelDirectory?.readiness(selected, 'analysis'));
+    modelName.textContent = missingModel?.label || (selected ? selected.name + (issue ? ' · 待配置' : '') : '选择模型');
     if (issue) modelName.title = issue;
     else modelName.removeAttribute('title');
     effort.dataset.effort=effective();

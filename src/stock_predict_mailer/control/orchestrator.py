@@ -272,8 +272,16 @@ class Orchestrator:
     def execution_settings(self, settings, model=None, tools=None, *, priority_processing=False):
         main = dict(settings["agents"]["main"])
         if model is not None:
-            if not isinstance(model, str) or not self.store.get("models", model)["enabled"]:
-                raise ServiceError("MODEL_REQUIRED", "所选模型不可用")
+            if not isinstance(model, str):
+                raise ServiceError("MODEL_REQUIRED", "所选模型无效，请重新选择")
+            try:
+                profile = self.store.get("models", model)
+            except ServiceError as error:
+                if error.code != "NOT_FOUND":
+                    raise
+                raise ServiceError("MODEL_REQUIRED", "所选模型已删除，请重新选择") from None
+            if not profile["enabled"]:
+                raise ServiceError("MODEL_REQUIRED", "所选模型已停用，请重新选择")
             main["model_id"] = model
             settings = {**settings, "default_model_id": model}
         if tools is not None:

@@ -396,6 +396,27 @@ class StandardTaskReceiptTests(unittest.TestCase):
             engine.submit({**payload, "message": "修改后的问题"}, owner)
         self.assertEqual(raised.exception.code, "TASK_CONFLICT")
 
+    def test_accepted_receipt_survives_disabling_and_deleting_an_explicit_model(self):
+        engine = Orchestrator(self.f.store)
+        model = self.f.store.put("models", {"name": "Temporary Mock", "provider": "mock"})
+        owner = engine.memory.create_owner()["owner"]
+        cid = engine.memory.new(owner)["id"]
+        payload = {"prediction": MockPredictionAdapter().fetch(), "conversation_id": cid,
+                   "model_id": model["id"], "submission_id": "accepted-before-model-change"}
+        with patch.object(engine, "_launch") as launch:
+            original = engine.submit(payload, owner)
+            self.f.store.put("models", {**model, "enabled": False}, model["id"])
+            self.assertEqual(engine.submit(payload, owner)["id"], original["id"])
+            with self.assertRaisesRegex(ServiceError, "已停用") as disabled:
+                engine.submit({**payload, "submission_id": "new-while-disabled"}, owner)
+            self.assertEqual(disabled.exception.code, "MODEL_REQUIRED")
+            self.f.store.delete("models", model["id"])
+            self.assertEqual(engine.submit(payload, owner)["id"], original["id"])
+            with self.assertRaisesRegex(ServiceError, "已删除") as deleted:
+                engine.submit({**payload, "submission_id": "new-after-deletion"}, owner)
+            self.assertEqual(deleted.exception.code, "MODEL_REQUIRED")
+        launch.assert_called_once()
+
     def test_file_receipt_refresh_keeps_recipient_and_saved_snapshot(self):
         from stock_predict_mailer.agent_service.mail import MailService
 
