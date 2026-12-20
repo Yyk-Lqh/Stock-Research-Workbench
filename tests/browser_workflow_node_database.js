@@ -285,7 +285,12 @@
     const fact=task.artifacts[0].parts[0].data.analysis.facts[0];
     press(runtime(),'查看分析报告');
     const frame=await wait(()=>one('dialog[open] iframe.wfchat-report'),'报告预览未加载');
-    const body=new DOMParser().parseFromString(frame.srcdoc,'text/html').body.textContent;
+    check(one('[data-report-source="original"]',frame.closest('dialog'))?.innerText.includes('已核验原件'),
+      '原始报告下载使用本轮核验的 HTML · '+test.label);
+    const preview=new DOMParser().parseFromString(frame.srcdoc,'text/html');
+    check(frame.getAttribute('sandbox')===''&&preview.body.classList.contains('rendered-report-page')&&
+      preview.querySelector('link[href="/style.css"]')&&!preview.querySelector('script'),'预览隔离并使用可换行的本地报告样式');
+    const body=preview.body.textContent;
     check(body.includes(fact.name)&&body.includes(fact.id)&&body.includes(test.count+' 条')&&
       noLocalFile(frame.srcdoc)&&missing(frame.srcdoc,privateData),'实际报告含对应记录数且无本地位置或原始行 · '+test.label);
     if(test.count===0)await shot('empty-report');

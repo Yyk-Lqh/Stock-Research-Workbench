@@ -33,3 +33,6 @@
 .workflow-template-preview [role="alert"]:empty { display: none; }
 #desktop-node-config :is(input,button,textarea,select)[aria-invalid="true"] { scroll-margin-block: 38px; }
 .workflow-transform-editor > .workflow-field-error { display: block; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.workflow-chat-dialog.workflow-report-view { width: min(984px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+.workflow-report-view .wfchat-report { height: clamp(200px, calc(100dvh - 228px), 780px); }
+.workflow-report-view [data-report-source] { margin: 0 0 10px; }

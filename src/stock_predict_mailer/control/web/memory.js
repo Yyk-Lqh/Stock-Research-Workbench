@@ -2681,15 +2681,19 @@ window.Workbench = (() => {
   async function previewPage(id) {
     const scope = AnalysisMode.capture();
     const response=await fetch(`/api/tasks/${id}/report`,{headers:{'X-Memory-Key':scope.key, 'X-Analysis-Mode': displayedTaskMode()}});
-    if(!response.ok)throw new Error('无法读取本次渲染页面。');
+    if(!response.ok)throw new Error((await response.json().catch(()=>null))?.error?.message || '无法读取本次渲染页面。');
     const html=await response.text();
     if(displayed?.id!==id||!AnalysisMode.current(scope)||document.querySelector('.report-page-preview[open]'))return;
     const dialog=document.createElement('dialog');dialog.className='plugin-dialog report-page-preview';
     dialog.setAttribute('aria-label','渲染页面预览');
     const frame=document.createElement('iframe');frame.title='渲染页面';frame.setAttribute('sandbox','');
-    frame.srcdoc=html.replace(/<style>[\s\S]*?<\/style>/,'<link rel="stylesheet" href="/style.css">');
+    frame.srcdoc=window.WorkflowChat.previewDocument(html);
     const close=action('关闭预览',()=>dialog.close());
-    dialog.append(close,frame);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    const source=response.headers.get('X-Report-Source');
+    const bar=document.createElement('div');bar.className='wfchat-dialog-head';
+    if(source)text(bar,'span',source==='original'?'已核验原件':'旧任务重建 · 排版可能与当时不同。','hint').dataset.reportSource=source;
+    bar.append(close);
+    dialog.append(bar,frame);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
   }
   async function download(kind, extension) {
@@ -2697,7 +2701,8 @@ window.Workbench = (() => {
     const response = await fetch(`/api/tasks/${id}/${kind}`, {headers: {'X-Memory-Key': scope.key, 'X-Analysis-Mode': displayedTaskMode()}});
     if (!response.ok) { const error = await response.json(); throw new Error(error.error?.message || '下载失败'); }
     const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a'); link.href = url; link.download = `analysis-${id}.${extension}`;
+    const rebuilt=response.headers.get('X-Report-Source')==='reconstructed';
+    const link = document.createElement('a'); link.href = url; link.download = `analysis-${id}${rebuilt?'-rebuilt':''}.${extension}`;
     if (AnalysisMode.current(scope) && displayed?.id === id) link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -24330,8 +24335,11 @@ window.WorkflowChat = (() => {
   async function reportHtml(id, context) {
     const response = await fetch('/api/tasks/'+encodeURIComponent(id)+'/report',
       {headers:{'X-Memory-Key':context.key, 'X-Analysis-Mode':context.mode}});
-    if (!response.ok) throw Error('无法读取此运行的报告。');
-    return response.text();
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      throw Error(problem?.error?.message || '无法读取此运行的报告。');
+    }
+    return {html:await response.text(), source:response.headers.get('X-Report-Source')};
   }
   function saveReport(html, filename) {
     const url = URL.createObjectURL(new Blob([html], {type:'text/html;charset=utf-8'}));
@@ -24340,8 +24348,17 @@ window.WorkflowChat = (() => {
   }
   async function downloadResearchReport(id, context, current) {
     const view = AnalysisMode.capture();
-    const html = await reportHtml(id, context);
+    const {html} = await reportHtml(id, context);
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
+  }
+  function previewDocument(html) {
+    const preview = new DOMParser().parseFromString(html, 'text/html');
+    preview.querySelectorAll('script,style,base,link').forEach(item => item.remove());
+    const css = preview.createElement('link');
+    css.rel = 'stylesheet'; css.href = '/style.css';
+    preview.head.append(css);
+    preview.body.classList.add('rendered-report-page');
+    return '<!doctype html>' + preview.documentElement.outerHTML;
   }
   async function showTaskReport(id, context, current, signal) {
     const view = AnalysisMode.capture();
@@ -24354,17 +24371,20 @@ window.WorkflowChat = (() => {
     }
     text(body, 'p', '正在读取报告…', 'hint');
     try {
-      const html = await reportHtml(id, context);
+      const {html, source} = await reportHtml(id, context);
       if (!layer.open || !current() || !AnalysisMode.current(view)) return;
       const frame = mk('iframe', 'wfchat-report');
-      const preview = new DOMParser().parseFromString(html, 'text/html');
-      preview.querySelectorAll('script').forEach(script => script.remove());
+      layer.classList.add('workflow-report-view');
       frame.title = '本次分析报告'; frame.setAttribute('sandbox','');
-      frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
-      const download = button('下载原报告', () => {
-        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+'.html');
+      frame.srcdoc = previewDocument(html);
+      const rebuilt = source === 'reconstructed';
+      const download = button(rebuilt ? '下载重建报告' : '下载原报告', () => {
+        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+(rebuilt?'-rebuilt':'')+'.html');
       });
-      body.replaceChildren(frame, download);
+      body.replaceChildren();
+      if (source) text(body, 'p', rebuilt ? '旧任务重建 · 使用已保存的分析，排版可能与当时不同。' :
+        '已核验原件 · 预览与下载使用本次运行保存的报告。', 'hint').dataset.reportSource=source;
+      body.append(frame, download);
     } catch (error) { if (layer.open) body.textContent = error.message; }
   }
   function article(id, readonly) {
@@ -24779,7 +24799,7 @@ window.WorkflowChat = (() => {
   return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, showOutputs, hasResearchReport,
     showToolCall:(item,scope)=>WorkflowCallLocation({item,scope,dialog,mk,button}),
     chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
-    downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
+    downloadResearchReport, previewDocument, showCanvas:() => setSurface('canvas'), showDirectory};
 })();
 
 /* Guide chapters are readable while their optional status requests are loading. */

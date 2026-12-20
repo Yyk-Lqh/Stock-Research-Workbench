@@ -366,15 +366,19 @@ window.Workbench = (() => {
   async function previewPage(id) {
     const scope = AnalysisMode.capture();
     const response=await fetch(`/api/tasks/${id}/report`,{headers:{'X-Memory-Key':scope.key, 'X-Analysis-Mode': displayedTaskMode()}});
-    if(!response.ok)throw new Error('无法读取本次渲染页面。');
+    if(!response.ok)throw new Error((await response.json().catch(()=>null))?.error?.message || '无法读取本次渲染页面。');
     const html=await response.text();
     if(displayed?.id!==id||!AnalysisMode.current(scope)||document.querySelector('.report-page-preview[open]'))return;
     const dialog=document.createElement('dialog');dialog.className='plugin-dialog report-page-preview';
     dialog.setAttribute('aria-label','渲染页面预览');
     const frame=document.createElement('iframe');frame.title='渲染页面';frame.setAttribute('sandbox','');
-    frame.srcdoc=html.replace(/<style>[\s\S]*?<\/style>/,'<link rel="stylesheet" href="/style.css">');
+    frame.srcdoc=window.WorkflowChat.previewDocument(html);
     const close=action('关闭预览',()=>dialog.close());
-    dialog.append(close,frame);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    const source=response.headers.get('X-Report-Source');
+    const bar=document.createElement('div');bar.className='wfchat-dialog-head';
+    if(source)text(bar,'span',source==='original'?'已核验原件':'旧任务重建 · 排版可能与当时不同。','hint').dataset.reportSource=source;
+    bar.append(close);
+    dialog.append(bar,frame);dialog.addEventListener('close',()=>dialog.remove(),{once:true});
     document.body.append(dialog);dialog.showModal();
   }
   async function download(kind, extension) {
@@ -382,7 +386,8 @@ window.Workbench = (() => {
     const response = await fetch(`/api/tasks/${id}/${kind}`, {headers: {'X-Memory-Key': scope.key, 'X-Analysis-Mode': displayedTaskMode()}});
     if (!response.ok) { const error = await response.json(); throw new Error(error.error?.message || '下载失败'); }
     const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a'); link.href = url; link.download = `analysis-${id}.${extension}`;
+    const rebuilt=response.headers.get('X-Report-Source')==='reconstructed';
+    const link = document.createElement('a'); link.href = url; link.download = `analysis-${id}${rebuilt?'-rebuilt':''}.${extension}`;
     if (AnalysisMode.current(scope) && displayed?.id === id) link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

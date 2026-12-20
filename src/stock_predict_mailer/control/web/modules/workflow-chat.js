@@ -1201,8 +1201,11 @@ window.WorkflowChat = (() => {
   async function reportHtml(id, context) {
     const response = await fetch('/api/tasks/'+encodeURIComponent(id)+'/report',
       {headers:{'X-Memory-Key':context.key, 'X-Analysis-Mode':context.mode}});
-    if (!response.ok) throw Error('无法读取此运行的报告。');
-    return response.text();
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      throw Error(problem?.error?.message || '无法读取此运行的报告。');
+    }
+    return {html:await response.text(), source:response.headers.get('X-Report-Source')};
   }
   function saveReport(html, filename) {
     const url = URL.createObjectURL(new Blob([html], {type:'text/html;charset=utf-8'}));
@@ -1211,8 +1214,17 @@ window.WorkflowChat = (() => {
   }
   async function downloadResearchReport(id, context, current) {
     const view = AnalysisMode.capture();
-    const html = await reportHtml(id, context);
+    const {html} = await reportHtml(id, context);
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
+  }
+  function previewDocument(html) {
+    const preview = new DOMParser().parseFromString(html, 'text/html');
+    preview.querySelectorAll('script,style,base,link').forEach(item => item.remove());
+    const css = preview.createElement('link');
+    css.rel = 'stylesheet'; css.href = '/style.css';
+    preview.head.append(css);
+    preview.body.classList.add('rendered-report-page');
+    return '<!doctype html>' + preview.documentElement.outerHTML;
   }
   async function showTaskReport(id, context, current, signal) {
     const view = AnalysisMode.capture();
@@ -1225,17 +1237,20 @@ window.WorkflowChat = (() => {
     }
     text(body, 'p', '正在读取报告…', 'hint');
     try {
-      const html = await reportHtml(id, context);
+      const {html, source} = await reportHtml(id, context);
       if (!layer.open || !current() || !AnalysisMode.current(view)) return;
       const frame = mk('iframe', 'wfchat-report');
-      const preview = new DOMParser().parseFromString(html, 'text/html');
-      preview.querySelectorAll('script').forEach(script => script.remove());
+      layer.classList.add('workflow-report-view');
       frame.title = '本次分析报告'; frame.setAttribute('sandbox','');
-      frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
-      const download = button('下载原报告', () => {
-        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+'.html');
+      frame.srcdoc = previewDocument(html);
+      const rebuilt = source === 'reconstructed';
+      const download = button(rebuilt ? '下载重建报告' : '下载原报告', () => {
+        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+(rebuilt?'-rebuilt':'')+'.html');
       });
-      body.replaceChildren(frame, download);
+      body.replaceChildren();
+      if (source) text(body, 'p', rebuilt ? '旧任务重建 · 使用已保存的分析，排版可能与当时不同。' :
+        '已核验原件 · 预览与下载使用本次运行保存的报告。', 'hint').dataset.reportSource=source;
+      body.append(frame, download);
     } catch (error) { if (layer.open) body.textContent = error.message; }
   }
   function article(id, readonly) {
@@ -1650,5 +1665,5 @@ window.WorkflowChat = (() => {
   return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, showOutputs, hasResearchReport,
     showToolCall:(item,scope)=>WorkflowCallLocation({item,scope,dialog,mk,button}),
     chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
-    downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
+    downloadResearchReport, previewDocument, showCanvas:() => setSurface('canvas'), showDirectory};
 })();

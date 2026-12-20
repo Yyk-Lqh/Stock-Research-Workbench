@@ -106,6 +106,7 @@
     } finally { window.fetch=original; }
     dialog().querySelector('section button').click();
     const review=await wait(ready, '画布未显示报告复核窗口');
+    check(review.textContent.includes('已核验原件'),'复核没有标明已保存并核验过的报告来源');
     check(review.textContent.includes('qa@example.invalid') && review.textContent.includes('本地文件模拟') &&
       review.textContent.includes('DEMO.SZ') && review.textContent.includes('合成数据'),'预览信息不完整');
     const before=await events(id);
