@@ -73,6 +73,9 @@ CASES = {
     "52-task-no-relaunch": "test_task_submission_integrity.AdmissionTests.test_deleted_or_corrupt_receipt_never_relaunches",
     "53-submission-rollback": "test_task_submission_integrity.AdmissionTests.test_duplicate_claim_rolls_back_task_turn_and_conversation",
     "54-plugin-lifecycle": "test_workbench_plugin_lifecycle.WorkbenchPluginLifecycleTests.test_versioned_openapi_install_review_change_rollback_revoke_and_replay",
+    "55-node-document": "test_workflow_node_services.NodeServiceTests.test_document_to_extract_to_code_replays_and_refuses_retired_source",
+    "56-node-http": "test_workflow_node_services.NodeServiceTests.test_controlled_http_to_extract_to_template_replays_and_refuses_revoked_target",
+    "57-node-recovery": "test_workflow_node_services.NodeServiceTests.test_failed_tool_rechecks_backup_on_approval_and_replays_without_new_calls",
 }
 
 
