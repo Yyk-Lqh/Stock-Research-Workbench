@@ -66,6 +66,14 @@
       classifier.data.config.cases[0].match==='行情'&&field('cases.match_case.match').value==='行情'&&
       !field('model').checkVisibility(),'打开旧分类器不应切为模型或丢掉原关键词');
     await stage('legacy-keyword');
+    const left=document.querySelector('.desktop-flow-palette').getBoundingClientRect().right;
+    const right=$('desktop-workflow-inspector').getBoundingClientRect().left;
+    for(const item of graph().nodes){
+      const el=card(item), rect=el.getBoundingClientRect();
+      assert(rect.left>=left-1 && rect.right<=right+1 &&
+        el.contains(document.elementFromPoint(rect.left+rect.width/2,rect.top+rect.height/2)),
+        '切换旧图时应在首次选择后显示全部节点 '+item.id);
+    }
     const notices=[],previousConfirm=window.confirm;
     try{
       window.confirm=message=>{notices.push(message);return notices.length===2;};

@@ -4448,7 +4448,8 @@ window.DesktopWorkbench = (() => {
   function keepCardVisible(id) {
     // A click can precede the first frame scheduled by useDefinition.
     // Fit the revision before a selection-induced pan becomes its saved view.
-    if(!hasViewport && definition && !dirty && !showingRun() && !narrowCanvas.matches){
+    // An upgraded copy is dirty before the first frame, even without a user edit.
+    if(!hasViewport && definition && !showingRun() && desktop.matches){
       fitCanvas();return;
     }
     const card=nodeElement(id)?.getBoundingClientRect();
