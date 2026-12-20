@@ -3498,53 +3498,130 @@ window.WorkflowNodeUI = (() => {
     };
   }
 
-  function trainedSettings(host, saved) {
-    const directory = window.ModelDirectory;
-    const items = directory.predictionItems();
-    const versions = Object.fromEntries([['', '请选择已启用训练版本'], ...items.map(item => [
-      item.version, item.name + (item.available ? '' : ' · ' + (item.reason || '请先启用'))])]);
-    if (saved.version && !versions[saved.version]) versions[saved.version] = '原绑定 · ' + saved.version;
-    const version = control(host,'训练版本','select',saved.version,versions);
-    for (const option of version.options) {
-      if (option.value && option.value !== saved.version) option.disabled = !items.find(item => item.version === option.value)?.available;
+  function trainedSettings(host,saved) {
+    const directory=window.ModelDirectory, scope=AnalysisMode.capture();
+    const items=directory.predictionItems(), available=new Map();
+    const model=text(host,'section','','workflow-trained-section');
+    text(model,'h4','本地训练版本');
+    text(model,'small','按已发布的特征契约评分，不训练模型，不调用聊天模型。','hint');
+    const version=control(model,'训练版本','select','',{'':'请选择已启用训练版本'});
+    const bound=typeof saved.version==='string'?saved.version:'';
+    for(const item of items){
+      const option=new Option(item.name+(item.available?'':' · '+(item.reason || '请先启用')),item.version);
+      option.disabled=!item.available && item.version!==bound;version.add(option);
     }
-    const snapshots = {'': '请选择当前身份的快照'};
-    if (saved.snapshot) snapshots[saved.snapshot] = '原快照 · ' + saved.snapshot.slice(0,12);
-    const snapshot = control(host,'行情快照','select',saved.snapshot,snapshots);
-    const subject = control(host,'标的','select','',{'': '请选择标的'});
-    const cutoff = control(host,'数据截止日','input',saved.cutoff || '');
-    cutoff.type = 'date';
-    const feedback = text(host,'p','','hint'); feedback.role = 'status';
-    const manage = action('管理模型', () => { showView('settings'); showPanel('models'); });
-    host.append(manage);
-    const selected = () => items.find(item => item.version === version.value);
-    function refreshSubject(value) {
-      const model = selected();
+    if(bound && !items.some(item=>item.version===bound))version.add(new Option('原绑定不可用 · '+bound.slice(0,12),bound));
+    version.value=bound;
+    const subject=control(model,'标的','select','',{'':'请选择标的'});
+    const horizon=control(model,'预测周期（交易日）','input','');
+    horizon.type='number';horizon.readOnly=true;horizon.placeholder='随训练版本确定';
+    const contract=text(model,'div','','workflow-trained-contract');
+    const source=text(host,'section','','workflow-trained-section');
+    text(source,'h4','特征来源');
+    const snapshot=control(source,'行情快照','select','',{'':'请选择当前身份的快照'});
+    const snapshotInfo=text(source,'p','','hint workflow-trained-snapshot');
+    const cutoff=control(source,'数据截止日','input',saved.cutoff);
+    cutoff.type='date';
+    const dates=text(source,'small','','hint');
+    const feedback=text(host,'p','','hint');feedback.role='status';
+    const tools=text(host,'div','','workflow-template-actions');
+    tools.append(action('管理模型',()=>{showView('settings');showPanel('models');}));
+    const refresh=action('刷新快照',()=>load(snapshot.value));tools.append(refresh);
+    text(host,'small','单步仅核对评分，不登记可复用预测。正式运行时，下游可读取 score、prediction 和 source。','hint');
+    for(const [key,field] of Object.entries({version,snapshot,subject,cutoff,horizon})){
+      field.dataset.configKey=key;if(!field.readOnly)field.setAttribute('aria-required','true');
+    }
+    const selected=()=>items.find(item=>item.version===version.value);
+    const current=()=>host.isConnected && AnalysisMode.current(scope);
+    function today(){
+      if(!selected()?.timezone)return '';
+      try{
+        const parts=new Intl.DateTimeFormat('en-CA',{timeZone:selected().timezone,year:'numeric',month:'2-digit',day:'2-digit'})
+          .formatToParts(new Date());
+        return ['year','month','day'].map(key=>parts.find(item=>item.type===key).value).join('-');
+      }catch(_){return '';}
+    }
+    function explain(){
+      const item=available.get(snapshot.value), model=selected();
+      snapshotInfo.textContent=item?[item.synthetic?'合成数据':'非合成数据',item.row_count+' 行',item.start+' 至 '+item.end].join(' · '):
+        snapshot.disabled?'正在读取快照…':snapshot.value?'原快照不可用，请重新选择。':'仅列出当前身份最近授权且可读取的快照。';
+      dates.textContent=[model?.timezone,model?.train_label_end?'须晚于训练标签结束日 '+model.train_label_end:'',
+        item && cutoff.value>item.end?'快照早于截止日。实际数据日见运行来源。':'以截止时点内最后一个具备完整特征的交易日为准。'].filter(Boolean).join(' · ');
+    }
+    function refreshSubject(value,initial=false){
+      const item=selected(), ids=Array.isArray(item?.universe)?item.universe:[];
       subject.replaceChildren(new Option('请选择标的',''));
-      for (const id of model?.universe || []) subject.add(new Option(id,id));
-      if (value && ![...subject.options].some(option => option.value === value)) subject.add(new Option(value,value));
-      subject.value = value || '';
-      feedback.textContent = model?.available ? '周期 ' + model.horizon + ' 个交易日' :
-        (model?.reason || (version.value ? '原绑定当前不可用，请重新选择或启用。' : '请先在模型服务启用训练版本。'));
-    }
-    for (const [key, field] of Object.entries({version,snapshot,subject,cutoff})) field.dataset.configKey = key;
-    version.addEventListener('change', () => refreshSubject(''));
-    refreshSubject(saved.subject);
-    const scope = AnalysisMode.capture();
-    api('model-directory/predictions/snapshots','GET',undefined,undefined,scope).then(({items}) => {
-      if (!host.isConnected || !AnalysisMode.current(scope)) return;
-      const value = snapshot.value;
-      for (const item of items) {
-        const option = [...snapshot.options].find(option => option.value === item.snapshot_id) || new Option('',item.snapshot_id);
-        option.textContent = item.start + ' 至 ' + item.end + ' · ' + item.snapshot_id.slice(0,12);
-        option.dataset.end = item.end;
-        if (!option.parentElement) snapshot.add(option);
+      for(const id of ids)subject.add(new Option(id,id));
+      if(value && !ids.includes(value))subject.add(new Option('原标的不适用 · '+value,value));
+      subject.value=value || '';
+      horizon.value=initial && saved.horizon!==undefined?saved.horizon:item?.horizon ?? '';
+      if(!initial){
+        for(const field of [horizon,subject])field.dispatchEvent(new Event('input'));
       }
-      snapshot.value = value;
-    }).catch(error => { if (host.isConnected && AnalysisMode.current(scope)) feedback.textContent = error.message; });
-    snapshot.onchange = () => { if (snapshot.selectedOptions[0]?.dataset.end) cutoff.value = snapshot.selectedOptions[0].dataset.end; };
-    return () => ({version:version.value,snapshot:snapshot.value,subject:subject.value,cutoff:cutoff.value,
-      horizon:selected()?.horizon || saved.horizon || 0});
+      contract.replaceChildren();
+      if(item){
+        text(contract,'strong',(item.synthetic?'合成训练 · ':'')+'适用标的 '+ids.length+' 个');
+        text(contract,'p','基准 '+(item.benchmark || '未提供')+' · 周期 '+(item.horizon ?? '未知')+' 个交易日');
+        text(contract,'p','特征 '+(Array.isArray(item.features)?item.features.join('、'):'未提供'));
+        if(item.train_label_end)text(contract,'p','训练标签结束日 '+item.train_label_end);
+      }
+      feedback.textContent=!item?.available?(item?.reason || (version.value?'原绑定当前不可用，请重新选择或启用。':'请在模型服务启用训练版本。')):
+        Number(horizon.value)!==item.horizon?'原周期与当前契约不同，请重新选择训练版本。':'';
+      explain();
+    }
+    function onSelect(field,handler){
+      let last=field.value;
+      for(const event of ['input','change'])field.addEventListener(event,()=>{
+        if(last===field.value)return;
+        last=field.value;handler();
+        if(event==='change')field.dispatchEvent(new Event('input',{bubbles:true}));
+      });
+    }
+    let generation=0;
+    async function load(value){
+      const request=++generation;
+      function replace(){
+        snapshot.replaceChildren(new Option('请选择当前身份的快照',''));
+        if(value && !available.has(value))snapshot.add(new Option('原快照 · '+value.slice(0,12),value));
+        for(const item of available.values())snapshot.add(new Option(
+          (item.synthetic?'合成 · ':'')+item.start+' 至 '+item.end+' · '+item.snapshot_id.slice(0,12),item.snapshot_id));
+        snapshot.value=value;
+      }
+      available.clear();replace();snapshot.disabled=refresh.disabled=true;explain();
+      try{
+        const page=await api('model-directory/predictions/snapshots','GET',undefined,undefined,scope);
+        if(!current() || generation!==request)return;
+        for(const item of page.items)available.set(item.snapshot_id,item);
+        replace();snapshot.disabled=false;explain();
+      }catch(error){
+        if(current() && generation===request)snapshotInfo.textContent='读取失败，请刷新快照。'+error.message;
+      }finally{if(current() && generation===request)refresh.disabled=false;}
+    }
+    refreshSubject(saved.subject,true);
+    load(typeof saved.snapshot==='string'?saved.snapshot:'');
+    onSelect(version,()=>refreshSubject(''));
+    onSelect(snapshot,()=>{
+      cutoff.value=available.get(snapshot.value)?.end || '';
+      cutoff.dispatchEvent(new Event('input'));
+    });
+    cutoff.addEventListener('input',explain);
+    return draft=>{
+      const item=selected(), snap=available.get(snapshot.value);
+      const invalid=(field,message)=>{throw Object.assign(Error(message),{field});};
+      if(!draft){
+        if(!item?.available)invalid(version,'请先选择已启用、可推理的训练版本。');
+        if(!Number.isInteger(item.horizon) || item.horizon<1 || item.horizon!==Number(horizon.value))
+          invalid(horizon,'周期与训练契约不符，请重新选择训练版本。');
+        if(!subject.value || !item.universe?.includes(subject.value))invalid(subject,'请选择此版本适用的标的。');
+        if(!snap)invalid(snapshot,'请选择可读取的授权快照，或刷新快照后重试。');
+        if(!cutoff.value)invalid(cutoff,'请填写有效的数据截止日。');
+        if(cutoff.value<=item.train_label_end)invalid(cutoff,'数据截止日须晚于训练标签结束日。');
+        if(cutoff.value<snap.start)invalid(cutoff,'截止日早于快照首日，没有可用的特征数据。');
+        const now=today();
+        if(now && cutoff.value>now)invalid(cutoff,'数据截止日不能晚于模型时区的当前日期。');
+      }
+      return {version:version.value,snapshot:snapshot.value,subject:subject.value,cutoff:cutoff.value,horizon:Number(horizon.value)};
+    };
   }
 
   function settings(host, node, graph, config, {inputs=host, options={}, sections={}, models, structure, importBody, knowledgeAccess, drafts, previousActions}={}) {

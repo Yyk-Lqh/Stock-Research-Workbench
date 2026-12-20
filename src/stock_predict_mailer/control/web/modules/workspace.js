@@ -495,6 +495,9 @@ window.Workbench = (() => {
     window.DesktopPoll?.stop();
     clearTimeout(noticeTimer); $('notice').hidden = true;
     AnalysisMode.activate(mode);
+    // Activate first. Earlier catalog requests belong to the previous identity or mode epoch.
+    if(initial)window.ModelDirectory?.identityChanged();
+    else window.ModelDirectory?.modeChanged();
     window.AnalysisInput?.modeChanged();
     pendingReceipt = null;
     window.PonyMarketFeed?.view();
@@ -593,7 +596,6 @@ window.Workbench = (() => {
     window.AnalysisCheck?.reset();
     if (!ready) return;
     window.ToolsCenter?.identityChanged();
-    window.ModelDirectory?.identityChanged();
     window.KnowledgeUI?.identityReset();
     pendingSubmissions.clear();
     submitErrors.clear();

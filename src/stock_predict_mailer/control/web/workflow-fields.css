@@ -16,6 +16,10 @@
 .workflow-answer-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 195px; overflow: auto; padding: 10px; border-radius: 8px; background: var(--surface-2); }
 .workflow-answer-preview b { color: var(--accent); }
 .workflow-iteration-hint { grid-column: 1 / -1; line-height: 1.55; }
+.workflow-trained-section { margin-block: 12px; min-width: 0; overflow-wrap: anywhere; }
+.workflow-trained-contract:not(:empty) { padding: 10px; font-size: 12px; line-height: 1.6; background: var(--surface-2); border-radius: 8px; }
+.workflow-trained-contract p { margin: 4px 0; }
+.workflow-trained-section input[readonly] { color: var(--ink-2); }
 .workflow-answer-preview [data-missing] { color: var(--danger); }
 .workflow-repeat-dialog .workflow-review-row > button { min-height: 32px; border-radius: 6px; }
 .workflow-repeat-dialog .workflow-review-value { overflow: hidden; text-overflow: ellipsis; text-align: start; }

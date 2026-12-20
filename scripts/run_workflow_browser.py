@@ -62,6 +62,8 @@ GROUPS = {
         Scenario("node-transform", "node_transform", 20433, "workflowNodeTransformQA"),
         Scenario("node-sources", "node_sources", 20434, "workflowNodeSourcesQA",
                  fixture=HTTP_FIXTURE, options=("--backup-service",)),
+        Scenario("node-trained", "node_trained", 20435, "workflowNodeTrainedQA", query="#settings",
+                 options=("--model-service-port", "20436")),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
@@ -1141,7 +1143,7 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     trace_path = folder / ("model-and-market.json" if scenario.name == "market-context" else "model-and-mcp.json")
     traced = scenario.name in (TOOL_DIRECTORY, "finance-context-mcp", "market-context", "tool-input-preview")
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
-    if scenario.name == "model-services":
+    if scenario.name in ("model-services", "node-trained"):
         options += ("--model-service-evidence", str(folder / "model-requests.json"))
     if scenario.name == "node-chain":
         options += ("--node-chain-evidence", str(folder / "model-observations.json"))
