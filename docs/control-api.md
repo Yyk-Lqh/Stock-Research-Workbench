@@ -1,5 +1,78 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 如何使用事件还原节点路径
+
+沿用现有事件格式。变量流程的 `step.active_parents` 是本次实际进入的上游节点 ID 集合。区分同一来源的多个出口时，结合 `branch.selected`、`model_exit.selected` 与快照端口。普通命名字段可以叫 selected 或 error。不要把任意业务字段当成分支信号。旧的条件和分类记录缺少分支事件时，可以核对该节点结果内的 selected。没有证据时保留未知状态。
+
+`agent_failure`、`workflow_http_failure` 可先于实际出口和 `node_result` 出现。它们表明一次失败及处理策略。需继续读取同一任务的后续事件以判断路径、最终状态和输出。临时缺失的结果不能当成空对象交给下游。
+
+### 聚合事件的判读
+
+同一执行步骤按节点 ID 查找 `workflow_aggregate` 事件。分组读取 `selected` 中的组名与字段路径。互斥、对象、列表读取 `sources`，其中 `source` 是引用路径，`name` 是可选的对象键，`binding` 在事件上说明来自连线还是配置。
+
+| status | 运行含义 |
+| --- | --- |
+| `hit` | 找到引用路径，不能因值为 0 或 false 忽略 |
+| `inactive` | 来源连线本轮未激活 |
+| `null` | 未取到字段，按空值策略留位 |
+| `omitted` | 本轮未取到且不保留空位 |
+
+存在来源数组且没有 `hit` 才能推断未命中。历史记录缺事件时保留未知。事件描述来源，不再复制实际值。此次修正仅读已有事件，不改图、任务、接口和旧版本。
+
+## 预测流程对话取消与重试
+
+手动提交 `POST /api/workflows/definitions/{id}/runs` 时，若当前所有者在该预测流程会话的上一任务已取消、工作线程尚未退出，服务会释放任务锁并等待该线程，最长一秒。然后再次确认流程版本可用，按原有权限、提交标识、容量和会话规则处理。工作线程仍未退出时，新提交保留可重试的 `BUSY`。若等待期间删除了流程，返回 `NOT_FOUND`。
+
+新任务使用新的 `key`。网络中断后用原版本、原内容和原 `key` 重取同一任务。运行中的任务不会因新请求被取消或挤出并发计数。普通分析、变量流程与自动触发不使用这段等待逻辑。请求和响应字段均未变。
+
+## 可运行版本上的兼容资料
+
+工作流定义的 POST、PUT 和读取接口继续接受现有图格式。无执行器的 `model`、`trained`、`review`、`custom` 与未知类型只允许作为草稿保存。草稿节点的 `data.legacy` 与 `data.modelVersion` 保持原位。可运行定义若含这类资料，响应可附加顶层 `legacy_nodes`，按节点 ID 保存同名编辑字段，纳入所有者的 `revision`。它不参与 `graph_version`，不进入任务图、模型、工具或触发输入。没有旧资料时省略此字段。读取会继续校验两个版本标识。
+
+只改名或图像且回传原图时服务端保留对应记录。显式恢复旧版本时采用来源版本的记录。编辑图内容后提交时，将要保留的记录填回对应节点 `data.legacy` 与 `data.modelVersion`。不要把响应的 `legacy_nodes` 当作顶层写入参数或并入 `config`。同 ID 重新建卡不按名称继承旧资料。原草稿大小、凭据检查与版本冲突规则继续生效。
+
+## 专业运行记录的增量快照 · 2026-12-20
+
+`GET /api/tasks/{id}/events?after=0&snapshot=1` 供专业画布使用。沿用任务归属和模式校验，需要显式 `X-Analysis-Mode: professional` 和该任务对应的会话权限。在同一个 SQLite 读事务内重新检查归属、任务和事件。无权访问仍拒绝。仅支持单个 `snapshot=1`，附带的 `after` 不可重复。省略 `snapshot` 时沿用原来的仅事件响应。
+
+- 按 `seq` 升序读取大于游标的至多 100 条。满 100 条只返回 `events`，用末条的实际 `seq` 继续。游标有间隙时不要以数量推算。即使正好有 100 条也要再取一次。
+- 少于 100 条的尾页同时返回 `task`，包括没有新事件的空页。任务和事件使用与独立读取相同的公开投影，隐藏本机业务库位置和旧检索预览中的正文。保留引用、可公开来源和无关的业务字段。此读操作不更新原始记录。
+- 等待期间沿用当前游标。任务结束后停止轮询，重开另一运行时重新取该运行的事件。报告步骤完成与最终任务产物可用可能有先后，以同批返回的任务为准。读取不会确认人工动作、重跑步骤、重发通知或追加归档。
+
+## 预测资料、原件和回放 · 2026-12-20
+
+- `POST /api/workflows/predictions/validate` 使用当前专业身份，仅检查传入的资料。必填 `prediction`，可选 `evaluation_definition`。仅提供这两项时仍返回 `{"valid":true}`。传入 `context`、`chart_data` 或布尔值 `historical` 任一项时，另返回 `material`，含标的、生成与到期时刻、版本、周期、合成标识、事实和来源计数、最晚可用时点、图表单位、各序列点数及定义标识。无评价定义但需核查历史资料可传 `historical=true`。任务受理独立按实际图判断，不信任预检标志。请求不接受通知、收件人、工具或会话选项。
+- 资料校验失败仍沿用原错误代码，能定位的契约错误在 `error.field` 返回固定字段路径，例如 `chart_data.series.forecast.points.1.lower`。下标从 0 开始，未知键不原样拼入提示。没有对应字段的授权或服务错误按原状态处理。
+- `forecast` 事件保留 `forecast_id`、`forecast_record_id`、`created`、`registered_at` 并携带模型版本、生成时点、目标、单位、时区和基准可用时点。工具的 `series_use` 分组列出 `points` 与 `added`、`kept_input`、`unit_mismatch` 三种状态。按运行实际步骤读取 `workflow_merge` 或系统分析的 `agent_review`。多条来源不得按相同内容抹掉。
+- 图表事件的 `figure` 含渲染器、单位、分组来源、点数和首尾时点。报告摘要列出各节数量及可用的 `report_bytes`、`report_text_bytes`、`report_sha256`。新结果保存 HTML、文本和各自摘要。审批时再次核对原件及待交付内容，材料发生变化时拒绝入队。任务与调试查询隐藏 SQLite 文件路径，有权编辑的版本保留原始配置。
+- `GET /api/tasks/{id}/report` 按原身份和模式授权。含 `analysis` 的预测报告响应头 `X-Report-Source` 为 `original`，或在没有旧版校验记录时为 `reconstructed`。变量流程的回答报告沿用原渲染方式，不提供上述头。已登记原件丢失或不匹配返回 `NOT_READY`。重放和下载不重新分析、调用工具或投递。
+
+## 专业流程图 v2 的模板预览和数据回执
+
+`POST /api/workflows/template/preview` 要求当前专业会话。只接受 `template`（非空，至多 4,000 字）、可选 `bindings`（别名到 JSON 样例，至多 12 个）和可选 `variables`（以 `节点ID.字段` 为键）。例如 `{"template":"{{ n }} / {{ vars[\"a.score\"] }}","bindings":{"n":0},"variables":{"a.score":2}}` 得到 `{"value":"0 / 2"}`。不读取所选流程、会话值、文件或模型，不创建任务。使用与执行器相同的受限 Jinja2、绑定校验和 UTF-8 计量。样例合计及结果分别最多 12,000 字节，未引用的样例也计入请求预算。拒绝凭据、非有限数、违规表达式和缺失变量。错误沿用流程问题结构，能定位时提供字段与行号。
+
+在 `GET /api/tasks/{id}/events` 读取以下增量字段。旧记录没有的字段保持缺省。
+
+- `workflow_document.files[].bytes` 是本轮实际保留的 UTF-8 字节数。`extracted_bytes[]` 是逐文件的解析文本原长，非上传文件大小。另有 `encoding`、`byte_limit` 和 `per_file_limit`。
+- `workflow_aggregate` 保留分组的 `selected`。其他模式按 `binding=port|config` 输出有序 `sources`，每项带引用、状态和可选对象键。状态 `hit` 表示本轮有该字段，`inactive` 为未激活的连线，`omitted` 为缺失且略过，`null` 为按规则补位。
+- `workflow_assign.rules` 仅含顺序、目标名、类型、作用域、操作和适用的来源引用。对话暂存事件 `workflow_session` 增加 `value_type` 和 `previous_step`。同名变量的末次写入随整轮成功提交一次。调试为 `temporary`，不能作为持久化凭证。
+
+## 图 v2 的检索、策略与恢复
+
+工作流定义的 `draft_edits` 与图中旧版 `data.legacy` 都接受凭据检查。未映射节点、待替换节点或容器内部也不能夹带凭据。错误位置指向节点和配置区，例如 `body.nodes.1.data.legacy`，拒绝后不新增定义或修订。
+
+检索结果供当前有权的步骤消费，模型调用前按实际来源复查授权。运行事件中的检索摘要使用引用。读取旧回执时过滤原文，已存快照不改写。顺序策略在新 `agent_strategy` 事件记录 `max_iterations=1`，启动时预算见 `remaining_tool_calls`。旧定义里的轮数不会被回看覆盖。未提供用量时不得推算消费。
+
+分支记录包含 `skipped_cases`、`skipped_conditions`，与条件为假不同。人工恢复同时检查任务所有者、动作、截止时间与填写内容。子图失败定位包含可获得的 `child_node`、`child_field`。历史回放只读。
+
+## 专业节点图 v2 · 2026-12-20
+
+`POST /api/workflows/validate` 按当前模式校验。保存定义用 `/api/workflows/definitions`，更新时保留 base_revision。结构合法的语义缺失项可随 draft 和 draft_edits 进入目录，存在问题时不能执行。未完成节点同样检查默认值、参数和局部子图里的凭据。字段错误返回 issues，包含可确定的 node、field 或 edge_index 等定位信息。导入的图作为自定义副本处理。
+
+输入节点旧连线省略 field 且 output 为 value 时取 message。需要把名为 value 的声明字段接到下游时显式传 `"field":"value"`。依赖边与命名参数映射分别判断。输出 source 或 template 的定位分别为 fields.i.source 和 fields.i.template。可选、默认值、0、false 和显式 JSON null 按声明的类型区分。详见[业务复测](professional-node-acceptance.md)。
+
+## 运行记录
+
 两种保存版运行详情均会返回 [trace](workbench-37.md)。它是按首次步骤排序的节点数组，无顺序证据的节点排在末尾。id 与 state 对应历史节点。parents 为经图校验的实际来源，null 表示缺少可核实记录，空数组表示记录明确为空。calls、call 分别是可见终态调用数及最近事件编号字符串。retries 只统计工具及 HTTP 的后续尝试，models、tokens、duration_ms、code、shape 分别为关联模型记录数、用量、步骤耗时、错误码和摘要顶层类型计数。未知量可能为 null 或省略。调用编号不能单独作为访问凭证。
 
 工具接口的增量契约见[工具开发与接入](plugin-development.md)。`GET /api/workflows/tools/mcp` 兼容原有字段，新增 `definitions`。`GET /api/memory/tools/{binding}/history` 返回当前身份和模式下的近期调用摘要。绑定标识按单个路径段编码，专业模式发送 `X-Analysis-Mode: professional`。
@@ -194,7 +267,7 @@
 画布可直接运行变量流程。未保存的图通过 `POST /api/tasks` 提交，附带 `message`、`parameters` 和 `workflow` 图快照。已保存且没有草稿修改的流程使用定义运行接口，结果归入该流程历史。
 
 - 变量引用使用 `节点ID.字段名`。模板与 LLM 提示词使用 `{{节点ID.字段名}}`。服务端检查引用属于上游及类型匹配，实际运行只传递命中路径上的值。
-- 新版分类器使用 `config.strategy: "model"`，模型必须返回已声明的分类 ID 或显式启用的默认出口 ID。旧关键词节点按配置顺序匹配。新版条件分支按 IF、ELIF 顺序评估 AND／OR 条件组，只执行首个命中的分支。每个出口有稳定 ID，连线使用 `output` 保存其 ID，默认出口的 ID 为 `default`。普通数据端口可使用字段名，`input` 将数据映射到目标字段，`value` 表示默认依赖。
+- 画布新建分类器初始为 `config.strategy: "model"`，模型必须返回已声明的分类 ID 或显式启用的默认出口 ID。`config.strategy` 省略时与显式 `keyword` 一样在本地按配置顺序匹配，不调用模型。升级可编辑副本时补 `keyword` 并保留 `cases[].match`、出口 ID 与连线。新版条件分支按 IF、ELIF 顺序评估 AND／OR 条件组，只执行首个命中的分支。每个出口有稳定 ID，连线使用 `output` 保存其 ID，默认出口的 ID 为 `default`。普通数据端口可使用字段名，`input` 将数据映射到目标字段，`value` 表示默认依赖。
 - 输出节点可用 `config.fields` 声明结构化返回字段。单值字段可以汇合互斥路径，列表字段按连线顺序收集本轮活跃路径的值。多条可能同时写入同一单值字段的连线会产生校验错误。
 - 聚合器能省略缺失值、保留 `null` 或报错。赋值节点声明本次运行中本节点的输出变量。参数提取器校验 JSON 对象中的声明字段。列表操作支持等值筛选、升序、切片和取值。
 - 知识检索和文档提取沿用本机或私有知识库的运行授权。检索事件 `knowledge_search` 保存各库实际采用的检索方式、降级提示和引用版本。多库检索一旦有库返回检索错误即停止，事件通过 `failure.library_id` 和 `failure.code` 标明失败来源。文档输入为已处理文件的 ID。LLM 沿用配置的模型、调用和费用预算。原有分析型 Agent 支持本地模型的任务指令与显式选择已获授权的只读 MCP 工具。

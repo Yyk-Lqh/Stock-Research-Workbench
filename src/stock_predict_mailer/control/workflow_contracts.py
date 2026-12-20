@@ -3,7 +3,16 @@ import re
 from collections import defaultdict
 
 from ..agent_service.contracts import ServiceError
-from . import analysis_tools, workflow_contract_history, workflow_dependencies, workflow_paths, workflow_stock, workflow_tools, workflow_wiring
+from . import (
+    analysis_tools,
+    workflow_contract_history,
+    workflow_dependencies,
+    workflow_paths,
+    workflow_session,
+    workflow_stock,
+    workflow_tools,
+    workflow_wiring,
+)
 from . import workflow_values as values
 from .workflow import _TOOL
 from .workflow_runtime import ancestors
@@ -489,7 +498,7 @@ def arguments(store, raw):
     if not errors and not pending and len(links) <= 1:
         bound = {"source": known[refs[0]]} if links else {}
         payload = values.tool_arguments(config, known, bound, key)
-        sample = values.summarize(payload, structured=True)
+        sample = values.summarize(workflow_session.mask_files(payload, workflow_session.file_ids(fields, data)), structured=True)
         warnings.clear()
         mapped = {name: next((json_type for kind, json_type in JSON_TYPES.items() if values.matches_type(value, kind)), "null")
                   for name, value in payload.items()}

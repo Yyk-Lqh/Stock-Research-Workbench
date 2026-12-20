@@ -30,6 +30,90 @@
   const node=(id,type,label,x,y,config)=>({id,position:{x,y},data:{type,label,config}});
   const fields=(...names)=>names.map(name=>({name,type:'text',required:true}));
   const key='workflow-validation-refresh';
+  async function leaveDuringValidation(action,{returnEarly=false,fail=false}={}){
+    const original=window.fetch;
+    let release,review=false,requested=0;
+    try{
+      window.fetch=async(url,...args)=>{
+        const endpoint=String(url);
+        if(args[0]?.method==='POST' && /\/(?:tasks|runs)$/.test(endpoint))requested++;
+        const response=await original(url,...args);
+        const preview=action==='校验计划' && endpoint==='/api/workflows/preview';
+        if(!review && (preview || endpoint==='/api/workflows/validate' && JSON.parse(args[0].body).include_dependencies)){
+          review=true;
+          await new Promise(resolve=>{release=resolve;});
+          if(fail)throw Error('上次访问的校验失败');
+        }
+        return response;
+      };
+      click(board(),action);
+      await wait(()=>release,'没有捕获校验回执 '+action);
+      WorkflowChat.showDirectory();
+      await wait(()=>savedCard()?.checkVisibility(),'目录未显示');
+      if(returnEarly){
+        WorkflowChat.showCanvas();
+        await wait(()=>card('reply')?.checkVisibility(),'同一画布未及时重开');
+      }
+      release();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      assert(!document.querySelector('dialog.workflow-run-dialog[open]') && requested===0,
+        '离开画布后旧校验仍打开弹窗或提交任务 '+action);
+      assert((returnEarly?card('reply'):savedCard()).checkVisibility(),'校验回执跳走了当前页面');
+    }finally{window.fetch=original;release?.();}
+    if(!returnEarly && action==='运行流程')await stage('left-before-validation');
+    if(!returnEarly)WorkflowChat.showCanvas();
+    await wait(()=>card('reply')?.checkVisibility(),'返回画布失败');
+  }
+  async function leaveDuringImport(){
+    const original=DesktopWorkbench.canvasSnapshot().source;
+    const file=$('desktop-workflow-file'), transfer=new DataTransfer();
+    const pending=JSON.stringify({...graph(),nodes:graph().nodes.map(n=>({...n,data:{...n.data,label:'迟到文件'}}))});
+    transfer.items.add(new File([pending],'pending.json',{type:'application/json'}));
+    file.files=transfer.files;
+    let release;
+    file.files[0].text=()=>new Promise(resolve=>{release=()=>resolve(pending);});
+    file.dispatchEvent(new Event('change',{bubbles:true}));
+    assert(release,'没有开始读入文件');
+    WorkflowChat.showDirectory();
+    await wait(()=>savedCard()?.checkVisibility(),'导入期间没有回到目录');
+    WorkflowChat.showCanvas();
+    await wait(()=>card('reply')?.checkVisibility(),'导入期间没有重开原图');
+    release();
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    assert(DesktopWorkbench.canvasSnapshot().source===original && !card('reply').textContent.includes('迟到文件'),
+      '已离开的导入操作仍覆盖当前画布');
+  }
+  async function verifyRunToolbar(){
+    const run=board().querySelector('.workflow-run-primary'), indicator=$('desktop-workflow-validation');
+    const buttons=[...board().querySelectorAll('.desktop-flow-toolbar-actions button')];
+    const editor=['运行流程','校验计划','校验流程','自定义流程','保存为可选流程'].map(label=>buttons.find(b=>b.textContent===label));
+    const menu=board().querySelector('.workflow-file-menu');
+    menu.open=true;
+    const back=buttons.find(b=>b.textContent==='返回流程列表');
+    assert(board().dataset.workflowSurface==='run' && back?.checkVisibility(),'回放未保留返回目录入口');
+    assert(editor.every(b=>b && !b.checkVisibility()) && !indicator.checkVisibility(),'只读回放仍展示当前草稿操作');
+    menu.open=false;
+    let reads=0;
+    const original=window.fetch;
+    try{
+      window.fetch=(url,...args)=>{
+        if(/^\/api\/workflows\/(validate|preview)$/.test(String(url)))reads++;
+        return original(url,...args);
+      };
+      run.click();click(board(),'校验流程');click(board(),'校验计划');indicator.click();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      assert(reads===0 && !document.querySelector('dialog.workflow-run-dialog[open]'),'回放仍能请求当前草稿');
+    }finally{window.fetch=original;}
+    board().querySelector('[data-workflow-surface=edit]').click();
+    menu.open=true;
+    assert(editor.every(b=>b.checkVisibility()) && indicator.checkVisibility(),'回到编辑后没有恢复原操作');
+    menu.open=false;
+    click(board(),'校验计划');
+    const plan=await wait(()=>[...document.querySelectorAll('dialog[open]')].find(d=>d.textContent.includes('运行前计划')),
+      '重新编辑后无法核对计划');
+    assert(plan.textContent.includes('整理明细'),'编辑视图未校验已修复的图');
+    click(plan,'关闭');
+  }
   const edgeIds=()=>graph().edges.map(edge=>[edge.source,edge.output||'value',edge.target,edge.input||'value'].join('.'));
   function connect(source,target,output='value',input='value') {
     card(source).click();
@@ -153,12 +237,21 @@
     savedCard().click();
     await wait(()=>card('reply'),'Repaired canvas did not open');
     const definition=DesktopWorkbench.canvasSnapshot().definition;
+    await leaveDuringValidation('运行流程');
+    await leaveDuringValidation('校验流程');
+    await leaveDuringValidation('运行流程',{returnEarly:true});
+    await leaveDuringValidation('校验流程',{returnEarly:true,fail:true});
+    await leaveDuringValidation('校验计划');
+    await leaveDuringValidation('校验计划',{returnEarly:true});
+    await leaveDuringImport();
+    assert(DesktopWorkbench.canvasSnapshot().definition.revision===definition.revision,'迟到校验改变了打开的版本');
     click(board(),'运行流程');
     const form=await wait(()=>document.querySelector('[data-workflow-run-form][open] form'),'Run inputs did not open');
     set(form.elements.message,'画布验收');form.requestSubmit();
     await wait(()=>$('desktop-node-runtime').textContent.includes('摘要 画布验收'),'Canvas run did not display the result');
     card('reply').click();
     await stage('run');
+    await verifyRunToolbar();
     WorkflowChat.showDirectory();
     click(await wait(savedCard,'Flow card disappeared'),'在对话中使用');
     await wait(()=>$('workflow-chat-choose').textContent===fixture&&!$('workflow-chat-send').disabled,'Repaired flow cannot run from chat');
@@ -170,7 +263,8 @@
     DesktopWorkbench.setMode('hall');
     await wait(()=>$('conversation-message').value==='普通模式独立的验收草稿','Standard mode draft changed');
     sessionStorage.removeItem(key);
-    window.validationQA={stage:'passed',draft:true,lateCatalog:true,run:true,chat:true,edges:edgeIds().length};
+    window.validationQA={stage:'passed',draft:true,lateCatalog:true,lateRun:true,lateValidation:true,
+      staleRejections:true,delayedChecks:6,lateImport:true,readOnlyToolbar:true,extraTasks:0,run:true,chat:true,edges:edgeIds().length};
   })().catch(error=>{window.validationQA={stage:'failed',message:error.message,stack:error.stack,
     status:$('desktop-workflow-message')?.textContent,issues:problems()?.textContent};});
   return 'Workflow validation started';

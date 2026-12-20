@@ -1,10 +1,11 @@
 """Typed JSON mappings between a workflow's visible variables and a single read-only tool."""
 import asyncio
+import json
 import re
 import time
 
 from ..agent_service.contracts import ServiceError
-from . import mcp_layer
+from . import mcp_layer, workflow_paths
 
 CONFIG = {"binding", "bindings", "source", "contracts", "arguments", "outputs", "timeout", "retry", "on_error"}
 _TYPES = {"string": "text", "number": "number", "integer": "number", "boolean": "boolean", "object": "object", "array": "list"}
@@ -12,13 +13,65 @@ _RECOVERABLE = {"CALL_TIMEOUT", "MCP_UNAVAILABLE", "TOOL_FAILED", "INVALID_TOOL_
 _JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean", int: "integer", float: "number", type(None): "null"}
 
 
-def guard_literals(value, key):
+_LITERAL_NAMES = frozenset({"default", "defaultRaw", "value", "valueRaw", "editing"})
+_UNFINISHED_KEY = re.compile(r'"([^"\\]{1,100})"\s*:')
+
+
+def secret_name(name):
+    compact = re.sub(r"[^a-z]", "", str(name).lower())
+    return workflow_paths.sensitive(compact) or compact.endswith(("apikey", "accesstoken", "refreshtoken", "clientsecret", "password"))
+
+
+def secret_content(value, *, raw=False):
+    if isinstance(value, list):
+        return any(secret_content(item, raw=raw) for item in value)
+    if isinstance(value, dict):
+        return any(secret_name(name) or secret_content(item, raw=raw) for name, item in value.items())
+    if not isinstance(value, str):
+        return False
+    if re.search(r"(?i)\bBearer\s+\S+", value):
+        return True
+    if raw:
+        try:
+            return secret_content(json.loads(value))
+        except (ValueError, RecursionError):
+            return any(secret_name(name) for name in _UNFINISHED_KEY.findall(value))
+    return False
+
+
+def guard_legacy(data, key, *, unmapped, path=""):
+    """Unmapped cards have no executor to validate their arbitrary, nested configuration."""
+    from .workflow import NODES
+    from .workflow_subgraph import NODE_TYPES
+    from .workflow_values import error
+
+    for field in ("legacy", "modelVersion"):
+        if field in data and secret_content(data[field], raw=True):
+            error(key, "旧版节点包含凭据，请移除后再保存，并在服务设置中配置授权", field=path + field)
+    kind = data.get("type")
+    # An unapplied replacement can carry a different type than the stored card.
+    if "type" in data and (not isinstance(kind, str) or kind not in (NODE_TYPES if path else NODES)):
+        unmapped = True
+    config = data.get("config")
+    direct = any(secret_name(name) for obj in (data, config) if isinstance(obj, dict) for name in obj)
+    if direct or unmapped and secret_content(data, raw=True):
+        error(key, "节点内含凭据，请清理原配置并在服务设置中配置授权", field=path + "config")
+    body = config.get("body") if isinstance(config, dict) else None
+    nodes = body.get("nodes") if isinstance(body, dict) else None
+    if isinstance(nodes, list):
+        for index, child in enumerate(nodes):
+            nested = child.get("data") if isinstance(child, dict) else None
+            if isinstance(nested, dict):
+                guard_legacy(nested, key, unmapped="type" not in nested, path=f"{path}body.nodes.{index}.data.")
+
+
+def guard_literals(value, key, path=""):
     """Reject credentials even in unfinished parameter mappings and nested subgraphs."""
     from .workflow_values import error, redact
 
     if isinstance(value, list):
-        for part in value:
-            guard_literals(part, key)
+        for index, part in enumerate(value):
+            guard_literals(part, key, f"{path}{index}.")
     elif isinstance(value, dict):
         params = value.get("arguments")
         if isinstance(params, dict):
@@ -30,8 +83,14 @@ def guard_literals(value, key):
                 if (redact(literal) != literal or isinstance(editing, str) and
                         re.search(r'(?i)"(?:api[_-]?key|authorization|password|secret|(?:access[_-]?|refresh[_-]?)?token)"\s*:', editing)):
                     error(key, "请在服务设置中管理凭据，不要把密钥写入流程", field="arguments." + name)
-        for part in value.values():
-            guard_literals(part, key)
+        for name, part in value.items():
+            if name in _LITERAL_NAMES:
+                if (secret_name(value.get("name", "")) or
+                        secret_content(part, raw=name in {"defaultRaw", "valueRaw", "editing"})):
+                    error(key, "请在服务设置中管理凭据，不要把密钥写入流程",
+                          field=path + name.removesuffix("Raw"))
+            elif isinstance(part, (dict, list)):
+                guard_literals(part, key, f"{path}{name}.")
 
 
 def _path(path, key, field):

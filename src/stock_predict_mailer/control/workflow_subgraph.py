@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import contextmanager
 from graphlib import TopologicalSorter
 
 from ..agent_service.contracts import ServiceError
@@ -17,6 +18,19 @@ ITEM_FAILURES = {"WORKFLOW_VALUE", "WORKFLOW_EXPRESSION", "WORKFLOW_TEMPLATE",
                  "WORKFLOW_VARIABLE_MISSING", "WORKFLOW_NO_OUTPUT", "WORKFLOW_NO_MATCH"}
 
 
+@contextmanager
+def _condition_fields():
+    """Translate the internal branch validator's paths to the loop editor's rows."""
+    from .workflow_values import FieldError
+
+    try:
+        yield
+    except FieldError as exc:
+        if exc.field == "cases.until" or exc.field.startswith("cases.until."):
+            exc.field = "conditions" + exc.field.removeprefix("cases.until")
+        raise
+
+
 def validate_repeat(kind, config, body, key):
     from . import workflow_values as values
 
@@ -25,9 +39,10 @@ def validate_repeat(kind, config, body, key):
     if "result_field" in config and (not isinstance(config["result_field"], str) or config["result_field"] not in fields):
         values.error(key, "子流程结果字段须为已声明的必填输出", field="body")
     if kind == "iteration":
-        if (type(config.get("parallel", 1)) is not int or not 1 <= config.get("parallel", 1) <= 10
-                or type(config.get("flatten", False)) is not bool):
-            values.error(key, "并行数须为 1 至 10，扁平化须为布尔值", field="parallel")
+        if type(config.get("parallel", 1)) is not int or not 1 <= config.get("parallel", 1) <= 10:
+            values.error(key, "并行数须为 1 至 10", field="parallel")
+        if type(config.get("flatten", False)) is not bool:
+            values.error(key, "扁平化须为布尔值", field="flatten")
         return
     if "break_field" in config and (not isinstance(config["break_field"], str) or
                                     fields.get(config["break_field"], {}).get("type") != "boolean" or
@@ -45,23 +60,35 @@ def validate_repeat(kind, config, body, key):
     if config.get("break_field") is not None and config["break_field"] in [row.get("name") for row in rows if isinstance(row, dict)]:
         values.error(key, "退出标记不能与循环变量同名", field="break_field")
     types = {"local.round": "number"}
-    for row in rows:
-        if (not isinstance(row, dict) or set(row) not in ({"name", "type", "value"}, {"name", "type", "source"}) or
-                not values.valid_node_name(row["name"]) or row["name"] in ("value", "rounds", "round") or
-                row["type"] not in values.TYPES or "local." + row["name"] in types):
-            values.error(key, "循环变量需要唯一名称、类型和初始值", field="variables")
+    for index, row in enumerate(rows):
+        location = f"variables.{index}"
+        if not isinstance(row, dict) or set(row) not in ({"name", "type", "value"}, {"name", "type", "source"}):
+            values.error(key, "请设置循环变量名、类型和一种初始值来源", field=location)
+        if (not values.valid_node_name(row["name"]) or row["name"] in ("value", "rounds", "round")
+                or "local." + row["name"] in types):
+            values.error(key, "变量名须有效且唯一，不能使用 value、rounds 或 round", field=f"{location}.name")
+        if row["type"] not in values.TYPES:
+            values.error(key, "请选择有效的循环变量类型", field=f"{location}.type")
         if "value" in row:
-            values.check_value(row, row["value"], key, "INVALID_WORKFLOW")
+            try:
+                values.check_value(row, row["value"], key, "INVALID_WORKFLOW")
+            except values.FieldError as exc:
+                exc.field = f"{location}.value"
+                raise
+        elif not isinstance(row["source"], str) or not values.REFERENCES.fullmatch(row["source"]):
+            values.error(key, "请选择提供初始值的上游变量", field=f"{location}.source")
         types["local." + row["name"]] = row["type"]
     if config.get("logic", "and") not in ("and", "or") or not isinstance(config.get("conditions", []), list):
         values.error(key, "循环终止条件配置无效", field="conditions")
     if tests := config.get("conditions"):
         case = {"id": "until", "label": "循环终止条件", "logic": config.get("logic", "and"), "conditions": tests}
-        workflow_branch.validate(case, key)
-        for test in tests:
-            if not test.get("source") or any(ref.startswith("local.") and ref not in types
-                                             for ref in (test["source"], test.get("compare_ref", ""))):
-                values.error(key, "循环条件需要已声明的变量", field="conditions")
+        with _condition_fields():
+            workflow_branch.validate(case, key)
+        for index, test in enumerate(tests):
+            for name in ("source", "compare_ref"):
+                ref = test.get(name)
+                if (name == "source" and not ref) or (ref and ref.startswith("local.") and ref not in types):
+                    values.error(key, "循环条件需要已声明的变量", field=f"conditions.{index}.{name}")
         validate_loop_conditions(config, {}, key)
 
 
@@ -69,16 +96,25 @@ def validate_loop_conditions(config, upstream_types, key):
     if tests := config.get("conditions"):
         case = {"id": "until", "conditions": tests}
         types = {**upstream_types, "local.round": "number", **{"local." + row["name"]: row["type"] for row in config["variables"]}}
-        workflow_branch.validate_types({"cases": [case]}, types, key)
+        with _condition_fields():
+            workflow_branch.validate_types({"cases": [case]}, types, key)
 
 
-def repeat_references(config):
-    yield from ((row["source"], row["type"]) for row in config.get("variables", ()) if "source" in row)
-    for test in config.get("conditions", ()):
+def reference_specs(config, bound):
+    """Only initializers and non-local condition operands read the parent graph."""
+    for index, row in enumerate(config.get("variables", ())):
+        if "source" in row:
+            yield row["source"], row["type"], f"variables.{index}.source"
+    for index, test in enumerate(config.get("conditions", ())):
         expected = "number" if test["operation"] in workflow_branch.ORDERED else "text" if test["operation"] in workflow_branch.TEXT else "any"
         for key in ("source", "compare_ref"):
             if key in test and not test[key].startswith("local."):
-                yield test[key], expected
+                yield test[key], expected, f"conditions.{index}.{key}"
+
+
+def repeat_references(config):
+    for ref, expected, _ in reference_specs(config, ()):
+        yield ref, expected
 
 
 def validate(raw, kind, key):
@@ -116,6 +152,7 @@ class RoundProgress(Progress):
         super().__init__(parent.store, parent.tid, parent.budget)
         self.parent = parent
         self.nodes = {}
+        self.failure = {}
 
     def reserve_step(self, count=True):
         self.parent.reserve_step(count)
@@ -124,6 +161,12 @@ class RoundProgress(Progress):
         if kind == "step":
             item = self.nodes.setdefault(data["step"], {"node": data["step"], "label": data["label"]})
             item.update({name: data[name] for name in ("status", "code", "duration_ms") if name in data})
+        elif kind == "node_result" and data["status"] == "failed":
+            self.failure["child_node"] = data["step"]
+            if field := data.get("field"):
+                self.failure["child_field"] = field
+                if data["step"] in self.nodes:
+                    self.nodes[data["step"]]["field"] = field
         elif kind == "branch":
             self.nodes[data["step"]]["selected"] = data["selected"]
         elif kind == "workflow_code_attempt":
@@ -133,7 +176,16 @@ class RoundProgress(Progress):
             self.nodes[data["step"]]["exit"] = data["selected"]
 
 
-async def evaluate(engine, kind, config, source, settings, budget, progress, key, *, upstream=None):
+def _input_summary(value):
+    """Describe the local binding without copying its keys or contents into history."""
+    kind = {str: "text", bool: "boolean", int: "number", float: "number", list: "list", dict: "object"}
+    summary = {"type": kind.get(type(value), "null")}
+    if isinstance(value, (list, dict, str)):
+        summary["size"] = len(value)
+    return summary
+
+
+async def evaluate(engine, kind, config, source, settings, budget, progress, key, *, upstream=None, session=None):
     from . import workflow_values as values
 
     graph = config["body"]
@@ -149,16 +201,22 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
     async def execute(value, ordinal):
         started = time.monotonic()
         child = RoundProgress(progress)
-        receipt = {"step": key, "mode": kind, "index": ordinal}
+        # A child has no session names of its own. Its result can still echo the input.
+        protected = bool(session and session.protected) or values.redact(value) != value or bool(values.FILE_ID.search(str(value)))
+        summary = {"protected": True} if protected else _input_summary(value)
+        receipt = {"step": key, "mode": kind, "index": ordinal, "input_summary": {field: summary, counter: ordinal}}
 
         def emit(status, **details):
             progress.emit("workflow_subgraph_round", status=status, nodes=list(child.nodes.values()),
                           duration_ms=round((time.monotonic() - started) * 1000), **receipt, **details)
 
+        location = "source"
         try:
             values.check_value(declared, value, key, "WORKFLOW_VALUE")
+            location = "body"
             request = {"message": "", "parameters": {field: value, counter: ordinal}}
             result = await values.run(engine, spec, request, settings, budget, child)
+            budget.check()
             output = result["workflow_outputs"][0]["value"]
             should_break = bool(config.get("break_field") and output[config["break_field"]])
             if "result_field" in config:
@@ -169,21 +227,29 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
                 values.check_value(declared, output, key, "WORKFLOW_VALUE")
                 if locals_ is not None:
                     output = {row["name"]: output.get(row["name"], value[row["name"]]) for row in locals_}
-                    for row in locals_:
+                    for index, row in enumerate(locals_):
+                        location = f"variables.{index}"
                         values.check_value(row, output[row["name"]], key, "WORKFLOW_VALUE")
+                    location = "variables"
                     values.check_value(declared, output, key, "WORKFLOW_VALUE")
         except asyncio.CancelledError:
             emit("canceled", code="CANCELLED")
             raise
         except ServiceError as exc:
-            emit("canceled" if exc.code == "CANCELLED" else "failed", code=exc.code, reason=exc.message)
+            reason = values.FILE_ID.sub("[已隐藏]", values.redact(exc.message))[:320]
+            emit("canceled" if exc.code == "CANCELLED" else "failed", code=exc.code, reason=reason, **child.failure)
+            if exc.code in ITEM_FAILURES:
+                unit = "项" if kind == "iteration" else "轮"
+                values.error(key, f"第 {ordinal + 1} {unit} · {reason}", exc.code, field=location)
             raise
-        emit("completed", output=values.summarize(output))
+        hidden = protected or values.FILE_ID.search(str(output))
+        emit("completed", output={"protected": True} if hidden else values.summarize(output))
         return output, should_break
 
     if kind == "iteration":
         if not isinstance(source, list) or len(source) > config["limit"]:
-            values.error(key, f"迭代需要不超过 {config['limit']} 项的列表", "WORKFLOW_ITERATION_LIMIT")
+            values.error(key, f"迭代需要不超过 {config['limit']} 项的列表", "WORKFLOW_ITERATION_LIMIT",
+                         field="limit" if isinstance(source, list) else "source")
         async def one(index, item):
             budget.check()
             try:
@@ -213,9 +279,15 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
                 skipped += int(not ok)
                 if ok or config["on_error"] == "null":
                     result.extend(value if config.get("flatten") and isinstance(value, list) else [value])
+        # Empty input and a skipped final item may have no subsequent node or batch.
+        budget.check()
         return {"value": result, "processed": len(source), "skipped": skipped}
 
-    values.check_value(declared, source, key, "WORKFLOW_VALUE")
+    try:
+        values.check_value(declared, source, key, "WORKFLOW_VALUE")
+    except values.FieldError as exc:
+        exc.field = "variables" if locals_ is not None else "source"
+        raise
     until = (workflow_expression.compile_expression(config["until"], {field, counter}, key, "停止条件")
              if "until" in config else None)
     break_reached = False
@@ -225,13 +297,22 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
                   **({"local." + name: item for name, item in source.items()} if locals_ is not None else {})}
         tests = config.get("conditions", ())
         combine = all if config.get("logic", "and") == "and" else any
-        condition = False if break_reached else (
-            workflow_expression.evaluate(until, {field: source, counter: index}, key) if until is not None else
-            bool(tests) and combine(workflow_branch.check(test, test["source"], scoped, key, "conditions", legacy=False) for test in tests))
+        condition = False
+        if not break_reached and until is not None:
+            try:
+                condition = workflow_expression.evaluate(until, {field: source, counter: index}, key)
+            except ServiceError as exc:
+                if exc.code != "WORKFLOW_EXPRESSION":
+                    raise
+                values.error(key, "停止条件 · " + exc.message.removeprefix(key + " · "), exc.code, field="until")
+        elif not break_reached and tests:
+            condition = combine(workflow_branch.check(test, test["source"], scoped, key, f"conditions.{i}", legacy=False)
+                                for i, test in enumerate(tests))
         if type(condition) is not bool:
-            values.error(key, "停止条件需要返回布尔值", "WORKFLOW_VALUE")
+            values.error(key, "停止条件需要返回布尔值", "WORKFLOW_VALUE", field="until")
         if break_reached or condition or index == config["limit"]:
             reason = "break" if break_reached else "condition" if condition else "limit"
             progress.emit("workflow_subgraph_stop", step=key, reason=reason, rounds=index)
+            budget.check()
             return {"value": source, "rounds": index, **(source if locals_ is not None else {})}
         source, break_reached = await execute(source, index)

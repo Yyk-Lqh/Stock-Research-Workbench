@@ -35,6 +35,24 @@ def _expert_review_lines(review):
     return result
 
 
+def _agent_review_lines(review):
+    roles = {"main": "主分析", "prediction": "预测复核", "risk": "风险复核", "advice": "建议复核", "merge": "汇总"}
+    reasons = {"direction_conflict": "排除，与上游方向冲突", "missing_prediction": "排除，未引用上游预测",
+               "insufficient_evidence": "资料不足，列入限制", "prediction_match": "采纳，与原预测及其引用一致",
+               "reviewed": "经复核采纳"}
+    result = ["角色复核与取舍", "以下为角色判断。引用属于该次回答，多个角色使用同一资料只算一个来源。"]
+    for entry in review["entries"]:
+        if entry["status"] == "degraded":
+            result.append(f"{roles.get(entry['step'], entry['step'])} · 本轮未能使用该角色的回答 · {entry['error']}")
+    for item in review["checks"]:
+        steps = "、".join(roles.get(step, step) for step in item["steps"])
+        sources = "、".join(item["evidence_ids"]) or "未提供"
+        result.append(f"{steps} · {item['code']} · {reasons[item['reason']]} · 回答引用 {sources}")
+        if item["shared_evidence_ids"]:
+            result.append("重复引用 " + "、".join(item["shared_evidence_ids"]))
+    return result
+
+
 def lines(analysis, timezone):
     """Ordered sentences shared by every format; no markup, no escaping."""
     p = analysis["prediction"]
@@ -48,6 +66,8 @@ def lines(analysis, timezone):
     result += [f"[{f['id']}] {f['name']}：{f['value']} {f['unit']}；来源：{f['source']}；观测：{f['observed_at']}；"
                f"可用：{f['available_at']}" for f in analysis["facts"]] or ["无可用上下文。"]
     result += ["Agent 推断"] + [f"{i['text']}（依据：{', '.join(i['evidence_ids'])}）" for i in analysis["inferences"]]
+    if analysis.get("agent_review"):
+        result.extend(_agent_review_lines(analysis["agent_review"]))
     if source := analysis.get("prediction_run"):
         result.append(f"训练预测资料：{source['algorithm']} · 快照 {source['snapshot']} · 特征日期 {source['data_date']} · 截止 {source['cutoff']}")
     if model := analysis.get("analysis_model"):

@@ -73,7 +73,56 @@ class DesktopReceiptTests(unittest.TestCase):
                          {"stage": "passed", "checks": checks})
 
 
+class FixturePortTests(unittest.TestCase):
+    def test_shared_port_waits_even_when_used_by_the_other_fixtures_provider(self):
+        a = runner.Scenario("a", "a", 9328, options=("--agent-provider-port", "9428", "--agent-prediction"))
+        self.assertEqual(runner.fixture_ports(a), [9328, 9428])
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, "TEMP", Path(temp)):
+            with runner.reserve_ports(a):
+                for port in (9328, 9428):
+                    with self.assertRaisesRegex(RuntimeError, str(port)), runner.reserve_ports(
+                        runner.Scenario("b", "b", port), timeout=0
+                    ):
+                        self.fail("The second browser run acquired an active fixture port")
+                with runner.reserve_ports(runner.Scenario("other", "other", 18660), timeout=0):
+                    pass
+            with runner.reserve_ports(a, timeout=0):
+                pass
+
+    def test_interrupted_or_partially_acquired_suite_releases_its_ports(self):
+        a = runner.Scenario("a", "a", 18895)
+        b = runner.Scenario("b", "b", 18865, options=("--agent-provider-port", "18895"))
+        with tempfile.TemporaryDirectory() as temp, patch.object(runner, "TEMP", Path(temp)):
+            with runner.reserve_ports(a):
+                with self.assertRaisesRegex(RuntimeError, "18895"), runner.reserve_ports(b, timeout=0):
+                    self.fail("The provider port was already held")
+                with runner.reserve_ports(runner.Scenario("c", "c", b.port), timeout=0):
+                    pass
+            with self.assertRaises(KeyboardInterrupt), runner.reserve_ports(b, timeout=0):
+                raise KeyboardInterrupt
+            with runner.reserve_ports(b, timeout=0):
+                pass
+
+
 class BrowserRunReportTests(unittest.TestCase):
+    def test_browser_fixtures_keep_live_and_local_workspaces_free(self):
+        for cases in runner.GROUPS.values():
+            for case in cases:
+                self.assertNotIn(case.port, (8767, 8768), case.name)
+                self.assertFalse({8767, 8768}.intersection(runner.fixture_ports(case)), case.name)
+
+    def test_node_views_reject_wrong_size_or_occluded_control(self):
+        for invalid in ({"width": 375}, {"issues": ["关闭按钮不可达"]}):
+            def browser(*args, invalid=invalid):
+                if args[0] == "js":
+                    if "startNodeViews" in args[1]:
+                        return '{"state":"completed","task":"synthetic"}'
+                    return json.dumps({"stage": "canvas", "theme": "light", "width": 1600, "height": 1000,
+                                       "issues": [], **invalid})
+
+            with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(RuntimeError, "canvas-light-1600x1000"):
+                runner.check_node_views(browser, Path(temp))
+
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)

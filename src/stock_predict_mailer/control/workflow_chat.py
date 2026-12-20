@@ -11,10 +11,10 @@ from .execution import PRESETS
 from .images import IMAGE_LIMIT, IMAGE_TYPES, image_value
 from .memory import LOCAL_KNOWLEDGE_OWNER
 from .modes import INDEXED_TASK_SQL, PROFESSIONAL, TASK_MODE_SQL
-from .workflow import STEP_ID, check_system_analysis, freeze, workflow_issues
-from .workflow_annotations import canvas_details
+from .workflow import NODES, STEP_ID, check_system_analysis, freeze, workflow_issues
+from .workflow_annotations import canvas_details, editor_graph
 from .workflow_report import SAVED_REPLY_SQL, report_kind
-from .workflow_tool_fields import guard_literals
+from .workflow_tool_fields import guard_legacy, guard_literals
 from .workflow_values import bind_fields, dataflow, needs_knowledge, prepare
 from .workflow_wiring import WiringError, draft_graph, issue
 
@@ -231,7 +231,7 @@ class WorkflowChat:
             raise ServiceError("INVALID_INPUT", "该版本已是当前版本")
         return self.save(owner, {
             **raw, "name": source["name"], "description": source.get("description", ""),
-            "graph": source["graph"], "inputs": source["inputs"], "image": source.get("image"),
+            "graph": editor_graph(source), "inputs": source["inputs"], "image": source.get("image"),
             "draft": True, "draft_edits": source.get("draft_edits", []),
         }, flow_id=flow_id, restored_from=revision)
 
@@ -281,7 +281,11 @@ class WorkflowChat:
             if type(draft) is not bool or "draft_edits" in raw and not draft:
                 raise ServiceError("INVALID_INPUT", "草稿参数无效")
             pending = raw.get("draft_edits", [])
-            saved = draft_graph(raw.get("graph"))
+            graph = raw.get("graph")
+            if current and current.get("legacy_nodes") and graph == current["graph"]:
+                # Renaming a card can send back the canonical graph without editing any nodes.
+                graph = editor_graph(current)
+            saved = draft_graph(graph)
             canvas = canvas_details(raw["graph"])
             ids = {node["id"] for node in saved["nodes"]}
             if (not isinstance(pending, list) or len(pending) > 24
@@ -289,9 +293,16 @@ class WorkflowChat:
                            or pair[0] not in ids or not isinstance(pair[1], dict) for pair in pending)
                     or len(json.dumps(pending, ensure_ascii=True)) > 32768):
                 raise ServiceError("INVALID_INPUT", "节点参数草稿无效或超过 32 KiB")
+            unmapped = {node["id"] for node in saved["nodes"] if node["data"].get("type") not in NODES}
+            records = {}
             for node in saved["nodes"]:
+                guard_legacy(node["data"], node["id"], unmapped=node["id"] in unmapped)
                 guard_literals(node["data"].get("config"), node["id"])
+                record = {key: node["data"][key] for key in ("legacy", "modelVersion") if key in node["data"]}
+                if record:
+                    records[node["id"]] = record
             for node_id, edit in pending:
+                guard_legacy(edit, node_id, unmapped=node_id in unmapped)
                 guard_literals(edit, node_id)
             submission = {"mode": "custom", "graph": saved, "key": "save"}
             settings = self.store.settings()
@@ -329,6 +340,10 @@ class WorkflowChat:
                      **({"draft": True, "issues": problems} if problems else {}),
                      **({"draft_edits": pending} if pending else {}),
                      **({"restored_from": restored_from} if restored_from else {})}
+            # Drafts already have the records inline. For runnable versions keep them in the
+            # owner revision, outside graph_version, task snapshots, prompts and trigger payloads.
+            if not problems and records:
+                value["legacy_nodes"] = records
             value["revision"] = identity(value)
             with self.store.db() as con:
                 if current:
@@ -402,6 +417,9 @@ class WorkflowChat:
                 self.get(owner, flow_id, revision)
             canvas = variables and not raw.get("conversation", True)
             cid = None if canvas else self.engine.memory.flow_conversation(owner, flow_id)
+            if not variables and trigger is None and self.engine.wait_for_canceled_turn(owner, cid):
+                # The workflow could have been deleted while the worker was unwinding.
+                self.get(owner, flow_id, revision)
             ref = {"id": flow_id, "name": flow["name"], "revision": revision,
                    "input": {"message": message.strip(), "parameters": params},
                    "choices": {field: raw[field] for field in ("model_id", "tools", "reasoning_effort") if field in raw}}

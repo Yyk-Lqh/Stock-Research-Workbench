@@ -32,6 +32,18 @@ def assignments(config):
     return config.get("assignments", (config,))
 
 
+def reference_specs(config, bound):
+    """Only a first-row value without an explicit source can come from the port."""
+    for index, row in enumerate(assignments(config)):
+        if row.get("operation", "overwrite") not in ("overwrite", "append"):
+            continue
+        ref = row.get("source")
+        if index == 0 and "source" in bound and ("assignments" not in config or ref in (None, "")):
+            continue
+        target = f"assignments.{index}.source" if "assignments" in config else "source"
+        yield ref if isinstance(ref, str) else None, row["value_type"], target
+
+
 @dataclass
 class Turn:
     declared: dict
@@ -53,6 +65,154 @@ class Turn:
         return {"initial": self.initial, "revision": self.revision, "changes": self.changes}
 
 
+def file_ids(fields, data):
+    ids = set()
+    for spec in fields:
+        value = data.get(spec["name"])
+        if spec["type"] == "file" and value:
+            ids.add(value)
+        elif spec["type"] == "file_list" and value:
+            ids.update(value)
+    return ids
+
+
+def mask_files(value, identifiers):
+    """Replace actual file handles, preserving unrelated codes, filenames and source evidence."""
+    if not identifiers:
+        return value
+    if isinstance(value, str):
+        for identifier in identifiers:
+            value = value.replace(identifier, "（文件引用）")
+    elif isinstance(value, dict):
+        return {mask_files(name, identifiers): mask_files(item, identifiers) for name, item in value.items()}
+    elif isinstance(value, list):
+        return [mask_files(item, identifiers) for item in value]
+    return value
+
+
+@dataclass
+class _Previews:
+    nodes: dict
+    session: Turn | None
+    files: set = field(default_factory=set)
+    file_sources: set = field(default_factory=set)
+
+    def mask(self, values, node=None):
+        preview = self.session.mask(values, node) if self.session else values
+        return mask_files(preview, self.files)
+
+    def _track(self, key, active, scope, output):
+        from . import workflow_values as values
+
+        node = self.nodes[key]
+        kind, config = node["type"], node["config"]
+        for name, value in output.items():
+            if key + "." + name in self.file_sources:
+                if values.matches_type(value, "file"):
+                    self.files.add(value)
+                elif values.matches_type(value, "file_list"):
+                    self.files.update(value)
+        if kind == "input":
+            self.files.update(file_ids(config["fields"], output))
+            return
+        if kind == "document":
+            self.files.update(output.get("files", ()))
+            if output.get("file"):
+                self.files.add(output["file"])
+        if not self.session or kind == "branch":
+            return
+        protected = self.session.protected
+        sensitive = protected.intersection(scope)
+        if not sensitive:
+            return
+        ports = {} if values.explicit_variable_source(node) else values.input_ports(node)
+        links = [link for link in active if link.get("input") in ports]
+        bound = {link["input"] for link in links}
+        wired = any(values.edge_reference(self.nodes[e["source"]], e) in sensitive for e in links)
+        if kind == "assign":
+            for index, row in enumerate(assignments(config)):
+                hidden = wired if index == 0 and "source" in bound else row.get("source") in sensitive
+                if hidden:
+                    protected.add(key + "." + row["name"])
+            return
+        if kind == "aggregate" and config.get("mode") == "groups":
+            for group in config["groups"]:
+                if sensitive.intersection(group["sources"]):
+                    protected.update((key + "." + group["name"], key + ".value"))
+            return
+        if wired or any(ref in sensitive for ref, _ in values.reference_requirements(node, bound, key)):
+            # Labels and action IDs are static. Rendered descriptions and prompts can echo inputs.
+            names = {"classifier": ("class_name",), "human": ("__rendered_content",)}.get(kind, output)
+            protected.update(key + "." + name for name in names)
+
+    def output(self, key, active, scope, output):
+        self._track(key, active, scope, output)
+        return self.mask(output, key)
+
+
+def previews(spec, session, resume=None):
+    """Rebuild protection from executed steps, including pauses created before this tracker."""
+    from . import workflow_values as values
+
+    graph = spec["graph"]
+    nodes = {node["id"]: node["data"] for node in graph["nodes"]}
+    preview = _Previews(nodes, session)
+    # Legacy graphs feed file handles through text or ordinary list variables.
+    for key, node in nodes.items():
+        if node["type"] not in ("document", "list") or values.input_ports(node)["source"]["type"] not in values.FILE_TYPES:
+            continue
+        links = [e for e in graph["edges"] if e["target"] == key and e.get("input") == "source"]
+        if links and not values.explicit_variable_source(node):
+            preview.file_sources.update(values.edge_reference(nodes[e["source"]], e) for e in links)
+        else:
+            preview.file_sources.add(node["config"]["source"])
+    if resume:
+        runner = resume["runner"]
+        scopes = runner["scopes"]
+        for key in spec["order"][:runner["index"]]:
+            if key not in scopes:
+                continue
+            active = [e for e in graph["edges"] if e["target"] == key and e["source"] in scopes
+                      and values.matches_exit(e, nodes, runner["selected"])]
+            output = {ref.partition(".")[2]: v for ref, v in scopes[key].items() if ref.startswith(key + ".")}
+            preview._track(key, active, scopes[key], output)
+    return preview
+
+
+def _restore(workflow, entry, declared, protected, persisted, runner):
+    """Reconstruct only writes already performed in this frozen run. Never re-execute nodes."""
+    from .workflow_values import check_value, equal
+
+    try:
+        snapshot = runner["session_variables"]
+        revision, initial = snapshot["revision"], snapshot["initial"]
+        if (not isinstance(initial, dict) or initial.keys() != declared.keys()
+                or persisted and (type(revision) is not int or revision < 0)
+                or not persisted and revision is not None):
+            raise ValueError
+        scopes = runner["scopes"]
+        for name, spec in declared.items():
+            check_value(spec, initial[name], entry, "WORKFLOW_CHECKPOINT_INVALID")
+            if not equal(initial[name], scopes[entry][entry + "." + name]):
+                raise ValueError
+        nodes = {node["id"]: node["data"] for node in workflow["graph"]["nodes"]}
+        turn = Turn(declared, initial, revision, protected)
+        for key in workflow["order"][:runner["index"]]:
+            if key not in scopes or nodes[key]["type"] != "assign":
+                continue
+            for row in assignments(nodes[key]["config"]):
+                if conversation_assignment(row):
+                    name = row["name"]
+                    value = scopes[key][key + "." + name]
+                    check_value(declared[name], value, key, "WORKFLOW_CHECKPOINT_INVALID")
+                    turn.assign(key, row, value)
+        if not equal(turn.changes, snapshot["changes"]):
+            raise ValueError
+        return turn
+    except (AttributeError, KeyError, TypeError, ValueError, RecursionError, ServiceError):
+        raise ServiceError("WORKFLOW_CHECKPOINT_INVALID", "会话变量检查点与本轮赋值不一致，已停止恢复") from None
+
+
 def open_turn(memory, workflow, request, resume):
     nodes = workflow["graph"]["nodes"]
     entry = next(node for node in nodes if node["data"]["type"] == "input")
@@ -64,12 +224,10 @@ def open_turn(memory, workflow, request, resume):
         config = node["data"]["config"]
         if node["data"]["type"] == "assign":
             protected.update(node["id"] + "." + row["name"] for row in assignments(config) if conversation_assignment(row))
-    if resume:
-        if not (snapshot := resume["runner"].get("session_variables")):
-            raise ServiceError("WORKFLOW_CHECKPOINT_INVALID", "会话变量检查点无法读取")
-        return Turn(declared, snapshot["initial"], snapshot["revision"], protected, snapshot["changes"])
     ref, cid = workflow.get("flow"), request.get("conversation_id")
     persisted = (ref and cid and not workflow.get("debug") and ref.get("entry") != "canvas" and not ref.get("trigger"))
+    if resume:
+        return _restore(workflow, entry["id"], declared, protected, persisted, resume["runner"])
     revision, stored = memory.read_workflow_variables(request["_owner"], cid, ref["id"]) if persisted else (None, {})
     initial = {}
     for name, item in declared.items():

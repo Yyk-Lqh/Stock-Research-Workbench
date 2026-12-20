@@ -461,13 +461,14 @@ def daily_review():
             _field("session", "text", "复盘日", widget="short", default="2025-11-26"),
             _field("basis", "text", "统一复权口径", widget="select", options=list(workflow_breadth.BASES), default="不复权"),
             _field("quotes", "text", "行情表（保留表头）", widget="long", default=sample,
-                   description="粘贴 CSV 或表格，每只一行。两日均为相同口径的收盘价，缺值留空。来源请填可核对的记录名。"),
+                   description="粘贴 CSV 或制表符分隔的表格，最多 16 行。两日同口径，缺值留空。可在来源后加「对照快照时间」「复盘快照时间」两列，例如 2025-11-26T15:05:00+08:00。7 列旧表无法核对快照时间。"),
         ]),
         _node("breadth", workflow_breadth.KIND, "核对覆盖并统计涨跌", 1,
               **{name: f"request.{name}" for name in workflow_breadth.INPUTS}),
         _node("summary", "template", "说明样本范围与数据缺口", 2, mode="jinja2",
               bindings=_bindings(data="breadth.value"), template="""每日市场复盘 · {{ data.session }}
 对照 {{ data.previous }} · {{ data.basis }} · 有效 {{ data.valid_count }} / {{ data.expected }} 只
+时点核对 · {{ data.timing_note }}
 {% if data.counts %}上涨 {{ data.counts.up }} 只 · 持平 {{ data.counts.flat }} 只 · 下跌 {{ data.counts.down }} 只
 {% else %}没有可比收盘价，无法统计涨跌。
 {% endif %}缺报 {{ data.missing_count }} 只 · 排除 {{ data.excluded_count }} 只 · 清单外或无效代码 {{ data.outside_count }} 行
@@ -499,13 +500,14 @@ def industry_review():
             _field("classification", "text", "行业分类依据与版本", widget="short", default="合成分类 2025 版",
                    description="同一张表须使用同一分类标准和版本。行业名称按原文匹配。"),
             _field("samples", "text", "样本表（保留表头）", widget="long", default=sample,
-                   description="粘贴 CSV 或表格，最多 16 行。口径填合并累计或母公司累计。8 表示 8%，缺值留空。来源请填公告名和页码。"),
+                   description="粘贴 CSV 或表格，最多 16 行。口径填合并累计或母公司累计。8 表示 8%，缺值留空。来源请填公告名和页码。可在来源后加「披露时间」「比较截止时间」两列，例如 2026-04-30T19:00:00+08:00。6 列旧表无法核对披露时间。"),
         ]),
         _node("compare", workflow_industry.KIND, "筛选同业并计算中位数", 1,
               **{name: f"request.{name}" for name in workflow_industry.INPUTS}),
         _node("summary", "template", "列出比较依据和排除原因", 2, mode="jinja2",
               bindings=_bindings(data="compare.value"), template="""行业研究 · 营业收入同比
 {{ data.target }} · {{ data.period }} · {{ data.classification }}
+时点核对 · {{ data.timing_note }}{% if data.cutoff_at %} · {{ data.cutoff_at }}{% endif %}
 {% if data.subject %}{{ data.subject.industry }} · {{ data.subject.basis }}
 目标 {{ data.subject.growth_pct }}% · {{ data.subject.source }}
 {% endif %}{% if data.status == 'ok' %}同业中位数 {{ data.median_pct }}% · 目标减中位数 {{ data.difference_pp }} 个百分点

@@ -1,4 +1,42 @@
-# 工作台交接与验收 · 2026-12-19
+# 工作台交接与验收 · 2026-12-20
+
+## 专业节点专项验收交接 · 2026-12-20
+
+代码在独立克隆的 `codex/professional-node-upgrade`，从 `be05a8f` 接续，功能和测试截至 `4c53e73`。参见[最终验收](professional-node-acceptance.md)、[32 项矩阵](professional-node-matrix.md)和[运行记录的判读](professional-workflow.md)。本机的 `.tmp/专业节点验收索引.html` 可按节点名、类型、场景或分辨率查找原始证据，旁边有同名 Markdown。文件仅在验收机上提供，仓库不包含试用库、密钥或截图。
+
+- 从仓库根运行 `python scripts/run_workflow_browser.py --list` 取得场景清单。用 `--browse` 指定 gstack /browse 可执行文件，重复 `--case` 选择一组。每组读取 `run.json` 的退出码与计数，逐项核对 `summary.json` 和各场景 `result.json`。若本机浏览器中断，保留出错目录，按场景重开浏览器再验。
+- 改聚合卡时同时跑 node-routes、node-review、node-transform、data。编辑按绑定展示，回放按 `workflow_aggregate` 事件区分命中、空集与无证据。改面板时另跑 node-chain 与 node-views，核对两行说明、窄屏滚动、旧结果与当前表单隔离。
+- 修改预测对话重试时运行 `test_workflow_chat` 和浏览器 `chat`。要同时验证旧任务退出、超时与等待期间删除流程，保留重复提交的幂等性。
+- 修改脚本模块后重建 `memory.js`，再运行 `python scripts/build_console.py --check --check-budget`。本轮未提高原有预算。`workflow-nodes.css` 距上限仅 82 字节，继续扩展前先合并重复规则。
+- 本机试用只用模拟模型、合成资料、回环接口和文件交付。仅在原独立克隆中可使用 `.tmp/np-resume-workbench.py` 恢复既有试用环境。端口 19737，关闭调度，保留原来的隔离工作区。无需改正式环境或主线。
+
+## 专业节点第 6 批交接 · 2026-12-20
+
+复测回放与切换时，同时运行 `validation`、`draft-safety`、`schedule`、`node-routes`、`node-review`、`agent` 与 `prediction-agent`。回放不能使用当前编辑图的触发、计划、校验或另存。模型故障事件、出口和下游结果可能分批到达。区分 `active_parents` 和具名数据字段，端口归属由 `routeDomain` 统一判断。
+
+在本克隆中，若 gstack 验收共享同一控制台或模拟服务端口，`scripts/run_workflow_browser.py` 从 `d74711f` 起会等待前一个场景结束。锁只在 `.tmp/workflow-browser/ports` 下协调本克隆的脚本。检查占用时以是否能获取锁为准。文件会保留，勿手工清除。
+
+旧卡在可运行版本的旧记录由 workflow_chat.save 单独保存在 legacy_nodes 中。编辑图重建见 workflow_annotations.editor_graph、WorkflowNodeUpgrade.editorGraph，切勿将其重新放进任务配置。改动保存路径时同步验证改名、显式恢复、同 ID 新卡以及旧记录凭据拦截。浏览器另跑 migration、canvas-actions、validation 和 upgrade。对比手动缩放、首次导入、切走后迟到校验和同版重开。
+
+独立克隆 `codex/professional-node-upgrade` 从 `be05a8f` 接续。请保留未合并的本地提交。节点画布和调试主要在 `desktop-workbench.js`，引用与分类表单在 `workflow-node-ui.js`，旧配置转换在 `workflow-node-upgrade.js`。修改模块后运行 `scripts/build_console.py` 并检查预算。旧分类器缺策略时按关键词匹配，新建仍可用模型。复制和升级不要改动来源图、冻结任务和触发器绑定。
+
+读取运行记录使用 `events?after=…&snapshot=1`。满页继续读，末页带同一读事务的公开任务。回归入口为 `test_workflow_run_snapshot`、`test_workflow_knowledge_guards`、`test_workflow_node_legacy`、`canvas-polling`、`node-database`。重点检查终态到达前不回显旧报告，迟到建议不覆盖手改内容。另见[分批复测与截图键](professional-node-acceptance.md)。市场大厅浏览器夹具固定在 20440，避开本机 8767、8768。
+
+## 专业节点第 5 批交接 · 2026-12-20
+
+独立分支 `codex/professional-node-upgrade`。资料分组编辑在 `prediction-material.js`，原文定位、预检、运行回执和系统角色布局在 `workflow-prediction.js`。通过 `scripts/build_console.py` 重建。公开任务图和回放均不返回本机 SQLite 路径，有权编辑的原配置仍由版本接口读取。注意可读文件没有正文要走业务分支，812e42a 修复过一次回归。
+
+复测时向 `scripts/run_workflow_browser.py` 传入 gstack /browse 路径，并按需选择 `node-trained`、`node-prediction`、`prediction-analysis`、`prediction-review`、`prediction-panels`、`node-database`、`node-samples`、`stock-research`、`finance-context-mcp`。按[回执键和截图](professional-node-acceptance.md)核对，勿依赖上轮任务 ID。待验历史版本界面、跨模式延迟、端口与连线、性能、完整测试和安装包。
+
+## 2026-12-20 专业节点接续
+
+当前开发位于独立克隆的 `codex/professional-node-upgrade`。基线 be05a8f，计划 aff1b8a，首链与草稿 07503dd、77a1ef2、8648450、b233f73、9db4dd0，端口与复制 9655c7f、2bdbfaf，业务值保护 27dbc9a。[回执和复跑范围](professional-node-acceptance.md)按场景分组。继续用隔离服务，保留原开发环境。目录恢复新版本、显示上次运行和启用触发绑定是独立操作。
+
+第 4 批见 87e2261、b6c7659、4539791、eba4a3b、c1675cf、7a25e15、466c681。用 node-transform、node-routes、node-sources、tool-recovery、tool-mapping 与联合演练 55–57、62 复跑。查看[模板和数据操作](professional-workflow.md)与[数据事件](control-api.md)时保留旧回执无附加字段的兼容路径。
+
+第 2 批检索与授权 297a650、ded3e45、44dd68e，返回与粘贴 9483fbe、06f3859、2e27228，Agent 生效预算 8faa078。第 3 批 3e1fda7、76af5e9、c6c94e6、0c8cb4c、38e51c3。旧卡安全与显式迁移 737b414、3856c0d。切换模型、用户或资料范围后复测当前权限。旧绑定只用临时库预置，禁止以生产调度验证。
+
+## 上一轮基线
 
 已用 git ls-remote 核实 GitHub main 为 `1b7fd5eca3e1ef6559c07858f7e55552d705d1d7`。此前从 f86def3 快进合并普通模式的 27 笔提交，[对应 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/50434547048) 七项成功。本轮在独立克隆 .tmp/workbench-37 的 codex/forecast-review-center 分支本地开发，未推送或部署。原工作区保留历史修改，正式服务 8767 不参与测试。
 

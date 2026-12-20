@@ -12,14 +12,14 @@ window.WorkflowTemplates = (() => {
     async function check(item) {
       const selection = choices(context);
       const workflow = {mode:item.mode, key:crypto.randomUUID()};
-      if (item.mode === 'custom') workflow.graph = item.graph;
+      if (item.mode === 'custom') workflow.graph = window.WorkflowCanvasUI.templateLayout(item);
       const result = await api('workflows/validate', 'POST',
         {workflow, include_dependencies:true, ...selection}, undefined, context);
       return {result, selection};
     }
     async function create(item, selection, current) {
       const saved = await api(endpoint, 'POST', {name:item.name + ' 副本', description:item.description,
-        graph:item.graph, inputs:item.inputs, ...selection}, undefined, context);
+        graph:window.WorkflowCanvasUI.templateLayout(item), inputs:item.inputs, ...selection}, undefined, context);
       if (!current()) return;
       storeFlow({...saved, runnable:true});
       if (!enterCanvas(saved)) throw Error('副本已保存，请从流程目录打开。');

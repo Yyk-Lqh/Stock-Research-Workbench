@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from ..agent_service.contracts import ServiceError
 from .modes import LEGACY, MODES, TASK_MODE_SQL, TASK_READABLE_SQL, with_task_mode
+from .workflow_knowledge import public_task
 
 ACTIVE = ("submitted", "working")
 STATES = (*ACTIVE, "completed", "failed", "canceled")
@@ -115,7 +116,7 @@ def listing(store, owner, header_mode, query):
             """, {**params, "updated_day": None, "start": start.isoformat(), "end": end.isoformat()}).fetchall()
     groups = {"all": sum(counts.values()), "active": sum(counts.get(status, 0) for status in ACTIVE),
               **{status: counts.get(status, 0) for status in STATES}}
-    result = {"items": [with_task_mode(json.loads(body)) for _, _, body in rows[:limit]], "counts": groups,
+    result = {"items": [public_task(with_task_mode(json.loads(body))) for _, _, body in rows[:limit]], "counts": groups,
               "next_before": f"{rows[limit - 1][1]}|{rows[limit - 1][0]}" if len(rows) > limit else None}
     if activity:
         result["activity"] = {"start": start.isoformat(), "end": end.isoformat(),

@@ -17,8 +17,8 @@ def _invalid():
     return ServiceError("WORKFLOW_CHECKPOINT_INVALID", "人工介入检查点与本次运行不一致，已停止恢复")
 
 
-def _legacy_values(pending, state, response):
-    """Old replies have no task binding. Never trust one to authorize delivery."""
+def _checked_values(pending, state, response, *, legacy=False):
+    """Confirm that a stored reply still satisfies this form before resuming its route."""
     from .workflow_values import bind_fields
 
     action = response.get("@action")
@@ -31,16 +31,24 @@ def _legacy_values(pending, state, response):
         if not any(item["id"] == action for item in state["actions"]):
             raise _invalid()
         dialog = state.get("dialog")
-        if action == "send" and dialog in (*workflow_delivery.DIALOGS, prediction_review.DIALOG):
+        if legacy and action == "send" and dialog in (*workflow_delivery.DIALOGS, prediction_review.DIALOG):
             raise ServiceError("WORKFLOW_CHECKPOINT_INVALID", "旧版投递确认无法核对所属请求，已停止投递。请重新运行并确认")
-        if action == "skip" and dialog == workflow_delivery.RECIPIENT and not values:
+        if action == "skip" and dialog == workflow_delivery.RECIPIENT:
+            if values:
+                raise _invalid()
             return response
     elif "@action" in response:
         raise _invalid()
     try:
-        if bind_fields(state["fields"], values, pending.node) != values:
+        fields = state["fields"]
+        # Acceptance already resolved defaults. An explicitly cleared optional field stays absent.
+        provided = {item["name"]: None for item in fields}
+        provided.update(values)
+        if bind_fields(fields, provided, pending.node) != values:
             raise _invalid()
-    except ServiceError:
+        if len(json.dumps(values, ensure_ascii=False, allow_nan=False).encode()) > 4000:
+            raise _invalid()
+    except (ServiceError, KeyError, TypeError, ValueError, RecursionError):
         raise _invalid() from None
     return response
 
@@ -190,13 +198,12 @@ class WorkflowPauses:
 
     def response(self, pending):
         response = self._open(pending.response)
-        if "@checkpoint" not in response:
-            state = self._open(pending.checkpoint)
-            if state.get("version") == 1:
-                return _legacy_values(pending, state, response)
+        state = self._open(pending.checkpoint)
+        if "@checkpoint" not in response and state.get("version") == 1:
+            return _checked_values(pending, state, response, legacy=True)
         if response.get("@checkpoint") != self._reply_binding(pending) or not isinstance(response.get("values"), dict):
             raise _invalid()
-        return response["values"]
+        return _checked_values(pending, state, response["values"])
 
     def _record(self, pending, values):
         if pending.response is not None:

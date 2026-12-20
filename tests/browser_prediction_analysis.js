@@ -12,17 +12,30 @@
   };
   window.measureViewport=async()=>{
     await new Promise(resolve=>setTimeout(resolve,220));
-    const dialog=document.querySelector('[data-prediction-basis][open]') || document.querySelector('dialog[open]');
+    const dialog=document.querySelector(':is([data-prediction-basis],[data-prediction-material])[open]') || document.querySelector('dialog[open]');
     const rect=dialog.getBoundingClientRect();
+    if(['inputs','history'].includes(state.stage)){
+      const visible=button=>{
+        const box=button.getBoundingClientRect();
+        return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===button;
+      };
+      const buttons=[...dialog.querySelectorAll('form > .actions button')];
+      if(buttons.length!==4 || !buttons.every(visible))throw Error('无法直接操作预测输入按钮 '+innerWidth);
+      const prev=dialog.scrollTop, field=dialog.querySelector(state.stage==='inputs'?'[name=reviewTo]':'[name=request]');
+      field.scrollIntoView({block:'center',behavior:'instant'});
+      const area=field.getBoundingClientRect();
+      if(area.bottom>buttons[0].getBoundingClientRect().top || !buttons.every(visible))throw Error('预测输入受遮挡 '+innerWidth);
+      dialog.scrollTop=prev;
+    }
     if(state.stage==='calendar'){
       const use=dialog.querySelector('[data-use-calendar]'), box=use.getBoundingClientRect();
       if(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)!==use)
         throw Error('日历确认按钮不可达 '+innerWidth);
     }
-    if(state.stage==='basis-error'){
+    if(['basis-error','material-error'].includes(state.stage)){
       const field=dialog.querySelector('[aria-invalid=true]'), alert=dialog.querySelector('[role=alert]');
       const top=field.getBoundingClientRect().top, bottom=alert.getBoundingClientRect().bottom;
-      if(top<rect.top || bottom>dialog.querySelector('.actions').getBoundingClientRect().top ||
+      if(top<rect.top || bottom>dialog.querySelector('form > .actions').getBoundingClientRect().top ||
          !alert.textContent || document.activeElement!==field)throw Error('错误信息不可见 '+innerWidth+' '+top+' '+bottom);
     }
     const buttons=[...dialog.querySelectorAll('button')].filter(b=>b.offsetWidth);
@@ -50,6 +63,7 @@
     if(copy.builtin || copy.graph.nodes.length!==13)throw Error('副本节点丢失');
     state.flow=copy.id;
     await shot('canvas');
+    state.geometry=checkWorkflowGeometry('预测模板副本',{fit:true});
     const open=async()=>{
       click($('desktop-focus'),'运行流程');
       return wait(()=>document.querySelector('[data-workflow-prediction-input][open] form'),'预测输入窗口');
@@ -180,6 +194,65 @@
       await new Promise(resolve=>setTimeout(resolve,100));
       if(form.elements.request.value!==prior)throw Error('取消后写回输入');
     }finally{window.fetch=rawFetch;}
+    const textField=form.elements.request, jump=form.querySelector('[data-prediction-fields]');
+    const checkOnly=form.querySelector('[data-preflight]'), notice=form.querySelector('[data-material-status]');
+    const submitted=[];
+    let finishPreflight;
+    window.fetch=async(url,init)=>{
+      if(url==='/api/workflows/predictions/validate'){
+        submitted.push(JSON.parse(init.body));
+        if(submitted.length===1)return new Promise(resolve=>{finishPreflight=()=>resolve(Response.json({material:{facts:99,series:{}}}));});
+      }
+      if(['/api/conversations','/api/tasks'].includes(url)&&init?.method==='POST')submitted.push('unexpected task');
+      return rawFetch(url,init);
+    };
+    try{
+      checkOnly.click();checkOnly.click();
+      await wait(()=>finishPreflight,'校验资料未发起');
+      set(textField,JSON.stringify({...edited,context:null,chart_data:null}));
+      finishPreflight();
+      await new Promise(resolve=>setTimeout(resolve,80));
+      if(!notice.hidden || checkOnly.disabled || submitted.length!==1)throw Error('迟到的资料回执错误覆盖了新输入');
+      checkOnly.click();
+      await wait(()=>notice.textContent.includes('未提供事实')&&notice.textContent.includes('未提供图表'),'可选资料误报为阻断');
+      set(textField,JSON.stringify(edited,null,2));checkOnly.click();
+      const series=edited.chart_data.series, facts=edited.context.facts;
+      const counts=['未创建任务',facts.length+' 条事实','1 个来源','已核对预测时点',
+        '观测 '+series.observed.points.length+' 点','预测 '+series.forecast.points.length+' 点',
+        '回测 '+series.backtest.points.length+' 点'];
+      await wait(()=>counts.every(item=>notice.textContent.includes(item)),'图表、来源回执与当前输入不一致');
+      if(submitted.length!==3 || submitted.some(item=>Object.keys(item).some(k=>
+          !['prediction','evaluation_definition','context','chart_data','historical'].includes(k))))
+        throw Error('预检重复创建任务或提交了无关授权');
+      state.preflight=notice.textContent;
+      await shot('material');
+    }finally{window.fetch=rawFetch;}
+    const selection=()=>textField.value.slice(textField.selectionStart,textField.selectionEnd);
+    jump.value='context.facts';jump.dispatchEvent(new Event('change',{bubbles:true}));
+    if(document.activeElement!==textField || JSON.stringify(JSON.parse(selection()))!==JSON.stringify(edited.context.facts))
+      throw Error('未跳到当前事实列表');
+    state.locations=[];
+    for(const [path,value] of [['context.facts.0.value',false],['chart_data.series.forecast.points.1.at','bad-time'],
+      ['prediction.confidence',-1]]){
+      const rejected=structuredClone(edited), keys=path.split('.'), leaf=keys.pop();
+      keys.reduce((row,key)=>row[key],rejected)[leaf]=value;
+      set(textField,JSON.stringify(rejected,null,2));
+      if(textField.hasAttribute('aria-invalid'))throw Error('新输入保留上一次诊断');
+      const raw=textField.value;
+      form.requestSubmit();
+      await wait(()=>textField.dataset.errorPath===path,'字段定位不准确 '+path);
+      if(textField.value!==raw || document.activeElement!==textField || selection()!==JSON.stringify(value) ||
+        !$(textField.getAttribute('aria-errormessage'))?.textContent.includes(path) ||
+        document.querySelector('[data-prediction-basis][open]'))throw Error('错误值未选中或输入已改变 '+path);
+      if(path.startsWith('chart_data.')){
+        const line=parseFloat(getComputedStyle(textField).lineHeight);
+        const bottom=raw.slice(0,textField.selectionStart).split('\n').length*line;
+        if(!Number.isFinite(bottom) || textField.scrollTop>=bottom || textField.scrollTop+textField.clientHeight<bottom)
+          throw Error('选中值不在输入区可视范围');
+        await shot('point-error');
+      }
+      state.locations.push(path);
+    }
     const bad=structuredClone(edited);
     bad.evaluation_definition.unit='USD';
     set(form.elements.request,JSON.stringify(bad));
@@ -191,6 +264,60 @@
     await wait(()=>!document.querySelector('[data-prediction-basis][open]'),'修正后重新校验');
     if(JSON.stringify(JSON.parse(form.elements.request.value))!==JSON.stringify(edited))throw Error('修正后其他输入被更改');
     state.basis={fields:['timezone','target','available','unit'],staleResponseIgnored:true,canceled:true,correctedAdmission:true};
+    const launch=()=>{
+      form.querySelector('[data-material]').click();
+      const editor=document.querySelector('[data-prediction-material][open] form');
+      if(!editor)throw Error('未打开事实及序列编辑器');
+      return editor;
+    };
+    const choose=(field,key)=>{field.value=key;field.dispatchEvent(new Event('change',{bubbles:true}));};
+    const parentValue=textField.value, captured=[];
+    let finishMaterial;
+    window.fetch=async(url,init)=>{
+      if(['/api/tasks','/api/conversations'].includes(url) && init?.method==='POST')throw Error('编辑器创建任务或会话');
+      if(url==='/api/workflows/predictions/validate'){
+        captured.push(JSON.parse(init.body));
+        if(captured.length===1)return new Promise(resolve=>{finishMaterial=()=>resolve(Response.json({valid:true}));});
+      }
+      return rawFetch(url,init);
+    };
+    try{
+      const canceled=launch();
+      set(canceled.elements.source,'禁止写回');
+      canceled.requestSubmit();
+      await wait(()=>finishMaterial,'未发起校验');
+      click(canceled,'取消');
+      finishMaterial();
+      await new Promise(resolve=>setTimeout(resolve,70));
+      if(textField.value!==parentValue)throw Error('取消后覆盖输入');
+      const editor=launch(), x=editor.elements;
+      click(editor,'新增事实');
+      set(x.value_type,'text');set(x.value,'00025');
+      choose(x.group,'observed');
+      choose(x.group,'facts');choose(x.entry,'2');
+      if(x.value_type.value!=='text' || x.value.value!=='00025')throw Error('跨组丢失文本或前导零');
+      click(editor,'移除此条');
+      await shot('material-editor');
+      choose(x.group,'forecast');choose(x.entry,'1');
+      const point=edited.chart_data.series.forecast.points[1];
+      set(x.lower,Number(point.value)+1);
+      if(!x.lower.getAttribute('aria-invalid') || !editor.querySelector('[role=alert]').textContent.includes('预测区间'))
+        throw Error('区间异常未在编辑时提示');
+      choose(x.group,'backtest');
+      if(x.issued_at.value!==edited.chart_data.series.backtest.points[0].issued_at)throw Error('历史预测发布时点丢失');
+      editor.requestSubmit();editor.requestSubmit();
+      await wait(()=>x.group.value==='forecast' && document.activeElement===x.lower,'区间错误未定位到预测数据点');
+      if(x.entry.value!=='1' || textField.value!==parentValue || !x.lower.getAttribute('aria-describedby'))
+        throw Error('预检写回错误值或未标注区间');
+      await shot('material-error');
+      set(x.lower,point.lower);
+      editor.requestSubmit();
+      await wait(()=>!editor.closest('dialog')?.open,'修正后未写回');
+      if(captured.length!==3 || JSON.stringify(JSON.parse(textField.value))!==JSON.stringify(edited) ||
+         captured.some(item=>Object.keys(item).some(k=>!['prediction','evaluation_definition','context','chart_data','historical'].includes(k))))
+        throw Error('重复校验、预检携带授权或更改其他数据');
+      state.materialEditor={requests:captured.length,canceled:true,point:1,corrected:true};
+    }finally{window.fetch=rawFetch;}
     form.elements.reviewNotify.click();
     form.elements.reviewTo.value='qa@example.invalid';
     summary.scrollIntoView({block:'center'});
@@ -220,6 +347,21 @@
       const result=task.artifacts[0].parts[0].data;
       if(result.mail || !result.analysis?.synthetic && !result.analysis?.prediction?.synthetic)throw Error('退回未保留原合成报告或产生投递');
       state.analysis=result.analysis.analysis_id;
+      const runtime=$('desktop-node-runtime');
+      const groups=[['input','input','合成数据'],['validate','validation','校验通过'],['archive','forecast','修改后的合成来源'],
+        ['prediction_check','tool','mock-v1'],['facts','tool','Mock 行情快照'],['series','tool','12 点'],
+        ['history','tool','6'],['charts','chart','2 张'],['report','report',result.report_sha256],['mail','delivery','退回修改']];
+      await wait(()=>document.querySelector('[data-workflow-node="mail"][data-status="skipped"]'),'等待退回状态');
+      for(const [key,kind,token] of groups){
+        document.querySelector('[data-workflow-node="'+key+'"]').click();$('workflow-node-runtime-tab').click();
+        const item=await wait(()=>runtime.dataset.node===key && runtime.querySelector('[data-prediction-receipt="'+kind+'"]'),'节点回执 '+key);
+        if(!item.innerText.includes(token))throw Error(key+' 专属记录与原输入不符 '+item.innerText);
+        if(['mail','history','report'].includes(key)){
+          item.scrollIntoView({block:'start',behavior:'instant'});
+          await shot('receipt-'+key);
+        }
+      }
+      state.receipts=groups.map(row=>row[0]);
       await shot('result');
     }finally{window.fetch=original;}
     DesktopWorkbench.useDefinition(copy);

@@ -49,6 +49,30 @@
   const activeNote=()=>board().querySelector('[data-canvas-note][data-active]');
   const format=label=>board().querySelector(`.canvas-note-tools [aria-label="${label}"]`);
   const focus=()=>board().focus({preventScroll:true});
+  async function verifyFirstVisit(){
+    const visit=value=>ConsoleNavigation.navigate('workflow-'+value);
+    const frame=()=>new Promise(requestAnimationFrame);
+    const transform=()=>$('desktop-workflow-surface').style.transform;
+    visit('catalog');
+    await wait(()=>document.querySelector('.wfcat-card h3')?.checkVisibility(),'流程目录没有加载');
+    await frame();await frame();
+    visit('canvas');
+    await wait(()=>card('prediction')?.checkVisibility()&&card('delivery'),'默认分析画布未打开');
+    await frame();await frame();
+    const left=document.querySelector('.desktop-flow-palette').getBoundingClientRect().right;
+    const right=$('desktop-workflow-inspector').getBoundingClientRect().left;
+    const rects=graph().nodes.map(node=>card(node.id).getBoundingClientRect());
+    const margins=[Math.min(...rects.map(r=>r.left))-left,right-Math.max(...rects.map(r=>r.right))].map(Math.round);
+    assert(rects.length===10&&left&&margins.every(gap=>gap>0),'首次打开画布被面板挡住 '+margins.join('/'));
+    await stage('first-fit');
+    const fitted=transform();
+    document.querySelector('[data-viewport-action=zoom-out]').click();
+    const manual=transform();
+    assert(manual!==fitted,'缩放没有更新');
+    visit('catalog');await frame();visit('canvas');await frame();await frame();
+    assert(transform()===manual,'离开目录后重置了手动视口');
+    sessionStorage.setItem(storage+'.margins',JSON.stringify(margins));
+  }
   window.verifyCanvasNarrow=()=>{
     const canvas=board().getBoundingClientRect();
     assert(tool('note').getBoundingClientRect().height>0,'Toolbar is missing');
@@ -131,10 +155,76 @@
         assert(restored.graph.nodes.length===4&&restored.edits.length===2&&restored.edits.every(([id,item])=>item.label==='待修改 '+id),
           '撤销批量删除后未恢复两个独立表单');
       }finally{window.confirm=previousConfirm;}
+      const routed={version:2,nodes:[
+        newNode('input','entry',60,130,{fields:[]}),
+        newNode('template','brief',680,130,{template:'{{entry.message}}'}),
+        newNode('output','reply',370,130,{source:'brief.value',format:'text'})
+      ],edges:[edge('entry','brief'),edge('brief','reply')]};
+      DesktopWorkbench.useDefinition({...model,id:'canvas-routes',graph:routed,draft_edits:[]});
+      WorkflowChat.showCanvas();DesktopWorkbench.fitCanvas();
+      const sample=checkWorkflowGeometry('绕开中间卡片',{fit:true});
+      const line=()=>board().querySelector('path[data-source="entry"][data-target="brief"]');
+      const firstRoute=line().getAttribute('d');
+      assert(firstRoute.includes(' Q '),'被挡住的直线没有绕行');
+      const stable=card('entry'), originalLine=line(), firstButton=originalLine.parentElement.querySelector('[data-edge-insert]');
+      const verifyCenter=()=>{
+        const p=line(), middle=p.getPointAtLength(p.getTotalLength()/2).matrixTransform(p.getScreenCTM());
+        const actual=center(p.parentElement.querySelector('[data-edge-insert]'));
+        assert(Math.hypot(middle.x-actual.x,middle.y-actual.y)<1.2,'连线中点按钮与路径错位');
+      };
+      for(let i=0;i<10;i++){
+        const id=i%2?'entry':'brief';card(id).click();
+        assert(card(id).classList.contains('selected')&&$('desktop-workflow-inspector').dataset.node===id,'选中状态未同步到详情');
+      }
+      assert(stable===card('entry') && originalLine===line() && firstButton.isConnected,'仅切换节点时重建了卡片和连线');
+      for(const deltaY of [40,-40]){
+        board().dispatchEvent(new WheelEvent('wheel',{clientX:800,clientY:530,deltaY,bubbles:true,cancelable:true}));
+        verifyCenter();checkWorkflowGeometry('缩放后');
+      }
+      DesktopWorkbench.fitCanvas();verifyCenter();
+      await stage('routed');
+      const grab=center(card('reply'));
+      const capture=board().setPointerCapture;
+      board().setPointerCapture=()=>{};
+      try{
+        pointer(card('reply'),'pointerdown',grab);
+        for(const dy of [220,8,215,6,220]){
+          pointer(board(),'pointermove',{x:grab.x,y:grab.y+dy});
+          checkWorkflowGeometry('连续拖动 '+dy);verifyCenter();
+          assert(line()===originalLine && line().getAttribute('d').includes(dy>100?' C ':' Q '),'连线未随遮挡位置即时恢复');
+        }
+        pointer(board(),'pointerup',{x:grab.x,y:grab.y+220});
+      }finally{board().setPointerCapture=capture;}
+      checkWorkflowGeometry('移开第三张卡片后');
+      verifyCenter();
+      assert(line().getAttribute('d').includes(' C '),'移开第三张卡片后未恢复直接连线');
+      $('desktop-workflow-undo').click();
+      checkWorkflowGeometry('撤销移动后');
+      assert(line().getAttribute('d')===firstRoute,'撤销未还原原始路径 '+firstRoute+' / '+line().getAttribute('d'));
+      $('desktop-workflow-redo').click();
+      checkWorkflowGeometry('重做移动后');
+      assert(line().getAttribute('d').includes(' C '),'重做未恢复直接连线');
+      const named={version:2,nodes:[
+        newNode('input','entry',60,300,{fields:[]}),
+        newNode('llm','research',365,300,{format:'text',messages:[{role:'user',mode:'plain',content:'{{entry.message}}'}]}),
+        newNode('output','reply',705,100,{format:'json',fields:[{name:'summary',type:'text',required:true}]})
+      ],edges:[edge('entry','research'),{...edge('research','reply','text'),input:'summary'}]};
+      DesktopWorkbench.useDefinition({...model,id:'canvas-named',graph:named,draft_edits:[]});
+      WorkflowChat.showCanvas();DesktopWorkbench.fitCanvas();
+      const namedRoute=checkWorkflowGeometry('LLM 底部命名输出到右上字段',{fit:true});
+      assert(card('entry').querySelector('.workflow-card-summary')?.textContent.includes('message'),'未配置附加字段时应显示入口默认消息');
+      const port=card('research').querySelector('.out[data-port="text"].connected');
+      const span=board().querySelector('path[data-source="research"][data-target="reply"]');
+      const start=span.getPointAtLength(0).matrixTransform(span.getScreenCTM());
+      assert(port&&Math.hypot(start.x-center(port).x,start.y-center(port).y)<1,'命名输出连线没有从 text 端口引出');
+      await stage('named');
       window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true,
-        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true};
+        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample,namedRoute,stableSelections:10,
+        firstVisit:JSON.parse(sessionStorage.getItem(storage+'.margins'))};
+      sessionStorage.removeItem(storage+'.margins');
       return;
     }
+    await verifyFirstVisit();
     DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();
     const nodes=[newNode('input','entry',70,145,{fields:[{name:'subject',type:'text',required:true}]}),
       newNode('template','brief',410,145,{template:'{{entry.message}}'}),newNode('output','reply',760,145,{source:'brief.value',format:'text'})];

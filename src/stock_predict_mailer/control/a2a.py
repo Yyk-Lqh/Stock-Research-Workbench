@@ -8,6 +8,7 @@ import uuid
 from ..agent_service.contracts import ServiceError
 from ..naming import PROJECT_NAME
 from .models import request_json
+from .workflow_knowledge import public_task
 
 SESSION_COOKIE = "stock_predict_mailer_session"
 KNOWLEDGE_FIELDS = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "library_id"}
@@ -171,6 +172,8 @@ class A2AService:
                 result = self.engine.cancel(params.get("id"))
             else:
                 raise ServiceError("METHOD_NOT_FOUND", "不支持的 A2A 方法（不提供流式或推送）")
+            if method in ("tasks/get", "tasks/cancel") or method == "message/send" and role == "main":
+                result = public_task(result)
             return {"jsonrpc": "2.0", "id": rid, "result": result}
         except ServiceError as exc:
             code = {"INVALID_REQUEST": -32600, "METHOD_NOT_FOUND": -32601, "INVALID_PARAMS": -32602,

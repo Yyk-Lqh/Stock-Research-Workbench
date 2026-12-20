@@ -16,13 +16,13 @@ from ..agent_service import agent_review
 from ..agent_service.agent_review import RISK_TEXT, UNCERTAINTY
 from ..agent_service.analysis import INFERENCES, RECOMMENDATIONS, AnalysisAgent, identity, validate_analysis, validate_expert_review
 from ..agent_service.charts import build_charts, chart_data, chart_svg
-from ..agent_service.contracts import ServiceError, context, prediction, utcnow
+from ..agent_service.contracts import FieldError, ServiceError, context, prediction, utcnow
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
-from . import analysis_tools, finance_tools, market_context, prediction_review, role_tools
+from . import analysis_tools, finance_tools, market_context, prediction_review, role_tools, workflow_delivery
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -161,6 +161,7 @@ class Orchestrator:
         self.active = {}
         self.accepting = True
         self.lock = threading.RLock()
+        self._worker_exit = threading.Condition(self.lock)
         self.pauses = WorkflowPauses(store)
         parked = self.pauses.ids()
         with self.store.db() as con:
@@ -206,7 +207,10 @@ class Orchestrator:
                 raw["chart_data"] = previous.get("chart_data")
         try:
             request = TaskRequest.model_validate(raw).model_dump()
-        except ValidationError:
+        except ValidationError as exc:
+            location = exc.errors(include_input=False, include_context=False)[0]["loc"]
+            if location and location[0] in TaskRequest.model_fields:
+                raise FieldError(location[0], "任务字段类型或格式无效，请检查输入") from None
             raise ServiceError("INVALID_INPUT", "任务字段无效") from None
         request["_mode"] = mode
         if expert:
@@ -217,7 +221,7 @@ class Orchestrator:
             request["_knowledge_owner"] = knowledge_owner or owner
             self.knowledge.library_owner(request["_knowledge_owner"], request["knowledge_library"])
         if request["prediction"] is None:
-            raise ServiceError("INVALID_INPUT", "请先提供该会话的预测结果")
+            raise FieldError("prediction", "请先提供该会话的预测结果")
         from .prediction_catalog import prepare_basis
 
         request["prediction"], request["evaluation_definition"], receipt = prepare_basis(
@@ -415,6 +419,19 @@ class Orchestrator:
                 self.store.task(tid, a2a_task(tid, "failed", error=error, brief=brief, workflow=workflow, mode=mode))
         return self.store.task(tid)
 
+    def wait_for_canceled_turn(self, owner, cid):
+        """Let a canceled worker finish before a manual retry. Admission still checks capacity and ownership."""
+        with self._worker_exit:
+            if not self.active:
+                return False
+            tid = self.memory.state(owner, cid, PROFESSIONAL).get("task")
+            worker = self.active.get(tid)
+            if not worker or not worker["event"].is_set():
+                return False
+            # Release the admission lock, including the caller's acquisition, until this worker exits.
+            self._worker_exit.wait_for(lambda: self.active.get(tid) is not worker, timeout=1)
+            return True
+
     def _launch(self, tid, request, workflow, settings, *, pending=None, resume=None):
         entry = {"event": threading.Event()}
         self.active[tid] = entry
@@ -434,6 +451,7 @@ class Orchestrator:
                 with self.lock:
                     if self.active.get(tid) is entry:
                         self.active.pop(tid)
+                        self._worker_exit.notify_all()
 
         thread = threading.Thread(target=worker, daemon=True, name="analysis-" + tid[:8])
         try:
@@ -532,7 +550,6 @@ class Orchestrator:
             return
 
     def continue_workflow(self, tid, owner, body):
-        from . import workflow_delivery
         from .workflow_dependencies import check_resume
         from .workflow_values import bind_fields
 
@@ -839,10 +856,9 @@ class Orchestrator:
                     record(binding, "failed", code=exc.code)
                     break
                 facts = [*facts, *incoming]
-                if extra and series and extra["unit"] == series["unit"]:
-                    series = {**series, "series": {**extra["series"], **series["series"]}}
-                else:
-                    series = series or extra
+                series, usage = workflow_tools.merge_series(series, extra)
+                if usage:
+                    details["series_use"] = usage
                 dates = sorted(point["at"] for s in (extra or {}).get("series", {}).values() for point in s["points"])
                 record(binding, "returned" if incoming or dates else "empty",
                        source="、".join(sorted(sources))[:240] or (selected[binding]["source"] if selected is not None else ""),
@@ -917,27 +933,22 @@ class Orchestrator:
         return response
 
     @staticmethod
-    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None):
-        conflicts = []
+    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None, workflow_review=None, step="report"):
         analysis = AnalysisAgent().analyze(p, c, forecast_record=forecast["record"] if forecast else None)
+        # Only system roles are part of the validated agent_review report schema.
+        # Standalone and graph nodes use the same decisions with their own IDs.
         if review:
             analysis["agent_review"] = review
-            conflicts = list(agent_review.conflicts(review))
-            accepted = {item["code"] for item in review["checks"] if item["status"] == "included"}
-            if any(item["status"] == "limited" for item in review["checks"]):
-                notes.append(agent_review.INSUFFICIENT_NOTE)
-        else:
-            expected = "MODEL_" + p["direction"].upper() if "direction" in p else None
-            accepted = set()
-            for result in results:
-                for code in result["conclusions"]:
-                    if code.startswith("MODEL_") and code != expected:
-                        conflicts.append({"role": result["role"], "code": code, "reason": "与上游预测方向冲突"})
-                    else:
-                        accepted.add(code)
+        decisions = review or workflow_review or agent_review.workflow_review(p, {item["role"]: item for item in results})
+        conflicts = list(agent_review.conflicts(decisions, main_only=not review))
+        accepted = {item["code"] for item in decisions["checks"] if item["status"] == "included"}
+        if agent_review.INSUFFICIENT_NOTE not in notes and any(item["status"] == "limited" for item in decisions["checks"]):
+            notes.append(agent_review.INSUFFICIENT_NOTE)
         if conflicts:
-            notes.append("RESULT_CONFLICT：已排除与上游方向冲突或未引用原预测的角色方向结论。")
-            progress.emit("adjustment", label=notes[-1], step="report")
+            note = "RESULT_CONFLICT：已排除与上游方向冲突或未引用原预测的角色方向结论。"
+            if note not in notes:
+                notes.append(note)
+            progress.emit("adjustment", label=note, step=step)
         if accepted & set(RECOMMENDATIONS):
             analysis["recommendations"] = [RECOMMENDATIONS[k] for k in sorted(accepted & set(RECOMMENDATIONS))]
         analysis["risks"] += [RISK_TEXT[k] for k in sorted(accepted & set(RISK_TEXT))]
@@ -948,6 +959,7 @@ class Orchestrator:
 
     async def analyze(self, tid, request, settings, budget, progress):
         from .workflow_runtime import summary
+        from .workflow_tools import chart_receipt, forecast_receipt, material_summary, report_summary
 
         p, c = request["prediction"], request["context"]
         forecast = None
@@ -985,31 +997,34 @@ class Orchestrator:
                      "model": profile.get("model"), "model_id": mid, "native_reasoning_effort": native}
         progress.emit("plan", label=f"{subject} · {focus}计划", execution=execution,
                       steps=[{"id": key, "label": label} for key, label in plan])
+        material = {"request": request, "facts": facts, "series": series}
+        preview = material_summary(material)
         progress.emit("step", step="input", status="completed", label="已读取预测资料",
-                      summary={"synthetic": p["synthetic"], "confidence": p["confidence"], "source": p["model_version"]})
+                      summary={"synthetic": p["synthetic"], "confidence": p["confidence"], "source": p["model_version"],
+                               "material": preview})
         with progress.step("validate", f"校验 {subject} 未来 {p['horizon']['value']} {p['horizon']['unit']} 的预测结果"):
             prediction(p)
             context(c, p["subject"])
         progress.emit("node_result", step="validate", label="资料校验输出摘要", status="completed",
-                      summary=summary({"request": request, "facts": facts, "series": series}))
+                      summary={**summary(material), "material": preview})
         if request.get("evaluation_definition") is not None:
             with progress.step("forecast", "归档本次预测与事前评价定义"):
                 check_forecast_facts({"request": request, "facts": facts})
                 forecast = register_forecast(self.store, progress.tid, p, request["evaluation_definition"])
-            progress.emit("forecast", step="forecast", label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
-                          forecast_record_id=forecast["record"]["integrity_id"],
-                          created=forecast["created"])
+            progress.emit("forecast", step="forecast", label="事前预测已归档", **forecast_receipt(forecast))
         budget.check()
         knowledge_result = None
+        cutoff_note = None
         if request.get("knowledge_query"):
             with progress.step("knowledge", "检索已授权的知识资料", count=False):
                 window = knowledge_window(request)
                 knowledge_result = await self.analysis_knowledge(request, **window)
                 if forecast:
-                    notes.append(knowledge_note(window))
+                    cutoff_note = knowledge_note(window)
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
         if tools or financial or market_lookup:
+            notes_before_tools = len(notes)
             with progress.step("tools", f"为 {subject} 补充行情与事实"):
                 if selected is None and checkpoint.get("tools") == tools and "facts" in checkpoint:
                     try:
@@ -1028,10 +1043,11 @@ class Orchestrator:
                     await finance_tools.prefetch(self, request, financial, facts, series, budget, notes, receipts)
                 if forecast:
                     check_forecast_facts({"request": request, "facts": facts})
-                if cid and tools and selected is None and not notes:
+                tools_degraded = len(notes) > notes_before_tools
+                if cid and tools and selected is None and not tools_degraded:
                     self.memory.checkpoint(owner, cid, facts=facts, chart_data=series, tools=tools, completed_step="tools")
             progress.emit("node_result", step="tools", label="本轮工具输出摘要" if financial or market_lookup else "MCP 上下文输出摘要",
-                          status="degraded" if notes else "completed", attempts=progress.tools,
+                          status="degraded" if tools_degraded else "completed", attempts=progress.tools,
                           retries=progress.retries.get("tools", 0), summary=summary({"request": request, "facts": facts, "series": series}))
         c = {"schema_version": "1", "context_id": "task-" + tid, "subject": p["subject"], "facts": facts} if facts else None
         data = {"prediction": p, "facts": facts}
@@ -1194,7 +1210,8 @@ class Orchestrator:
         for role in contributions:
             role_tools.check(self, request, role, budget)
         review = agent_review.build(p, main, children, merged) if children else None
-        analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress, review=review)
+        analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress, review=review,
+                                                       step="merge" if children and results else "main")
         if request.get("_prediction_run"):
             analysis["prediction_run"] = request["_prediction_run"]
         if binding := next((item.get("model_binding") for item in results if item["role"] == "main"), None):
@@ -1207,11 +1224,14 @@ class Orchestrator:
             if figures:
                 analysis["charts"] = figures
             for chart in figures:
-                progress.emit("chart", label=chart["title"] + "已生成", svg=chart_svg(chart), caption=chart["caption"])
+                progress.emit("chart", step="charts", label=chart["title"] + "已生成", svg=chart_svg(chart),
+                              caption=chart["caption"], figure=chart_receipt(chart))
             if chart_notes:
                 progress.emit("adjustment", step="charts", label=" ".join(chart_notes))
         progress.emit("node_result", step="charts", label="图表输出摘要", status="completed", reason=None if figures else "暂无可绘制的序列",
                       summary=summary({"request": request, "facts": facts, "series": series, "analysis": analysis}))
+        if cutoff_note:
+            analysis["limitations"].append(cutoff_note)
         analysis["limitations"] += notes + chart_notes
         if expert:
             analysis["expert"] = expert
@@ -1244,10 +1264,11 @@ class Orchestrator:
         analysis["analysis_id"] = identity({k: v for k, v in analysis.items() if k != "analysis_id"})
         with progress.step("report", "校验并保存分析报告"):
             validate_analysis(analysis)
-            folder = save_report(self.store.root, analysis)
+            report_receipt = {}
+            save_report(self.store.root, analysis, receipt=report_receipt)
             if cid:
                 self.memory.checkpoint(owner, cid, completed_step="report", analysis_id=analysis["analysis_id"])
-        progress.emit("report", step="report", label="分析报告已保存",
+        progress.emit("report", step="report", label="分析报告已保存", **report_summary(analysis, report_receipt),
                       preview={"inferences": analysis["inferences"], "risks": analysis["risks"], "limitations": analysis["limitations"]})
         mail = None
         if request["notify"]:
@@ -1258,11 +1279,15 @@ class Orchestrator:
             except ServiceError as exc:
                 mail = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
                 progress.emit("mail", step="mail", label=exc.message, status=mail["status"], code=exc.code)
+            progress.emit("node_result", step="mail", label="邮件交付回执", status=workflow_delivery.node_status(mail),
+                          summary=workflow_delivery.summary(mail))
         return {"analysis": analysis, "children": children, "conflicts": conflicts, "usage": budget.snapshot(),
-                "execution": execution, "mail": mail, "report_path": str(folder / "report.html"), "knowledge": knowledge_result}
+                "execution": execution, "mail": mail, **report_receipt, "knowledge": knowledge_result}
 
-    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail", expected=None):
+    async def notify_many(self, analysis, recipients, budget, progress, *, step="mail", expected=None, reviewed=None):
         options = {"expected": expected} if expected else {}
+        if reviewed is not None:
+            options["reviewed"] = reviewed
         if len(recipients) == 1:
             return await self.notify(analysis, recipients[0], budget, progress, step=step, **options)
         deliveries = []
@@ -1277,9 +1302,9 @@ class Orchestrator:
         return {"status": next(iter(statuses)) if len(statuses) == 1 else "partial",
                 "recipients": recipients, "deliveries": deliveries}
 
-    async def notify(self, analysis, recipient, budget, progress, *, step="mail", expected=None):
+    async def notify(self, analysis, recipient, budget, progress, *, step="mail", expected=None, reviewed=None):
         def enqueue(service, profile=None):
-            return service.enqueue(analysis, recipient, mcp_profile=profile)
+            return service.enqueue(analysis, recipient, mcp_profile=profile, reviewed=reviewed)
 
         return await self._notify(recipient, analysis["prediction"]["synthetic"], budget, progress, enqueue,
                                   analysis=analysis, step=step, expected=expected)

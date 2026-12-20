@@ -7,7 +7,7 @@ window.ModelDirectory = (() => {
   const purpose = optionField(filters, '用途', 'model-purpose', {'': '全部用途', chat: '聊天与分析', prediction: '预测评分'});
   const trainedHost = text(host.parentElement, 'div', '', 'model-trained-list');
   const trainedState = text(host.parentElement, 'p', '', 'hint');
-  let directory, revision = 0;
+  let directory, revision = 0, loading = false;
 
   function optionField(parent, label, id, choice) {
     const field = text(parent, 'label', '', 'field');
@@ -97,10 +97,14 @@ window.ModelDirectory = (() => {
   async function refresh() {
     const read = ++revision;
     const scope = AnalysisMode.capture();
+    loading = true;
     try {
       const value = await api('model-directory', 'GET', undefined, undefined, scope);
       if (read !== revision || !AnalysisMode.current(scope)) return;
-      const state = () => JSON.stringify(workflowItems().map(item => [item.id, item.directoryReason, item.workflow_capabilities]));
+      const state = () => JSON.stringify([
+        workflowItems().map(item => [item.id, item.directoryReason, item.workflow_capabilities]),
+        models().map(item => [item.version, item.available, item.reason, item.horizon, item.timezone]),
+      ]);
       const previous = state();
       directory = value;
       paint();
@@ -110,7 +114,10 @@ window.ModelDirectory = (() => {
         trainedState.textContent = error.message;
         DesktopSettings.modelListState();
       }
-    }
+    } finally { if (read === revision) loading = false; }
+  }
+  function modeChanged() {
+    if (!directory || loading) return predictionBox.open ? readSnapshots() : refresh();
   }
   function identityChanged() {
     directory = null;
@@ -237,7 +244,7 @@ window.ModelDirectory = (() => {
     } catch (error) { if (current()) status.textContent = error.message; }
   }));
 
-  return {refresh, identityChanged, entry, readiness, workflowItems, sources, filter, activeFilters, clearFilters, predictionItems: models,
+  return {refresh, identityChanged, modeChanged, entry, readiness, workflowItems, sources, filter, activeFilters, clearFilters, predictionItems: models,
     count: () => models().length, enabledCount: () => models().filter(item => item.enabled).length,
     checkSelection() {
       if (!AnalysisMode.read('model') && settings?.agents?.main?.endpoint_id) return;

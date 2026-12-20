@@ -4,16 +4,17 @@ from __future__ import annotations
 from collections import defaultdict
 from copy import deepcopy
 
+from ..agent_service import agent_review
 from ..agent_service.analysis import identity, validate_analysis
 from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.reporting import render, save_report
-from . import prediction_review, workflow_agent, workflow_tools
+from . import prediction_review, workflow_agent, workflow_delivery, workflow_tools
 from .execution import LABELS
 from .forecast_scope import register as register_forecast
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
+from .workflow_database import SOURCES as DATABASE_SOURCES
 from .workflow_database import query as database_query
-from .workflow_tools import authorized_mcp
 from .workflow_tools import call as call_tool
 
 
@@ -53,6 +54,7 @@ def summary(state):
         **({"chart_renderer": charts[0]["renderer"]} if charts and "renderer" in charts[0] else {}),
         **({"report_renderer": analysis["report_renderer"]} if "report_renderer" in analysis else {}),
         "analysis_id": analysis.get("analysis_id") if state.get("report") else None,
+        **({"report_sha256": state["report_receipt"]["report_sha256"]} if "report_receipt" in state else {}),
         "mail_status": (state.get("mail") or {}).get("status"),
     }
 
@@ -64,8 +66,7 @@ def _check_binding(engine, frozen, category, reference, key):
 
 
 def _historical(spec):
-    return any(node["data"]["enabled"] and node["data"]["type"] == "tool"
-               and node["data"]["config"].get("tool") == "forecast_performance" for node in spec["graph"]["nodes"])
+    return bool(spec.get("historical")) or workflow_tools.historical(spec["graph"])
 
 
 async def _node(engine, key, data, upstream, settings, budget, progress, spec):
@@ -77,12 +78,12 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
     if kind == "validation":
         prediction(p)
         context(_context(p, facts), p["subject"])
+        if request.get("evaluation_definition") or _historical(spec):
+            workflow_tools.check_forecast_facts(state, node=key)
     elif kind == "forecast":
         workflow_tools.check_forecast_facts(state)
         forecast = state["forecast"] = register_forecast(engine.store, progress.tid, p, request["evaluation_definition"])
-        progress.emit("forecast", step=key, label="事前预测已归档", forecast_id=forecast["record"]["forecast_id"],
-                      forecast_record_id=forecast["record"]["integrity_id"],
-                      created=forecast["created"])
+        progress.emit("forecast", step=key, label="事前预测已归档", **workflow_tools.forecast_receipt(forecast))
     elif kind == "database":
         config = data["config"]
         result = database_query(engine.store, request, config)
@@ -106,16 +107,14 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         window = workflow_tools.knowledge_window(request, historical=_historical(spec))
         state["knowledge"] = await engine.analysis_knowledge(request, **window)
         if window["prior_day_only"]:
-            state["notes"] = [*state["notes"], workflow_tools.knowledge_note(window)]
+            state["cutoff_note"] = workflow_tools.knowledge_note(window)
     elif kind == "retrieval":
         current = engine.store.settings()
         frozen = settings["agents"]["main"]["tools"]
         binding = data["config"].get("binding")
-        if binding:
-            tools = [binding]
-        else:
-            available = authorized_mcp(engine.store, current["agents"]["main"]["tools"])
-            tools = [tool for tool in frozen if tool in available]
+        # Admission already removed unavailable inherited tools. A permission
+        # lost since that snapshot must not appear as a successful empty read.
+        tools = [binding] if binding else frozen
         for tool in tools:
             check_tool(engine, tool, current, key)
             _check_binding(engine, spec["bindings"], "mcp", tool.split(":", 1)[0], key)
@@ -170,7 +169,10 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         for chart in figures:
             with progress.plugin(key, "chart", chart.get("renderer", "chart_line")):
                 svg = chart_svg(chart)
-            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=svg, caption=chart["caption"])
+            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=svg,
+                          caption=chart["caption"], figure=workflow_tools.chart_receipt(chart))
+        if notes:
+            progress.emit("adjustment", step=key, label=" ".join(notes))
         state["analysis"] = analysis
     elif kind == "report":
         analysis = deepcopy(state["analysis"])
@@ -182,10 +184,12 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             if debug:
                 render(analysis)
             else:
-                state["report_path"] = str(save_report(engine.store.root, analysis) / "report.html")
+                state["report_receipt"] = {}
+                save_report(engine.store.root, analysis, receipt=state["report_receipt"])
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
         state["mail"] = await prediction_review.deliver(engine, state["analysis"], request, budget, progress, key)
+        state["degraded"] = workflow_delivery.node_status(state["mail"]) == "degraded"
     return state
 
 
@@ -195,7 +199,8 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
     # After all collection, including when the history check allowed skipping.
     if request.get("evaluation_definition") or _historical(spec):
         workflow_tools.check_forecast_facts(state)
-    notes, results = list(state["notes"]), list(state.get("results", []))
+    notes, outcomes = list(state["notes"]), dict(state.get("outcomes", {}))
+    results = [item for item in outcomes.values() if "error" not in item]
     kind, config = data["type"], data["config"]
     use_strategy = kind == "analysis" and workflow_agent.prediction_model(config)
     main_data = {"prediction": p, "facts": facts, "goal": request["goal"], "user_constraints": request["constraints"],
@@ -215,6 +220,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
             if model:
                 settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
             result = await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key)
+        outcomes[key] = result
         results.append(result)
         if kind == "analysis":
             progress.emit("agent_evidence", step=key, evidence_ids=result.get("evidence_ids", []))
@@ -227,11 +233,20 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         notes.append(exc.code + "：已使用通过校验的分析依据。")
         state["degraded"] = True
         state["error_code"] = exc.code
-    analysis, conflicts = engine.integrate_analysis(p, _context(p, facts), state.get("forecast"), results, notes, progress)
+        outcomes[key] = {"error": exc.code}
+    review = agent_review.workflow_review(p, outcomes)
+    if kind == "merge":
+        progress.emit("workflow_merge", step=key, **review)
+    analysis, conflicts = engine.integrate_analysis(p, _context(p, facts), state.get("forecast"), results, notes,
+                                                     progress, step=key, workflow_review=review)
+    if conflicts or any(item["status"] == "limited" for item in review["checks"]):
+        state["degraded"] = True
     if request.get("_prediction_run"):
         analysis["prediction_run"] = request["_prediction_run"]
     if binding := next((item["model_binding"] for item in reversed(results) if item.get("model_binding")), None):
         analysis["analysis_model"] = binding
+    if state.get("cutoff_note"):
+        analysis["limitations"].append(state["cutoff_note"])
     analysis["limitations"] += notes
     analysis["status"] = "degraded" if notes else "ok"
     analysis["mode"] = "orchestrated_bounded"
@@ -242,7 +257,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         analysis["knowledge_evidence"] = {**workflow_tools.knowledge_context(state["knowledge"], evidence),
                                           "used_ids": sorted({eid for result in results for eid in result["evidence_ids"]}
                                                              & {item["citation_id"] for item in evidence})}
-    state.update(analysis=analysis, conflicts=conflicts, results=results, notes=notes)
+    state.update(analysis=analysis, conflicts=conflicts, outcomes=outcomes, notes=notes)
 
 
 def ancestors(target, incoming):
@@ -294,14 +309,21 @@ def _join(upstream, alternatives, kind):
     if kind != "merge" or any((other.get("forecast") or {}).get("record") != forecast_record
                               or any(other.get(key) != upstream.get(key) for key in keys) for other in alternatives):
         return None
-    results, notes = [], []
+    outcomes, notes = {}, []
     for state in (upstream, *alternatives):
-        results.extend(result for result in state.get("results", []) if result not in results)
+        # A shared ancestor ran once. Distinct steps may return identical opinions.
+        outcomes.update(state.get("outcomes", {}))
         notes.extend(note for note in state["notes"] if note not in notes)
-    return {**upstream, "results": results, "notes": notes}
+    return {**upstream, "outcomes": outcomes, "notes": notes}
 
 
 def _node_summary(kind, state):
+    if kind == "report" and state.get("report"):
+        return {**summary(state), **workflow_tools.report_summary(state["analysis"], state.get("report_receipt", {}))}
+    if kind == "delivery":
+        return {**summary(state), **workflow_delivery.summary(state.get("mail"))}
+    if kind in ("input", "validation"):
+        return {**summary(state), "material": workflow_tools.material_summary(state)}
     if kind == "forecast" and state.get("forecast"):
         forecast = state["forecast"]
         return {"forecast_id": forecast["record"]["forecast_id"], "created": forecast["created"]}
@@ -323,7 +345,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
                   steps=[{"id": key, "label": nodes[key]["label"]} for key in order if key in included])
     initial = {"request": request, "facts": (request["context"] or {}).get("facts", []),
                "series": request["chart_data"], "notes": []}
-    values, result = {}, None
+    values, result, debug_skip = {}, None, None
     for key in order:
         if key not in included:
             continue
@@ -335,32 +357,39 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
         progress.emit("branch", step=key, label=f"{label} · 核对上游分支", selected=selected,
                       candidates=[{k: edge[k] for k in ("source", "condition")} for edge in links])
         if links and not selected:
-            progress.emit("step", step=key, status="skipped", label=label, reason="没有匹配条件的上游输出")
+            reason = "没有匹配条件的上游输出"
+            progress.emit("step", step=key, status="skipped", label=label, reason=reason)
+            if key == debug:
+                debug_skip = reason
             continue
-        # The tool result drives outgoing edge conditions, without entering model prompts or join identity.
-        candidates = [{k: v for k, v in values[parent].items() if k != "tool_result"} for parent in selected]
+        # Evaluate edge conditions first. Step receipts must not make equal
+        # business inputs conflict at a join, even when an optional read failed.
+        candidates = [{k: v for k, v in values[parent].items()
+                       if k not in ("attempts", "degraded", "error_code", "database", "tool_result")}
+                      for parent in selected]
         upstream = _join(candidates[0] if candidates else initial, candidates[1:], kind)
         if upstream is None:
             progress.emit("step", step=key, status="failed", label=label, code="WORKFLOW_AMBIGUOUS_INPUT")
             raise ServiceError("WORKFLOW_AMBIGUOUS_INPUT", f"{key} · 多条分支同时提供不同输出，请使用互斥条件")
-        source = NODES[kind][4]
+        source = DATABASE_SOURCES[data["config"].get("source", "tasks")] if kind == "database" else NODES[kind][4]
         reason = _reason(kind, request, settings, debug) if data["enabled"] else "节点已停用"
         if reason:
             progress.emit("step", step=key, status="skipped", label=label, source=source, reason=reason)
+            if key == debug:
+                debug_skip = reason
             if kind != "delivery":
                 values[key] = upstream
             continue
-        scoped = {k: value for k, value in upstream.items() if k not in ("attempts", "degraded", "error_code", "database", "tool_result")}
         if kind == "delivery" and "review_seconds" in data["config"]:
-            prediction_review.park(engine, key, data, scoped, settings, budget, progress)
+            prediction_review.park(engine, key, data, upstream, settings, budget, progress)
             return None
         try:
-            with progress.step(key, label, source=source, input_summary=summary(scoped)):
-                output = await _node(engine, key, data, scoped, settings, budget, progress, spec)
+            with progress.step(key, label, source=source, input_summary=summary(upstream)):
+                output = await _node(engine, key, data, upstream, settings, budget, progress, spec)
         except ServiceError as exc:
             if data["failurePolicy"] != "skip" or exc.code in workflow_agent.TERMINAL:
                 raise
-            output = {**scoped, "degraded": True, "error_code": exc.code}
+            output = {**upstream, "degraded": True, "error_code": exc.code}
         values[key] = {k: v for k, v in output.items() if k != "database"}
         progress.emit("node_result", step=key, label=f"{label} · 输出摘要", status="degraded" if output.get("degraded") else "completed",
                       source=source, summary=_node_summary(kind, output),
@@ -370,10 +399,11 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None)
         if kind == "report" or kind == "delivery" or key == debug:
             result = output
     if debug:
-        detail = _node_summary(nodes[debug]["type"], result) if result else None
+        detail = _node_summary(nodes[debug]["type"], result) if result and not debug_skip else None
         return {"workflow_debug": True, "node": debug, "summary": detail,
+                **({"skipped": True, "reason": debug_skip} if debug_skip else {}),
                 "usage": budget.snapshot()}
     if result is None or not result.get("report"):
         raise ServiceError("WORKFLOW_NO_REPORT", "本次分支没有生成报告，请检查报告节点的上游条件")
-    return {"analysis": result["analysis"], "report_path": result["report_path"], "children": [], "conflicts": result.get("conflicts", []),
+    return {"analysis": result["analysis"], **result["report_receipt"], "children": [], "conflicts": result.get("conflicts", []),
             "usage": budget.snapshot(), "mail": result.get("mail"), "knowledge": result.get("knowledge")}

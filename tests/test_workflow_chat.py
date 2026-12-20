@@ -1,9 +1,11 @@
 """Saved workflow versions run through the real task and event APIs."""
 import asyncio
 import base64
+import threading
 import time
 import unittest
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import test_control
@@ -285,6 +287,78 @@ class WorkflowChatTests(unittest.TestCase):
         receipt = self.client.get(f"{path}/runs/{task['id']}", headers=MODE)
         self.assertEqual(receipt.status_code, 200)
         self.assertEqual(receipt.json()["version"], flow["revision"])
+
+    def cancel_during_cleanup(self, flow):
+        engine = self.server.engine
+        started, closing, release = threading.Event(), threading.Event(), threading.Event()
+
+        async def slow(*args, **kwargs):
+            started.set()
+            try:
+                await asyncio.sleep(20)
+            finally:
+                closing.set()
+                release.wait(10)
+
+        self.addCleanup(release.set)
+        with patch.object(engine.models, "generate", slow):
+            first = self.submit(flow, self.payload(flow))
+            self.assertTrue(started.wait(5))
+            busy = self.client.post(f"{BASE}/{flow['id']}/runs", headers=MODE, json=self.payload(flow))
+            self.assertEqual(busy.json()["error"]["code"], "BUSY")
+            canceled = self.client.post(f"/api/tasks/{first}/cancel", headers=MODE, json={})
+            self.assertEqual(canceled.json()["status"]["state"], "canceled")
+            self.assertTrue(closing.wait(5))
+            self.assertIn(first, engine.active)
+        return first, release
+
+    def test_immediate_retry_waits_for_canceled_worker_without_replaying_twice(self):
+        self.access()
+        flow = self.save("取消后立即重试")
+        first, release = self.cancel_during_cleanup(flow)
+        retry = self.payload(flow)
+        engine = self.server.engine
+        state = engine.memory.state
+
+        def retry_read(*args, **kwargs):
+            # The retry holds the admission lock. The first worker must take it to exit.
+            release.set()
+            return state(*args, **kwargs)
+
+        with patch.object(engine.memory, "state", retry_read):
+            second = self.submit(flow, retry)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.submit(flow, retry), second)
+        self.assertEqual(self.terminal(first)["status"]["state"], "canceled")
+        self.assertEqual(self.terminal(second)["status"]["state"], "completed")
+        self.assertEqual([item["id"] for item in self.history(flow)], [second, first])
+
+    def test_retry_timeout_preserves_busy_and_rechecks_definition_after_wait(self):
+        self.access()
+        flow = self.save("收尾超时或等待期间被删除")
+        path = f"{BASE}/{flow['id']}"
+        first, release = self.cancel_during_cleanup(flow)
+        retry = self.payload(flow)
+        stuck = self.client.post(path + "/runs", headers=MODE, json=retry)
+        self.assertEqual(stuck.json()["error"]["code"], "BUSY")
+        self.assertEqual([item["id"] for item in self.history(flow)], [first])
+
+        engine = self.server.engine
+        waiting = threading.Event()
+        wait_for = engine._worker_exit.wait_for
+
+        def watch_wait(*args, **kwargs):
+            waiting.set()
+            return wait_for(*args, **kwargs)
+
+        with patch.object(engine._worker_exit, "wait_for", watch_wait), ThreadPoolExecutor(1) as pool:
+            submitted = pool.submit(self.client.post, path + "/runs", headers=MODE, json=retry)
+            self.assertTrue(waiting.wait(5))
+            removed = self.client.request("DELETE", path, headers=MODE, json={"base_revision": flow["revision"]})
+            release.set()
+            self.assertEqual(removed.status_code, 200)
+            self.assertEqual(submitted.result(timeout=5).status_code, 404)
+        self.assertEqual(self.terminal(first)["status"]["state"], "canceled")
 
     def test_cancel_retry_and_legacy_version_matching(self):
         owner = self.server.engine.memory.owner(self.access())

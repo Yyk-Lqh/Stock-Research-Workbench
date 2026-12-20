@@ -89,11 +89,11 @@ def schema(node):
         return set(), {}, {}
 
 
-def topology(graph, registry, conditions, *, debug=None, strict=False):
+def topology(graph, registry, conditions, *, debug=None, strict=False, incomplete=()):
     """Return structured issues and the executable edge order when it is defined."""
     nodes, edges = {item["id"]: item["data"] for item in graph["nodes"]}, graph["edges"]
     typed = values.dataflow(graph)
-    ports = {key: schema(node) for key, node in nodes.items()} if typed else {}
+    ports = {key: schema(node) for key, node in nodes.items() if key not in incomplete} if typed else {}
     parents = {key: [] for key in nodes}
     outgoing, incoming, bound = defaultdict(list), defaultdict(list), defaultdict(set)
     seen, issues, clean = set(), [], []
@@ -107,7 +107,9 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
         if source not in nodes or target not in nodes:
             issues.append(issue("MISSING_NODE", "连线指向不存在的节点", **where))
             continue
-        field = values.edge_reference(nodes[source], edge) if typed and (port != "value" or "field" in edge) else None
+        # Keep cycle and endpoint diagnostics even if a draft action or assignment has no schema yet.
+        check_ports = source in ports and target in ports
+        field = values.edge_reference(nodes[source], edge) if check_ports and (port != "value" or "field" in edge) else edge.get("field")
         identity = (source, out, field, target, port) if typed else (source, target)
         if identity in seen:
             issues.append(issue("DUPLICATE_EDGE", "同一端口组合已有连线", **where))
@@ -124,11 +126,15 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
         if not typed and condition in ("tool_ready", "tool_not_ready") and (
                 nodes[source].get("type") != "tool" or not nodes[source].get("enabled", True)):
             issues.append(issue("CONDITION", "仅启用的内置工具可按检查结果分支", **where))
-        if typed:
+        if check_ports:
             source_ports, _, source_fields = ports[source]
             _, target_ports, _ = ports[target]
             if out not in source_ports or nodes[target].get("type") == "input" or port != "value" and port not in target_ports:
                 issues.append(issue("PORT", f"端口不匹配或已删除（{source}.{out} → {target}.{port}）", **where))
+            elif (out == "timeout" and values.human_routes(nodes[source]) and "field" in edge and
+                  any(item.get("name") == edge["field"] for item in nodes[source]["config"].get("fields", ()))):
+                issues.append(issue("VARIABLE_PATH", "超时时尚未提交人工字段，请改用动作标识或从提交分支读取",
+                                    field=edge["field"], **where))
             elif "field" in edge and (edge["field"] not in source_fields or
                   nodes[source].get("type") not in BRANCHES and not values.human_routes(nodes[source])
                   and out != "value" and edge["field"] != out or
@@ -145,7 +151,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
                     issues.append(issue("TYPE", f"端口 {port} 需要 {expected}，当前连接提供 {actual or '未定义字段'}", **where))
                 if strict and actual in values.TYPES and nodes[target]["type"] == "branch" and port == "source":
                     try:
-                        workflow_branch.validate_types(nodes[target]["config"], {}, target, wired_kind=actual)
+                        workflow_branch.validate_wired(nodes[target]["config"], ports, target, actual)
                     except values.FieldError as exc:
                         issues.append(issue("TYPE", exc.message, field=exc.field, **where))
                 bound[target].add(port)
@@ -154,7 +160,7 @@ def topology(graph, registry, conditions, *, debug=None, strict=False):
                 item["input"] = port
             if "field" in edge:
                 item["field"] = edge["field"]
-        else:
+        elif not typed:
             actual = registry.get(nodes[source].get("type"), (None, None))[1]
             expected = registry.get(nodes[target].get("type"), (None, None))[0]
             if actual is None or actual != expected or out not in ("value", actual) or port not in ("value", expected) or "field" in edge:
@@ -246,6 +252,12 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
             item["name"] == field and not item["required"] and "default" not in item
             for item in node["config"].get("fields", ()))
 
+    def warn_record(ref, expected, **location):
+        source, _, port = ref.partition(".")
+        if expected != "any" and source in nodes and values.optional_record(nodes[source], port):
+            issues.append(issue("OPTIONAL_RECORD", f"列表 {ref} 可能没有选中记录，请为必填值设置默认值或处理空结果分支",
+                                severity="warning", **location))
+
     for key in order:
         node = nodes[key]
         links = incoming[key]
@@ -277,6 +289,9 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                 issues.extend(issue("SINGLE_INPUT", message,
                                     **edge_location(edge, index)) for index, edge in links_at_port if index in conflicts)
             if spec.get("required") and "default" not in spec:
+                if node["type"] == "output" and "fields" in node["config"]:
+                    for index, edge in links_at_port:
+                        warn_record(values.edge_reference(nodes[edge["source"]], edge), spec["type"], **edge_location(edge, index))
                 delivered = {cube for index, edge in links_at_port for cube in signal[index]
                              if not optional(nodes[edge["source"]], values.edge_reference(nodes[edge["source"]], edge).split(".", 1)[1])}
                 if not available(delivered, on[key]):
@@ -284,14 +299,19 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         config = node["config"]
         checks = []
         if node["type"] == "aggregate" and config.get("mode") == "groups":
-            checks = [(f"groups.{index}", group["sources"]) for index, group in enumerate(config["groups"])]
-        elif node["type"] == "aggregate" and config.get("mode") == "exclusive" and not groups.get("sources"):
-            checks = [("sources", config["sources"])]
-        for field_path, refs in checks:
+            checks = [(f"groups.{index}", group["sources"], group["type"]) for index, group in enumerate(config["groups"])]
+        elif node["type"] == "aggregate" and config.get("mode") == "exclusive":
+            if groups.get("sources"):
+                for index, edge in groups["sources"]:
+                    warn_record(values.edge_reference(nodes[edge["source"]], edge), config["value_type"], **edge_location(edge, index))
+            else:
+                checks = [("sources", config.get("sources", []), config["value_type"])]
+        for field_path, refs, expected in checks:
             sources = []
             for ref in refs:
                 if isinstance(ref, str) and ref in seen:
                     source, field = ref.split(".", 1)
+                    warn_record(ref, expected, node=key, field=field_path)
                     sources.append((ref, seen[ref], optional(nodes[source], field)))
             if not available({cube for _, cubes, maybe in sources if not maybe for cube in cubes}, on[key]):
                 issues.append(issue("MISSING_INPUT", "互斥汇合在部分路径没有必定产生的值", node=key, field=field_path))
@@ -299,15 +319,18 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                    for _, other, _ in sources[:offset] for a in cubes for b in other):
                 issues.append(issue("SINGLE_INPUT", "互斥汇合可能同时收到多个来源", node=key, field=field_path))
         if node["type"] != "aggregate" or (config.get("mode") not in ("exclusive", "groups") and config["empty"] == "error"):
-            optional_refs = {item["source"] for item in node["config"].get("fields", [])
-                             if "source" in item and (not item["required"] or "default" in item)} if node["type"] == "output" else set()
-            required_refs = {item["source"] for item in node["config"].get("fields", [])
-                             if "source" in item and item["required"] and "default" not in item} if node["type"] == "output" else set()
-            for ref, _ in values.reference_requirements(node, groups.keys(), key):
-                if ref in optional_refs - required_refs:
-                    continue
+            if node["type"] == "output" and "fields" in config:
+                optional_paths = {f"fields.{i}.source" for i, item in enumerate(config["fields"])
+                            if not item["required"] or "default" in item}
+                for ref, expected, path in values.output_reference_specs(config):
+                    if path not in optional_paths and isinstance(ref, str) and ref in seen:
+                        warn_record(ref, expected, node=key, field=path)
+                required = ((ref, path) for ref, _, path in values.output_reference_specs(config) if path not in optional_paths)
+            else:
+                required = ((ref, ref) for ref, _ in values.reference_requirements(node, groups.keys(), key))
+            for ref, path in required:
                 if isinstance(ref, str) and ref in seen and not available(seen[ref], on[key]):
-                    issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=ref))
+                    issues.append(issue("VARIABLE_PATH", f"变量 {ref} 在此节点的部分执行路径上不会产生", node=key, field=path))
         for field in ports[key][2]:
             field_options = options(key, field) if values.error_branches(node) else [universal]
             if values.human_routes(node) and field in {item["name"] for item in node["config"]["fields"]}:
@@ -344,8 +367,6 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
 def legacy_joins(nodes, order, incoming, outgoing, outputs):
     """Legacy ports merge identical state, or use the dedicated analysis merge."""
     states, facts, signals, issues = {}, {}, {}, []
-    mutators = {"database", "retrieval", "analysis"}
-    neutral = {"input", "validation", "tool"}
     for key in order:
         node = nodes[key]
         links = incoming[key]
@@ -361,9 +382,13 @@ def legacy_joins(nodes, order, incoming, outgoing, outputs):
                     issues.append(issue("SINGLE_INPUT", "此端口可能收到多个不同的上游状态，请设置互斥条件或使用汇总节点",
                                         **edge_location(edge, index)))
         enabled = node.get("enabled", True)
-        states[key] = {key} if enabled and node["type"] not in neutral else provenance or {key}
+        kind, cfg = node["type"], node.get("config", {})
+        changes_facts = (kind in ("retrieval", "analysis") or kind == "database" and cfg.get("include_fact")
+                         or kind == "tool" and cfg.get("tool") == "forecast_performance")
+        changes_state = changes_facts or kind not in ("input", "validation", "tool", "database")
+        states[key] = {key} if enabled and changes_state else provenance or {key}
         inherited = {value for _, edge in links for value in facts[edge["source"]]}
-        facts[key] = {key} if enabled and node["type"] in mutators else inherited or {key}
+        facts[key] = {key} if enabled and changes_facts else inherited or {key}
         cubes = [dict(item) for item in {frozenset(cube.items()) for signal in compatible for cube in signal}] if links else [{}]
         if key in outputs and not cubes:
             issues.append(issue("OUTPUT_PATH", "连线条件互斥，此报告节点无法执行", node=key))

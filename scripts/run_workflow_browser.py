@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -12,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,12 +50,34 @@ STOCK = ("--stock-fixture",)
 GROUPS = {
     "main": (
         Scenario("canvas-actions", "canvas_actions", 18806, "canvasQA", signal="stage"),
+        Scenario("canvas-polling", "canvas_polling", 18802, "workflowCanvasPollingQA", options=("--workflow-trace-fixtures",)),
         Scenario("catalog", "catalog_consistency", 18807),
+        Scenario("node-chain", "node_chain", 19780, "workflowChainQA", options=("--node-chain-port", "19781")),
+        Scenario("draft-safety", "draft_safety", 19780, "workflowDraftSafetyQA"),
+        Scenario("node-editing", "node_editing", 19780, "workflowEditingQA", fixture="browser_node_editing_fixture.py"),
+        Scenario("node-ports", "node_ports", 19780, "workflowPortsQA"),
+        Scenario("node-views", "node_views", 20439, "workflowNodeViewsQA"),
+        Scenario("node-knowledge", "node_knowledge", 19784, "workflowNodeKnowledgeQA", options=SEED_KNOWLEDGE,
+                 fixture="browser_node_knowledge_fixture.py"),
+        Scenario("node-routes", "node_routes", 20428, "workflowNodeRoutesQA"),
+        Scenario("node-review", "node_routes", 20429, "workflowNodeRoutesQA", query="?review=1"),
+        Scenario("node-repeat", "node_repeat", 20430, "workflowNodeRepeatQA"),
+        Scenario("node-returns", "node_returns", 20431, "workflowNodeReturnsQA"),
+        Scenario("node-samples", "node_samples", 20432, "workflowNodeSamplesQA"),
+        Scenario("node-transform", "node_transform", 20433, "workflowNodeTransformQA"),
+        Scenario("node-sources", "node_sources", 20434, "workflowNodeSourcesQA",
+                 fixture=HTTP_FIXTURE, options=("--backup-service",)),
+        Scenario("node-trained", "node_trained", 20435, "workflowNodeTrainedQA", query="#settings",
+                 options=("--model-service-port", "20436")),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
         Scenario("knowledge-single", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE),
         Scenario("prediction-panels", "prediction_panels", 18796, "predictionPanelsQA"),
+        Scenario("node-database", "node_database", 20437, "workflowNodeDatabaseQA",
+                 fixture="browser_node_database_fixture.py"),
+        Scenario("node-prediction", "node_prediction", 20438, "workflowNodePredictionQA",
+                 fixture="browser_node_prediction_fixture.py", options=STOCK),
         Scenario("migration", "migration", 18796, "legacyNodesQA"),
         Scenario("upgrade", "node_upgrade", 18796, "workflowUpgradeQA"),
         Scenario("branch", "branch", 18796, "workflowBranchQA"),
@@ -152,7 +177,7 @@ GROUPS = {
         Scenario("workflow-replay", "browser_workflow_replay.js", 19593, "replayQA", query="#workflow-catalog"),
         Scenario("analysis-data-layout", "browser_analysis_data_layout.js", 8991, "analysisDataLayoutQA", signal="state"),
         Scenario("console-checkboxes", "browser_console_checkboxes.js", 8988, "checkboxQA", signal="state"),
-        Scenario("market-hall", "browser_hall_flow.js", 8768, "__hallFlow", query="#analysis",
+        Scenario("market-hall", "browser_hall_flow.js", 20440, "__hallFlow", query="#analysis",
                  signal="state", success=("done",)),
         Scenario("forecast-archive", "browser_forecasts.js", 19587, "archiveQA", query="#analysis",
                  options=("--forecast-fixtures",)),
@@ -490,6 +515,31 @@ def desktop_checks(scenario, browser):
     raise RuntimeError(f"{scenario.name}: 等待桌面验收回执超时")
 
 
+def check_node_views(browser, folder: Path) -> dict:
+    sizes = ("1600x1000", "375x812", "1024x768", "768x1024", "1280x720",
+             "1920x1080", "1440x900", "1366x768", "430x932", "390x844")
+    stages = ("canvas", "library", "input", "llm", "branch", "iteration", "debug", "runtime")
+    summary = read_object(browser("js", "window.startNodeViews().then(JSON.stringify)"))
+    checked = 0
+    for theme in ("light", "dark"):
+        for size in sizes:
+            browser("viewport", size)
+            for stage in stages:
+                name = f"{stage}-{theme}-{size}"
+                call = f"window.checkNodeView('{stage}','{theme}').then(JSON.stringify)"
+                try:
+                    result = read_object(browser("js", call))
+                finally:
+                    browser("screenshot", "--viewport", str(folder / f"{name}.png"))
+                save_json(folder / f"{name}.json", result)
+                if (result["stage"] != stage or result["theme"] != theme or result["issues"]
+                        or f"{result['width']}x{result['height']}" != size):
+                    raise RuntimeError(f"{name} 不可用 {result}")
+                checked += 1
+            print(f"node-views {theme} {size} passed", flush=True)
+    return {**summary, "checks": checked, "viewports": len(sizes), "stages": stages, "themes": 2}
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
@@ -545,7 +595,16 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             raise RuntimeError("工作流浏览器加载的资源与本地构建不一致")
     if scenario.prepare:
         browser("js", scenario.prepare)
-    browser("eval", "tests/" + script)
+
+    def launch_checks():
+        if scenario.name in ("prediction-panels", "prediction-analysis", "upgrade", "canvas-actions",
+                             "node-routes", "node-editing", "node-views"):
+            browser("eval", "tests/browser_workflow_geometry.js")
+        browser("eval", "tests/" + script)
+
+    launch_checks()
+    if scenario.name == "node-views":
+        return check_node_views(browser, folder)
     if scenario.dataset_checks:
         result = desktop_checks(scenario, browser)
         view = read_object(browser("js", "JSON.stringify({width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth})"))
@@ -590,7 +649,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 browser("screenshot", str(folder / "before-reload.png"))
                 browser("reload")
                 browser("wait", "--networkidle")
-                browser("eval", "tests/" + script)
+                launch_checks()
                 reloaded = True
             elif stage in scenario.success:
                 if stage == "ready-narrow":
@@ -616,7 +675,10 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                         if layout["overflow"] > 1 or layout["blocked"] or not layout["controls"]:
                             raise RuntimeError(f"{stage} {size} 页面操作异常 {layout}")
                     browser("viewport", "1600x1000")
-                elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in ("templates", "basis", "calendar", "basis-error", "inputs", "approval", "history")):
+                elif scenario.name == "viewports" or (scenario.name == "prediction-analysis" and stage in (
+                    "templates", "basis", "calendar", "basis-error", "material-editor", "material-error",
+                    "inputs", "approval", "history",
+                )):
                     viewports = ("1366x768", "1440x900", "1600x1000", "1920x1080", "2560x1440",
                                  "1280x800", "1280x720", "1024x768", "768x1024", "430x932", "390x844", "375x812")
                     for size in viewports:
@@ -648,6 +710,12 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     browser("viewport", "1600x1000")
                 elif scenario.name == TOOL_DIRECTORY:
                     capture_tool_stage(browser, stage, folder)
+                elif scenario.name == "node-editing" and stage in ("escape-message", "escape-schema", "escape-prompt"):
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("press", "Escape")
+                elif scenario.name == "node-ports" and stage in ("insert-template", "insert-branch", "insert-again", "copy-group"):
+                    browser("screenshot", str(folder / f"{stage}.png"))
+                    browser("press", "Control+d" if stage == "copy-group" else "Enter")
                 elif stage == "model-services-mobile":
                     browser("viewport", "390x844")
                     if browser("js", "document.documentElement.scrollWidth <= innerWidth") != "true":
@@ -1113,6 +1181,44 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     raise RuntimeError(f"Scenario timed out at {last or 'initialization'}")
 
 
+def fixture_ports(scenario: Scenario) -> list[int]:
+    """Include fixed provider ports shared by otherwise independent cases."""
+    ports = {scenario.port}
+    ports.update(int(value) for name, value in pairwise(scenario.options) if name.endswith("-port"))
+    return sorted(ports - {0})
+
+
+@contextmanager
+def reserve_ports(scenario: Scenario, *, timeout=180):
+    """Prevent concurrent runs of this checkout from sharing Windows loopback listeners."""
+    from stock_predict_mailer.lock_files import open_lock_file
+
+    directory = TEMP / "workflow-browser" / "ports"
+    directory.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    # Lock in port order. Closing the descriptors releases all locks, even on
+    # interruption or partial acquisition. No PID files or stale lock deletion.
+    with ExitStack() as claims:
+        for port in fixture_ports(scenario):
+            handle = claims.enter_context(open_lock_file(directory / f"{port}.lock"))
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(f"验收端口 {port} 仍由其他浏览器场景使用，未启动 {scenario.name}") from exc
+                    time.sleep(.2)
+        yield
+
+
 def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> dict:
     folder.mkdir()
     log = folder / "fixture.log"
@@ -1121,13 +1227,15 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
     trace_path = folder / ("model-and-market.json" if scenario.name == "market-context" else "model-and-mcp.json")
     traced = scenario.name in (TOOL_DIRECTORY, "finance-context-mcp", "market-context", "tool-input-preview")
     options = scenario.options + (("--tool-evidence", str(trace_path)) if traced else ())
-    if scenario.name == "model-services":
+    if scenario.name in ("model-services", "node-trained"):
         options += ("--model-service-evidence", str(folder / "model-requests.json"))
+    if scenario.name == "node-chain":
+        options += ("--node-chain-evidence", str(folder / "model-observations.json"))
     if scenario.name == "joint-review":
         options += ("--joint-evidence", str(folder / "joint-evidence.json"))
     if scenario.name == "workflow-replay":
         options += ("--replay-fixture",)
-    with log.open("wb") as output:
+    with reserve_ports(scenario), log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
                                     "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,
                                    stdout=output, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
@@ -1161,6 +1269,10 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
                     raise
     if fixture.returncode:
         raise RuntimeError(f"Console fixture exited with status {fixture.returncode}; see fixture.log")
+    if scenario.name == "node-chain":
+        result["observed"] = read_object((folder / "model-observations.json").read_text(encoding="utf-8"))
+        if result["observed"] != {"synthetic": True, "requests": 3, "matched": [True, True, True]}:
+            raise RuntimeError("模型调用次数、实际消息、参数或结构化字段与首链不一致")
     if scenario.name == "joint-review":
         expected = {"synthetic": True, "calls": 8, "roles": {"研究": 4, "风控": 4},
                     "same_evidence": True, "independent": True, "no_tools": True}

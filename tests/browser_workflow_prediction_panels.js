@@ -39,10 +39,46 @@
       if(selector && !config.querySelector(selector)?.getClientRects().length)throw Error('Missing control '+node.id+': '+selector);
       if(titles[kind] && ![...config.querySelectorAll('h4')].some(heading=>heading.textContent===titles[kind]))
         throw Error('Missing node settings '+node.id);
+      const debug=$('desktop-node-test'), reason=config.querySelector('[data-debug-reason]');
+      if(['forecast','delivery'].includes(kind)){
+        if(!debug.hidden || !debug.disabled || !reason?.textContent.includes(kind==='forecast'?'归档':'投递'))
+          throw Error('受限节点缺少单步说明 '+kind);
+        debug.click();
+        if(document.querySelector('dialog.workflow-run-dialog[open]'))throw Error('隐藏的调试入口仍能启动 '+kind);
+      }else if(kind==='report'){
+        if(debug.disabled || reason)throw Error('报告节点不可单步');
+        debug.click();
+        const modal=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open]'),'未打开报告调试');
+        const preview=modal.querySelector('[data-debug-scope]');
+        const includes=type=>preview?.querySelector('[data-upstream="'+graph.nodes.find(n=>n.data.type===type).id+'"]');
+        if(!includes('input') || !includes('analysis') || !includes('forecast')?.textContent.includes('跳过') ||
+            includes('delivery') || !preview.textContent.includes('模型'))throw Error('单步预览未正确区分上游、跳过步骤和外部调用');
+        window.predictionPanelsQA={stage:'debug-scope'};
+        await wait(()=>window.predictionPanelsContinue==='debug-scope','未采集调试范围');
+        modal.close();await wait(()=>!modal.isConnected,'调试窗口未关闭');
+      }
+      if(['input','chart','forecast'].includes(kind)){
+        const action={input:'编辑流程输入',chart:'核对本轮序列',forecast:'设置本轮归档口径'}[kind];
+        const open=[...config.querySelectorAll('button')].find(b=>b.textContent===action);
+        if(!open?.offsetWidth || open.disabled)throw Error('未提供快捷入口 '+kind);
+        open.click();
+        const outer=await wait(()=>document.querySelector('[data-workflow-prediction-input][open]'),'未打开输入');
+        if(kind==='input'){
+          outer.querySelector('[data-sample]').click();
+          outer.querySelector('form').requestSubmit();
+        }else{
+          const inner=await wait(()=>document.querySelector(kind==='forecast'?'[data-prediction-basis][open]':
+            '[data-prediction-material][open]'),'未打开当前节点的资料表单 '+kind);
+          if(kind==='chart' && inner.querySelector('[name=group]').value!=='observed')throw Error('未进入观测序列');
+          inner.close();outer.close();
+        }
+        await wait(()=>!outer.isConnected,'输入对话框未收起');
+      }
       window.predictionPanelsQA={stage:node.id};
       await wait(()=>window.predictionPanelsContinue===node.id,'Screenshot timed out '+node.id);
     }
     for(const node of graph.nodes)await checkPanel(node);
+    const geometry=checkWorkflowGeometry('系统预测画布',{fit:true});
     document.querySelector('[data-workflow-node="charts"]').click();
     const form=$('workflow-node-editor'), renderer=form.elements.renderer;
     renderer.value='chart_bar';renderer.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit();
@@ -56,6 +92,6 @@
     DesktopWorkbench.useDefinition({id:'prediction-panels',revision:'fixture',name:'预测设置验收',mode:'custom',graph});
     WorkflowChat.showCanvas();
     for(const node of graph.nodes.slice(-2))await checkPanel(node);
-    window.predictionPanelsQA={stage:'passed',panels:graph.nodes.length};
+    window.predictionPanelsQA={stage:'passed',panels:graph.nodes.length,geometry};
   })().catch(error=>{window.predictionPanelsQA={stage:'failed',error:error.message};});
 })();

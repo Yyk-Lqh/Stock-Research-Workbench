@@ -26,26 +26,69 @@ def compile_expression(text, names, node, field):
         tree = ast.parse(text.strip(), mode="eval")
     except (SyntaxError, ValueError, RecursionError):
         raise invalid("表达式语法无效") from None
+    return check_expression(tree.body, names, node, field)
+
+
+def check_expression(body, names, node, field=None):
+    """Check the original AST, retaining source locations inside multi-line programs."""
+    def invalid(message, part):
+        location = field or f"第 {getattr(part, 'lineno', body.lineno)} 行"
+        return ServiceError("INVALID_WORKFLOW", f"{node} · {location}：{message}")
+
+    tree = ast.Expression(body=body)
     for count, part in enumerate(ast.walk(tree), 1):
-        if count > 120 or not isinstance(part, ALLOWED):
-            raise invalid("仅支持 JSON 字面量、索引、算术、比较和条件表达式")
+        if count > 120:
+            raise invalid("每条表达式最多包含 120 个语法节点", body)
+        if not isinstance(part, ALLOWED):
+            raise invalid("仅支持 JSON 字面量、索引、算术、比较和条件表达式", part)
         if isinstance(part, ast.Name) and part.id not in names:
-            raise invalid(f"未声明变量 {part.id}")
+            raise invalid(f"未声明变量 {part.id[:40]}", part)
         if isinstance(part, ast.Constant) and type(part.value) not in (str, int, float, bool, type(None)):
-            raise invalid("仅支持 JSON 值")
+            raise invalid("仅支持 JSON 值", part)
         if isinstance(part, ast.Dict) and any(key is None for key in part.keys):
-            raise invalid("对象不支持展开语法")
-    return tree.body
+            raise invalid("对象不支持展开语法", part)
+    if field is None:
+        # Programs historically limit the normalized expression, including literal escapes.
+        # Check the node budget first so a very deep expression never reaches unparse.
+        try:
+            length = len(ast.unparse(body))
+        except (ValueError, RecursionError, OverflowError):
+            raise invalid("表达式超出大小或数值范围", body) from None
+        if length > 1000:
+            raise invalid("请输入 1 至 1000 字的表达式", body)
+    return body
+
+
+class _SizeLimit(ValueError):
+    pass
 
 
 def ensure_size(value):
     if len(json.dumps(value, ensure_ascii=False, allow_nan=False).encode()) > 16_384:
-        raise ValueError("计算结果超过 16 KiB")
+        raise _SizeLimit("计算结果超过 16 KiB")
     return value
 
 
-def evaluate(tree, variables, node):
+def evaluate(tree, variables, node, *, program=False):
     def visit(part):
+        try:
+            value = compute(part)
+            return ensure_size(value) if part is tree else value
+        except KeyError:
+            # The lookup key can itself come from a private upstream input.
+            message = "字段不存在，请核对上游对象和字段名"
+        except IndexError:
+            message = "索引超出范围"
+        except ZeroDivisionError:
+            message = "除数不能为零"
+        except _SizeLimit:
+            message = "计算结果超过 16 KiB"
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            message = "类型不匹配，或表达式结果超出大小与数值范围"
+        where = f"第 {part.lineno} 行 · " if program else ""
+        raise ServiceError("WORKFLOW_EXPRESSION", f"{node} · {where}{message}")
+
+    def compute(part):
         if isinstance(part, ast.Constant):
             return ensure_size(part.value)
         if isinstance(part, ast.Name):
@@ -96,14 +139,4 @@ def evaluate(tree, variables, node):
             left = right
         return True
 
-    try:
-        return ensure_size(visit(tree))
-    except KeyError as error:
-        message = f"字段不存在 · {str(error)[:120]}"
-    except IndexError:
-        message = "索引超出范围"
-    except ZeroDivisionError:
-        message = "除数不能为零"
-    except (ValueError, TypeError, OverflowError, RecursionError):
-        message = "类型不匹配，或表达式结果超出大小与数值范围"
-    raise ServiceError("WORKFLOW_EXPRESSION", f"{node} · {message}")
+    return visit(tree)

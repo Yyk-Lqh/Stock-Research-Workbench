@@ -33,7 +33,7 @@ NODES = {
     "chart": ("analysis", "analysis", "图表", "仅使用已校验序列生成图表", "任务时间序列"),
     "report": ("analysis", "report", "报告", "校验分析并生成可阅读报告", "报告渲染器"),
     "delivery": ("report", "receipt", "邮件交付", "仅在启用通知并获得授权时投递已生成报告", "邮件策略与回执"),
-    "database": ("context", "context", "数据库", "只读查询本机 SQLite 文件或项目任务库", "本机 SQLite"),
+    "database": ("context", "context", "数据库", "只读查询本机 SQLite 文件或项目任务库", "只读数据库"),
     "tool": ("context", "context", "内置工具", "调用只读检查或查询工具，结果写入运行记录", "工作流内置工具"),
     **{kind: ("value", None if kind == "output" else "value", label, detail, "变量流程")
        for kind, (label, detail) in workflow_values.KINDS.items()},
@@ -148,6 +148,7 @@ def validate_node(item, engine, settings, dataflow, *, definitions=None):
     if dataflow:
         if not enabled or failure != "stop":
             graph_error("变量流程节点须启用，失败时停止执行", key)
+        workflow_tool_fields.guard_literals(config, key)
         config = workflow_values.validate_config(kind, config, key)
     elif not isinstance(config, dict) or set(config) - allowed:
         graph_error("包含未登记的配置项", key)
@@ -161,7 +162,7 @@ def validate_node(item, engine, settings, dataflow, *, definitions=None):
         try:
             config = workflow_database.config_for(config, engine.store, enabled=enabled)
         except ServiceError as exc:
-            raise ServiceError(exc.code, f"{key} · {exc.message}") from None
+            workflow_values.error(key, exc.message, exc.code, field=getattr(exc, "field", "path"))
     if kind == "tool" and not dataflow:
         try:
             config = workflow_tools.validate(config)
@@ -367,14 +368,17 @@ def workflow_issues(value, engine, settings, *, owner=None):
         except ServiceError as error:
             return [workflow_wiring.issue(error.code, error.message)]
         if not debug:
-            issues, _, _, _, _ = workflow_wiring.topology(graph, NODES, CONDITIONS)
+            errors = []
             dataflow = workflow_values.dataflow(graph)
             for node in graph["nodes"]:
                 try:
                     validate_node(node, engine, settings, dataflow)
                 except ServiceError as error:
                     location = {"field": error.field} if isinstance(error, workflow_values.FieldError) else {}
-                    issues.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
+                    errors.append(workflow_wiring.issue(error.code, error.message, node=node["id"], **location))
+            issues, _, _, _, _ = workflow_wiring.topology(
+                graph, NODES, CONDITIONS, incomplete={error["node"] for error in errors})
+            issues.extend(errors)
             if any(item["severity"] == "error" for item in issues):
                 return issues
     else:
@@ -408,6 +412,8 @@ def freeze(value, engine, settings, *, owner=None):
     try:
         graph, order = (catalog()["system"], list(SYSTEM_STEPS)) if mode == "system" else validate_graph(
             value.get("graph"), engine, settings, debug=debug)
+        if mode == "system" and "graph" in value and value["graph"] != graph:
+            graph_error("画布内容与系统流程不一致，请另存为自定义流程后再运行")
     except workflow_wiring.WiringError:
         raise
     except workflow_values.FieldError as error:
@@ -425,8 +431,9 @@ def freeze(value, engine, settings, *, owner=None):
                 validate_run(engine.store, owner, node["data"]["config"])
             except ServiceError as err:
                 raise workflow_wiring.WiringError([workflow_wiring.issue(
-                    err.code, err.message, node=node["id"], field="version")], err.code) from err
+                    err.code, err.message, node=node["id"], field=getattr(err, "field", "version"))], err.code) from err
     selected = bindings(engine, graph, settings) if mode == "custom" else {}
     return {"mode": mode, "key": key, "debug": debug, "version": identity(graph), "graph": graph, "order": order,
             "configuration_version": identity([settings, selected]), "bindings": selected,
+            **({"historical": True} if debug and workflow_tools.historical(value["graph"]) else {}),
             **({"variables": True} if mode == "custom" and workflow_values.dataflow(graph) else {})}

@@ -162,6 +162,21 @@ class ResearchWorkflowTests(unittest.TestCase):
         with patch.object(kb, "document", side_effect=without_text):
             task = self.terminal(self.run_default_template("stock-filing-review", filing=file["id"]))
         self.assertIn("没有可研读的文本", self.reply(task))
+        self.assertEqual(task["status"]["state"], "completed")
+        event = next(event for event in self.events(task) if event["kind"] == "workflow_document")
+        self.assertEqual(event["extracted_bytes"], [0])
+        self.assertEqual(event["files"], [{"name": "filing.txt", "bytes": 0}])
+
+        def blank_text(owner, ref, detail=False):
+            document = read(owner, ref, detail)
+            return {**document, "chunks": [{"text": " \u3000"}]} if detail else document
+
+        with patch.object(kb, "document", side_effect=blank_text):
+            blank = self.terminal(self.run_default_template("stock-filing-review", filing=file["id"]))
+        self.assertIn("没有可研读的文本", self.reply(blank))
+        event = next(event for event in self.events(blank) if event["kind"] == "workflow_document")
+        self.assertEqual(event["extracted_bytes"], [4])
+        self.assertEqual(event["files"][0]["bytes"], 0)
         self.assertFalse(self.provider.requests)
 
     def test_research_approval_records_outcome_and_delivers_only_after_checklist(self):

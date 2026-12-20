@@ -57,12 +57,18 @@ def build(prediction, main, children, merge):
     return {"entries": entries, "checks": _checks(prediction, entries)}
 
 
-def conflicts(review):
+def workflow_review(prediction, outcomes):
+    """Review a graph by stable step ID. All its analysis nodes use the main role."""
+    entries = [_entry(step, result) for step, result in outcomes.items()]
+    return {"entries": entries, "checks": _checks(prediction, entries)}
+
+
+def conflicts(review, *, main_only=False):
     entries = {e["step"]: e for e in review["entries"]}
     for item in review["checks"]:
         if item["status"] == "excluded":
             for step in item["steps"]:
-                yield {"role": "main" if step == "merge" else step, "step": step, "code": item["code"],
+                yield {"role": "main" if main_only or step == "merge" else step, "step": step, "code": item["code"],
                        "evidence_ids": entries[step]["evidence_ids"],
                        "reason": "与上游预测方向冲突" if item["reason"] == "direction_conflict" else "未引用上游预测"}
 

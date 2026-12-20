@@ -3,52 +3,60 @@ from __future__ import annotations
 
 from html import escape
 
-from .contracts import fail, instant, keys, number, string
+from .contracts import FieldError, field_value, instant, keys, number, string
 
 
 def chart_data(raw, prediction):
     if raw is None:
         return None
-    keys(raw, ("unit", "series"))
-    unit = string(raw["unit"])
+    keys(raw, ("unit", "series"), field="chart_data")
+    unit = field_value("chart_data.unit", string, raw["unit"])
     series = raw["series"]
     if not isinstance(series, dict) or not series or set(series) - {"observed", "forecast", "backtest"}:
-        fail("图表 series 须包含已知序列")
+        raise FieldError("chart_data.series", "图表 series 须包含已知序列")
     issued = instant(prediction["generated_at"])
     normalized = {}
     for kind, item in series.items():
-        keys(item, ("source", "points"))
+        base = f"chart_data.series.{kind}"
+        keys(item, ("source", "points"), field=base)
         if not isinstance(item["points"], list) or not 1 <= len(item["points"]) <= 120:
-            fail("每条图表序列需包含 1 至 120 个点")
-        points = []
-        for point in item["points"]:
+            raise FieldError(base + ".points", "每条图表序列需包含 1 至 120 个点")
+        points, seen = [], set()
+        for index, point in enumerate(item["points"]):
+            path = f"{base}.points.{index}"
             required = ("at", "value", "issued_at") if kind == "backtest" else ("at", "value")
-            keys(point, required, ("lower", "upper") if kind == "forecast" else ())
-            at = instant(point["at"])
+            keys(point, required, ("lower", "upper") if kind == "forecast" else (), field=path)
+            at = field_value(path + ".at", instant, point["at"])
             if (kind == "forecast") != (at > issued):
-                fail("图表时间与预测生成时间不一致")
-            value = number(point["value"])
+                raise FieldError(path + ".at", "预测点需晚于生成时间，观测与回测点不得晚于生成时间")
+            if at in seen:
+                raise FieldError(path + ".at", "图表时间点重复")
+            seen.add(at)
+            value = field_value(path + ".value", number, point["value"])
             if abs(value) > 10**12:
-                fail("图表值超出范围")
+                raise FieldError(path + ".value", "图表值超出范围")
             row = {"at": at.isoformat(), "value": value}
             if kind == "backtest":
-                made = instant(point["issued_at"])
+                made = field_value(path + ".issued_at", instant, point["issued_at"])
                 if made >= at:
-                    fail("历史预测须早于对应实际值")
+                    raise FieldError(path + ".issued_at", "历史预测须早于对应实际值")
                 row["issued_at"] = made.isoformat()
             if "lower" in point or "upper" in point:
-                lower, upper = number(point.get("lower")), number(point.get("upper"))
+                lower = field_value(path + ".lower", number, point.get("lower"))
+                upper = field_value(path + ".upper", number, point.get("upper"))
                 if not -10**12 <= lower <= value <= upper <= 10**12:
-                    fail("预测区间须包含预测值")
+                    field = ".lower" if not -10**12 <= lower <= value else ".upper"
+                    raise FieldError(path + field, "预测区间须包含预测值")
                 row.update(lower=lower, upper=upper)
             points.append(row)
+        if kind == "forecast" and "value" in prediction:
+            if unit != prediction["value_unit"]:
+                raise FieldError("chart_data.unit", "预测曲线单位须与报告预测一致")
+            last = max(range(len(points)), key=lambda i: points[i]["at"])
+            if points[last]["value"] != prediction["value"]:
+                raise FieldError(f"{base}.points.{last}.value", "预测曲线末值须与报告预测一致")
         points.sort(key=lambda point: point["at"])
-        if len({point["at"] for point in points}) != len(points):
-            fail("图表时间点重复")
-        normalized[kind] = {"source": string(item["source"]), "points": points}
-    if "forecast" in normalized and "value" in prediction:
-        if unit != prediction["value_unit"] or normalized["forecast"]["points"][-1]["value"] != prediction["value"]:
-            fail("预测曲线末值及单位须与报告预测一致")
+        normalized[kind] = {"source": field_value(base + ".source", string, item["source"]), "points": points}
     return {"unit": unit, "series": normalized}
 
 
@@ -64,10 +72,15 @@ def build_charts(data):
         return [], ["缺少 chart_data.unit 与时间序列，无法绘制预测走势图。"]
     series = data["series"]
     charts, notes = [], []
-    trend = {k: series[k] for k in ("observed", "forecast") if k in series}
+    trend = {k: series[k] for k in ("observed", "forecast") if series.get(k, {}).get("points")}
     if sum(len(s["points"]) for s in trend.values()) >= 2:
-        charts.append({"title": "历史观测与预测", "unit": data["unit"], "series": trend,
-                       "caption": "展示已提供的历史观测与未来预测点。时间跨度取自输入，预测变化仍受模型与数据限制。"})
+        if len(trend) == 2:
+            title, caption = "历史观测与预测", "展示已提供的历史观测与未来预测点。时间跨度取自输入，预测变化仍受模型与数据限制。"
+        elif "observed" in trend:
+            title, caption = "历史观测", "仅展示输入中已有的观测值，时间跨度取自观测记录。"
+        else:
+            title, caption = "未来预测", "仅展示输入的模型预测值，预测变化仍受模型与数据限制。"
+        charts.append({"title": title, "unit": data["unit"], "series": trend, "caption": caption})
     else:
         notes.append("走势至少需要两个观测或预测时间点。")
     if not any("lower" in p for p in series.get("forecast", {}).get("points", [])):

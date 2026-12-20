@@ -40,6 +40,7 @@ from .workflow_reply import ReplyPreview
 
 TYPES = ("text", "number", "boolean", "object", "list")
 FILE_TYPES = ("file", "file_list")
+DOCUMENT_TEXT_BYTES = 12_000
 FILE_ID = re.compile(r"[a-f0-9]{32}")
 TEXT_LIMITS = {"short": 256, "long": 4000, "select": 80}
 NAMES = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
@@ -169,12 +170,12 @@ def fields(config, key):
         allowed |= {"widget", "options", "prefill"}
     if output:
         allowed.update(("source", "template"))
-    for field in declared:
+    for index, field in enumerate(declared):
         if not isinstance(field, dict) or set(field) - allowed:
-            error(key, "字段配置无效")
+            error(key, "字段配置无效", field=f"fields.{index}.name")
         name, kind = field.get("name"), field.get("type")
         if not isinstance(name, str) or not NAMES.fullmatch(name) or name in names or name in ("__proto__", "constructor", "prototype"):
-            error(key, f"变量名无效或重复 · {name}", field=name if isinstance(name, str) and name else "fields")
+            error(key, f"变量名无效或重复 · {name}", field=f"fields.{index}.name")
         if not isinstance(field.get("label", name), str) or len(field.get("label", name)) > 80:
             error(key, f"{name} 的显示名称须为不超过 80 字的文本", field=name)
         insight = field.get("description", "")
@@ -186,11 +187,11 @@ def fields(config, key):
         if kind not in accepted or type(field.get("required")) is not bool:
             error(key, f"{name} 的类型或必填设置无效", field=name)
         if "source" in field and (not isinstance(field["source"], str) or not REFERENCES.fullmatch(field["source"])):
-            error(key, f"{name} 需要选择上游变量", field=name)
+            error(key, f"{name} 需要选择上游变量", field=f"fields.{index}.source")
         if "template" in field:
             if kind != "text" or "source" in field:
-                error(key, f"{name} 的文本来源配置无效", field=name)
-            template_refs(field["template"], key, name)
+                error(key, f"{name} 的文本来源配置无效", field=f"fields.{index}.template")
+            template_refs(field["template"], key, f"fields.{index}.template")
         widget = field.get("widget")
         if "widget" in field and (kind != "text" or widget not in tuple(TEXT_LIMITS)):
             error(key, f"{name} 的输入控件与字段类型不匹配", field=name)
@@ -311,7 +312,7 @@ def ports(node):
     if node["type"] == "delivery" or node["type"] == "output" and not node["config"].get("continue_flow"):
         return ()
     if human_routes(node):
-        return (*[action["id"] for action in node["config"]["actions"]], "timeout", "value", *(
+        return (*human_actions(node), "timeout", "value", *(
             field for field in outputs(node) if field != "value"))
     if node["type"] not in ("classifier", "branch"):
         return tuple(dict.fromkeys(("value", *outputs(node))))
@@ -468,12 +469,13 @@ def validate_aggregate_groups(config, key):
 def validate_config(kind, config, key):
     if not isinstance(config, dict) or kind not in CONFIG or set(config) - CONFIG[kind]:
         error(key, "变量流程节点包含未登记的配置")
-    if kind == "trained_prediction" and (
-        set(config) != CONFIG[kind]
-        or any(not isinstance(config.get(field), str) or not config[field] for field in CONFIG[kind] - {"horizon"})
-        or type(config.get("horizon")) is not int
-    ):
-        error(key, "请选择训练版本、快照、标的、截止日及周期", field="version")
+    if kind == "trained_prediction":
+        from .prediction_catalog import PredictionFieldError, validate_fields
+
+        try:
+            validate_fields(config)
+        except PredictionFieldError as exc:
+            error(key, exc.message, field=exc.field)
     if kind in ("input", "extract"):
         fields({**config, "_input": kind == "input"}, key)
     if kind == "input":
@@ -886,7 +888,7 @@ def explicit_variable_source(node):
     kind, config = node["type"], node["config"]
     if kind == "assign" and config.get("assignments"):
         first = config["assignments"][0]
-        return bool(first.get("source")) or first["operation"] != "overwrite"
+        return bool(first.get("source")) or first["operation"] not in ("overwrite", "append")
     return kind in ("classifier", "document", "extract", "list", *KNOWLEDGE_KINDS) and config.get("source_mode") == "variable"
 
 
@@ -913,11 +915,18 @@ def matches_exit(edge, nodes, selected):
 
 
 def human_routes(node):
-    return node["type"] == "human" and "actions" in node["config"]
+    return node.get("type") == "human" and "actions" in node.get("config", {})
+
+
+def human_actions(node):
+    actions = node["config"]["actions"]
+    if not isinstance(actions, list):
+        return []
+    return [row["id"] for row in actions if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]]
 
 
 def human_choices(node, port):
-    actions = [action["id"] for action in node["config"]["actions"]]
+    actions = human_actions(node)
     return (port,) if port == "timeout" or port in actions else actions
 
 
@@ -934,9 +943,31 @@ def edge_reference(node, edge):
     port = edge.get("output", "value")
     kind = node.get("type")
     default = "label" if kind in ("classifier", "branch") else "message" if kind == "input" and port == "value" else port
-    if human_routes(node) and (port == "timeout" or any(item["id"] == port for item in node["config"]["actions"])):
+    if human_routes(node) and (port == "timeout" or port in human_actions(node)):
         default = "__action_value"
     return edge["source"] + "." + edge.get("field", default)
+
+
+def optional_record(node, port):
+    return node.get("type") == "list" and workflow_list.optional_output(node["config"], port)
+
+
+def omit_empty_record(node, port, field, key, path):
+    """Typed outputs interpret an empty list selection as absent. Any keeps explicit JSON null."""
+    if field["type"] == "any" or not optional_record(node, port):
+        return False
+    if field["required"] and "default" not in field:
+        error(key, f"列表未选中记录，{field['name']} 需要非空值。请加空结果分支、设为可选或指定默认值",
+              "WORKFLOW_VALUE", field=path)
+    return True
+
+
+def output_reference_specs(config):
+    for index, field in enumerate(config["fields"]):
+        if "source" in field:
+            yield field["source"], field["type"], f"fields.{index}.source"
+        for ref in VARIABLE.findall(field.get("template", "")):
+            yield ref, "any", f"fields.{index}.template"
 
 
 def reference_requirements(node, bound, key):
@@ -963,8 +994,7 @@ def reference_requirements(node, bound, key):
     if kind == "answer" or kind == "output" and "template" in config:
         return [(ref, "any") for ref in VARIABLE.findall(config["template"])]
     if kind == "output" and "fields" in config:
-        return ([(field["source"], field["type"]) for field in config["fields"] if "source" in field]
-                + [(ref, "any") for field in config["fields"] for ref in VARIABLE.findall(field.get("template", ""))])
+        return [(ref, expected) for ref, expected, _ in output_reference_specs(config)]
     if human_routes(node):
         return [(ref, "any") for ref in VARIABLE.findall(config["prompt"])]
     if kind == "analysis":
@@ -1001,9 +1031,7 @@ def reference_requirements(node, bound, key):
             return [(item["source"], "any") for item in config["entries"]]
         return [] if "sources" in bound else [(ref, config.get("value_type", "any")) for ref in config.get("sources", [])]
     if kind == "assign" and "assignments" in config:
-        return [(item.get("source"), item["value_type"]) for index, item in enumerate(config["assignments"])
-                if item["operation"] in ("overwrite", "append") and
-                (index or item.get("source") or "source" not in bound)]
+        return [(ref, expected) for ref, expected, _ in workflow_session.reference_specs(config, bound)]
     if kind == "loop" and "variables" in config:
         return list(workflow_subgraph.repeat_references(config))
     if "source" in input_ports(node) and ("source" not in bound or explicit_variable_source(node)):
@@ -1038,15 +1066,26 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
                           field=f"assignments.{index}" if "assignments" in config else "name")
         refs = reference_requirements(node, bound.get(key, ()), key)
         located = {"branch": workflow_branch.reference_specs, "list": workflow_list.reference_specs}.get(kind)
-        ref_fields = ({(ref, expected): field for ref, expected, field in located(config, bound.get(key, ()))}
-                      if located else {})
+        if kind == "assign" and "assignments" in config:
+            located = workflow_session.reference_specs
+        if kind == "loop" and "variables" in config:
+            located = workflow_subgraph.reference_specs
+        ref_fields = {}
+        if located:
+            for ref, expected, path in located(config, bound.get(key, ())):
+                ref_fields.setdefault((ref, expected), path)
+        if kind == "output" and "fields" in config:
+            for ref, expected, path in output_reference_specs(config):
+                ref_fields.setdefault((ref, expected), path)
         actual_types = {}
         if kind == "aggregate" and not refs and "sources" not in bound.get(key, ()):
             error(key, "请选择上游聚合来源，或连接聚合端口")
         for ref, expected in refs:
             context = kind in ("llm", "analysis") and "context" in config and ref == config["context"]
             if not isinstance(ref, str) or not REFERENCES.fullmatch(ref):
-                error(key, "请选择有效的上游变量", field="context" if context else "sources" if kind == "aggregate" else "source")
+                default = "context" if context else "sources" if kind == "aggregate" else "source"
+                field = ref_fields.get((ref if isinstance(ref, str) else None, expected), default)
+                error(key, "请选择有效的上游变量", field=field)
             source, field = ref.split(".")
             actual = outputs(nodes[source]["data"]).get(field) if source in upstream else None
             location = ("context" if context else "vision" if expected == "attachment" else
@@ -1061,8 +1100,7 @@ def validate_references(nodes, order, parents, bound, *, definitions=None):
                 location = "bindings"
             if kind == "tool" and "arguments" in config:
                 location = next(path for name, path in workflow_tool_fields.references(config) if name == ref)
-            if located:
-                location = ref_fields[(ref, expected)]
+            location = ref_fields.get((ref, expected), location)
             if actual is None:
                 error(key, f"变量引用无效 · {ref}", field=location)
             if context and (nodes[source]["data"]["type"] not in KNOWLEDGE_KINDS or field not in ("result", "hits")):
@@ -1089,9 +1127,9 @@ def json_text(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-def resolve(values, ref, key):
+def resolve(values, ref, key, *, field=None):
     if ref not in values:
-        error(key, f"变量 {ref} 缺失，或其分支未执行", "WORKFLOW_VARIABLE_MISSING")
+        error(key, f"变量 {ref} 缺失，或其分支未执行", "WORKFLOW_VARIABLE_MISSING", field=field)
     return values[ref]
 
 
@@ -1158,6 +1196,7 @@ async def classify(engine, config, text, request, values, settings, budget, spec
     response = await engine.models.workflow_generate(
         model, json_text({"text": text}), "json", settings, budget, key, system=system, model_source=source,
         mock_json={"selected": categories[0]["id"]}, rich=True, overrides=config.get("parameters"), attachments=attachments,
+        **workflow_knowledge.send_options(values),
     )
     try:
         answer = decode(response["text"].encode())
@@ -1190,7 +1229,7 @@ async def extract_with_model(engine, config, source, request, values, settings, 
     prompt = json_text({"text": source})
     if not {"diagnostics", "inference", "vision", "memory_turns", "parameters"} & config.keys():
         parsed = await engine.models.workflow_generate(model, prompt, "json", settings, budget, key, system=system,
-                                                       model_source=model_origin, mock_json={})
+                                                       model_source=model_origin, mock_json={}, **workflow_knowledge.send_options(values))
         return parsed, response_usage({})
     options = {}
     if config.get("vision"):
@@ -1200,9 +1239,8 @@ async def extract_with_model(engine, config, source, request, values, settings, 
         options["attachments"] = attachments
     history_scope = workflow_llm.memory_scope(config, request, spec)
     if history_scope:
-        history = engine.memory.llm_history(*history_scope, key, config["memory_turns"])
+        history = workflow_knowledge.model_history(engine.memory, history_scope, key, config["memory_turns"], values, budget)
         options["messages"] = [{"role": "system", "content": system}, *history, {"role": "user", "content": prompt}]
-        budget.progress.emit("model_memory", step=key, turns=len(history) // 2)
     if tool:
         kinds = {"text": "string", "number": "number", "boolean": "boolean", "object": "object", "list": "array"}
         properties = {field["name"]: {
@@ -1218,6 +1256,7 @@ async def extract_with_model(engine, config, source, request, values, settings, 
     response = await engine.models.workflow_generate(
         model, prompt, "text" if tool else "json", settings, budget, key, system=system,
         model_source=model_origin, mock_json={}, rich=True, overrides=config.get("parameters"), **options,
+        **workflow_knowledge.send_options(values),
     )
     try:
         if tool:
@@ -1258,7 +1297,8 @@ async def extract_fields(engine, config, source, request, values, settings, budg
         return {"__is_success": 0, "__reason": reason, "__usage": usage}
     history_scope = workflow_llm.memory_scope(config, request, spec)
     if history_scope and strategy == "model" and source.strip():
-        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, json_text({"text": source}), json_text(result))
+        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, json_text({"text": source}), json_text(result),
+                                   sources=workflow_knowledge.memory_sources(values))
     if config.get("diagnostics"):
         result.update(__is_success=1, __reason="", __usage=usage)
     return result
@@ -1333,6 +1373,47 @@ def compute(kind, config, source, budget, key):
     error(key, f"达到 {config['limit']} 轮上限时仍未满足停止条件", "WORKFLOW_LOOP_LIMIT")
 
 
+def aggregate_receipt(config, links, active, nodes, values):
+    """Mirror the binding order without including a copy of any value."""
+    mode = config.get("mode", "list")
+    wires = [edge for edge in links if edge.get("input") == "sources"]
+    if mode == "object":
+        entries = config["entries"]
+    elif wires:
+        entries = [{"source": edge_reference(nodes[edge["source"]], edge), "inactive": edge not in active}
+                   for edge in wires]
+    else:
+        entries = [{"source": ref} for ref in config["sources"]]
+    sources = []
+    for entry in entries:
+        ref = entry["source"]
+        if entry.get("inactive"):
+            status = "inactive"
+        elif ref in values:
+            status = "hit"
+        else:
+            status = "null" if mode != "exclusive" and config["empty"] == "null" else "omitted"
+        sources.append({"source": ref, "status": status, **({"name": entry["name"]} if "name" in entry else {})})
+    return {"mode": mode, "binding": "port" if wires else "config", "sources": sources}
+
+
+def assignment_receipt(config, bound, active, nodes, values):
+    """Describe each rule, keeping fixed values and session snapshots private."""
+    rules = []
+    for index, row in enumerate(workflow_session.assignments(config)):
+        operation = row.get("operation", "overwrite")
+        rule = {"name": row["name"], "type": row["value_type"], "scope": row.get("scope", "run"),
+                "operation": operation}
+        if operation in ("overwrite", "append"):
+            if index == 0 and "source" in bound:
+                refs = (edge_reference(nodes[edge["source"]], edge) for edge in active if edge.get("input") == "source")
+                rule["source"] = next(ref for ref in refs if ref in values)
+            else:
+                rule["source"] = row["source"]
+        rules.append(rule)
+    return rules
+
+
 def assign_variable(config, bound, values, key, progress, session):
     name, kind = config["name"], config["value_type"]
     operation = config.get("operation", "overwrite")
@@ -1347,9 +1428,11 @@ def assign_variable(config, bound, values, key, progress, session):
         if operation == "append":
             result = session.changes.get(name, {}).get("value", session.initial[name]) + result
             check_value(session.declared[name], result, key, "WORKFLOW_VALUE")
+        previous_step = session.changes.get(name, {}).get("node")
         session.assign(key, config, result)
         progress.emit("workflow_session", step=key, name=name, operation=operation,
-                      status="staged" if session.revision is not None else "temporary", revision=session.revision)
+                      status="staged" if session.revision is not None else "temporary", revision=session.revision,
+                      previous_step=previous_step, value_type=kind)
     elif not matches_type(result, kind):
         error(key, f"赋值需要 {kind}", "WORKFLOW_VALUE", field=name)
     return {name: result}
@@ -1357,6 +1440,8 @@ def assign_variable(config, bound, values, key, progress, session):
 
 async def evaluate(engine, node, request, values, settings, budget, spec, key, bound, progress, session, *, tool_trace=None):
     kind, cfg = node["type"], node["config"]
+    if uses_model(kind, cfg):
+        values, _ = await workflow_knowledge.model_scope(engine, request, values, budget, spec, key, kind, cfg)
     if kind == "input":
         output = {"message": request["message"], **request["parameters"]}
         if session:
@@ -1368,15 +1453,18 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         return output
     if kind in SAMPLE_NODES:
         names, calculate = SAMPLE_NODES[kind]
-        inputs = {name: resolve(values, cfg[name], key) for name in names}
+        inputs = {name: resolve(values, cfg[name], key, field=name) for name in names}
         result = calculate(**inputs, key=key)
         ports = workflow_breadth.PORTS if kind == workflow_breadth.KIND else ()
         return {"value": result, **{name: result[name] for name in ports}}
     if kind == "trained_prediction":
-        from .prediction_catalog import run
+        from .prediction_catalog import PredictionFieldError, run
 
         budget.reserve()
-        result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg)
+        try:
+            result = await asyncio.to_thread(run, engine.store, request.get("_owner"), cfg, persist=not spec.get("debug"))
+        except PredictionFieldError as exc:
+            error(key, exc.message, exc.code, field=exc.field)
         budget.check()
         progress.emit("trained_prediction", step=key, label="训练模型已生成评分", **result["source"])
         return {"value": result["prediction"], "score": result["prediction"]["value"], **result}
@@ -1421,7 +1509,7 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
                 expected = [{k: field[k] for k in ("name", "type", "required", "description") if k in field}
                             for field in cfg["fields"]]
                 content += "\nReturn only a JSON object matching these fields: " + json_text(expected)
-            options = {"model_source": source}
+            options = {"model_source": source, **workflow_knowledge.send_options(values)}
             content = await engine.models.workflow_generate(model, content, cfg["format"], settings, budget, key, **options)
             if "fields" in cfg:
                 if not isinstance(content, dict):
@@ -1432,20 +1520,21 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
     if kind == "aggregate":
         if cfg.get("mode") == "groups":
             result, selected = {}, {}
-            for group in cfg["groups"]:
+            for index, group in enumerate(cfg["groups"]):
                 name = group["name"]
                 available = [ref for ref in group["sources"] if ref in values]
                 if len(available) != 1 or not matches_type(values[available[0]], group["type"]):
-                    error(key, f"聚合组 {name} 需要恰好一个已激活的 {group['type']} 值", "WORKFLOW_VALUE", field=name)
+                    error(key, f"聚合组 {name} 需要恰好一个已激活的 {group['type']} 值", "WORKFLOW_VALUE",
+                          field=f"groups.{index}")
                 result[name], selected[name] = values[available[0]], available[0]
-            progress.emit("workflow_aggregate", step=key, selected=selected)
+            progress.emit("workflow_aggregate", step=key, mode="groups", selected=selected)
             return {"value": result, **result}
         if cfg.get("mode") == "object":
             result = {}
-            for entry in cfg["entries"]:
+            for index, entry in enumerate(cfg["entries"]):
                 name, ref = entry["name"], entry["source"]
                 if ref in values or cfg["empty"] == "error":
-                    result[name] = resolve(values, ref, key)
+                    result[name] = resolve(values, ref, key, field=f"entries.{index}.source")
                 elif cfg["empty"] == "null":
                     result[name] = None
             return {"value": result, "output": result}
@@ -1453,21 +1542,31 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             found = bound["sources"]
         else:
             found = []
-            for ref in cfg["sources"]:
+            for index, ref in enumerate(cfg["sources"]):
                 if ref in values:
                     found.append(values[ref])
                 elif cfg.get("mode") != "exclusive":
                     if cfg["empty"] == "error":
-                        resolve(values, ref, key)
+                        resolve(values, ref, key, field=f"sources.{index}")
                     elif cfg["empty"] == "null":
                         found.append(None)
         if cfg.get("mode") == "exclusive":
             if len(found) != 1 or not matches_type(found[0], cfg["value_type"]):
-                error(key, f"互斥汇合需要恰好一个已激活的 {cfg['value_type']} 值", "WORKFLOW_VALUE")
+                error(key, f"互斥汇合需要恰好一个已激活的 {cfg['value_type']} 值", "WORKFLOW_VALUE", field="sources")
             return {"value": found[0], "output": found[0]}
         return {"value": found, "output": found}
     if kind == "output" and "fields" in cfg:
-        provided = {**bound, **{field["name"]: values[field["source"]] for field in cfg["fields"] if field.get("source") in values}}
+        provided = dict(bound)
+        for index, field in enumerate(cfg["fields"]):
+            ref = field.get("source")
+            if ref not in values:
+                continue
+            if values[ref] is None:
+                origin, _, port = ref.partition(".")
+                producer = next((item["data"] for item in spec.get("graph", {}).get("nodes", ()) if item["id"] == origin), {})
+                if omit_empty_record(producer, port, field, key, f"fields.{index}.source"):
+                    continue
+            provided[field["name"]] = values[ref]
         provided.update({field["name"]: render_references(field["template"], values, key)
                          for field in cfg["fields"] if "template" in field})
         return {"value": bind_fields(cfg["fields"], provided, key, "WORKFLOW_VALUE", output=True)}
@@ -1480,13 +1579,22 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             return result
         return assign_variable(cfg, bound, values, key, progress, session)
     if kind == "loop" and "variables" in cfg:
-        initial = {row["name"]: row["value"] if "value" in row else resolve(values, row["source"], key) for row in cfg["variables"]}
-        for row in cfg["variables"]:
-            check_value(row, initial[row["name"]], key, "WORKFLOW_VALUE")
-        return await workflow_subgraph.evaluate(engine, kind, cfg, initial, settings, budget, progress, key, upstream=values)
+        initial = {}
+        for index, row in enumerate(cfg["variables"]):
+            part = "value" if "value" in row else "source"
+            field = f"variables.{index}.{part}"
+            value = row[part] if part == "value" else resolve(values, row[part], key, field=field)
+            try:
+                check_value(row, value, key, "WORKFLOW_VALUE")
+            except FieldError as exc:
+                exc.field = field
+                raise
+            initial[row["name"]] = value
+        return await workflow_subgraph.evaluate(engine, kind, cfg, initial, settings, budget, progress, key,
+                                                upstream=values, session=session)
     source = bound["source"] if "source" in bound and not explicit_variable_source(node) else resolve(values, cfg["source"], key)
     if "body" in cfg:
-        return await workflow_subgraph.evaluate(engine, kind, cfg, source, settings, budget, progress, key)
+        return await workflow_subgraph.evaluate(engine, kind, cfg, source, settings, budget, progress, key, session=session)
     if kind in EXPRESSION_SCOPE:
         return compute(kind, cfg, source, budget, key)
     if kind == "extract":
@@ -1502,22 +1610,31 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         if not matches_type(source, "file_list" if many else "file"):
             error(key, "请使用有效的知识库文件引用", "WORKFLOW_VALUE")
         refs = source if many else [source]
-        texts, origins = [], []
-        for ref in refs:
+        texts, origins, lengths = [], [], []
+        limit = DOCUMENT_TEXT_BYTES // len(refs) if refs else 0
+        for index, ref in enumerate(refs, 1):
             budget.check()
-            doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
+            try:
+                doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
+            except ServiceError as exc:
+                error(key, f"第 {index} 份文件不可读取，请核对资料范围和处理状态", exc.code, field="source")
             if doc.get("step") == "retired":
-                error(key, "文档已撤销", "FORBIDDEN", field="source")
+                error(key, f"第 {index} 份文档已撤销", "FORBIDDEN", field="source")
             if doc["status"] != "ready":
-                error(key, "文档尚未完成处理", "WORKFLOW_VALUE", field="source")
+                error(key, f"第 {index} 份文档尚未完成处理", "WORKFLOW_VALUE", field="source")
             if doc.get("step") == "attachment":
-                error(key, "此文件仅可作为模型附件，文档提取需要已解析的文本资料", "WORKFLOW_VALUE", field="source")
-            content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"])
-            limit = 12_000 // len(refs)
-            texts.append(content.encode()[:limit].decode(errors="ignore"))
+                error(key, f"第 {index} 份文件仅可作为模型附件，文档提取需要已解析的文本资料", "WORKFLOW_VALUE", field="source")
+            content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"]).encode()
+            lengths.append(len(content))
+            # A parsed document can be blank. Keep its slot so downstream
+            # availability checks can request a replacement without using a model.
+            text = content[:limit].decode(errors="ignore")
+            texts.append(text if text.strip() else "")
             origins.append({field: doc[field] for field in ("id", "filename", "logical", "hash")})
-        progress.emit("workflow_document", step=key, files=[{"name": origin["filename"], "bytes": len(content.encode())}
-                      for origin, content in zip(origins, texts, strict=True)])
+        progress.emit("workflow_document", step=key, encoding="UTF-8", byte_limit=DOCUMENT_TEXT_BYTES,
+                      per_file_limit=limit, extracted_bytes=lengths, files=[
+                          {"name": origin["filename"], "bytes": len(text.encode())}
+                          for origin, text in zip(origins, texts, strict=True)])
         return {"value": texts, "text": texts, "source": origins, "files": refs} if many else {
             "value": texts[0], "text": texts[0], "source": origins[0], "file": source}
     if kind == "list":
@@ -1628,7 +1745,7 @@ def redact(item):
 
 
 def summarize(value, *, structured=False):
-    preview = redact(value)
+    preview = redact(workflow_knowledge.receipt_preview(value))
     encoded = json.dumps(preview, ensure_ascii=False, allow_nan=False)
     if len(encoded) <= 1400:
         return preview
@@ -1652,13 +1769,42 @@ def summarize(value, *, structured=False):
     return encoded[:1400] + "…"
 
 
+def prediction_summary(output, prefix=""):
+    # value and prediction are aliases. Keep one complete prediction in the bounded receipt.
+    bounded = {name: output[prefix + name] for name in ("prediction", "score", "source") if prefix + name in output}
+    preview = summarize({prefix + name: value for name, value in bounded.items()})
+    if isinstance(preview, dict):
+        return preview
+    source = bounded.get("source")
+    if isinstance(source, dict):
+        compact = {k: source[k] for k in ("data_date", "channel", "synthetic", "training_performed") if k in source}
+        return summarize({**{prefix + name: value for name, value in bounded.items()}, prefix + "source": compact}, structured=True)
+    return summarize(output, structured=True)
+
+
+def debug_summary(nodes, key, scope):
+    prefix = key + "."
+    kind = nodes[key]["type"]
+    if kind == "tool":
+        return tool_summary(scope, prefix)
+    if kind == "trained_prediction":
+        return prediction_summary(scope, prefix)
+    preview = summarize(scope)
+    if not isinstance(preview, dict) and any(
+        data["type"] == "trained_prediction" and node + ".prediction" in scope for node, data in nodes.items()
+    ):
+        # An ancestor's duplicated score should not crowd the selected step out of its own debug view.
+        return summarize({ref: value for ref, value in scope.items() if ref.startswith(prefix)}, structured=True)
+    return preview
+
+
 def tool_summary(output, prefix=""):
     """Keep named fields usable even if the raw MCP object exceeds the preview limit."""
     preview = summarize(output, structured=True)
     if isinstance(preview, dict):
         return preview
     result = {}
-    safe = redact(output)
+    safe = redact(workflow_knowledge.receipt_preview(output))
     for name, value in safe.items():
         if name.startswith(prefix) and name != prefix + "value":
             encoded = json_text(value)
@@ -1681,13 +1827,16 @@ def bind_edges(node, links, nodes, values, key, *, tool_trace=None):
             continue
         ref = edge_reference(nodes[edge["source"]], edge)
         if ref in values:
+            if (values[ref] is None and node["type"] == "output" and "fields" in node["config"]
+                    and omit_empty_record(nodes[edge["source"]], ref.partition(".")[2], ports[port], key, port)):
+                continue
             grouped[port].append(values[ref])
             if port == "source" and tool_trace is not None:
                 tool_trace.append({"source": ref, "state": "unavailable"})
         elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "null":
             grouped[port].append(None)
         elif node["type"] == "aggregate" and node["config"].get("mode") != "exclusive" and node["config"]["empty"] == "error":
-            resolve(values, ref, key)
+            resolve(values, ref, key, field="sources")
     bound = {}
     for port, items in grouped.items():
         spec = ports[port]
@@ -1699,7 +1848,9 @@ def bind_edges(node, links, nodes, values, key, *, tool_trace=None):
             bound[port] = items[0]
         else:
             error(key, f"单值端口 {port} 同时收到多个输入", "WORKFLOW_VALUE")
-    if "source" in ports and any(edge.get("input") == "source" for edge in links) and "source" not in bound:
+    # A user-defined output named "source" has its own required/default rules in bind_fields.
+    named_output = node["type"] == "output" and "fields" in node["config"]
+    if not named_output and "source" in ports and any(edge.get("input") == "source" for edge in links) and "source" not in bound:
         if not presence_branch(node):
             error(key, "输入端口 source 缺少值", "WORKFLOW_VARIABLE_MISSING", field="source")
         bound["source"] = None
@@ -1826,6 +1977,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
                       execution={"effort": level, "label": LABELS[level], "limits": budget.limits},
                       steps=[{"id": key, "label": nodes[key]["label"]} for key in order])
         scopes, selected, results, replies = {}, {}, [], []
+    previews = workflow_session.previews(spec, session, resume)
     for index, key in enumerate(order[start:], start):
         budget.check()
         node, links = nodes[key], incoming[key]
@@ -1836,7 +1988,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         values = {ref: value for edge in active for ref, value in scopes[edge["source"]].items()}
         restored = resume is not None and index == start
         details = {"input_summary": {"variables": list(values)} if node["type"] in ("llm", "http", "extract", "tool", "analysis") else
-                   summarize(session.mask(values) if session else values)}
+                   summarize(previews.mask(values))}
         # Record the actual input set, including simultaneous arrivals at a join.
         details["active_parents"] = list(dict.fromkeys(edge["source"] for edge in active))
         trace = {"tool_trace": []} if node["type"] == "tool" else {}
@@ -1917,6 +2069,10 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             progress.emit("node_result", step=key, status="failed", label=node["label"], reason=exc.message, code=exc.code, **trace,
                           **({"field": exc.field} if isinstance(exc, FieldError) else {}))
             raise
+        if node["type"] == "aggregate" and node["config"].get("mode") != "groups":
+            progress.emit("workflow_aggregate", step=key, **aggregate_receipt(node["config"], links, active, nodes, values))
+        if node["type"] == "assign":
+            progress.emit("workflow_assign", step=key, rules=assignment_receipt(node["config"], bound, active, nodes, values))
         if node["type"] in ("classifier", "branch"):
             details = {"strategy": node["config"].get("strategy", "keyword")} if node["type"] == "classifier" else {}
             progress.emit("branch", step=key, selected=[output["selected"]], label=node["label"], **details)
@@ -1944,18 +2100,19 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         scopes[key] = {**values, **{key + "." + field: value for field, value in output.items()}}
         if "selected" in output and node["type"] in ("classifier", "branch"):
             selected[key] = output["selected"]
-        status = "degraded" if node["type"] == "delivery" and output["receipt"]["status"] not in ("submitted", "simulated") else "completed"
+        status = workflow_delivery.node_status(output["receipt"]) if node["type"] == "delivery" else "completed"
         if node["type"] == "tool" and "error" in output:
             status = "degraded"
-        preview_output = session.mask(output, key) if session else output
+        preview_output = previews.output(key, active, values, output)
         if node["type"] == "analysis" and workflow_agent.active(node["config"]):
             port = workflow_agent.outputs(node["config"])["json"][0]
-            if port in preview_output:
+            if isinstance(preview_output.get(port), list):
                 preview_output = {**preview_output, port: [{k: row[k] for k in ("round", "tool")} for row in preview_output[port]]}
         if tool_exit in ("empty", "error"):
             status = "degraded"
+        summarize_step = {"tool": tool_summary, "trained_prediction": prediction_summary}.get(node["type"], summarize)
         progress.emit("node_result", step=key, status=status, label=node["label"], **trace,
-                      summary=tool_summary(preview_output) if node["type"] == "tool" else summarize(preview_output),
+                      summary=summarize_step(preview_output),
                       **({"retries": progress.retries.get(key, 0)} if node["type"] == "tool" else {}))
         if node["type"] == "output":
             results.append({"node": key, "label": node["label"], "format": node["config"]["format"], **output})
@@ -1971,8 +2128,8 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
             progress.emit("workflow_reply", step=key, **reply)
     if debug:
         scope = scopes.get(debug, {})
-        preview_scope = session.mask(scope) if session else scope
-        detail = tool_summary(preview_scope, debug + ".") if nodes[debug]["type"] == "tool" else summarize(preview_scope)
+        preview_scope = previews.mask(scope)
+        detail = debug_summary(nodes, debug, preview_scope)
         return {"workflow_debug": True, "node": debug,
                 **({"skipped": True, "reason": "上游出口未命中"} if debug not in scopes else {}),
                 "summary": detail, "usage": budget.snapshot()}

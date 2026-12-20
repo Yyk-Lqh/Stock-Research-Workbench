@@ -9,7 +9,7 @@
   "groups": {
     "mail.core": {
       "source": "stock_predict_mailer/mail_core/service.py",
-      "source_id": "4684f53572d650a39d7f6ba3c8ca08cdad024a9dc6ee90e7dd706163c4eea113",
+      "source_id": "723b9e0ba38b2b2c592c9cb175ad10a8cc19e475899ec959181ba1678a7b9594",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS mail (\n                id TEXT PRIMARY KEY, recipient TEXT NOT NULL, sender TEXT NOT NULL, transport TEXT NOT NULL,\n                status TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt TEXT NOT NULL,\n                error TEXT, payload_hash TEXT NOT NULL, analysis TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS mail_audit (\n                id TEXT PRIMARY KEY, message_id TEXT NOT NULL, action TEXT NOT NULL, at TEXT NOT NULL);"
@@ -20,7 +20,7 @@
     },
     "mail.bindings": {
       "source": "stock_predict_mailer/mail_core/service.py",
-      "source_id": "4684f53572d650a39d7f6ba3c8ca08cdad024a9dc6ee90e7dd706163c4eea113",
+      "source_id": "723b9e0ba38b2b2c592c9cb175ad10a8cc19e475899ec959181ba1678a7b9594",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS mail_binding(\n                message_id TEXT PRIMARY KEY,kind TEXT NOT NULL,principal TEXT NOT NULL,source_id TEXT,report_id TEXT,\n                source_record TEXT,profile TEXT,request TEXT,binding_hash TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS mail_alias(\n                namespace TEXT,source_id TEXT,principal TEXT,message_id TEXT,PRIMARY KEY(namespace,source_id,principal));",
@@ -43,7 +43,7 @@
     },
     "control.base": {
       "source": "stock_predict_mailer/control/store.py",
-      "source_id": "2a77b3e075dbe99a1b81bdd9fbb31bfa29ada1124e07ec721889d0518db328c5",
+      "source_id": "163d1be3104479fdf3032d9118d901e2132213caa4dfe8ac9521255489f96ea4",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS profiles (kind TEXT,id TEXT,body TEXT,secrets BLOB,PRIMARY KEY(kind,id));",
         "CREATE TABLE IF NOT EXISTS state (id TEXT PRIMARY KEY,body TEXT);",
@@ -130,7 +130,7 @@
     },
     "control.memory": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "06b1011d8cc8cbee56c2c8d57d8841e57ffee22903f8ba6ac76f9a7b8da5c9aa",
+      "source_id": "e1e51ffa3b9c3b3e2c894172964a92b8aded95ca56203f0b93b14a041292d211",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS memory_owners (id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, settings TEXT NOT NULL);",
         "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, owner TEXT NOT NULL, state BLOB NOT NULL, updated TEXT NOT NULL);",
@@ -185,7 +185,7 @@
     },
     "control.workflow_conversations": {
       "source": "stock_predict_mailer/control/memory.py",
-      "source_id": "06b1011d8cc8cbee56c2c8d57d8841e57ffee22903f8ba6ac76f9a7b8da5c9aa",
+      "source_id": "e1e51ffa3b9c3b3e2c894172964a92b8aded95ca56203f0b93b14a041292d211",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_conversations (\n                    owner TEXT NOT NULL, workflow TEXT NOT NULL, conversation TEXT NOT NULL, PRIMARY KEY(owner,workflow));",
         "CREATE UNIQUE INDEX IF NOT EXISTS workflow_conversation_id ON workflow_conversations(owner,conversation);"
@@ -196,7 +196,7 @@
     },
     "control.workflow_definitions": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_definitions (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, graph_version TEXT NOT NULL,\n                    body TEXT NOT NULL, PRIMARY KEY(owner,id,revision));",
         "CREATE INDEX IF NOT EXISTS workflow_definition_graph ON workflow_definitions(owner,graph_version,id);"
@@ -207,7 +207,7 @@
     },
     "control.workflow_deleted": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_deleted (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner,id));"
       ],
@@ -220,7 +220,7 @@
     },
     "control.workflow_schedules": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_schedules (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, revision TEXT NOT NULL,\n                    next_at REAL, last_at REAL, last_status TEXT, last_task TEXT, last_error TEXT,\n                    PRIMARY KEY(owner, flow));",
         "CREATE INDEX IF NOT EXISTS workflow_schedules_due ON workflow_schedules(next_at)\n                    WHERE next_at IS NOT NULL;"
@@ -234,7 +234,7 @@
     },
     "control.workflow_webhooks": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_webhooks (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL,\n                    PRIMARY KEY(owner, flow));",
         "CREATE TABLE IF NOT EXISTS workflow_webhook_events (\n                    endpoint TEXT NOT NULL, event TEXT NOT NULL, digest TEXT NOT NULL,\n                    revision TEXT NOT NULL, task TEXT, PRIMARY KEY(endpoint, event));",
@@ -249,7 +249,7 @@
     },
     "control.workflow_integrations": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "a1280f7e19a78d43bbd9cfb1c1258b2e0a8faa773e1d0b6f74321455527eb980",
+      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_integrations (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL, verified_at TEXT,\n                    PRIMARY KEY(owner, flow));"
       ],
@@ -263,7 +263,7 @@
     },
     "control.workflow_pauses": {
       "source": "stock_predict_mailer/control/workflow_pauses.py",
-      "source_id": "de977c5328b6bfbc3a59805eab2c0f8f9be0a0da078c50b77961cf6175d0c1fd",
+      "source_id": "13963931d74a12155260d55cb88323576bbce4224f2d95389ed9b96e85d4a4f4",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_pauses (\n                task TEXT PRIMARY KEY, request_id TEXT NOT NULL, node TEXT NOT NULL,\n                expires REAL NOT NULL, checkpoint BLOB NOT NULL, response BLOB);"
       ],

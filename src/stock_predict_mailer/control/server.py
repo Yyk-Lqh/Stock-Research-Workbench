@@ -19,7 +19,7 @@ from cryptography.fernet import InvalidToken
 
 from ..agent_service.contracts import ServiceError, decode
 from ..agent_service.mail import MailService
-from ..agent_service.reporting import render
+from ..agent_service.reporting import saved_report
 from ..naming import env
 from ..operations.components import Component
 from ..plugins.errors import PluginError
@@ -49,6 +49,7 @@ from .workflow_chat import WorkflowChat
 from .workflow_delivery import saved_receipt
 from .workflow_github import BODY_LIMIT as GITHUB_BODY_LIMIT
 from .workflow_github import GitHubIntegration
+from .workflow_knowledge import public_event, public_task
 from .workflow_report import render as render_workflow_report
 from .workflow_report import saved_result as saved_workflow_report_result
 from .workflow_schedule import WorkflowSchedule
@@ -82,6 +83,8 @@ CONSOLE_ASSETS = {
     "/workflow-links.js": ("workflow-links.js", "text/javascript; charset=utf-8"),
     "/plugin-details.js": ("plugin-details.js", "text/javascript; charset=utf-8"),
     "/workflow-revisions.css": ("workflow-revisions.css", "text/css; charset=utf-8"),
+    "/workflow-nodes.css": ("workflow-nodes.css", "text/css; charset=utf-8"),
+    "/workflow-fields.css": ("workflow-fields.css", "text/css; charset=utf-8"),
     "/plugin-details.css": ("plugin-details.css", "text/css; charset=utf-8"),
     "/workflow-diagnostics.js": ("workflow-diagnostics.js", "text/javascript; charset=utf-8"),
     "/openapi-mock.js": ("openapi-mock.js", "text/javascript; charset=utf-8"),
@@ -159,12 +162,14 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
             pass  # Request bodies, tokens, tool text and provider errors never enter logs.
 
         def output(self, value, status=200, content_type="application/json; charset=utf-8", cookie=False,
-                   browser_key=None):
+                   browser_key=None, report_source=None):
             raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode() if isinstance(value, (dict, list)) else value
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
+            if report_source:
+                self.send_header("X-Report-Source", report_source)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             if cookie:
@@ -402,17 +407,20 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     from .workflow_runtime import preview
                     from .workflow_wiring import issue
 
+                    if method == "POST" and parts[2:] == ["template", "preview"]:
+                        from .workflow_template_preview import preview as preview_template
+
+                        require_mode(self.request_mode(), PROFESSIONAL)
+                        engine.memory.owner(self.headers.get("X-Memory-Key", ""))
+                        self.output(preview_template(self.body()))
+                        return
+
                     if parts[2:] not in (["catalog"], ["tools", "mcp"]):
                         require_mode(PROFESSIONAL, self.request_mode())
 
                     if parts[2:] == ["predictions", "validate"] and method == "POST":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
-                        from ..agent_service.contracts import keys as check_keys
-
-                        body = self.body()
-                        check_keys(body, ("prediction",), ("evaluation_definition",))
-                        prediction_catalog.prepare_basis(store, owner, body["prediction"], body.get("evaluation_definition"))
-                        self.output({"valid": True})
+                        self.output(prediction_catalog.validate_material(store, owner, self.body()))
                         return
                     if parts[2:] == ["predictions"] and method == "GET":
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
@@ -482,13 +490,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                                               node_id=node, node_type=kind))
                         elif len(route) == 2 and route[1] == "runs" and method == "POST":
                             body = self.body()
-                            self.output(workflow_chat.submit(owner, route[0], body, knowledge_owner=self.knowledge_owner), 202)
+                            self.output(public_task(workflow_chat.submit(owner, route[0], body, knowledge_owner=self.knowledge_owner)), 202)
                         elif route[1:] == ["schedule"] and method == "GET":
                             self.output(schedules.status(owner, route[0]))
                         elif route[1:] == ["schedule"] and method == "PUT":
                             self.output(schedules.set(owner, route[0], self.body()))
                         elif route[1:] == ["schedule", "test"] and method == "POST":
-                            self.output(schedules.test(owner, route[0], self.body()), 202)
+                            self.output(public_task(schedules.test(owner, route[0], self.body())), 202)
                         elif len(route) >= 2 and route[1] in signed_triggers:
                             trigger, action = signed_triggers[route[1]], route[2:]
                             if not action and method == "GET":
@@ -498,7 +506,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             elif action == ["rotate"] and method == "POST":
                                 self.output(trigger.rotate(owner, route[0], self.body()))
                             elif action == ["test"] and method == "POST":
-                                self.output(trigger.test(owner, route[0], self.body()), 202)
+                                self.output(public_task(trigger.test(owner, route[0], self.body())), 202)
                             else:
                                 raise ServiceError("NOT_FOUND", "触发管理接口不存在")
                         else:
@@ -959,7 +967,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         if needs_knowledge(graph) and isinstance(workflow.get("debug"), str):
                             knowledge_graph = ancestor_graph(draft_graph(graph), workflow["debug"])
                         knowledge_owner = self.knowledge_owner() if payload.get("knowledge_query") or needs_knowledge(knowledge_graph) else None
-                        self.output(engine.submit(payload, owner, knowledge_owner=knowledge_owner, mode=mode), 202)
+                        self.output(public_task(engine.submit(payload, owner, knowledge_owner=knowledge_owner, mode=mode)), 202)
                     elif method == "GET" and len(parts) == 2:
                         query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         order = query.get("order", ["asc"])[0]
@@ -983,7 +991,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                                 "AND json_extract(t.body,'$.metadata.workflow.debug') IS NULL END "
                                 f"ORDER BY t.rowid {order} LIMIT ?", (cursor, owner, mode, mode, limit + 1)
                             ).fetchall()
-                        body = {"items": [with_task_mode(json.loads(r[1])) for r in rows[:limit]]}
+                        body = {"items": [public_task(with_task_mode(json.loads(r[1]))) for r in rows[:limit]]}
                         body["next_before" if order == "desc" else "next_after"] = rows[limit - 1][0] if len(rows) > limit else None
                         self.output(body)
                     elif method == "GET" and len(parts) == 4 and parts[3] == "delivery-review":
@@ -1003,9 +1011,11 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         if result.get("workflow_debug"):
                             raise ServiceError("NOT_READY", "单节点调试只提供运行记录")
                         if parts[3] == "report":
-                            html = (render(result["analysis"])[1].encode() if "analysis" in result
-                                    else render_workflow_report(store, task, result))
-                            self.output(html, content_type="text/html; charset=utf-8")
+                            if "analysis" in result:
+                                html, source = saved_report(store.root, result)
+                            else:
+                                html, source = render_workflow_report(store, task, result), None
+                            self.output(html, content_type="text/html; charset=utf-8", report_source=source)
                         elif parts[3] == "analysis":
                             if "analysis" not in result:
                                 raise ServiceError("NOT_READY", "该任务只提供工作流输出和运行记录")
@@ -1028,21 +1038,41 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         service = MailService(store.root, store.settings()["mail"])
                         self.output(service.resolve(mail["id"], body["delivered"]))
                     elif method == "GET" and len(parts) == 3:
-                        self.output(analysis_tools.attach_activity(store, with_task_mode(store.task(parts[2]))))
+                        self.output(public_task(analysis_tools.attach_activity(store, with_task_mode(store.task(parts[2])))))
                     elif method == "GET" and len(parts) == 4 and parts[3] == "events":
+                        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
                         try:
-                            after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
+                            after = int(next((item for item in query.get("after", []) if item), "0"))
                             if not 0 <= after <= 2**63 - 1:
                                 raise ValueError()
                         except ValueError:
                             raise ServiceError("INVALID_INPUT", "进度游标无效") from None
-                        self.output({"events": store.events(parts[2], after)})
+                        if "snapshot" not in query:
+                            self.output({"events": [public_event(event) for event in store.events(parts[2], after)]})
+                            return
+                        if query["snapshot"] != ["1"] or len(query.get("after", [])) > 1:
+                            raise ServiceError("INVALID_INPUT", "快照参数无效")
+                        require_mode(mode, PROFESSIONAL)
+                        # A task can finish between two requests. Read the authorization,
+                        # task and tail of its event stream from one SQLite snapshot.
+                        tid = parts[2]
+                        with store.db() as con:
+                            con.execute("BEGIN")
+                            if engine.memory.read_task_owner(con, tid) != owner:
+                                raise ServiceError("FORBIDDEN", "此任务归属已变更")
+                            snapshot = store.read_task(con, tid)
+                            require_mode(task_mode(snapshot), PROFESSIONAL)
+                            events = store.read_events(con, tid, after)
+                        page = {"events": [public_event(event) for event in events]}
+                        if len(events) < 100:
+                            page["task"] = public_task(analysis_tools.attach_activity(store, with_task_mode(snapshot)))
+                        self.output(page)
                     elif method == "POST" and len(parts) == 4 and parts[3] == "cancel":
-                        self.output(engine.cancel(parts[2], self.request_mode(write=True)))
+                        self.output(public_task(engine.cancel(parts[2], self.request_mode(write=True))))
                     elif method == "POST" and len(parts) == 4 and parts[3] == "continue":
                         require_mode(PROFESSIONAL, self.request_mode(write=True))
                         owner = engine.memory.owner(self.headers.get("X-Memory-Key", ""))
-                        self.output(engine.continue_workflow(parts[2], owner, self.body()), 202)
+                        self.output(public_task(engine.continue_workflow(parts[2], owner, self.body())), 202)
                     elif method == "DELETE" and len(parts) == 3:
                         self.output(engine.delete_task(parts[2], self.request_mode(write=True)))
                     else:

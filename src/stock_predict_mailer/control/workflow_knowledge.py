@@ -3,8 +3,10 @@ import asyncio
 import json
 from itertools import zip_longest
 
+from ..agent_service.analysis import identity
 from ..agent_service.contracts import ServiceError, utcnow
 from ..private_knowledge.service import stock_codes
+from .workflow_database import public_snapshot
 
 KIND = "knowledge-retrieval-v2"
 MAX_LIBRARIES = 10
@@ -16,6 +18,51 @@ FILTERS = ("start_date", "stock_code", "entity")
 PRESETS = ("general", "stock")
 CONFIG = {"libraries", "preset", "retrieval", "as_of", "score_threshold", "metadata_mode", *FILTERS}
 CITATION_FIELDS = ("citation_id", "filename", "document_id", "source_hash", "source_version", "library_id")
+_PREVIEW_FIELDS = (*CITATION_FIELDS, "location", "as_of", "cutoff_at", "expired")
+
+
+def receipt_preview(value):
+    """Keep references for an authenticated source lookup. Never cache a retrieved passage in a trace."""
+    if isinstance(value, dict):
+        if "citation_id" in value and "text" in value:
+            if "document_id" in value or "source_hash" in value:
+                return {name: value[name] for name in _PREVIEW_FIELDS if name in value}
+            # A mapped hit may contain only the reference and passage. Keep
+            # unrelated business fields, but omit the passage in this preview.
+            return {name: receipt_preview(item) for name, item in value.items() if name != "text"}
+        return {name: receipt_preview(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [receipt_preview(item) for item in value]
+    # Old previews could truncate a JSON list in the middle of a hit. Treat nested
+    # serialized copies from a template the same way, without mutating the old record.
+    if isinstance(value, str) and '"citation_id"' in value and ('"text"' in value or value.endswith("…")):
+        return "（检索摘要已隐藏，请通过引用查看当前可用来源）"
+    return value
+
+
+def public_event(event):
+    if not isinstance(event, dict) or not ("input_summary" in event or "summary" in event):
+        return event
+    return {name: receipt_preview(item) if name in ("input_summary", "summary") else item
+            for name, item in event.items()}
+
+
+def public_task(task):
+    """Filter local locations and old debug receipts without rewriting the frozen task."""
+    def safe_part(part):
+        data = part.get("data") if isinstance(part, dict) else None
+        if isinstance(data, dict) and data.get("workflow_debug") and "summary" in data:
+            return {**part, "data": {**data, "summary": receipt_preview(data["summary"])}}
+        return part
+
+    task = public_snapshot(task)
+    if not task.get("artifacts"):
+        return task
+    return {**task, "artifacts": [
+        {**artifact, "parts": [safe_part(part) for part in artifact["parts"]]}
+        if isinstance(artifact, dict) and isinstance(artifact.get("parts"), list) else artifact
+        for artifact in task["artifacts"]
+    ]}
 
 
 def library_field(kind, config):
@@ -98,6 +145,130 @@ async def model_context(knowledge, owner, hits, budget, key, reference):
                          citations=[{**{field: hit[field] for field in CITATION_FIELDS if field in hit},
                                      "source_version": hit.get("source_version") or hit["document_id"]} for hit in selected])
     return selected
+
+
+def _model_sources(graph, key, kind, config, values):
+    """Follow variable bindings only. An ordering edge alone carries no data."""
+    from .workflow_values import (
+        KNOWLEDGE_KINDS,
+        edge_reference,
+        explicit_variable_source,
+        input_ports,
+        reference_requirements,
+    )
+
+    nodes = {node["id"]: node["data"] for node in graph.get("nodes", ())}
+    references, derived = {}, set()
+    if dedicated := config.get("context"):
+        references[dedicated.partition(".")[0]] = dedicated
+    if not any(node["type"] in KNOWLEDGE_KINDS for node in nodes.values()):
+        return references, derived
+    nodes[key] = {"type": kind, "config": config}
+    bindings = {}
+    for edge in graph.get("edges", ()):
+        if port := edge.get("input"):
+            bindings.setdefault(edge["target"], []).append((port, edge))
+
+    def inputs(name):
+        node = nodes[name]
+        ports = {} if explicit_variable_source(node) else input_ports(node)
+        bound = set()
+        for port, edge in bindings.get(name, ()):
+            if port in ports:
+                bound.add(port)
+                yield edge_reference(nodes[edge["source"]], edge)
+        yield from (ref for ref, _ in reference_requirements(node, bound, name))
+
+    # A pause round-trips values through JSON, so identify aliases by their
+    # producing node and port, never by object identity or by payload shape.
+    pending, visited = [key], set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        for ref in inputs(name):
+            if not ref or ref not in values:
+                continue
+            source, _, port = ref.partition(".")
+            if source not in nodes:
+                continue
+            if nodes[source]["type"] in KNOWLEDGE_KINDS and port in ("hits", "result"):
+                references.setdefault(source, ref)
+                if name != key:
+                    derived.add(source)
+            else:
+                pending.append(source)
+    return references, derived
+
+
+def _changed(key, ref):
+    from .workflow_values import error
+
+    error(key, f"知识来源 {ref} 已失效，无法安全发送已生成的内容，请重新检索", "FORBIDDEN", field=ref)
+
+
+class _ModelScope(dict):
+    """Keep the send check local to this render, outside the serializable variables."""
+
+    def __init__(self, values, knowledge, owner, key):
+        super().__init__(values)
+        self.knowledge, self.owner, self.key = knowledge, owner, key
+        self.checked = {}
+
+    async def before_send(self):
+        for ref, hits in self.checked.items():
+            if len(await asyncio.to_thread(_available_context, self.knowledge, self.owner, hits)) != len(hits):
+                _changed(self.key, ref)
+
+
+def send_options(scope):
+    return {"before_send": scope.before_send} if isinstance(scope, _ModelScope) and scope.checked else {}
+
+
+def memory_sources(scope):
+    """Keep only identities of currently checked excerpts in the encrypted turn."""
+    if not isinstance(scope, _ModelScope):
+        return set()
+    # cutoff_at is generated afresh for a live search. The exact excerpt,
+    # owner, document version, metadata and as-of date must still match.
+    return {identity([scope.owner, {name: value for name, value in hit.items() if name != "cutoff_at"}])
+            for hits in scope.checked.values() for hit in hits}
+
+
+def model_history(memory, history_scope, key, limit, scope, budget):
+    audit = {}
+    history = memory.llm_history(*history_scope, key, limit, sources=memory_sources(scope), audit=audit)
+    budget.progress.emit("model_memory", step=key, turns=len(history) // 2, **audit)
+    return history
+
+
+async def model_scope(engine, request, values, budget, spec, key, kind, config):
+    """Recheck retrieval references before rendering any model message."""
+    from .workflow_values import resolve
+
+    references, derived = _model_sources(spec.get("graph", {}), key, kind, config, values)
+    if not references:
+        return values, None
+    scope = _ModelScope(values, engine.knowledge, request["_knowledge_owner"], key)
+    context = None
+    for source, ref in references.items():
+        hits = resolve(values, ref, key)
+        selected = await model_context(engine.knowledge, request["_knowledge_owner"], hits, budget, key, ref)
+        if source in derived and len(selected) != len(hits):
+            # A template or calculation may have copied an excerpt. We cannot
+            # safely regenerate or remove it from an arbitrary transformed value.
+            _changed(key, ref)
+        if selected:
+            scope.checked[ref] = selected
+        if ref == config.get("context"):
+            context = selected
+            selected = "[See the separately supplied knowledge excerpts.]"
+        for port in ("hits", "result"):
+            name = f"{source}.{port}"
+            if name in scope:
+                scope[name] = selected
+    return scope, context
 
 
 def emit_search(budget, key, as_of, filters, searched, hits, config, **details):

@@ -1,4 +1,6 @@
 """Mail delivery authorized by a workflow owner's two form submissions."""
+from collections import Counter
+
 from ..agent_service.contracts import ServiceError
 from ..delivery import address
 from . import workflow_entry
@@ -6,6 +8,18 @@ from . import workflow_entry
 CONFIRM = "mail_confirm"
 RECIPIENT = "mail_recipient"
 DIALOGS = (CONFIRM, RECIPIENT)
+
+
+def node_status(receipt):
+    if receipt is None:
+        return "skipped"
+    return "completed" if receipt["status"] in ("submitted", "simulated") else "degraded"
+
+
+def summary(receipt):
+    items = (receipt.get("deliveries") or [receipt]) if receipt else []
+    return {"mail_status": receipt["status"] if receipt else None,
+            "delivery_counts": dict(Counter(row["status"] for row in items))}
 
 
 def saved_receipt(result, workflow):
@@ -74,8 +88,9 @@ async def send(engine, values, config, request, budget, progress, key):
     reply = resolve(values, config["source"], key)
     text = f"本轮问题\n{request['message']}\n\n研究回答\n{reply}"
     with engine.store.db() as con:
-        synthetic = con.execute("""SELECT 1 FROM task_events WHERE task_id=?
-            AND json_extract(body,'$.kind')='model' AND json_extract(body,'$.provider')='mock' LIMIT 1""",
+        synthetic = con.execute("""SELECT 1 FROM task_events WHERE task_id=? AND (
+            (json_extract(body,'$.kind')='model' AND json_extract(body,'$.provider')='mock') OR
+            (json_extract(body,'$.kind')='trained_prediction' AND json_extract(body,'$.synthetic')=1)) LIMIT 1""",
                                 (progress.tid,)).fetchone() is not None
     try:
         receipt = await engine.notify_workflow(progress.tid, recipient, text, synthetic, budget, progress, step=key)

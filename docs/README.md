@@ -1,5 +1,17 @@
 # Documentation / 文档索引
 
+## 2026-12-20 专业节点开发
+
+[32 种执行节点的能力矩阵](professional-node-matrix.md)逐项列出端口、历史兼容、行为与提交。[实施计划](professional-node-plan.md)列出官方文档对照和十条业务链。[验收与复测](professional-node-acceptance.md)包含可导入示例的用法、浏览器回执、安装升级、性能对照和环境限制。另见[专业工作流操作](professional-workflow.md)与[事件字段说明](control-api.md)。
+
+第 6 批的[画布、调试与回放操作](professional-workflow.md)和[专业事件尾页接口](control-api.md)与[兼容、并发及视口复测](professional-node-acceptance.md)对应，包含同名卡片、旧关键词分类、迟到任务、人工等待及跨版本恢复。 另见[旧卡替换与原资料核对](professional-workflow.md)和[晚到校验与导入长图复测](professional-node-acceptance.md)。
+
+第 5 批的[训练和预测操作](professional-workflow.md)、[校验、归档和报告接口](control-api.md)与[样本和回放记录](professional-node-acceptance.md)覆盖 N22–32，兼顾输入、检索、Agent、工具与邮件在两种流程中的差异。
+
+第 4 批的[输入到结果操作说明](professional-workflow.md)、[预览和事件字段](control-api.md)、[合成链路与拒绝记录](professional-node-acceptance.md)涵盖代码、模板、赋值、聚合、文档、提取、HTTP、列表和只读工具。
+
+第 2、3 批的[检索到回复、分类、人工与循环操作](professional-workflow.md)和[接口语义](control-api.md)已更新。重放、拒绝、取消与实际模型请求分别记录在[本次验收](professional-node-acceptance.md)。
+
 ## 2026-12-19 本机开发与验证
 
 [个人预测复盘与到期评价](workbench-48-forecast-review.md) · [历史时点与行业成分](workbench-44-offline-data.md) · [联合演练](workbench-51.md) · [本地发布检查](workbench-52.md)

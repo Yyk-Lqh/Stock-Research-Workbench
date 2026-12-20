@@ -18,7 +18,7 @@ DEFAULTS = {"query": "completed", "scope": "subject", "limit": 10, "include_fact
 MAX_RESULTS = 30
 FIELDS = {*DEFAULTS, "source", "path", "table", "symbol_column"}
 _SUFFIXES = {".db", ".db3", ".sqlite", ".sqlite3", ".s3db", ".sl3", ".sql"}
-_VAULTS = {"control.sqlite3", "control-development.sqlite3"}
+_VAULTS = {"control.sqlite3", "control-development.sqlite3", "state.sqlite3", "agent-mail.sqlite3", "github-plugins.sqlite3"}
 _SKIP_DIRS = {"node_modules", "__pycache__", "private-knowledge"}
 _DISK_SYSTEM_DIRS = {"windows", "program files", "program files (x86)", "programdata", "system volume information", "$recycle.bin"}
 _MAX_FILES = 100
@@ -28,30 +28,65 @@ def options():
     return {"sources": SOURCES, "queries": QUERIES, "scopes": SCOPES, "defaults": DEFAULTS, "max_results": MAX_RESULTS}
 
 
+def public_snapshot(task):
+    """A run can show the query without redistributing the local file location."""
+    meta = task.get("metadata") or {}
+    workflow = meta.get("workflow") if isinstance(meta, dict) else None
+    graph = workflow.get("graph") if isinstance(workflow, dict) else None
+    nodes = graph.get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(nodes, list):
+        return task
+    visible = None
+    for index, node in enumerate(nodes):
+        data = node.get("data") if isinstance(node, dict) else None
+        if not isinstance(data, dict):
+            continue
+        config = data.get("config") or {}
+        if data.get("type") == "database" and isinstance(config, dict) and "path" in config:
+            if visible is None:
+                visible = list(nodes)
+            visible[index] = {**node, "data": {**data, "config": {k: v for k, v in config.items() if k != "path"}}}
+    if visible is None:
+        return task
+    return {**task, "metadata": {**meta, "workflow": {**workflow, "graph": {**graph, "nodes": visible}}}}
+
+
 def _name(value):
     return isinstance(value, str) and 1 <= len(value) <= 128 and all(ord(c) >= 32 and ord(c) != 127 for c in value)
+
+
+class ConfigError(ServiceError):
+    def __init__(self, field, message, code="INVALID_WORKFLOW"):
+        super().__init__(code, message)
+        self.field = field
 
 
 def config_for(config, store, *, enabled):
     source = config.get("source", "tasks")
     limit = config.get("limit", DEFAULTS["limit"])
     include_fact = config.get("include_fact", False)
-    if (source not in tuple(SOURCES) or type(limit) is not int or not 1 <= limit <= MAX_RESULTS
-            or type(include_fact) is not bool):
-        raise ServiceError("INVALID_WORKFLOW", "请选择有效的数据库来源和 1 至 30 条返回上限")
+    if source not in tuple(SOURCES):
+        raise ConfigError("source", "请选择有效的数据库来源")
+    if type(limit) is not int or not 1 <= limit <= MAX_RESULTS:
+        raise ConfigError("limit", f"请设置 1 至 {MAX_RESULTS} 条返回上限")
+    if type(include_fact) is not bool:
+        raise ConfigError("include_fact", "请确认是否将返回条数作为事实")
     if source == "tasks":
         values = {**DEFAULTS, **config}
-        if (set(config) - {*DEFAULTS, "source"} or values["query"] not in tuple(QUERIES)
-                or values["scope"] not in tuple(SCOPES)):
-            raise ServiceError("INVALID_WORKFLOW", "请选择项目任务库支持的查询和标的范围")
+        if set(config) - {*DEFAULTS, "source"} or values["query"] not in tuple(QUERIES):
+            raise ConfigError("query", "请选择项目任务库支持的查询")
+        if values["scope"] not in tuple(SCOPES):
+            raise ConfigError("scope", "请选择项目任务库支持的标的范围")
         return values
     if set(config) - {"source", "path", "table", "symbol_column", "limit", "include_fact"}:
-        raise ServiceError("INVALID_WORKFLOW", "本机 SQLite 配置含有不适用的选项")
+        raise ConfigError("source", "本机 SQLite 配置含有不适用的选项")
     path, table, column = (config.get(key, "") for key in ("path", "table", "symbol_column"))
     if not enabled and not path and not table and not column:
         return {"source": source, "limit": limit, "include_fact": include_fact}
-    if not _name(table) or (column != "" and not _name(column)):
-        raise ServiceError("INVALID_WORKFLOW", "请填写有效的数据表和可选的标的列")
+    if not _name(table):
+        raise ConfigError("table", "请填写有效的数据表")
+    if column != "" and not _name(column):
+        raise ConfigError("symbol_column", "请填写有效的标的列或留空")
     database = _path(store, path)
     if enabled:
         with _connect(database) as con:
@@ -70,10 +105,14 @@ def _path(store, raw):
         path = candidate.resolve(strict=True)
         if path.anchor.startswith(("//", "\\\\")) or not path.is_file():
             raise OSError()
+        private = (store.root / "private-knowledge").resolve()
+        vault = private / "knowledge.sqlite3"
+        if path.is_relative_to(private) or (vault.is_file() and path.samefile(vault)):
+            raise ServiceError("PERMISSION_DENIED", "私有知识库仅可通过授权的知识检索访问，请选择业务数据库")
         for name in _VAULTS:
             vault = store.root / name
             if vault.is_file() and path.samefile(vault):
-                raise ServiceError("PERMISSION_DENIED", "请选择业务数据库文件；项目任务请通过任务库选项查询")
+                raise ServiceError("PERMISSION_DENIED", "项目内部数据库不可用作业务文件，请通过任务库选项查询任务")
         return path
     except (OSError, RuntimeError, ValueError):
         raise ServiceError("WORKFLOW_DATABASE", "找不到或无法访问该 SQLite 文件") from None
@@ -96,10 +135,10 @@ def _check_table(con, table, column):
     row = con.execute("SELECT 1 FROM pragma_table_list WHERE schema='main' AND type='table' "
                       "AND name=? AND substr(lower(name),1,7)<>'sqlite_'", (table,)).fetchone()
     if row is None:
-        raise ServiceError("WORKFLOW_DATABASE", "找不到所选数据表")
+        raise ConfigError("table", "找不到所选数据表，请测试连接并重新选择", "WORKFLOW_DATABASE")
     if column and not con.execute("SELECT 1 FROM pragma_table_xinfo(?, 'main') WHERE name=? AND hidden=0",
                                   (table, column)).fetchone():
-        raise ServiceError("WORKFLOW_DATABASE", "所选表中找不到标的列")
+        raise ConfigError("symbol_column", "所选表中找不到标的列，请核对列名", "WORKFLOW_DATABASE")
 
 
 def inspect(store, raw_path):
@@ -206,9 +245,10 @@ def discover(store, *, scope="common", directory=None):
                             queue.append((candidate, depth + 1))
                         elif (stat.S_ISREG(metadata.st_mode) and candidate.suffix.casefold() in _SUFFIXES
                               and entry.name.casefold() not in _VAULTS):
-                            with candidate.open("rb") as stream:
+                            path = _path(store, str(candidate))
+                            with path.open("rb") as stream:
                                 if stream.read(16) == b"SQLite format 3\x00":
-                                    matches.add(_path(store, str(candidate)))
+                                    matches.add(path)
                     except (OSError, ServiceError):
                         continue
         except (OSError, RuntimeError, ValueError):

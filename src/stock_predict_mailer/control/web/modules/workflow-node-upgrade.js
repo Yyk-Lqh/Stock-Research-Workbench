@@ -24,6 +24,16 @@ window.WorkflowNodeUpgrade = (() => {
     return (id,port)=>{const refs=inputs.get(id+'.'+port);return refs?refs.length===1?refs[0]:null:undefined;};
   }
 
+  // Only used after a user chooses model classification. Opening an old
+  // definition must keep the executor's local keyword fallback.
+  function asModelClass({match,...item}) {
+    const description=item.description || item.label;
+    const hint=match?.trim() && '参考关键词：'+match.trim();
+    const combined=hint && description+'\n'+hint;
+    const fits=combined && combined.length<=200 && !description.endsWith(hint) && !match.includes('{{');
+    return {...item,description:fits?combined:description};
+  }
+
   function convert(node, inputs) {
     const kind=node.data.type, cfg=node.data.config || {};
     if(kind==='llm' && !Array.isArray(cfg.messages)){
@@ -34,13 +44,7 @@ window.WorkflowNodeUpgrade = (() => {
       return {...rest,messages};
     }
     if(kind==='analysis' && !cfg.strategy)return {...cfg,strategy:'fixed'};
-    if(kind==='classifier' && cfg.strategy!=='model'){
-      return {...cfg,strategy:'model',cases:rows(cfg.cases).map(item=>{
-        if(!item || typeof item!=='object')return item;
-        const {match,...data}=item;
-        return {...data,description:[data.description || data.label,match && '参考关键词：'+match].filter(Boolean).join('\n').slice(0,200)};
-      })};
-    }
+    if(kind==='classifier' && !Object.hasOwn(cfg,'strategy'))return {...cfg,strategy:'keyword'};
     if(kind==='branch' && Array.isArray(cfg.cases) && cfg.cases.some(item=>item && !Array.isArray(item.conditions))){
       return {...cfg,cases:cfg.cases.map(item=>{
         if(!item || Array.isArray(item.conditions))return item;
@@ -73,13 +77,15 @@ window.WorkflowNodeUpgrade = (() => {
     return cfg;
   }
 
-  function rewriteReferences(config, aliases) {
+  function rewriteReferences(config, aliases, kind) {
     if(!aliases.size)return config;
     const ref=value=>aliases.get(value) || value;
     const template=value=>typeof value==='string'?value
       .replace(placeholder,(whole,key)=>aliases.has(key)?'{{'+aliases.get(key)+'}}':whole)
       .replace(/(\bvars\s*\[\s*['"])([\w-]+\.[A-Za-z_]\w*)(['"]\s*\])/g,(_,start,key,end)=>start+ref(key)+end):value;
-    for(const key of ['source','context','allowed_tools'])if(reference.test(config[key] || ''))config[key]=ref(config[key]);
+    const sampleKeys=kind==='industry'?['target','period','classification','samples']:
+      kind==='market_breadth'?['universe','previous','session','basis','quotes']:[];
+    for(const key of ['source','context','allowed_tools','recipient',...sampleKeys])if(reference.test(config[key] || ''))config[key]=ref(config[key]);
     for(const key of ['template','instruction','system','assistant','prompt'])if(typeof config[key]==='string')config[key]=template(config[key]);
     for(const mapping of Object.values(config.arguments||{})){
       if(mapping?.source)mapping.source=ref(mapping.source);
@@ -106,6 +112,7 @@ window.WorkflowNodeUpgrade = (() => {
       for(const test of rows(item?.conditions)){
         if(test?.source)test.source=ref(test.source);
         if(test?.compare_ref)test.compare_ref=ref(test.compare_ref);
+        if(typeof test?.matchRaw==='string')test.matchRaw=template(test.matchRaw);
       }
     }
     return config;
@@ -131,7 +138,7 @@ window.WorkflowNodeUpgrade = (() => {
       return next;
     });
     return {...value,nodes:nodes.map(node=>({...node,data:{...node.data,
-      config:rewriteReferences(structuredClone(node.data.config),aliases)}})),edges};
+      config:rewriteReferences(structuredClone(node.data.config),aliases,node.data.type)}})),edges};
   }
 
   function upgradeBody(config) {
@@ -140,5 +147,29 @@ window.WorkflowNodeUpgrade = (() => {
     return {...config,body:upgraded,...(output && !Array.isArray(output.data.config?.fields) && upgraded!==body?{result_field:'result'}:{})};
   }
 
-  return {graph, upgradeBody, needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
+  function editorGraph(item, value=item.graph) {
+    const records=item.legacy_nodes;
+    if(!records)return value;
+    return {...value,nodes:value.nodes.map(node=>{
+      if(!Object.hasOwn(records,node.id))return node;
+      const data={...node.data};
+      for(const field of ['legacy','modelVersion']){
+        if(Object.hasOwn(records[node.id],field))data[field]=structuredClone(records[node.id][field]);
+      }
+      return {...node,data};
+    })};
+  }
+
+  function legacyChoices(graph,catalog) {
+    const variable=nodeUI().isVariable(graph);
+    const hasEntry=graph.nodes.some(item=>item.data.type==='input');
+    const manual=nodeUI().entryKind(nodeUI().startConfig(graph))==='manual';
+    return nodeUI().groups.flatMap(([, ,group])=>group.map(([kind])=>kind)).filter(kind=>{
+      if(!Object.hasOwn(catalog || {},kind) || kind==='input' && hasEntry || kind==='answer' && !manual)return false;
+      return variable?Boolean(catalog[kind].variables):!nodeUI().variableTypes.includes(kind);
+    });
+  }
+
+  return {graph, upgradeBody, rewriteReferences, asModelClass, editorGraph, legacyChoices,
+    needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
 })();

@@ -382,6 +382,8 @@ class VariableWorkflowTests(unittest.TestCase):
         problem = next(event for event in self.events(rejected)
                        if event["kind"] == "node_result" and event.get("status") == "failed")
         self.assertEqual((problem["step"], problem["field"]), ("document", "source"))
+        self.assertIn("第 2 份文件", str(rejected["metadata"]["error"]))
+        self.assertFalse(any(event["kind"] == "workflow_document" for event in self.events(rejected)))
         with self.assertRaises(ServiceError) as empty:
             kb.upload(owner, "empty.txt", b"", None)
         self.assertEqual(empty.exception.code, "FILE_LIMIT")
@@ -398,6 +400,31 @@ class VariableWorkflowTests(unittest.TestCase):
         denied = submit_files(self.save("其他工作区的文件", value), [doc["id"]])
         self.assertEqual(denied.status_code, 403, denied.text)
         self.assertEqual(denied.json()["error"]["issues"][0]["field"], "files")
+
+    def test_document_receipt_identifies_per_file_truncation_at_a_utf8_boundary(self):
+        owner = self.server.engine.memory.owner(self.access())
+        kb = self.server.engine.knowledge
+        docs = []
+        for name, content in (("long.txt", "A" + "核验" * 1800), ("small.txt", "零")):
+            doc = kb.upload(owner, name, content.encode(), None)
+            self.assertEqual(kb.process_one()["status"], "ready")
+            docs.append(doc["id"])
+        flow = self.save("分摊文档限额", {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "docs", "type": "file_list", "required": True}]),
+            node("read", "document", mode="list", source="start.docs"),
+            node("out", "output", source="read.text", format="json"),
+        ], "edges": [edge("start", "read"), edge("read", "out")]})
+        task = self.run_flow(flow, "", docs=docs)
+        first, second = self.result(task)
+        self.assertEqual(second, "零")
+        self.assertNotIn("\ufffd", first)
+        receipt = next(event for event in self.events(task) if event["kind"] == "workflow_document")
+        self.assertEqual((receipt["encoding"], receipt["byte_limit"], receipt["per_file_limit"]), ("UTF-8", 12000, 6000))
+        self.assertEqual(receipt["files"][0]["bytes"], len(first.encode()))
+        self.assertLessEqual(len(first.encode()), 6000)
+        self.assertGreater(receipt["extracted_bytes"][0], 6000)
+        self.assertEqual(receipt["extracted_bytes"][1], receipt["files"][1]["bytes"])
+        self.assertNotIn("核验", str(receipt))
 
     def test_document_output_budget_counts_text_aliases_once(self):
         token = self.access()
@@ -950,6 +977,29 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual((reply["node"], reply["value"], failure["step"]), ("reply", "收到 验收", "calculate"))
         self.assertLess(reply["seq"], failure["seq"])
 
+    def test_aggregate_receipt_distinguishes_missing_sources_from_inactive_wires(self):
+        self.access()
+        graph = classification()
+        graph["nodes"][4]["data"]["config"]["empty"] = "null"
+        configured = self.run_flow(self.save("保留缺失项", graph), "财报")
+        self.assertEqual(self.result(configured), [None, "财报路径：财报"])
+        evidence = next(row for row in self.events(configured) if row["kind"] == "workflow_aggregate")
+        self.assertEqual(evidence["binding"], "config")
+        self.assertEqual(evidence["sources"], [{"source": "quote.value", "status": "null"},
+                                               {"source": "filing.value", "status": "hit"}])
+        for link in graph["edges"]:
+            if link["target"] == "report":
+                link["input"] = "sources"
+        flow = self.save("只收集激活连线", graph)
+        for message, active, expected in (("行情", "quote", "行情路径：2"), ("财报", "filing", "财报路径：财报")):
+            task = self.run_flow(flow, message)
+            self.assertEqual(self.result(task), [expected])
+            evidence = next(row for row in self.events(task) if row["kind"] == "workflow_aggregate")
+            self.assertEqual(evidence["binding"], "port")
+            self.assertEqual(evidence["sources"], [
+                {"source": f"{name}.value", "status": "hit" if name == active else "inactive"}
+                for name in ("quote", "filing")])
+
     def test_named_aggregate_and_list_operations_preserve_typed_values(self):
         self.access()
         value = {"version": 2, "nodes": [
@@ -964,7 +1014,11 @@ class VariableWorkflowTests(unittest.TestCase):
             "edges": [edge("start", key) for key in ("filtered", "sorted", "sliced", "first")] +
             [edge(key, "join") for key in ("filtered", "sorted", "sliced", "first")] + [edge("join", "out")]}
         flow = self.save("列表与对象聚合", value)
-        result = self.result(self.run_flow(flow, "列表", items=[3, 0, 2]))
+        task = self.run_flow(flow, "列表", items=[3, 0, 2])
+        result = self.result(task)
+        receipt = next(row for row in self.events(task) if row["kind"] == "workflow_aggregate")
+        self.assertEqual(receipt["sources"], [{"name": key, "source": f"{key}.value", "status": "hit"}
+                                              for key in ("filtered", "sorted", "sliced", "first")])
         empty = self.result(self.run_flow(flow, "空列表", items=[]))
         for name, expected, expected_empty in (("filtered", [0], []), ("sorted", [0, 2, 3], []),
                                                 ("sliced", [3, 0], []), ("first", 3, None)):

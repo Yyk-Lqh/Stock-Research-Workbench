@@ -4,13 +4,15 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import time
 
-from jinja2 import StrictUndefined, TemplateError, Undefined, meta, nodes
-from jinja2.runtime import LoopContext
+from jinja2 import StrictUndefined, TemplateError, TemplateSyntaxError, Undefined, UndefinedError, meta, nodes
+from jinja2.runtime import LoopContext, TemplateReference
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from markupsafe import escape
 
 from ..agent_service.contracts import ServiceError, decode
 from . import workflow_knowledge
@@ -20,6 +22,17 @@ CONFIG = {"shared_model", "messages", "schema", "separate_reasoning", "stream", 
           "vision", "memory_turns"}
 OUTPUTS = {"text": "text", "reasoning_content": "text", "usage": "object"}
 TERMINAL = {"CANCELLED", "TASK_TIMEOUT", "BUDGET_EXHAUSTED", "STEP_LIMIT", "FORBIDDEN", "WORKFLOW_PROFILE_CHANGED"}
+TEMPLATE_BYTES = 12_000
+
+
+class TemplateRenderError(ValueError):
+    """Safe diagnostics shared by execution and the sample-only template preview."""
+
+    def __init__(self, reason, line=None, code="WORKFLOW_TEMPLATE"):
+        self.reason, self.line, self.code = reason, line, code
+        super().__init__(f"第 {line} 行 · {reason}" if line else reason)
+
+
 class WorkflowTemplateEnvironment(ImmutableSandboxedEnvironment):
     def getattr(self, obj, attribute):
         if isinstance(obj, dict):
@@ -31,8 +44,15 @@ class WorkflowTemplateEnvironment(ImmutableSandboxedEnvironment):
     def is_safe_attribute(self, obj, attr, value):
         return isinstance(obj, LoopContext) and attr in ("index", "index0", "first", "last", "length")
 
+    @staticmethod
+    def output_value(value):
+        # Check the rendered value, not its spelling. A data field can itself be named "self".
+        if isinstance(value, (TemplateReference, LoopContext)):
+            raise TemplateRenderError("不能直接输出模板内部对象，请使用业务字段或 loop.index 等循环属性")
+        return value
 
-ENV = WorkflowTemplateEnvironment(undefined=StrictUndefined, autoescape=False)
+
+ENV = WorkflowTemplateEnvironment(undefined=StrictUndefined, autoescape=False, finalize=WorkflowTemplateEnvironment.output_value)
 ENV.globals.clear()
 
 
@@ -41,10 +61,16 @@ def workflow_json(value):
 
     if isinstance(value, Undefined):
         return str(value)
-    return json_text(value)
+    return json_text(WorkflowTemplateEnvironment.output_value(value))
+
+
+def workflow_escape(value):
+    # Filters run before finalize, so they must also reject internal Jinja objects.
+    return escape(WorkflowTemplateEnvironment.output_value(value))
 
 
 ENV.filters["workflow_json"] = workflow_json
+ENV.filters["escape"] = ENV.filters["e"] = workflow_escape
 JINJA_NODES = (nodes.Output, nodes.TemplateData, nodes.Name, nodes.Getattr, nodes.Getitem, nodes.Const,
                nodes.If, nodes.For, nodes.Compare, nodes.Operand, nodes.And, nodes.Or, nodes.Not, nodes.Filter)
 
@@ -68,32 +94,45 @@ def template_source(text):
     return VARIABLE.sub(lambda match: '{{ vars[' + json.dumps(match[1]) + '] }}', text)
 
 
-def jinja_template(text, aliases=None):
+def jinja_template(text, aliases=None, *, available=None):
     """Permit bounded control flow over JSON, with statically known workflow references."""
     from .workflow_values import REFERENCES
 
     source = template_source(text) if aliases is None else text
     tree = ENV.parse(source)
     parts = list(tree.find_all(nodes.Node))
-    if len(parts) > 180 or any(not isinstance(item, JINJA_NODES) for item in parts):
-        raise ValueError("Jinja2 仅支持变量、条件、比较、循环和字面量")
-    if any(item.name != "workflow_json" or item.args or item.kwargs or item.dyn_args or item.dyn_kwargs
-           for item in tree.find_all(nodes.Filter)):
-        raise ValueError("Jinja2 只能使用受限的 JSON 文本转换")
-    if any(loop.recursive or not isinstance(loop.target, nodes.Name) or loop.target.name == "vars"
-           or any(loop.find_all(nodes.For)) for loop in tree.find_all(nodes.For)):
-        raise ValueError("Jinja2 循环须为单层且使用普通局部变量")
+    if len(parts) > 180:
+        raise TemplateRenderError("模板过于复杂，请减少表达式", parts[180].lineno)
+    filters = ("workflow_json",) if aliases is None else ("workflow_json", "escape", "e")
+    for item in parts:
+        if not isinstance(item, JINJA_NODES):
+            raise TemplateRenderError("Jinja2 仅支持变量、条件、比较、循环和字面量", item.lineno)
+        if isinstance(item, nodes.Const) and isinstance(item.value, float) and not math.isfinite(item.value):
+            raise TemplateRenderError("模板中的数字必须为有限值", item.lineno)
+        if isinstance(item, nodes.Filter) and (
+            item.name not in filters or item.args or item.kwargs or item.dyn_args or item.dyn_kwargs
+        ):
+            raise TemplateRenderError("仅允许无参数过滤器 " + "、".join(filters), item.lineno)
+        if isinstance(item, nodes.For) and (
+            item.recursive or not isinstance(item.target, nodes.Name) or item.target.name == "vars"
+            or any(item.find_all(nodes.For))
+        ):
+            raise TemplateRenderError("Jinja2 循环须为单层且使用普通局部变量", item.lineno)
     unknown = meta.find_undeclared_variables(tree) - {"vars", *(aliases or ())}
     if unknown:
-        raise ValueError("Jinja2 使用了未绑定变量 · " + "、".join(sorted(unknown)))
+        line = next((item.lineno for item in tree.find_all(nodes.Name) if item.name in unknown), None)
+        raise TemplateRenderError("Jinja2 使用了未绑定变量 · " + "、".join(sorted(unknown)), line)
     refs = []
     entries = [part for part in parts if isinstance(part, nodes.Getitem) and isinstance(part.node, nodes.Name) and part.node.name == "vars"]
     allowed = {id(part.node) for part in entries}
-    if any(isinstance(part, nodes.Name) and part.name == "vars" and id(part) not in allowed for part in parts):
-        raise ValueError("Jinja2 只能通过固定键访问上游变量")
+    for part in parts:
+        if isinstance(part, nodes.Name) and part.name == "vars" and id(part) not in allowed:
+            raise TemplateRenderError("Jinja2 只能通过固定键访问上游变量", part.lineno)
     for item in entries:
         if not isinstance(item.arg, nodes.Const) or not isinstance(item.arg.value, str) or not REFERENCES.fullmatch(item.arg.value):
-            raise ValueError("Jinja2 上游变量键无效")
+            raise TemplateRenderError("Jinja2 上游变量键无效", item.lineno)
+        if available is not None and item.arg.value not in available:
+            raise TemplateRenderError(f"变量 {item.arg.value} 缺失，请核对上游字段", item.lineno, "WORKFLOW_VARIABLE_MISSING")
         refs.append(item.arg.value)
     return ENV.from_string(source), refs
 
@@ -228,6 +267,54 @@ def message_refs(cfg):
             for ref in (jinja_template(message["content"])[1] if message["mode"] == "jinja2" else VARIABLE.findall(message["content"]))]
 
 
+def check_template_size(inputs):
+    if len(json.dumps(inputs, ensure_ascii=False, allow_nan=False).encode()) > TEMPLATE_BYTES:
+        raise TemplateRenderError("模板输入超过 12 KB")
+
+
+def render_jinja(text, values, budget, *, bindings=None):
+    """Render static workflow references and already resolved aliases without consulting a store."""
+    budget.check()
+    deadline = time.monotonic() + 0.2
+    try:
+        template, refs = jinja_template(text, bindings, available=values)
+        scope = dict(bindings or {})
+        scope["vars"] = {ref: values[ref] for ref in refs}
+        check_template_size(scope["vars"] if bindings is None else scope)
+        chunks, size = [], 0
+        for chunk in template.generate(**scope):
+            budget.check()
+            size += len(chunk.encode())
+            if size > TEMPLATE_BYTES:
+                raise TemplateRenderError("模板输出超过 12 KB，请减少循环项或缩短输出文本")
+            if time.monotonic() > deadline:
+                raise TemplateRenderError("模板超出执行时间上限")
+            chunks.append(chunk)
+        budget.check()
+        if time.monotonic() > deadline:
+            raise TemplateRenderError("模板超出执行时间上限")
+        return "".join(chunks)
+    except (ValueError, TypeError, TemplateError, RecursionError, OverflowError) as exc:
+        # Jinja exceptions can quote the source text or a private lookup key.
+        line = getattr(exc, "lineno", None)
+        trace = exc.__traceback__
+        while trace is not None and line is None:
+            if trace.tb_frame.f_code.co_filename == "<template>":
+                line = trace.tb_lineno
+            trace = trace.tb_next
+        if isinstance(exc, TemplateRenderError):
+            if exc.line is not None or line is None:
+                raise
+            raise TemplateRenderError(exc.reason, line, exc.code) from None
+        if isinstance(exc, UndefinedError):
+            reason = "字段或索引不存在，请核对绑定的数据结构"
+        elif isinstance(exc, TemplateSyntaxError):
+            reason = "语法无效，请检查括号、引号或条件与循环的结束标签"
+        else:
+            reason = "变量或运算无效"
+        raise TemplateRenderError(reason, line) from None
+
+
 def render_message(text, mode, values, key, field, budget, *, bindings=None):
     from .workflow_values import VARIABLE, error, json_text
 
@@ -238,31 +325,14 @@ def render_message(text, mode, values, key, field, budget, *, bindings=None):
 
     if mode == "plain":
         result = VARIABLE.sub(lambda match: json_text(read(match[1])), text)
-        if len(result.encode()) <= 12000:
+        if len(result.encode()) <= TEMPLATE_BYTES:
             return result
-    else:
-        deadline = time.monotonic() + 0.2
-        try:
-            template, refs = jinja_template(text, bindings)
-            scope = {name: read(ref) for name, ref in (bindings or {}).items()}
-            scope["vars"] = {ref: read(ref) for ref in refs}
-            inputs = scope["vars"] if bindings is None else scope
-            if len(json.dumps(inputs, ensure_ascii=False, allow_nan=False).encode()) > 12000:
-                raise ValueError("模板输入超过 12 KB")
-            chunks, size = [], 0
-            for chunk in template.generate(**scope):
-                budget.check()
-                size += len(chunk.encode())
-                if time.monotonic() > deadline or size > 12000:
-                    raise ValueError("模板超出执行时间或结果长度上限")
-                chunks.append(chunk)
-            if time.monotonic() > deadline:
-                raise ValueError("模板超出执行时间上限")
-            return "".join(chunks)
-        except (ValueError, TypeError, TemplateError, RecursionError) as exc:
-            reason = str(exc) if isinstance(exc, ValueError) else "变量或运算无效"
-            error(key, f"Jinja2 渲染失败 · {reason}", "WORKFLOW_TEMPLATE", field=field)
-    error(key, "渲染后的消息超过 12 KB", "INPUT_TOO_LARGE", field=field)
+        error(key, "渲染后的消息超过 12 KB", "INPUT_TOO_LARGE", field=field)
+    aliases = {name: read(ref) for name, ref in bindings.items()} if bindings is not None else None
+    try:
+        return render_jinja(text, values, budget, bindings=aliases)
+    except TemplateRenderError as exc:
+        error(key, f"Jinja2 渲染失败 · {exc}", exc.code, field=field)
 
 
 def to_output(cfg, response, key, *, default=False):
@@ -330,16 +400,11 @@ def attachment_parts(engine, cfg, profile, request, values, key):
 
 
 async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *, reply_preview=None):
-    from .workflow_values import json_text, resolve, workflow_model
+    from .workflow_values import json_text, workflow_model
 
-    context = resolve(values, cfg["context"], key) if "context" in cfg else None
-    if context is not None:
-        context = await workflow_knowledge.model_context(engine.knowledge, request["_knowledge_owner"],
-                                                         context, budget, key, cfg["context"])
+    scope, context = await workflow_knowledge.model_scope(engine, request, values, budget, spec, key, "llm", cfg)
     messages, system, assistant = None, "", ""
     history_scope = memory_scope(cfg, request, spec)
-    # Keep retrieval excerpts in a dedicated data message, even when the prompt cites that variable.
-    scope = {**values, cfg["context"]: "[See the separately supplied knowledge excerpts.]"} if context is not None else values
     if "messages" in cfg:
         messages = [{"role": item["role"], "content": render_message(item["content"], item["mode"], scope, key,
                                                                      f"messages.{i}", budget)}
@@ -356,8 +421,7 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
         if messages is not None:
             next(item for item in reversed(messages) if item["role"] == "user")["content"] = prompt
     if history_scope:
-        history = engine.memory.llm_history(*history_scope, key, cfg["memory_turns"])
-        budget.progress.emit("model_memory", step=key, turns=len(history) // 2)
+        history = workflow_knowledge.model_history(engine.memory, history_scope, key, cfg["memory_turns"], scope, budget)
         if history:
             if messages is None:
                 messages = ([{"role": "system", "content": system}] if system else []) + (
@@ -378,7 +442,7 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
             messages=[dict(item) for item in messages] if messages is not None else None,
             schema=cfg.get("schema"), rich=True, separate=cfg.get("separate_reasoning", False),
             stream=cfg.get("stream", False), retry={"count": 0} if fallback else cfg.get("retry"), attachments=files,
-            reply_preview=reply_preview,
+            reply_preview=reply_preview, **workflow_knowledge.send_options(scope),
         )
         return to_output(cfg, response, key), response
 
@@ -399,7 +463,8 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
             return to_output(cfg, rule["value"], key, default=True), "value"
         output, response = await call({"model": rule["model"]}, fallback=True)
     if history_scope and current_user.strip() and response["text"].strip():
-        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, current_user, response["text"])
+        engine.memory.llm_remember(*history_scope, key, budget.progress.tid, current_user, response["text"],
+                                   sources=workflow_knowledge.memory_sources(scope))
     return output, None
 
 

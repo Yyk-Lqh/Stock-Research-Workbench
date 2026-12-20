@@ -53,7 +53,10 @@
     const updated=WorkflowNodeUpgrade.graph(preview), values=Object.fromEntries(updated.nodes.map(node=>[node.id,node.data.config]));
     assert(values.llm.messages.map(item=>item.role).join(',')==='system,assistant,user' && !Object.hasOwn(values.llm,'template'),'LLM messages were not upgraded in order');
     assert(values.agent.strategy==='fixed','The Agent was not configured with the current strategy');
-    assert(values.classify.strategy==='model' && values.classify.cases[0].id==='blue' && values.classify.cases[0].description.includes('参考关键词'),
+    assert(values.classify.strategy==='keyword' && values.classify.cases[0].match==='蓝' && values.classify.cases[0].id==='blue',
+      '旧图未声明策略时应与后端一致，保留关键词、标签和出口');
+    const explicit=WorkflowNodeUpgrade.asModelClass(values.classify.cases[0]);
+    assert(explicit.id==='blue' && explicit.description==='蓝色\n参考关键词：蓝' && !Object.hasOwn(explicit,'match'),
       'Classifier output or keywords were lost while switching to the model');
     assert(values.branch.cases[0].conditions[0].operation==='contains'&&values.branch.cases[0].id==='case1','Legacy branch did not retain its choice');
     assert(values.knowledge.libraries[0]==='default'&&!Object.hasOwn(values.knowledge,'library'),'Knowledge used the single-library settings');
@@ -71,7 +74,7 @@
       node('verify','human',{prompt:'请确认',fields:[],wait_seconds:60}),
       node('out','output',{template:'最终 {{render.value}}',format:'text'})
     ],edges:[edge('start','cycle'),edge('cycle','calc'),edge('calc','render'),edge('render','verify'),edge('verify','out')]};
-    await api('workflows/definitions','POST',{name,graph:raw},undefined,scope());
+    const original=await api('workflows/definitions','POST',{name,graph:raw},undefined,scope());
     $('workflow-canvas-nav').click();
     const flow=await wait(directory,'Old revision failed to load');
     assert(flow.textContent.includes('待保存新版') && !button(flow,'在对话中使用'),'Old published version still offered a new chat run');
@@ -87,6 +90,10 @@
     select('calc');
     assert(config().querySelector('[data-config-key=program]') && !config().querySelector('[data-config-key=language]'),'Legacy code selector remains');
     await stage('editor');
+    checkWorkflowGeometry('旧节点升级后',{fit:true});
+    const unchanged=await api('workflows/definitions/'+original.id,'GET',undefined,undefined,scope());
+    assert(unchanged.revision===original.revision && JSON.stringify(unchanged.graph)===JSON.stringify(original.graph) &&
+      unchanged.graph.nodes.every(n=>n.position.x===60 && n.position.y===80),'打开重叠图改写了原版坐标或配置');
     $('desktop-workflow-save').click();
     await wait(()=>!$('desktop-workflow-save').textContent.includes('*') && $('desktop-workflow-message').textContent.includes('已保存可运行版本'),'Upgraded revision did not save');
     (await wait(directory,'Saved workflow missing')).click();
@@ -106,6 +113,7 @@
     card('out').click();
     await wait(()=>runtime().textContent.includes('最终 标记 true / false'),'Named computed output or scalar loop state missing');
     await stage('runtime');
+    checkWorkflowGeometry('新版本运行时');
     sessionStorage.setItem(marker,'1');window.workflowUpgradeQA={stage:'reload'};
   })().catch(error=>{window.workflowUpgradeQA={stage:'failed',message:error.message,stack:error.stack,
     status:$('desktop-workflow-message')?.textContent,config:config()?.innerText.slice(0,900)};});

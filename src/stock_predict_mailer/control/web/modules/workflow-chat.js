@@ -316,7 +316,7 @@ window.WorkflowChat = (() => {
     if (value?.invalid) { showRevisions(value); return false; }
     window.DesktopWorkbench?.setMode('focus');
     if (!window.DesktopWorkbench?.useDefinition(value || null, options)) {
-      state().error = '画布尚未加载，请重试。';
+      state().error = document.querySelector('[data-draft-warning]:not([hidden])')?.textContent || '画布尚未加载，请重试。';
       if (active()) renderFeedback(); return;
     }
     setSurface('canvas');
@@ -755,7 +755,10 @@ window.WorkflowChat = (() => {
     el('edit').hidden = !item || (item.runnable && !data.issues?.length);
     el('edit').textContent='定位流程问题';
     el('edit').onclick=()=>{
-      if(item && enterCanvas(item))window.DesktopWorkbench?.checkWorkflow({show:true});
+      if(!item || !enterCanvas(item))return;
+      if(data.issues?.some(issue=>issue.chatScope && issue.revision===item.revision))
+        window.DesktopWorkbench?.showWorkflowIssues(data.issues);
+      else window.DesktopWorkbench?.checkWorkflow({show:true});
     };
     el('live').hidden = !data.viewing;
     el('form').hidden = Boolean(data.viewing);
@@ -890,7 +893,14 @@ window.WorkflowChat = (() => {
       if (error.status && error.status < 500) data.pending = null;
       data.error = error.message;
       const inputIssue=error.issues?.find(issue=>issue.node===item.start && issue.code!=='INVALID_WORKFLOW' && issue.field);
-      data.issues=inputIssue?null:error.issues;
+      data.issues=inputIssue?null:error.issues?.map(issue=>{
+        if(!['libraries','library'].includes(issue.field))return issue;
+        const label=context.knowledgeScope==='private'?'旧版私有资料':'本机资料';
+        const scopeHint='本轮对话使用“'+label+'”。画布的资料范围独立设置。请返回对话切换“本轮资料库”，或改选可访问的知识库。';
+        return {...issue,chatScope:label,revision:item.revision,message:issue.message+'。'+scopeHint};
+      });
+      const scopeIssue=data.issues?.find(issue=>issue.chatScope);
+      if(scopeIssue)data.error=scopeIssue.message;
       if(AnalysisMode.current(context) && matches(id) && inputIssue)typedInputs?.issueAt(inputIssue.field);
       if(data.issues?.length && AnalysisMode.current(context) && matches(id) && enterCanvas(item))
         window.DesktopWorkbench?.showWorkflowIssues(data.issues);
@@ -1191,8 +1201,11 @@ window.WorkflowChat = (() => {
   async function reportHtml(id, context) {
     const response = await fetch('/api/tasks/'+encodeURIComponent(id)+'/report',
       {headers:{'X-Memory-Key':context.key, 'X-Analysis-Mode':context.mode}});
-    if (!response.ok) throw Error('无法读取此运行的报告。');
-    return response.text();
+    if (!response.ok) {
+      const problem = await response.json().catch(() => null);
+      throw Error(problem?.error?.message || '无法读取此运行的报告。');
+    }
+    return {html:await response.text(), source:response.headers.get('X-Report-Source')};
   }
   function saveReport(html, filename) {
     const url = URL.createObjectURL(new Blob([html], {type:'text/html;charset=utf-8'}));
@@ -1201,8 +1214,17 @@ window.WorkflowChat = (() => {
   }
   async function downloadResearchReport(id, context, current) {
     const view = AnalysisMode.capture();
-    const html = await reportHtml(id, context);
+    const {html} = await reportHtml(id, context);
     if (current() && AnalysisMode.current(view)) saveReport(html, 'stock-research-'+id+'.html');
+  }
+  function previewDocument(html) {
+    const preview = new DOMParser().parseFromString(html, 'text/html');
+    preview.querySelectorAll('script,style,base,link').forEach(item => item.remove());
+    const css = preview.createElement('link');
+    css.rel = 'stylesheet'; css.href = '/style.css';
+    preview.head.append(css);
+    preview.body.classList.add('rendered-report-page');
+    return '<!doctype html>' + preview.documentElement.outerHTML;
   }
   async function showTaskReport(id, context, current, signal) {
     const view = AnalysisMode.capture();
@@ -1215,17 +1237,20 @@ window.WorkflowChat = (() => {
     }
     text(body, 'p', '正在读取报告…', 'hint');
     try {
-      const html = await reportHtml(id, context);
+      const {html, source} = await reportHtml(id, context);
       if (!layer.open || !current() || !AnalysisMode.current(view)) return;
       const frame = mk('iframe', 'wfchat-report');
-      const preview = new DOMParser().parseFromString(html, 'text/html');
-      preview.querySelectorAll('script').forEach(script => script.remove());
+      layer.classList.add('workflow-report-view');
       frame.title = '本次分析报告'; frame.setAttribute('sandbox','');
-      frame.srcdoc = '<!doctype html>' + preview.documentElement.outerHTML;
-      const download = button('下载原报告', () => {
-        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+'.html');
+      frame.srcdoc = previewDocument(html);
+      const rebuilt = source === 'reconstructed';
+      const download = button(rebuilt ? '下载重建报告' : '下载原报告', () => {
+        if (current() && AnalysisMode.current(view)) saveReport(html, 'analysis-'+id+(rebuilt?'-rebuilt':'')+'.html');
       });
-      body.replaceChildren(frame, download);
+      body.replaceChildren();
+      if (source) text(body, 'p', rebuilt ? '旧任务重建 · 使用已保存的分析，排版可能与当时不同。' :
+        '已核验原件 · 预览与下载使用本次运行保存的报告。', 'hint').dataset.reportSource=source;
+      body.append(frame, download);
     } catch (error) { if (layer.open) body.textContent = error.message; }
   }
   function article(id, readonly) {
@@ -1451,6 +1476,7 @@ window.WorkflowChat = (() => {
   }
 
   async function saveCanvas(snapshot, {direct = false} = {}) {
+    if(snapshot.blocked){window.alert(snapshot.blocked);return false;}
     const context = scope(), template = snapshot.definition, executionChoices=choices(context);
     const editing = template?.mode === 'custom' && !template.builtin ? template : null;
     const canvasVisible = () => AnalysisMode.current(context) && document.body.dataset.view === 'analysis' &&
@@ -1639,5 +1665,5 @@ window.WorkflowChat = (() => {
   return {init, syncView, navigate, surface, saveCanvas, openTask, openDefinition, showTaskReport, showOutputs, hasResearchReport,
     showToolCall:(item,scope)=>WorkflowCallLocation({item,scope,dialog,mk,button}),
     chooseToolTarget:resource=>WorkflowToolFields.choose(resource,dialog,endpoint),
-    downloadResearchReport, showCanvas:() => setSurface('canvas'), showDirectory};
+    downloadResearchReport, previewDocument, showCanvas:() => setSurface('canvas'), showDirectory};
 })();

@@ -2793,7 +2793,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-node[data-variant="knowledge"] header .workflow-node-glyph { width: 21px; height: 21px; }
 #desktop-focus .desktop-flow-node[data-variant="knowledge"] > .desktop-flow-port { top: 15px; }
 #desktop-focus .desktop-flow-node[data-variant="knowledge"] > .desktop-flow-port[data-port="value"] { z-index: 2; }
-#desktop-focus .desktop-flow-node[data-variant="knowledge"] > .desktop-flow-port:not([data-port="value"]):not(:focus-visible) { opacity: 0; }
 .workflow-knowledge-card:empty { display: none; }
 .workflow-knowledge-card { display: grid; gap: 3px; margin-top: 8px; }
 .workflow-knowledge-library {
@@ -3041,27 +3040,27 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .workflow-transform-editor .workflow-review-heading { margin: 0; min-height: 25px; }
 .workflow-transform-editor h4:empty { display: none; }
 .workflow-transform-editor .workflow-review-heading label { margin-right: auto; }
-#desktop-focus .workflow-transform-editor .workflow-review-heading select {
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editor .workflow-review-heading select {
   width: auto; margin: 0; min-height: 23px; padding: 1px 4px; border: 0; background: transparent !important;
 }
 .workflow-transform-editable { display: grid; grid-template-columns: 24px minmax(0,1fr); border-top: 1px solid var(--rule); }
-#desktop-focus .workflow-transform-editable :is(pre,textarea) {
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable :is(pre,textarea) {
   height: 148px; margin: 0; border: 0; border-radius: 0; padding: 2px 3px; tab-size: 4;
   font: 12px/18px ui-monospace, Consolas, monospace; white-space: pre;
 }
-#desktop-focus .workflow-transform-editable pre { height: auto; overflow: hidden; background: transparent; }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable pre { height: auto; overflow: hidden; background: transparent; }
 .workflow-transform-lines { color: var(--ink-3); user-select: none; }
-#desktop-focus .workflow-transform-editable .workflow-transform-lines { contain: size; text-align: center; }
-#desktop-focus .workflow-transform-label { display: block; position: relative; margin: 0; min-width: 0; font-size: 0; line-height: 0; }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable .workflow-transform-lines { contain: size; text-align: center; }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-label { display: block; position: relative; margin: 0; min-width: 0; font-size: 0; line-height: 0; }
 .workflow-transform-highlight { position: absolute; inset: 0; pointer-events: none; color: var(--ink); }
 .workflow-transform-highlight .keyword { color: var(--accent); }
 .workflow-transform-highlight .string { color: #ae4858; }
 .workflow-transform-highlight .comment { color: var(--ink-3); }
-#desktop-focus .workflow-transform-editable textarea {
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable textarea {
   position: relative; width: 100%; min-height: 148px; resize: vertical; background: transparent !important;
   color: transparent !important; caret-color: var(--ink);
 }
-#desktop-focus .workflow-transform-editable textarea::selection { color: var(--ink); background: color-mix(in srgb,var(--accent) 28%,var(--surface)); }
+:is(#desktop-focus,.workflow-repeat-dialog) .workflow-transform-editable textarea::selection { color: var(--ink); background: color-mix(in srgb,var(--accent) 28%,var(--surface)); }
 .workflow-transform-dialog { width: min(690px,calc(100vw - 24px)); }
 .workflow-transform-dialog textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; }
 .workflow-code-field { grid-template-columns: minmax(0,1.65fr) minmax(80px,1fr) 25px; }
@@ -3140,7 +3139,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-node[data-variant="agent"] > .workflow-agent-card-caption {
   display: block; margin: 0; font-size: 10px; line-height: 13px; color: var(--ink-3);
 }
-.desktop-flow-inspector:is([data-variant="agent"],[data-variant="classifier"],[data-variant="branch"],[data-variant="knowledge"],[data-variant="human"],[data-variant="output"],[data-variant="template"],[data-variant="code"]) #desktop-node-description { height: 34px; }
 #desktop-focus .desktop-flow-inspector:is([data-variant="agent"],[data-variant="classifier"],[data-variant="branch"],[data-variant="knowledge"],[data-variant="human"],[data-variant="output"],[data-variant="template"],[data-variant="code"]) .workflow-node-tabs button[aria-selected="true"] {
   position: relative; color: var(--ink); font-weight: 700;
 }
@@ -3157,7 +3155,6 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-focus .desktop-flow-node[data-variant="agent"] > .in[data-port="source"] { top: 68%; }
 #desktop-focus .desktop-flow-node[data-variant="agent"] > .in[data-port="source"]:not(.connected) { opacity: 0; }
 #desktop-focus .desktop-flow-node[data-variant="agent"]:is(:hover,.selected,:focus-within) > .in[data-port="source"] { opacity: 1; }
-#desktop-focus .desktop-flow-node[data-variant="agent"] .workflow-llm-card-outlets:not(:hover):not(:focus-within) .desktop-flow-port:not(.connected) { opacity: 0; }
 .workflow-agent-tool-icon {
   display: inline-grid; flex: none; place-items: center; width: 18px; height: 18px;
   border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: #155eef;
@@ -3363,7 +3360,7 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 .workflow-llm-message-role { flex: 1; color: var(--ink-2); font-size: 11px; }
 .workflow-llm-message-count { margin-inline-start: auto; color: var(--ink-3); }
 #desktop-focus .workflow-llm-message-tools :is(select, button) { width: auto; padding: 2px; border: 0; background: transparent; color: var(--ink-2); }
-#desktop-focus .workflow-llm-message-tools select[data-reference] { width: 28px; appearance: none; cursor: pointer; }
+#desktop-focus .workflow-llm-message-tools label > select[data-reference] { width: 28px; appearance: none; cursor: pointer; }
 #desktop-focus .workflow-llm-message-tools > label > select[aria-label="消息角色"] { font-weight: 650; }
 #desktop-focus .workflow-llm-messages .workflow-config-row[open] > summary,
 #desktop-focus .workflow-llm-messages .workflow-config-rows > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -3439,7 +3436,7 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 #desktop-workflow-inspector :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .workflow-next-port { padding: 6px; display: grid; gap: 4px; border: 1px solid var(--rule); border-radius: 7px; background: var(--surface-2); }
 .workflow-next-port > small { color: var(--ink-2); }
-.workflow-node-section .desktop-flow-connection { display: flex; align-items: center; gap: 4px; padding: 2px; }
+.workflow-node-section .desktop-flow-connection { display: flex; min-width: 0; align-items: center; gap: 4px; padding: 2px; }
 .workflow-node-section .desktop-flow-connection select { max-width: 37%; }
 .workflow-node-section .workflow-next-node { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; text-align: left; }
 .workflow-node-section :is(button,select) { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; color: var(--ink); padding: 4px 6px; }

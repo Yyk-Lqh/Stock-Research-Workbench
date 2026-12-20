@@ -96,6 +96,98 @@ window.WorkflowCanvasUI = (() => {
     return nodes.map(node=>({...node,position:positions.get(node.id)}));
   }
 
+  // Some exported revisions stored one placeholder coordinate for every node.
+  // Derive a usable copy on entry, never arrange ordinary edits or the saved object.
+  function initialLayout(graph){
+    const {nodes,edges}=graph, origin=nodes[0]?.position;
+    if(nodes.length<2 || nodes.some(({position:p})=>p.x!==origin.x || p.y!==origin.y))return graph;
+    const arranged=edges.length && layout(graph,()=>({width:224,height:320}));
+    if(arranged){
+      // Long chains would otherwise shrink to illegible text between the side panels.
+      if(nodes.length>4 && new Set(arranged.map(n=>n.position.x)).size===nodes.length){
+        const columns=Math.ceil(Math.sqrt(nodes.length*1.4));
+        const order=new Map([...arranged].sort((a,b)=>a.position.x-b.position.x).map((n,i)=>[n.id,i]));
+        return {...graph,nodes:arranged.map(node=>{
+          const i=order.get(node.id);
+          return {...node,position:{x:48+(i%columns)*312,y:64+Math.floor(i/columns)*336}};
+        })};
+      }
+      return {...graph,nodes:arranged};
+    }
+    return {...graph,nodes:nodes.map((node,i)=>({...node,position:{x:48+i%4*312,y:64+Math.floor(i/4)*368}}))};
+  }
+
+  // Keep the built-in revision hash stable. Only project the stock template
+  // coordinates on screen and when the owner explicitly makes a new copy.
+  function templateLayout(item){
+    const graph=item.graph;
+    if(item.id!=='system' && !(item.builtin && item.id==='stock-prediction-analysis'))return graph;
+    if(!graph.nodes.every(({position:p},index)=>{
+      const row=Math.floor(index/4), column=index%4;
+      return p?.x===36+(row%2?3-column:column)*248 && p.y===160+row*232;
+    }))return graph;
+    return {...graph,nodes:graph.nodes.map((node,i)=>({...node,position:{...node.position,x:36+(i%4)*248}}))};
+  }
+
+  const distance=(a,b)=>Math.abs(b.x-a.x)+Math.abs(b.y-a.y);
+  function roundedPath(points){
+    const path=points.filter((point,i)=>!i || distance(point,points[i-1])>.01);
+    let d='M '+path[0].x+' '+path[0].y;
+    for(let i=1;i<path.length-1;i++){
+      const p=path[i], a=path[i-1], b=path[i+1], r=Math.min(9,distance(a,p)/2,distance(p,b)/2);
+      const shifted=q=>(p.x+Math.sign(q.x-p.x)*r)+' '+(p.y+Math.sign(q.y-p.y)*r);
+      d+=' L '+shifted(a)+' Q '+p.x+' '+p.y+' '+shifted(b);
+    }
+    const end=path.at(-1);
+    return d+' L '+end.x+' '+end.y;
+  }
+  function clearSegment(a,b,boxes,source,target){
+    const left=Math.min(a.x,b.x)-5, right=Math.max(a.x,b.x)+5;
+    const top=Math.min(a.y,b.y)-5, bottom=Math.max(a.y,b.y)+5;
+    return !boxes.some(box=>box.id!==source && box.id!==target && box.left<right && box.right>left && box.top<bottom && box.bottom>top);
+  }
+  function lead(point,sign,boxes){
+    let step=24;
+    for(const box of boxes){
+      if(box.id===point.id || box.top>point.y+6 || box.bottom<point.y-6)continue;
+      const available=sign>0?box.left-point.x:point.x-box.right;
+      if(available>0)step=Math.min(step,available*.41);
+    }
+    return {x:point.x+sign*step,y:point.y};
+  }
+  // Keep unobstructed forward curves. For a return or a blocked span, use
+  // actual card boundaries to choose a free horizontal track with rounded turns.
+  function edgeRouter(boxes){
+    const tracks=[];
+    return (from,to)=>{
+      if(!from.bottom && to.x>from.x && clearSegment(from,to,boxes,from.id,to.id))return null;
+      const a=from.bottom?from:lead(from,1,boxes), b=lead(to,-1,boxes);
+      const left=Math.min(a.x,b.x), right=Math.max(a.x,b.x);
+      const candidates=new Set([(a.y+b.y)/2]);
+      for(const box of boxes){
+        if(box.left>right+6 || box.right<left-6)continue;
+        candidates.add(box.top-24);candidates.add(box.bottom+24);
+        candidates.add(box.top-12);candidates.add(box.bottom+12);
+      }
+      let best, score=Infinity;
+      for(const y of candidates){
+        if(from.bottom && y<a.y+12)continue;
+        const run=Math.abs(y-a.y)+Math.abs(y-b.y);
+        if(run>=score || Math.min(Math.abs(y-a.y),Math.abs(y-b.y))<10)continue;
+        const p={x:a.x,y}, q={x:b.x,y};
+        if(!clearSegment(a,p,boxes,from.bottom?from.id:undefined) || !clearSegment(q,b,boxes) || !clearSegment(p,q,boxes))continue;
+        const shares=tracks.filter(t=>t.left<right && t.right>left && Math.abs(y-t.y)<16);
+        const near=boxes.some(box=>box.left<right && box.right>left &&
+          (Math.abs(box.top-y)<20 || Math.abs(box.bottom-y)<20));
+        const cost=run+(near?40:0)+shares.length*260;
+        if(cost<score){best=y;score=cost;}
+      }
+      if(best==null)return null;
+      tracks.push({left,right,y:best});
+      return roundedPath([from,a,{x:a.x,y:best},{x:b.x,y:best},b,to]);
+    };
+  }
+
   function install(api) {
     const {board,rail,layer,button}=api;
     const surface=board.querySelector('.desktop-flow-surface');
@@ -286,8 +378,15 @@ window.WorkflowCanvasUI = (() => {
       }
       dock(menu,anchor.x,anchor.y);menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
     }
+    const selectedGroup=node=>selection.length>1 && selection.includes(node.id)?selection:null;
     function saveCopy(node) {
-      clipboard={owner:api.owner(),node:api.copy(node)};api.message('已拷贝节点，可在画布中粘贴');
+      const group=selectedGroup(node);
+      clipboard={owner:api.owner(),node:api.copy(node,group)};
+      api.message(group?`已拷贝 ${group.length} 个节点，可在本画布粘贴`:'已拷贝节点，可在画布中粘贴');
+    }
+    function duplicateSelected(node){
+      const group=selectedGroup(node);
+      api.duplicate(group?api.copy(node,group):node);
     }
     function paste(location) {
       if(clipboard?.owner===api.owner())api.duplicate(clipboard.node,location);
@@ -358,7 +457,9 @@ window.WorkflowCanvasUI = (() => {
       const location=api.world({clientX:anchor.x,clientY:anchor.y});
       if(node){
         if(selection.length>1 && selection.includes(node.id)){
-          showMenu([deleteSelection(),['取消框选','Esc',()=>{selection=[];api.boxSelect(selection);}]],anchor);
+          showMenu([['拷贝选中节点','Ctrl/Cmd + C',()=>saveCopy(node)],
+            ['复制选中节点','Ctrl/Cmd + D',()=>duplicateSelected(node)],
+            deleteSelection(),['取消框选','Esc',()=>{selection=[];api.boxSelect(selection);}]],anchor);
           return;
         }
         api.select(node.id);
@@ -412,7 +513,7 @@ window.WorkflowCanvasUI = (() => {
       if(event.altKey && key==='r')action=api.run;
       else if(modified && key==='v' && clipboard?.owner===api.owner())action=()=>paste(api.center());
       else if(modified && key==='c' && node && !active)action=()=>saveCopy(node);
-      else if(modified && key==='d' && node && !active)action=()=>api.duplicate(node);
+      else if(modified && key==='d' && node && !active)action=()=>duplicateSelected(node);
       else if(modified && ['z','y'].includes(key))action=key==='y'||event.shiftKey?api.redo:api.undo;
       else if(key==='delete'){
         const edge=menuEdge || edgeAt(event.target);
@@ -458,10 +559,10 @@ window.WorkflowCanvasUI = (() => {
         for(const item of rail.querySelectorAll('[data-canvas-tool="note"],[data-canvas-tool="more"]'))item.disabled=!data;
         if(drawn!==data)draw();else sync();
       },sync,flush,
-      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];setBoxTool(false);setSpaceHeld(false);},
+      reset(){dropNoteFocus();closeComment();closeMenu();selection=[];clipboard=null;setBoxTool(false);setSpaceHeld(false);},
       panning:()=>spaceHeld, boxSelecting:()=>boxTool,
       takeClick(){const value=suppressClick;suppressClick=false;return value;},
-      deselect(){selection=[];},contains:id=>selection.includes(id),
+      deselect(){selection=[];},selectGroup(ids){selection=[...ids];},contains:id=>selection.includes(id),
       clearSelection(){selection=[];api.boxSelect(selection);},
       marquee(from,to,finish=false){
         const x=Math.min(from.x,to.x),y=Math.min(from.y,to.y),w=Math.abs(from.x-to.x),h=Math.abs(from.y-to.y);
@@ -470,8 +571,8 @@ window.WorkflowCanvasUI = (() => {
         const rect=bounds();selection=w+h<5?[]:[...board.querySelectorAll('[data-workflow-node]')].filter(card=>{
           const b=card.getBoundingClientRect();return b.right>=rect.left+x && b.left<=rect.left+x+w && b.bottom>=rect.top+y && b.top<=rect.top+y+h;
         }).map(card=>card.dataset.workflowNode);
-        api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动或按 Delete 删除`);
+        api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动、复制或按 Delete 删除`);
       },ignoreClick(){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);}};
   }
-  return {install,normalize,decorate,markdown,layout};
+  return {install,normalize,decorate,markdown,layout,initialLayout,templateLayout,edgeRouter};
 })();

@@ -46,12 +46,24 @@
     press(library(),'定时触发');
     const start=graph().nodes[0];
     assert(start.data.config.schedule.timezone==='Asia/Shanghai','Unexpected default timezone');
+    const blocked=()=>{
+      const button=$('desktop-node-test'), reason=editor().querySelector('[data-debug-reason]');
+      assert(button.disabled && button.hidden && reason?.textContent.includes('触发测试'),'定时流程缺少单步限制或指引');
+      button.click();
+      assert(!document.querySelector('dialog.workflow-run-dialog[open]'),'隐藏的定时入口仍能发起单测');
+    };
+    blocked();
     const target=new Date(Math.ceil((Date.now()+25_000)/60_000)*60_000);
     const time=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'Asia/Shanghai'}).format(target);
     set(field('每日时刻'),time);set(field('触发消息'),'定时验收结果');press(editor(),'保存节点');
     card(start.id).querySelector('.out[data-port="value"]').click();
     await wait(()=>library().querySelector('[data-node-type=output]:not(:disabled):not([hidden])'),'Output option unavailable');
     library().querySelector('[data-node-type=output]').click();
+    blocked();
+    const runStep=$('desktop-node-llm-actions').querySelector('[data-branch-action]');
+    assert(runStep?.disabled && runStep.title.includes('触发测试'),'输出菜单错误开放了定时单测');
+    runStep.click();
+    assert(!document.querySelector('dialog.workflow-run-dialog[open]'),'定时输出通过更多菜单发起了调试');
     selectOutput(start.id+'.message');press(editor(),'保存节点');
     $('desktop-workflow-save').click();
     const form=await wait(()=>document.querySelector('dialog.workflow-chat-dialog[open] form'),'Save form unavailable');
@@ -84,6 +96,11 @@
     await wait(()=>schedule()&&button(schedule(),'查看最近运行'),'Most recent scheduled run not linked');
     press(schedule(),'查看最近运行');
     await wait(()=>runOutput().includes('计划时刻')&&runOutput().includes('定时验收结果'),'Actual scheduled run did not open');
+    const run=canvas().querySelector('.workflow-run-primary');
+    assert(run && !run.checkVisibility(),'只读记录显示了定时入口操作');
+    run.click();
+    assert(!schedule(),'回放打开了当前版本的触发管理');
+    qa.readOnlyTrigger=true;
     qa.stage='timeline';
     await wait(()=>window.workflowScheduleContinue==='timeline','Screenshot gate expired');
     $('desktop-focus').querySelector('[data-workflow-surface=edit]').click();

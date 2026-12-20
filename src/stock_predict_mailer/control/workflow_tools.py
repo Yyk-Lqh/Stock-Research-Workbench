@@ -4,7 +4,7 @@ from math import hypot, sqrt
 from zoneinfo import ZoneInfo
 
 from ..agent_service.charts import backtest_pairs
-from ..agent_service.contracts import ServiceError, instant
+from ..agent_service.contracts import FieldError, ServiceError, instant
 from . import analysis_tools, finance_tools, market_context, workflow_stock
 from .mcp_layer import public_schema
 from .workflow_database import DEFAULTS, query
@@ -16,6 +16,62 @@ def _prediction(engine, state):
     value = state["request"]["prediction"]
     return {key: value.get(key) for key in ("subject", "model_version", "horizon", "generated_at", "valid_until", "synthetic",
                                             "confidence")}, value["confidence"] is not None
+
+
+def material_summary(state):
+    """Summarize validated inputs without echoing raw observations or document text."""
+    request = state["request"]
+    p, facts = request["prediction"], state["facts"]
+    data = state.get("series") or {}
+    return {
+        "subject": p["subject"], "model_version": p["model_version"], "horizon": p["horizon"],
+        "synthetic": p["synthetic"], "generated_at": p["generated_at"], "valid_until": p["valid_until"],
+        "facts": len(facts), "sources": len({item["source"] for item in facts}),
+        "latest_available_at": max((item["available_at"] for item in facts), default=None),
+        "unit": data.get("unit"), "series": {k: len(v["points"]) for k, v in data.get("series", {}).items()},
+        "has_definition": request.get("evaluation_definition") is not None,
+    }
+
+
+def merge_series(current, extra):
+    """Keep an input series intact. Count returned and actually adopted points separately."""
+    if not extra:
+        return current, {}
+    existing = (current or {}).get("series", {})
+    compatible = not current or current["unit"] == extra["unit"]
+    usage = {}
+    for name, row in extra["series"].items():
+        reason = "unit_mismatch" if not compatible else "kept_input" if name in existing else "added"
+        usage[name] = {"points": len(row["points"]), "status": reason}
+    if not current or not compatible:
+        return current or extra, usage
+    return {**current, "series": {**extra["series"], **existing}}, usage
+
+
+def chart_receipt(chart):
+    return {"title": chart["title"], "unit": chart["unit"], "renderer": chart.get("renderer", "chart_line"),
+            "series": {kind: {"source": row["source"], "points": len(row["points"]),
+                              "first_at": row["points"][0]["at"], "last_at": row["points"][-1]["at"]}
+                       for kind, row in chart["series"].items()}}
+
+
+def report_summary(analysis, receipt):
+    return {"analysis_id": analysis["analysis_id"], "report_renderer": analysis.get("report_renderer", "report_html"),
+            "sections": {key: len(analysis.get(key, [])) for key in
+                         ("facts", "inferences", "risks", "limitations", "recommendations", "charts")},
+            **{k: receipt[k] for k in ("report_bytes", "report_text_bytes", "report_sha256") if k in receipt}}
+
+
+def forecast_receipt(forecast):
+    record = forecast["record"]
+    definition = record["definition"]
+    return {
+        "forecast_id": record["forecast_id"], "forecast_record_id": record["integrity_id"],
+        "created": forecast["created"], "registered_at": record["registered_at"],
+        "generated_at": record["prediction"]["generated_at"], "model_version": record["prediction"]["model_version"],
+        "target_at": definition["target_at"], "metric": definition["metric"], "unit": definition["unit"],
+        "timezone": definition["timezone"], "reference_available_at": definition["reference"]["available_at"],
+    }
 
 
 def _facts(engine, state):
@@ -43,6 +99,13 @@ def _history(engine, state):
     return result, bool(result["rows"])
 
 
+def historical(graph):
+    """Determine the evidence window before pruning the graph for debugging."""
+    return any(node["data"].get("enabled", True) and node["data"].get("type") == "tool"
+               and node["data"].get("config", {}).get("tool") == "forecast_performance"
+               for node in graph["nodes"])
+
+
 def knowledge_window(request, *, historical=False):
     definition = request.get("evaluation_definition")
     issued = instant(request["prediction"]["generated_at"])
@@ -61,10 +124,17 @@ def knowledge_note(window):
     return f"资料可用时间截至 {window['cutoff_at']}。仅标注日期的资料须早于 {window['as_of']}。"
 
 
-def check_forecast_facts(state):
+def check_forecast_facts(state, *, node=None):
     cutoff = instant(state["request"]["prediction"]["generated_at"])
-    if any(instant(fact["available_at"]) > cutoff for fact in state["facts"]):
-        raise ServiceError("FORECAST_FUTURE_DATA", "存在预测生成后才可用的事实，请核对资料的可用时间和预测时点")
+    for index, fact in enumerate(state["facts"]):
+        if instant(fact["available_at"]) > cutoff:
+            message = "存在预测生成后才可用的事实，请核对资料的可用时间和预测时点"
+            if node:
+                from .workflow_values import error
+
+                error(node, f"第 {index + 1} 条事实在预测生成后才可用，请核对可用时间和预测时点",
+                      "FORECAST_FUTURE_DATA", field=f"context.facts.{index}.available_at")
+            raise FieldError(f"context.facts.{index}.available_at", message, code="FORECAST_FUTURE_DATA")
 
 
 def _performance(engine, state):

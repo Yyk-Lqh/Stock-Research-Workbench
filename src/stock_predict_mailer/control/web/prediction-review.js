@@ -27,7 +27,7 @@ window.PredictionReview = (() => {
     };
     return request => {
       if (request.notify && !reviewNotify.checked)
-        throw Error('请在本轮勾选复核邮件，或从 JSON 中移除 notify 授权。');
+        throw Error('请在本轮勾选邮件授权，或从 JSON 中移除 notify 授权。');
       if (!reviewNotify.checked) return;
       const recipients = reviewTo.value.split(/\r?\n/).map(address => address.trim()).filter(Boolean);
       if (!recipients.length) throw Error('请填写已授权的收件人。');
@@ -54,7 +54,8 @@ window.PredictionReview = (() => {
         if (!current()) return;
         if (detail.request_id !== request.request_id || !detail.report) throw Error('待复核的报告已变化，请重新打开本次运行。');
         const channel = {file:'本地文件模拟', smtp:'SMTP 邮件', mcp:'MCP 邮件'}[detail.transport];
-        status.textContent = (detail.synthetic ? '合成数据 · ' : '') + channel;
+        status.textContent = (detail.synthetic ? '合成数据 · ' : '') + channel +
+          (detail.report_source==='original' ? ' · 已核验原件' : ' · 旧任务重建');
         text(preview, 'p', '发件人　' + detail.sender);
         text(preview, 'p', '收件人　' + detail.recipients.join('、'));
         const panel = text(preview, 'div', '', 'review-content');

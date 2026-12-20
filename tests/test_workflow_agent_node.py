@@ -94,6 +94,7 @@ class AgentWorkflowTests(unittest.TestCase):
         store.save_settings(settings)
         self.provider.actions = ["<think>excluded-thought</think>已复核"]
         flow = self.save("顺序工具", self.flow({"strategy": "fixed", "model": model["id"], "tools": [binding],
+                                            "max_iterations": 9,
                                             "template": "{{start.message}}", "format": "text"}))
         with patch.object(self.server.engine.mcp, "call", new=AsyncMock(return_value={
                 "summary": {"count": 0, "token": "excluded-token", "enabled": False}})) as call:
@@ -106,6 +107,11 @@ class AgentWorkflowTests(unittest.TestCase):
             self.assertNotIn("excluded-", request)
             events = self.events(task)
             self.assertNotIn("excluded-", json.dumps(events))
+            setup = next(e for e in events if e["kind"] == "agent_strategy")
+            self.assertEqual((setup["strategy"], setup["max_iterations"]), ("fixed", 1))
+            self.assertGreaterEqual(setup["remaining_tool_calls"], 1)
+            frozen = next(n["data"] for n in task["metadata"]["workflow"]["graph"]["nodes"] if n["id"] == "agent")
+            self.assertEqual(frozen["config"]["max_iterations"], 9)
             action = next(event for event in events if event["kind"] == "agent_tool")
             self.assertEqual((action["order"], action["status"], action["output_keys"]), (1, "completed", ["summary"]))
             self.assertEqual(action["strategy"], "fixed")
@@ -300,6 +306,8 @@ class AgentWorkflowTests(unittest.TestCase):
         self.assertEqual(followup["messages"][-1]["tool_call_id"], "call_one")
         self.assertEqual(followup["messages"][-1]["role"], "tool")
         self.assertNotIn("sensitive-fixture", followup["messages"][-1]["content"])
+        setup = next(e for e in self.events(task) if e["kind"] == "agent_strategy")
+        self.assertEqual((setup["strategy"], setup["max_iterations"]), ("function_calling", 3))
         steps = [e for e in self.events(task) if e["kind"] == "agent_iteration"]
         self.assertEqual([e["action"] for e in steps], ["tool", "final"])
         self.assertEqual(steps[-1]["usage"]["total_tokens"], 16)

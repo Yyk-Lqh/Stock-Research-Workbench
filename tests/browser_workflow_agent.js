@@ -52,6 +52,57 @@
     set(form.elements.message,message);form.requestSubmit();
     await wait(()=>document.querySelector('[data-workflow-surface=run][aria-pressed=true]'),'Run timeline did not open');
   };
+  async function verifyFailure(agent){
+    const ordinary=graph().edges.find(edge=>edge.source===agent.id && edge.output!=='error').target;
+    const handler=graph().edges.find(edge=>edge.source===agent.id && edge.output==='error').target;
+    const before=window.fetch;
+    let submission,release,partial;
+    const gate=new Promise(resolve=>{release=resolve;});
+    try {
+      window.fetch=async(url,options)=>{
+        const path=String(url);
+        if(partial && path.startsWith('/api/tasks/'+submission.id+'/events?'))await gate;
+        const response=await before(url,options);
+        if(options?.method==='POST' && path==='/api/tasks' && response.ok)submission=await response.clone().json();
+        if(partial || !submission || !path.startsWith('/api/tasks/'+submission.id+'/events?'))return response;
+        const page=await response.clone().json();
+        const index=page.events.findIndex(e=>e.kind==='agent_failure' && e.step===agent.id);
+        if(index<0)return response;
+        // Split a real event page at the failure. Resume with the server cursor,
+        // so the selected port, node results and final task are never synthesized.
+        partial=page.events[index];
+        return Response.json({...page,events:page.events.slice(0,index+1),task:submission});
+      };
+      await run('测试异常出口');
+      card(agent).click();
+      await wait(()=>history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'Agent failure record missing');
+      assert(partial?.policy==='branch' && card(agent).dataset.status==='running','未截取到出口确定前的中间状态');
+      await stage('failure-pending');
+      assert(history().querySelector('.workflow-agent-run-banner').dataset.state==='running' &&
+        history().textContent.includes('等待节点输出') && !history().textContent.includes('实际出口'),
+        '异常处理尚未完成就提前显示了实际出口或空对象');
+    } finally {window.fetch=before;release();}
+    await wait(()=>card({id:handler})?.dataset.status==='completed' && card({id:ordinary})?.dataset.status==='skipped',
+      '异常出口没有完成或普通出口未跳过');
+    assert(history().textContent.includes('error') && history().textContent.includes('异常出口') &&
+      history().textContent.includes('实际出口') && !history().textContent.includes('等待节点输出'),'Agent failure route missing');
+    await stage('failure');
+    const get=part=>api('tasks/'+submission.id+part,'GET',undefined,undefined,AnalysisMode.capture());
+    const {events,task}=await get('/events?after=0&snapshot=1');
+    const outputs=task?.artifacts[0]?.parts[0]?.data.workflow_outputs;
+    const exit=events.find(e=>e.step===agent.id && e.kind==='model_exit');
+    const result=events.find(e=>e.step===handler && e.kind==='node_result');
+    assert(exit?.selected==='error' && partial.seq<exit.seq && exit.seq<result?.seq &&
+      events.filter(e=>e.step===agent.id && e.kind==='agent_failure').length===1 &&
+      result.summary.value.result.code==='WORKFLOW_AGENT_LIMIT' && task.status.state==='completed' &&
+      outputs?.length===1 && outputs[0].node===handler && outputs[0].value.result.code==='WORKFLOW_AGENT_LIMIT',
+      '异常原因、实际出口、下游或任务原件不一致');
+    card({id:handler}).click();
+    assert(history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'异常出口未交付结构化原因');
+    await stage('failure-output');
+    return {id:task.id,events:events.length,sequence:[partial.seq,exit.seq,result.seq],output:handler,
+      skipped:ordinary,code:outputs[0].value.result.code};
+  }
   window.workflowAgentQA={stage:'starting'};
   (async()=>{
     await wait(()=>memoryKey && window.WorkflowChat && $('workflow-canvas-nav'),'Console did not initialize');
@@ -72,13 +123,9 @@
       set(field('on_error'),'branch');set(field('max_iterations'),'1');save();
       add(agent,'output','error');
       selectOutput(agent.id+'.error');save();
-      await run('测试异常出口');
-      card(agent).click();
-      await wait(()=>history().textContent.includes('WORKFLOW_AGENT_LIMIT'),'Agent failure record missing');
-      assert(history().textContent.includes('error'),'Agent failure route missing');
-      await stage('failure');
+      const failure=await verifyFailure(agent);
       sessionStorage.removeItem('agent-acceptance-saved');
-      window.workflowAgentQA={stage:'completed',checks:['settings','strategy','tool','parameters','debug','workflow','reload','history','error branch']};
+      window.workflowAgentQA={stage:'completed',failure,checks:['settings','strategy','tool','parameters','debug','workflow','reload','history','error branch','pending failure','named error output']};
       return;
     }
     DesktopWorkbench.setMode('focus');
@@ -88,12 +135,22 @@
     set(config().querySelector('[name=label]'),'Agent 2');
     const model=await wait(()=>[...field('model').options].find(option=>option.textContent.includes('deepseek-v4-flash')),'Fixture model missing');
     set(field('model'),model.value);
+    assert(field('strategy').value==='fixed' && field('max_iterations').disabled &&
+      field('max_iterations').value==='1' && config().querySelector('.workflow-iteration-hint').textContent.includes('一次'),
+    'Fixed execution advertised an ineffective round budget');
     config().querySelector('.workflow-agent-strategy-button').click();
     const menu=config().querySelector('.workflow-agent-strategy-picker');
     assert(menu.matches(':popover-open') && button(menu,'FunctionCalling') && button(menu,'ReAct'),'Strategy popup missing');
     await stage('strategy');
     click(menu,'ReAct');
     assert(field('strategy').value==='react','ReAct selection did not update the node draft');
+    assert(!field('max_iterations').disabled && field('max_iterations').value==='3','ReAct limit not enabled');
+    set(field('max_iterations'),'5');
+    config().querySelector('.workflow-agent-strategy-button').click();click(menu,'顺序调用');
+    assert(field('max_iterations').disabled && field('max_iterations').value==='1','Fixed rounds must be one');
+    config().querySelector('.workflow-agent-strategy-button').click();click(menu,'ReAct');
+    assert(field('max_iterations').value==='5','Switching back lost the unsaved iteration limit');
+    set(field('max_iterations'),'3');
     config().querySelector('.workflow-agent-strategy-button').click();
     click(menu,'FunctionCalling');
     config().querySelector('[aria-label="添加工具"]').click();
@@ -119,6 +176,15 @@
     assert(field('tools').querySelector('input:checked'),'Tool selection lost on node save');
     if(!$('workflow-node-library').hidden)$('workflow-library-toggle').click();
     $('desktop-focus').querySelector('[data-viewport-action=fit]').click();
+    const bounds=card(agent).getBoundingClientRect();
+    const anchors=card(agent).querySelectorAll('.in[data-port="source"],.workflow-llm-card-outlets .out');
+    assert(anchors.length>=4,'智能体的参数或输出端口缺失');
+    for(const port of anchors){
+      const rect=port.getBoundingClientRect(), x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+      assert(x>=bounds.left-8 && x<=bounds.right+8 && y>=bounds.top-8 && y<=bounds.bottom+8,
+        port.title+' 端口超出卡片');
+      assert(Number(getComputedStyle(port).opacity)>0 && document.elementFromPoint(x,y)===port,port.title+' 选中后端口不可见或无法点击');
+    }
     await stage('settings');
     const dependencies=()=>document.querySelector('dialog.workflow-issues[open] [data-dependency="ready"]');
     click($('desktop-focus'),'校验流程');
@@ -165,6 +231,8 @@
     await wait(()=>history().textContent.includes('已读取演示资料（完整流程）'),'Full workflow did not complete');
     assert(history().textContent.includes('SUCCESS') && history().textContent.includes('原生工具调用'),'Run status or actual provider mode missing');
     assert(history().querySelector('.workflow-agent-run-banner').textContent.includes('16'),'Provider usage was not accumulated');
+    assert(history().textContent.includes('实际策略') && history().textContent.includes('FunctionCalling') &&
+      history().textContent.includes('开始时剩余工具次数'),'Missing execution budget snapshot');
     await stage('runtime');
     edit();
     $('workflow-canvas-nav').click();

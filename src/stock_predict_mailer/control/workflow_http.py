@@ -86,13 +86,21 @@ def options(*, details=False):
 
 
 def binding(config, node):
+    # Only the target description may be frozen in a saved workflow.
+    return _authorized(config, node)[0]
+
+
+def _authorized(config, node):
     from .workflow_values import error
 
     target = targets().get(config.get("target"))
     if not target:
         error(node, "请选择已授权的 HTTP 目标", "PERMISSION_DENIED", field="target")
-    if target["token_env"] and not os.environ.get(target["token_env"]):
+    token = os.environ.get(target["token_env"], "") if target["token_env"] else ""
+    if target["token_env"] and not token:
         error(node, "HTTP 目标未配置凭据", "PERMISSION_DENIED", field="target")
+    if token and (not token.isascii() or not token.isprintable() or not token.strip()):
+        error(node, "HTTP 目标凭据格式无效", "PERMISSION_DENIED", field="target")
     allowed = target.get("headers", [])
     if any(row["name"].lower() not in allowed for row in config.get("headers", ())):
         error(node, "请求头未获该目标授权", "PERMISSION_DENIED", field="headers")
@@ -101,7 +109,14 @@ def binding(config, node):
         error(node, "请求正文类型未获该目标授权", "PERMISSION_DENIED", field="body")
     if config.get("retry") and not target.get("retry_safe", target["method"] in ("GET", "HEAD")):
         error(node, "该目标未启用自动重试", "PERMISSION_DENIED", field="retry")
-    return target
+    return target, token
+
+
+def _attempt(config, node, frozen):
+    target, token = _authorized(config, node)
+    if not frozen or identity(target) != frozen:
+        raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{node} · HTTP 目标授权已更改，请重新提交")
+    return target, token
 
 
 def row_fields(config, node):
@@ -169,12 +184,26 @@ def response_output(result):
     return {**result, "body": result["value"], "status_code": result["status"], "headers": result.get("headers", {})}
 
 
+def _reflected_credential(result, credentials):
+    # Check decoded strings, including JSON keys and retained response headers,
+    # before the response can become a workflow variable or a recorded event.
+    pending = [result["value"], *result.get("headers", {}).values()]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str) and any(token in item for token in credentials):
+            return True
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False
+
+
 async def request(config, parameters, frozen, budget, node, *, values):
     from .workflow_values import render_references, resolve
 
-    target = binding(config, node)
-    if not frozen or identity(target) != frozen:
-        raise ServiceError("WORKFLOW_PROFILE_CHANGED", f"{node} · HTTP 目标授权已更改，请重新提交")
+    target, token = _attempt(config, node, frozen)
     if not isinstance(parameters, dict):
         raise ServiceError("WORKFLOW_VALUE", f"{node} · HTTP 参数需要对象")
     method = target["method"]
@@ -207,16 +236,22 @@ async def request(config, parameters, frozen, budget, node, *, values):
         arguments["data"] = content
     elif mode == "multipart":
         arguments["files"] = [(key, (None, value)) for key, value in httpx.QueryParams(content).multi_items()]
-    token = os.environ.get(target["token_env"], "") if target["token_env"] else ""
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
     retry = config.get("retry", {"count": 0, "delay_ms": 0})
+    credentials = set()
     for attempt in range(1, retry["count"] + 2):
         budget.check()
+        if attempt > 1:
+            target, token = _attempt(config, node, frozen)
+        attempt_headers = dict(headers)
+        if token:
+            credentials.add(token)
+            attempt_headers["Authorization"] = f"Bearer {token}"
         try:
             with budget.progress.tool(node, config["target"], transport="http", method=method, attempt=attempt):
                 transport = {"timeouts": config["timeouts"]} if "timeouts" in config else {}
-                result = await fetch(target["url"], method, headers, arguments, config["timeout"], budget, node, **transport)
+                result = await fetch(target["url"], method, attempt_headers, arguments, config["timeout"], budget, node, **transport)
+                if credentials and _reflected_credential(result, credentials):
+                    raise ServiceError("WORKFLOW_HTTP_RESPONSE", f"{node} · HTTP 响应含受保护凭据，已阻止输出")
                 return response_output(result)
         except ServiceError as exc:
             if not exc.retryable or attempt > retry["count"]:
