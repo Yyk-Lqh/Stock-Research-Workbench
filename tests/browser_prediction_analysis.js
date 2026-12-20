@@ -180,6 +180,33 @@
       await new Promise(resolve=>setTimeout(resolve,100));
       if(form.elements.request.value!==prior)throw Error('取消后写回输入');
     }finally{window.fetch=rawFetch;}
+    const textField=form.elements.request, jump=form.querySelector('[data-prediction-fields]');
+    const selection=()=>textField.value.slice(textField.selectionStart,textField.selectionEnd);
+    jump.value='context.facts';jump.dispatchEvent(new Event('change',{bubbles:true}));
+    if(document.activeElement!==textField || JSON.stringify(JSON.parse(selection()))!==JSON.stringify(edited.context.facts))
+      throw Error('未跳到当前事实列表');
+    state.locations=[];
+    for(const [path,value] of [['context.facts.0.value',false],['chart_data.series.forecast.points.1.at','bad-time'],
+      ['prediction.confidence',-1]]){
+      const rejected=structuredClone(edited), keys=path.split('.'), leaf=keys.pop();
+      keys.reduce((row,key)=>row[key],rejected)[leaf]=value;
+      set(textField,JSON.stringify(rejected,null,2));
+      if(textField.hasAttribute('aria-invalid'))throw Error('新输入保留上一次诊断');
+      const raw=textField.value;
+      form.requestSubmit();
+      await wait(()=>textField.dataset.errorPath===path,'字段定位不准确 '+path);
+      if(textField.value!==raw || document.activeElement!==textField || selection()!==JSON.stringify(value) ||
+        !$(textField.getAttribute('aria-errormessage'))?.textContent.includes(path) ||
+        document.querySelector('[data-prediction-basis][open]'))throw Error('错误值未选中或输入已改变 '+path);
+      if(path.startsWith('chart_data.')){
+        const line=parseFloat(getComputedStyle(textField).lineHeight);
+        const bottom=raw.slice(0,textField.selectionStart).split('\n').length*line;
+        if(!Number.isFinite(bottom) || textField.scrollTop>=bottom || textField.scrollTop+textField.clientHeight<bottom)
+          throw Error('选中值不在输入区可视范围');
+        await shot('point-error');
+      }
+      state.locations.push(path);
+    }
     const bad=structuredClone(edited);
     bad.evaluation_definition.unit='USD';
     set(form.elements.request,JSON.stringify(bad));

@@ -3140,7 +3140,7 @@ window.DesktopWorkbench = (() => {
     };
     document.body.append(dialog);dialog.showModal();inputs.loadFiles();
   }
-  function predictionSources(form,scope,current) {
+  function predictionSources(form,scope,current,navigation) {
     const {request,reviewNotify,reviewTo}=form.elements;
     const status=form.querySelector('[role=status]');
     const panel=document.createElement('section');
@@ -3154,7 +3154,7 @@ window.DesktopWorkbench = (() => {
         <p class="hint">预测周期由 prediction.horizon 指定。chart_data.series 中的 observed 是观测值，backtest 是历史预测，forecast 是本轮预测。仅比较同一时点的可比值。</p>
         <p class="hint">提供 evaluation_definition 时会归档预测。请核对目标时间 target_at、时区 timezone、指标 metric、单位 unit、平盘阈值 flat_tolerance 和含来源的基准 reference。缺少实测数据时不计算准确率。</p>
       </details>`;
-    request.closest('label').before(panel);
+    navigation.anchor.before(panel);
     const select=panel.querySelector('select'),load=panel.querySelector('button'),file=panel.querySelector('input');
     const summary=panel.querySelector('.basis-summary');
     const updateSummary=()=>PredictionCalendar.summarize(summary,request.value);
@@ -3169,6 +3169,7 @@ window.DesktopWorkbench = (() => {
       for(const key of ['notify','recipient','recipients','conversation_id','workflow','tools','model_id','knowledge_to_model'])delete next[key];
       if(reviewNotify){reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();}
       request.value=JSON.stringify(next,null,2);
+      navigation.reset();
       updateSummary();
       status.textContent=(next.prediction.synthetic?'合成数据 · ':'')+'已载入预测。请核对资料并重新确认本轮授权。';
       request.focus();
@@ -3237,7 +3238,8 @@ window.DesktopWorkbench = (() => {
     dialog.querySelector('[data-close]').onclick=()=>dialog.close();
     dialog.onclose=()=>dialog.remove();
     const ownsCanvas=()=>AnalysisMode.current(scope) && graph===snapshot.source && definition===snapshot.definition && canvasVisible();
-    const replaceInput=predictionSources(form,scope,ownsCanvas);
+    const navigation=WorkflowPrediction.inputNavigation(form,field);
+    const replaceInput=predictionSources(form,scope,ownsCanvas,navigation);
     let signature, key, newConversation;
     form.onsubmit=async event=>{
       event.preventDefault();
@@ -3284,9 +3286,12 @@ window.DesktopWorkbench = (() => {
       } catch(error) {
         if (!dialog.open || !ownsCanvas() || field.value!==submitted) return;
         status.textContent=error instanceof SyntaxError ? '预测输入 JSON 无法解析，请检查格式' : error.message;
-        if (error.field && !document.querySelector('[data-prediction-basis][open]')) {
-          try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
-          catch { field.focus(); }
+        if(error.field && !document.querySelector('[data-prediction-basis][open]')){
+          status.textContent='';
+          if(/^(prediction\.horizon\.(unit|value)|evaluation_definition\..+)$/.test(error.field)){
+            try { PredictionBasis(field,replaceInput,ownsCanvas,scope,error); }
+            catch { navigation.show(error); }
+          }else navigation.show(error);
         } else if (run && !error.field) explainError(error);
       } finally { submit.disabled=false; }
     };
