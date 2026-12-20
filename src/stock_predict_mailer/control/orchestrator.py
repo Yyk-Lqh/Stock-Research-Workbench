@@ -841,10 +841,9 @@ class Orchestrator:
                     record(binding, "failed", code=exc.code)
                     break
                 facts = [*facts, *incoming]
-                if extra and series and extra["unit"] == series["unit"]:
-                    series = {**series, "series": {**extra["series"], **series["series"]}}
-                else:
-                    series = series or extra
+                series, usage = workflow_tools.merge_series(series, extra)
+                if usage:
+                    details["series_use"] = usage
                 dates = sorted(point["at"] for s in (extra or {}).get("series", {}).values() for point in s["points"])
                 record(binding, "returned" if incoming or dates else "empty",
                        source="、".join(sorted(sources))[:240] or (selected[binding]["source"] if selected is not None else ""),
@@ -945,7 +944,7 @@ class Orchestrator:
 
     async def analyze(self, tid, request, settings, budget, progress):
         from .workflow_runtime import summary
-        from .workflow_tools import forecast_receipt, material_summary
+        from .workflow_tools import chart_receipt, forecast_receipt, material_summary, report_summary
 
         p, c = request["prediction"], request["context"]
         forecast = None
@@ -1210,7 +1209,8 @@ class Orchestrator:
             if figures:
                 analysis["charts"] = figures
             for chart in figures:
-                progress.emit("chart", step="charts", label=chart["title"] + "已生成", svg=chart_svg(chart), caption=chart["caption"])
+                progress.emit("chart", step="charts", label=chart["title"] + "已生成", svg=chart_svg(chart),
+                              caption=chart["caption"], figure=chart_receipt(chart))
             if chart_notes:
                 progress.emit("adjustment", step="charts", label=" ".join(chart_notes))
         progress.emit("node_result", step="charts", label="图表输出摘要", status="completed", reason=None if figures else "暂无可绘制的序列",
@@ -1253,7 +1253,7 @@ class Orchestrator:
             save_report(self.store.root, analysis, receipt=report_receipt)
             if cid:
                 self.memory.checkpoint(owner, cid, completed_step="report", analysis_id=analysis["analysis_id"])
-        progress.emit("report", step="report", label="分析报告已保存", report_sha256=report_receipt["report_sha256"],
+        progress.emit("report", step="report", label="分析报告已保存", **report_summary(analysis, report_receipt),
                       preview={"inferences": analysis["inferences"], "risks": analysis["risks"], "limitations": analysis["limitations"]})
         mail = None
         if request["notify"]:

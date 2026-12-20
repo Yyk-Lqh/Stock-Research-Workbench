@@ -89,11 +89,21 @@ class PredictionRendererTests(unittest.TestCase):
                   for part in mail.walk() if part.get_content_type() == "image/png"}
         self.assertEqual(len(images), 2)
         previews = [e for e in events if e["kind"] == "chart"]
+        receipt, = [e["summary"] for e in events if e["kind"] == "node_result" and e["step"] == "publish"]
+        self.assertEqual((receipt["report_bytes"], receipt["report_sha256"]), (len(original), digest(original)))
+        self.assertEqual(receipt["sections"], {k: len(analysis[k]) for k in
+                                              ("facts", "inferences", "risks", "limitations", "recommendations", "charts")})
+        self.assertNotIn("report_path", receipt)
         self.assertEqual([(e["step"], e["tool"]) for e in events if e["kind"] == "plugin" and e["status"] == "completed"],
                          [("plot", chart), ("plot", chart), ("publish", report)])
         for index, (figure, event) in enumerate(zip(charts, previews, strict=True)):
             self.assertEqual((figure["renderer"], figure["unit"], event["step"]), (chart, "CNY", "plot"))
             self.assertEqual(event["caption"], figure["caption"])
+            self.assertEqual((event["figure"]["renderer"], event["figure"]["unit"]), (chart, "CNY"))
+            self.assertEqual(event["figure"]["series"], {
+                kind: {"source": row["source"], "points": len(row["points"]),
+                       "first_at": row["points"][0]["at"], "last_at": row["points"][-1]["at"]}
+                for kind, row in figure["series"].items()})
             self.assertIn(event["svg"], page)
             self.assertIn(figure["caption"], body)
             cid = f"chart-{index}@stock-predict-mailer.local"
@@ -376,6 +386,29 @@ class PredictionRendererTests(unittest.TestCase):
             delivery.assert_not_called()
         self.assertEqual(self.read(f"{BASE}/{flow['id']}/runs").json()["items"], [])
         self.assertFalse((self.store.root / "analysis").exists())
+
+    def test_returned_points_distinguish_new_series_preserved_input_and_different_units(self):
+        self.system_request()
+        graph = path(node("collect", "retrieval", binding=self.binding), node("writer", "analysis"), node("plot", "chart"),
+                     node("publish", "report"))
+        flow = self.save("上下文合并", graph, inputs={"prediction": True, "chart_data": True})
+        received = self.context["chart_data"]["series"]
+        initial = deepcopy(received["observed"])
+        initial["source"] = "本轮输入优先"
+        initial["points"][0]["value"] = 0
+        for unit in ("CNY", "USD"):
+            with self.subTest(unit=unit), patch.object(self.engine.mcp, "call", return_value=deepcopy(self.context)):
+                task = self.run_flow(flow, "核对已有序列", prediction=self.p,
+                                     chart_data={"unit": unit, "series": {"observed": initial}})
+                result = completed(task)
+                event, = [e for e in self.events(task) if e["kind"] == "tool" and e["status"] == "completed"]
+                self.assertEqual(event["series_use"], {
+                    name: {"points": len(row["points"]), "status": "unit_mismatch" if unit == "USD" else
+                           "kept_input" if name == "observed" else "added"} for name, row in received.items()})
+                trend = result["analysis"]["charts"][0]
+                self.assertEqual(trend["series"]["observed"], initial)
+                self.assertEqual("forecast" in trend["series"], unit == "CNY")
+                self.assertEqual(result["analysis"]["facts"], self.context["facts"])
 
     def test_context_timeout_retries_only_within_policy_and_never_invents_facts(self):
         self.system_request()

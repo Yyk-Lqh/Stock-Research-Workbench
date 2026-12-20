@@ -169,7 +169,10 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         for chart in figures:
             with progress.plugin(key, "chart", chart.get("renderer", "chart_line")):
                 svg = chart_svg(chart)
-            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=svg, caption=chart["caption"])
+            progress.emit("chart", step=key, label=chart["title"] + "已生成", svg=svg,
+                          caption=chart["caption"], figure=workflow_tools.chart_receipt(chart))
+        if notes:
+            progress.emit("adjustment", step=key, label=" ".join(notes))
         state["analysis"] = analysis
     elif kind == "report":
         analysis = deepcopy(state["analysis"])
@@ -315,6 +318,8 @@ def _join(upstream, alternatives, kind):
 
 
 def _node_summary(kind, state):
+    if kind == "report" and state.get("report"):
+        return {**summary(state), **workflow_tools.report_summary(state["analysis"], state.get("report_receipt", {}))}
     if kind == "delivery":
         return {**summary(state), **workflow_delivery.summary(state.get("mail"))}
     if kind in ("input", "validation"):

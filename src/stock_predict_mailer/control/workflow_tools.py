@@ -33,6 +33,35 @@ def material_summary(state):
     }
 
 
+def merge_series(current, extra):
+    """Keep an input series intact. Count returned and actually adopted points separately."""
+    if not extra:
+        return current, {}
+    existing = (current or {}).get("series", {})
+    compatible = not current or current["unit"] == extra["unit"]
+    usage = {}
+    for name, row in extra["series"].items():
+        reason = "unit_mismatch" if not compatible else "kept_input" if name in existing else "added"
+        usage[name] = {"points": len(row["points"]), "status": reason}
+    if not current or not compatible:
+        return current or extra, usage
+    return {**current, "series": {**extra["series"], **existing}}, usage
+
+
+def chart_receipt(chart):
+    return {"title": chart["title"], "unit": chart["unit"], "renderer": chart.get("renderer", "chart_line"),
+            "series": {kind: {"source": row["source"], "points": len(row["points"]),
+                              "first_at": row["points"][0]["at"], "last_at": row["points"][-1]["at"]}
+                       for kind, row in chart["series"].items()}}
+
+
+def report_summary(analysis, receipt):
+    return {"analysis_id": analysis["analysis_id"], "report_renderer": analysis.get("report_renderer", "report_html"),
+            "sections": {key: len(analysis.get(key, [])) for key in
+                         ("facts", "inferences", "risks", "limitations", "recommendations", "charts")},
+            **{k: receipt[k] for k in ("report_bytes", "report_text_bytes", "report_sha256") if k in receipt}}
+
+
 def forecast_receipt(forecast):
     record = forecast["record"]
     definition = record["definition"]
