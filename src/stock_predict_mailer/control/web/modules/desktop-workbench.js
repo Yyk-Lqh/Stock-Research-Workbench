@@ -553,14 +553,14 @@ window.DesktopWorkbench = (() => {
     history=[...history.slice(-19),snapshot];redoHistory=[];graph=updated;
     dirty=true;persistDraft();setMessage(announcement);renderCanvas();renderInspector();updateSaveState();
   }
-  function selectNode(id, moveFocus = false) {
+  function selectNode(id, moveFocus = false, {preserveViewport=false}={}) {
     if (!nodeById(id)) return;
     canvasUI?.deselect();
     selected = id;
     if(moveFocus) showCanvasPanel('inspector',true);
     renderCanvas();renderInspector();persistUI();
     if (moveFocus) {
-      keepCardVisible(id);
+      if(!preserveViewport)keepCardVisible(id);
       nodeElement(id)?.focus({preventScroll:true});
     }
     if (inspectorOpen && inspectorTab==='runtime' && !showingRun()) loadLastRun();
@@ -976,7 +976,8 @@ window.DesktopWorkbench = (() => {
       setMessage('复制位置超出画布范围，请移动到画布中间。');return;
     }
     selected=copy.id;commit({...graph,nodes:[...graph.nodes,copy]},'节点已复制，请连接输入和输出');
-    selectNode(copy.id,true);
+    // Explicit paste targets are world coordinates under the pointer. Keep that anchor.
+    selectNode(copy.id,true,{preserveViewport:!!position});
   }
   function replaceNode(origin, kind) {
     const old=nodeById(origin.id);
