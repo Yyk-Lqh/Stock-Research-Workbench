@@ -147,5 +147,29 @@ window.WorkflowNodeUpgrade = (() => {
     return {...config,body:upgraded,...(output && !Array.isArray(output.data.config?.fields) && upgraded!==body?{result_field:'result'}:{})};
   }
 
-  return {graph, upgradeBody, rewriteReferences, asModelClass, needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
+  function editorGraph(item, value=item.graph) {
+    const records=item.legacy_nodes;
+    if(!records)return value;
+    return {...value,nodes:value.nodes.map(node=>{
+      if(!Object.hasOwn(records,node.id))return node;
+      const data={...node.data};
+      for(const field of ['legacy','modelVersion']){
+        if(Object.hasOwn(records[node.id],field))data[field]=structuredClone(records[node.id][field]);
+      }
+      return {...node,data};
+    })};
+  }
+
+  function legacyChoices(graph,catalog) {
+    const variable=nodeUI().isVariable(graph);
+    const hasEntry=graph.nodes.some(item=>item.data.type==='input');
+    const manual=nodeUI().entryKind(nodeUI().startConfig(graph))==='manual';
+    return nodeUI().groups.flatMap(([, ,group])=>group.map(([kind])=>kind)).filter(kind=>{
+      if(!Object.hasOwn(catalog || {},kind) || kind==='input' && hasEntry || kind==='answer' && !manual)return false;
+      return variable?Boolean(catalog[kind].variables):!nodeUI().variableTypes.includes(kind);
+    });
+  }
+
+  return {graph, upgradeBody, rewriteReferences, asModelClass, editorGraph, legacyChoices,
+    needsUpgrade:value=>JSON.stringify(graph(value))!==JSON.stringify(value)};
 })();

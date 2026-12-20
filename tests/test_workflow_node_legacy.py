@@ -100,6 +100,10 @@ class LegacyNodeTests(unittest.TestCase):
                 self.assertEqual([r["revision"] for r in self.read(route + "/revisions")["items"]],
                                  [repaired["revision"], flow["revision"]])
                 new_graph = repaired["graph"]
+                self.assertEqual(repaired["legacy_nodes"], {"bridge": {
+                    k: bridge["data"][k] for k in ("legacy", "modelVersion") if k in bridge["data"]}})
+                self.assertNotIn("legacy", new_graph["nodes"][1]["data"])
+                self.assertNotIn("modelVersion", new_graph["nodes"][1]["data"])
                 self.assertEqual(new_graph["nodes"][1]["position"], bridge["position"])
                 self.assertEqual(new_graph["nodes"][-1]["data"]["config"]["source"], "bridge.value")
                 # Publication canonicalizes transient canvas IDs, preserving endpoints, ports and conditions.
@@ -107,8 +111,40 @@ class LegacyNodeTests(unittest.TestCase):
                 task = self.run_flow(repaired, "复核", count=0)
                 self.assertEqual(self.result(task), "复核 / 0 / 30")
                 self.assertEqual(task["metadata"]["workflow"]["graph"], new_graph)
+                self.assertNotIn("旧条件", str((task, self.events(task))))
                 self.assertEqual([row["id"] for row in self.read(route + "/runs")["items"]], [task["id"]])
                 self.assertEqual(self.read(f"{route}/revisions/{flow['revision']}/runs")["items"], [])
+
+    def test_editor_records_survive_card_edits_and_restore_without_changing_execution(self):
+        self.access()
+        graph = diagram("trained")
+        data = graph["nodes"][1]["data"]
+        data.update(type="template", config={"template": "{{entry.count}}"})
+        flow = self.save("旧卡替换", graph)
+        url = f"{BASE}/{flow['id']}"
+        archive = flow["legacy_nodes"]
+        self.assertEqual(archive["bridge"]["modelVersion"], "trained-fixture")
+        self.assertEqual(archive["bridge"]["legacy"], data["legacy"])
+        self.assertEqual(self.listed(flow)["legacy_nodes"], archive)
+        change = self.revise({**flow, "name": "卡片改名"}, flow["graph"]).raise_for_status().json()
+        self.assertEqual(change["legacy_nodes"], archive)
+        self.assertEqual(change["graph_version"], flow["graph_version"])
+        self.assertNotEqual(change["revision"], flow["revision"])
+        data["legacy"]["condition"] = "另存版本"
+        newer = self.revise(change, graph).raise_for_status().json()
+        self.assertNotEqual(newer["legacy_nodes"], archive)
+        self.assertEqual(newer["graph_version"], flow["graph_version"])
+        self.assertEqual(newer["graph"], flow["graph"])
+        source = f"{url}/revisions/{flow['revision']}"
+        restored = self.client.post(source + "/restore", headers=MODE, json={
+            "base_revision": newer["revision"]}).raise_for_status().json()
+        self.assertEqual(self.read(source), flow)
+        self.assertEqual(restored["legacy_nodes"], archive)
+        self.assertEqual(restored["graph_version"], flow["graph_version"])
+        self.assertNotIn("legacy_nodes", self.run_flow(restored, "旧卡", count=1)["metadata"]["workflow"])
+        fresh = deepcopy(flow["graph"])
+        fresh["nodes"][1]["data"]["label"] = "同 ID 新卡"
+        self.assertNotIn("legacy_nodes", self.revise(restored, fresh).raise_for_status().json())
 
     def test_legacy_credentials_never_enter_draft_or_revision_history(self):
         self.access()

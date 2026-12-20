@@ -122,8 +122,9 @@ window.DesktopWorkbench = (() => {
   function restoreCanvas() {
     clearTimeout(lastRunTimer);lastRun=null;++lastRunRequest;++recordRequest;
     canvasPan = defaultCanvasPan(); canvasZoom = .72; hasViewport = false;
-    savedGraph = definition ? normalizeGraph({...CanvasUI.templateLayout(definition), mode:definition.mode}, {historical:true}) :
-      blankCanvas ? {version:2,mode:'custom',nodes:[],edges:[]} : defaultGraph();
+    savedGraph = definition ? normalizeGraph({
+      ...window.WorkflowNodeUpgrade.editorGraph(definition,CanvasUI.templateLayout(definition)),mode:definition.mode
+    },{historical:true}) : blankCanvas ? {version:2,mode:'custom',nodes:[],edges:[]} : defaultGraph();
     graph = editableGraph(savedGraph); nodeDrafts.clear();setDraftWarning('');
     for(const [key,value] of definition?.draft_edits || [])nodeDrafts.set(key,value);
     history = []; redoHistory = []; dirty = false;
@@ -957,7 +958,8 @@ window.DesktopWorkbench = (() => {
     if (blankCanvas && !definition) {
       for (const key of ['workflow','workflow-draft','workflow-ui','canvas-pan','canvas-zoom']) write(canvasKey(key),null);
     }
-    definition = value;blankCanvas=false;savedGraph = normalizeGraph({...value.graph,mode:value.mode});
+    definition = value;blankCanvas=false;
+    savedGraph = normalizeGraph({...window.WorkflowNodeUpgrade.editorGraph(value),mode:value.mode});
     if(!changed)graph = clone(savedGraph);
     write('canvas-definition', value);
     write('canvas-blank', false);
@@ -1018,11 +1020,16 @@ window.DesktopWorkbench = (() => {
     if(kind==='input' && graph.nodes.some(node=>node.data.type==='input')) {
       setMessage('每条手动流程只使用一个用户输入节点。');return;
     }
+    const legacy=retiredType(old.data.type);
+    if(legacy && !window.WorkflowNodeUpgrade.legacyChoices(graph,workflowCatalog?.nodes).includes(kind)){
+      setMessage('请按当前流程选择可用的替换节点。');return;
+    }
     const variables=NodeUI.isVariable(graph) || kind==='input' && variableDraft();
     const config=variables?NodeUI.defaults(kind):{};
     const shared=variables?Object.keys(config).concat(kind==='llm'?['model']:[]):
       ({analysis:['model','tools','instruction'],merge:['model'],retrieval:['binding']}[kind] || []);
-    for(const field of shared)if(field!=='cases' && Object.hasOwn(old.data.config,field))config[field]=old.data.config[field];
+    // A retired card has no compatible parameter contract, even for an identical key.
+    if(!legacy)for(const field of shared)if(field!=='cases' && Object.hasOwn(old.data.config,field))config[field]=old.data.config[field];
     const missing=[];
     if(variables && config.source) {
       const actual=NodeUI.upstream(graph,old.id).find(item=>item.ref===config.source)?.type;
@@ -1031,8 +1038,16 @@ window.DesktopWorkbench = (() => {
         missing.push('需要重新绑定来源 '+config.source);config.source='';
       }
     }
-    const next={...old,data:{type:kind,label:old.data.label===nodeTypeLabel(old.data.type)?nodeTypeLabel(kind):old.data.label,
-      detail:old.data.detail,enabled:true,failurePolicy:'stop',config}};
+    const label=origin.change?.label || (old.data.label===nodeTypeLabel(old.data.type)?nodeTypeLabel(kind):old.data.label);
+    const next={...old,data:{type:kind,label,detail:origin.change?.detail ?? old.data.detail,
+      enabled:legacy?old.data.enabled!==false:true,failurePolicy:'stop',config}};
+    if(legacy){
+      const prior=legacyData(old.data.legacy || old.data);
+      const original=prior && typeof prior==='object' && !Array.isArray(prior)?prior:{previous:prior};
+      next.data.legacy={...original,type:old.data.type,
+        ...(old.data.modelVersion?{modelVersion:old.data.modelVersion}:{}),
+        config:original.config ?? legacyData(old.data.config)};
+    }else if(old.data.legacy)next.data.legacy=old.data.legacy;
     const outputs=NodeUI.outputs(next,variables), previousOutputs=NodeUI.outputs(old,variables);
     const removed=graph.edges.filter(edge=>{
       if(edge.source!==old.id && edge.target!==old.id)return false;
@@ -1052,9 +1067,12 @@ window.DesktopWorkbench = (() => {
     });
     const details=[...missing,...removed.map(edge=>`移除连线 ${nodeById(edge.source)?.data.label} · ${edge.output || 'value'} → ${nodeById(edge.target)?.data.label} · ${edge.input || 'value'}`),
       ...references.map(ref=>'需重新绑定 '+ref)];
-    const fields=Object.keys(old.data.config).filter(field=>field==='cases' || !Object.hasOwn(config,field));
-    if(fields.length)details.push('无法迁移的配置：'+fields.join('、'));
-    if(nodeDrafts.has(old.id))details.push('未保存的节点表单将暂存到撤销记录。');
+    if(legacy)details.unshift('原类型 '+old.data.type+' 的参数仅保留在旧版配置中。替换后请重新配置并核对上下游。');
+    else {
+      const fields=Object.keys(old.data.config).filter(field=>field==='cases' || !Object.hasOwn(config,field));
+      if(fields.length)details.push('无法迁移的配置：'+fields.join('、'));
+    }
+    if(!origin.change && nodeDrafts.has(old.id))details.push('未保存的节点表单将暂存到撤销记录。');
     if(details.length && !confirm(`将 ${old.data.label} 更改为 ${nodeTypeLabel(kind)}？\n\n${details.join('\n')}`))return;
     closeNodePicker();selected=old.id;selectedEdge=null;
     commit(nextGraph,`已更改为 ${nodeTypeLabel(kind)}，可撤销`,old.id);
@@ -2357,6 +2375,50 @@ window.DesktopWorkbench = (() => {
     }
   }
 
+  function legacyInfo(host,node){
+    const previous=text(host,'details','','workflow-connect-manual');
+    previous.dataset.legacyInfo='';
+    text(previous,'summary','旧版配置');
+    const {legacy,modelVersion}=node.data;
+    previous.append(terms([['模型版本',modelVersion ?? legacy?.modelVersion],['原配置',legacy]]));
+  }
+  function legacyEditor(host,node) {
+    const current=node.data, edit=nodeDrafts.get(node.id);
+    const form=editForm(host,node), section=nodeSection(form,'兼容信息');
+    form.elements.label.value=edit?.label ?? current.label;
+    text(section,'p','此旧卡没有可用执行器。请核对旧版配置，手动选择节点类型，再配置新节点。旧步骤标识仅用于回看。','hint');
+    section.append(terms([['原类型',current.type],['节点标识',node.id],
+      ['模型版本',current.modelVersion],['原条件',current.legacy?.condition]]));
+    legacyInfo(section,node);
+    const label=text(form,'label','节点类型'), picker=text(label,'select','');
+    picker.name='type';
+    picker.add(new Option('保留当前旧卡 · '+current.type,current.type));
+    const choices=()=>window.WorkflowNodeUpgrade.legacyChoices(graph,workflowCatalog?.nodes);
+    for(const kind of choices())picker.add(new Option(nodeTypeLabel(kind),kind));
+    if(edit?.type && choices().includes(edit.type))picker.value=edit.type;
+    const hint=text(form,'p','','hint');
+    const feedback=editorActions(form);
+    const fields=()=>({label:form.elements.label.value,detail:form.elements.detail.value,type:picker.value});
+    const update=()=>{
+      hint.textContent=picker.value===current.type?'保留为草稿，可稍后处理。':
+        '保留节点 ID、位置和兼容连线。原参数仅供核对，请按新类型重新配置。';
+      form.querySelector('[type=submit]').textContent=picker.value===current.type?'保存节点':'检查并替换';
+    };
+    form.oninput=()=>{update();rememberEditor(node,fields());};
+    update();
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if(showingRun() || node!==nodeById(selected) || !form.isConnected)return;
+      const change=fields();
+      change.label=change.label.trim();change.detail=change.detail.trim();
+      if(!change.label){feedback.textContent='请填写节点名称。';form.elements.label.focus();return;}
+      if(change.type===current.type){
+        const next={...node,data:{...current,...change}};
+        commit({nodes:graph.nodes.map(item=>item===node?next:item)},'已保留旧卡，尚不可运行',node.id);
+      }else if(choices().includes(change.type))replaceNode({id:node.id,graph,change},change.type);
+      else feedback.textContent='此类型不适用于当前流程，请重新选择。';
+    };
+  }
   function nodeEditor(host,node) {
     const kind=node.data.type, panel=Object.hasOwn(PREDICTION_PANELS,kind)?PREDICTION_PANELS[kind]:null;
     const spec=workflowCatalog?.nodes[kind];
@@ -2486,17 +2548,6 @@ window.DesktopWorkbench = (() => {
       ['输入',PREDICTION_PORTS[spec.input]],['输出',PREDICTION_PORTS[spec.output]],
     ]));
     else if(spec?.output)nodeSection(host,'输出变量').append(terms([['数据类型',spec.output]]));
-    if(node.data.legacy || node.data.modelVersion){
-      const previous=document.createElement('details'), summary=document.createElement('summary');
-      summary.textContent='旧版配置';previous.append(summary,terms([['模型版本',node.data.modelVersion],['原配置',node.data.legacy]]));
-      const compatibility=nodeSection(host,'兼容信息');
-      if(retiredType(node.data.type)){
-        const hint=document.createElement('p');hint.className='hint';
-        hint.textContent='此旧卡没有可用执行器。请核对原配置后手动选择节点类型，重新确认输入和连线。旧步骤标识仅用于回看。';
-        compatibility.append(hint);
-      }
-      compatibility.append(previous);
-    }
   }
 
   let inspectedGraph, inspectedCatalog, inspectedSurface, inspectedSettings, inspectedModel, inspectedRecord, runtimeStamp;
@@ -2577,12 +2628,15 @@ window.DesktopWorkbench = (() => {
         const editableVariables=variables && (spec?.variables ??
           (NodeUI.variableTypes.includes(kind) || ['input','analysis','knowledge','tool'].includes(kind)));
         if(!classifier && !logic && !knowledge && !review)nodeSection(config,'').id='workflow-node-issues';
-        if(!spec && workflowCatalog)text(config,'p','此类型保留在草稿中。执行时需要更换为已支持的节点类型。','hint');
         if(needsVariables)text(config,'p','此类型保留在草稿中。请在通用变量流程中配置和运行，或替换为预测分析节点。','hint');
         if(blocked && spec && !needsVariables)text(config,'p',blocked,'hint').dataset.debugReason='';
-        if(editableVariables) variableEditor(config,node);
-        else if(agent)forecastAgentEditor(config,node);
-        else nodeEditor(config,node);
+        if(retiredType(kind))legacyEditor(config,node);
+        else {
+          if(editableVariables)variableEditor(config,node);
+          else if(agent)forecastAgentEditor(config,node);
+          else nodeEditor(config,node);
+          if(node.data.legacy || node.data.modelVersion)legacyInfo(config,node);
+        }
         if(node.data.type==='input' && (entry!=='manual' || definition?.mode==='custom' && !definition.builtin)) {
           const controls=nodeSection(config,'触发管理');
           for(const kind of ['schedule','webhook','integration'])if(entry===kind || definition?.mode==='custom') {

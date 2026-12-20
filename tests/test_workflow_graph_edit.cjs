@@ -42,6 +42,42 @@ const start=node('start','input',{fields:[{name:'value',type:'number'},{name:'sy
 }
 const end=node('end','output',{format:'json',fields:[{name:'ticker',type:'text',required:true},{name:'score',type:'number'}]},501);
 const old={id:'a',source:'start',target:'end',output:'value',input:'ticker'};
+{
+  const types=ui.groups.flatMap(([, ,group])=>group.map(([key])=>key));
+  const both=['input','knowledge','analysis','delivery','tool'];
+  const registry=Object.fromEntries(types.map(key=>[key,{variables:both.includes(key)||ui.variableTypes.includes(key)}]));
+  registry.retired={variables:true};
+  const choices=(entry,options=registry)=>Array.from(window.WorkflowNodeUpgrade.legacyChoices(
+    {nodes:[entry,node('custom','custom',{})],edges:[]},options));
+  const variable=choices(start), prediction=choices(node('entry','input',{}));
+  assert.equal(variable.length,24);assert.equal(prediction.length,11);
+  assert.deepEqual(variable.filter(key=>prediction.includes(key)).sort(),both.slice(1).sort());
+  assert.ok(variable.includes('trained_prediction')&&variable.includes('template')&&!variable.includes('forecast'));
+  assert.ok(prediction.includes('validation')&&!prediction.includes('trained_prediction'));
+  assert.ok(!variable.includes('input')&&!prediction.includes('input')&&!variable.includes('retired'));
+  for(const trigger of ['webhook','schedule','integration']){
+    const automated=choices(node('entry','input',{fields:[],[trigger]:{}}));
+    assert.ok(!automated.includes('answer'));
+    assert.deepEqual(automated,variable.filter(key=>key!=='answer'));
+  }
+  assert.deepEqual(choices(start,null),[]);
+  assert.deepEqual(choices(start,Object.create(registry)),[]);
+}
+{
+  const {editorGraph}=window.WorkflowNodeUpgrade;
+  const graph={nodes:[start,node('prior','template',{template:'safe'})],edges:[]};
+  const prior={legacy:{type:'trained',config:{lookback:0}},modelVersion:'old',type:'model',config:{model:'blocked'}};
+  const item={graph,legacy_nodes:{prior,removed:prior}};
+  const snapshot=JSON.stringify(item);
+  const result=editorGraph(item);
+  assert.equal(result.nodes.length,2);
+  const data=result.nodes[1].data;
+  assert.equal(data.type,'template');assert.equal(data.config.template,'safe');
+  assert.equal(data.modelVersion,'old');assert.equal(data.legacy.config.lookback,0);
+  data.legacy.config.lookback=10;
+  assert.equal(JSON.stringify(item),snapshot);
+  assert.equal(editorGraph({graph}),graph);
+}
 assert.equal(ui.edgeField(start,old),'message');
 assert.equal(edit.wireField(start,'value','score'),'value');
 assert.equal(edit.wireField(start,'value','ticker',old),undefined);

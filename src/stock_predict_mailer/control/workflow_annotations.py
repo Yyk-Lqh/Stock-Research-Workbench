@@ -6,6 +6,15 @@ import re
 from ..agent_service.contracts import ServiceError
 
 
+def editor_graph(flow):
+    """Reattach editor-only records by stable node ID without mutating the frozen graph."""
+    graph, records = flow["graph"], flow.get("legacy_nodes")
+    if not records:
+        return graph
+    nodes = [{**node, "data": {**node["data"], **records.get(node["id"], {})}} for node in graph["nodes"]]
+    return {**graph, "nodes": nodes}
+
+
 def canvas_details(graph):
     if "canvas" not in graph:
         return {}
