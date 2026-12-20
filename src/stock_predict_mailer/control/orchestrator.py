@@ -920,24 +920,17 @@ class Orchestrator:
         return response
 
     @staticmethod
-    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None, step="report"):
-        conflicts = []
+    def integrate_analysis(p, c, forecast, results, notes, progress, *, review=None, workflow_review=None, step="report"):
         analysis = AnalysisAgent().analyze(p, c, forecast_record=forecast["record"] if forecast else None)
+        # Only system roles are part of the validated agent_review report schema.
+        # Standalone and graph nodes use the same decisions with their own IDs.
         if review:
             analysis["agent_review"] = review
-            conflicts = list(agent_review.conflicts(review))
-            accepted = {item["code"] for item in review["checks"] if item["status"] == "included"}
-            if agent_review.INSUFFICIENT_NOTE not in notes and any(item["status"] == "limited" for item in review["checks"]):
-                notes.append(agent_review.INSUFFICIENT_NOTE)
-        else:
-            expected = "MODEL_" + p["direction"].upper() if "direction" in p else None
-            accepted = set()
-            for result in results:
-                for code in result["conclusions"]:
-                    if code.startswith("MODEL_") and code != expected:
-                        conflicts.append({"role": result["role"], "code": code, "reason": "与上游预测方向冲突"})
-                    else:
-                        accepted.add(code)
+        decisions = review or workflow_review or agent_review.workflow_review(p, {item["role"]: item for item in results})
+        conflicts = list(agent_review.conflicts(decisions, main_only=not review))
+        accepted = {item["code"] for item in decisions["checks"] if item["status"] == "included"}
+        if agent_review.INSUFFICIENT_NOTE not in notes and any(item["status"] == "limited" for item in decisions["checks"]):
+            notes.append(agent_review.INSUFFICIENT_NOTE)
         if conflicts:
             note = "RESULT_CONFLICT：已排除与上游方向冲突或未引用原预测的角色方向结论。"
             if note not in notes:

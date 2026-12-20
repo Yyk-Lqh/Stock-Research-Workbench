@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from copy import deepcopy
 
+from ..agent_service import agent_review
 from ..agent_service.analysis import identity, validate_analysis
 from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
@@ -194,7 +195,8 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
     # After all collection, including when the history check allowed skipping.
     if request.get("evaluation_definition") or _historical(spec):
         workflow_tools.check_forecast_facts(state)
-    notes, results = list(state["notes"]), list(state.get("results", []))
+    notes, outcomes = list(state["notes"]), dict(state.get("outcomes", {}))
+    results = [item for item in outcomes.values() if "error" not in item]
     kind, config = data["type"], data["config"]
     use_strategy = kind == "analysis" and workflow_agent.prediction_model(config)
     main_data = {"prediction": p, "facts": facts, "goal": request["goal"], "user_constraints": request["constraints"],
@@ -214,6 +216,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
             if model:
                 settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
             result = await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key)
+        outcomes[key] = result
         results.append(result)
         if kind == "analysis":
             progress.emit("agent_evidence", step=key, evidence_ids=result.get("evidence_ids", []))
@@ -226,9 +229,13 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         notes.append(exc.code + "：已使用通过校验的分析依据。")
         state["degraded"] = True
         state["error_code"] = exc.code
+        outcomes[key] = {"error": exc.code}
+    review = agent_review.workflow_review(p, outcomes)
+    if kind == "merge":
+        progress.emit("workflow_merge", step=key, **review)
     analysis, conflicts = engine.integrate_analysis(p, _context(p, facts), state.get("forecast"), results, notes,
-                                                     progress, step=key)
-    if conflicts:
+                                                     progress, step=key, workflow_review=review)
+    if conflicts or any(item["status"] == "limited" for item in review["checks"]):
         state["degraded"] = True
     if request.get("_prediction_run"):
         analysis["prediction_run"] = request["_prediction_run"]
@@ -246,7 +253,7 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
         analysis["knowledge_evidence"] = {**workflow_tools.knowledge_context(state["knowledge"], evidence),
                                           "used_ids": sorted({eid for result in results for eid in result["evidence_ids"]}
                                                              & {item["citation_id"] for item in evidence})}
-    state.update(analysis=analysis, conflicts=conflicts, results=results, notes=notes)
+    state.update(analysis=analysis, conflicts=conflicts, outcomes=outcomes, notes=notes)
 
 
 def ancestors(target, incoming):
@@ -298,11 +305,12 @@ def _join(upstream, alternatives, kind):
     if kind != "merge" or any((other.get("forecast") or {}).get("record") != forecast_record
                               or any(other.get(key) != upstream.get(key) for key in keys) for other in alternatives):
         return None
-    results, notes = [], []
+    outcomes, notes = {}, []
     for state in (upstream, *alternatives):
-        results.extend(result for result in state.get("results", []) if result not in results)
+        # A shared ancestor ran once. Distinct steps may return identical opinions.
+        outcomes.update(state.get("outcomes", {}))
         notes.extend(note for note in state["notes"] if note not in notes)
-    return {**upstream, "results": results, "notes": notes}
+    return {**upstream, "outcomes": outcomes, "notes": notes}
 
 
 def _node_summary(kind, state):

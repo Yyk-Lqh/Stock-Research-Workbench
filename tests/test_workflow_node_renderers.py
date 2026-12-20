@@ -259,6 +259,62 @@ class PredictionRendererTests(unittest.TestCase):
         self.assertEqual(sum("RESULT_CONFLICT" in item for item in result["analysis"]["limitations"]), 1)
         self.assertEqual(self.read(f"/api/tasks/{upstream['id']}/report").text.count("RESULT_CONFLICT"), 1)
 
+    def test_identical_peer_opinions_retain_their_nodes_and_share_one_source(self):
+        graph = path(node("writer", "analysis"), node("left", "merge"), node("combine", "merge"), node("publish", "report"))
+        graph["nodes"].append(node("right", "merge"))
+        graph["edges"].extend([{"source": "writer", "target": "right"}, {"source": "right", "target": "combine"}])
+        flow = self.save("相同观点来自不同节点", graph)
+        generate, peers = self.engine.models.generate, []
+
+        async def same(mid, role, data, settings, budget):
+            if "peer_results" in data:
+                peers.append(deepcopy(data["peer_results"]))
+            return await generate(mid, role, data, settings, budget)
+
+        with patch.object(self.engine.models, "generate", side_effect=same):
+            task = self.run_flow(flow, "汇合共享祖先", prediction=self.p)
+        self.assertEqual(completed(task)["analysis"]["facts"], [])
+        self.assertEqual([len(group) for group in peers], [1, 1, 3])
+        receipts = {e["step"]: e for e in self.events(task) if e["kind"] == "workflow_merge"}
+        self.assertEqual(set(receipts), {"left", "right", "combine"})
+        review = receipts["combine"]
+        self.assertEqual([item["step"] for item in review["entries"]], ["writer", "left", "right", "combine"])
+        check, = review["checks"]
+        self.assertEqual((check["status"], check["steps"]), ("included", ["writer", "left", "right", "combine"]))
+        reference = ["prediction:" + self.p["prediction_id"]]
+        self.assertEqual((check["evidence_ids"], check["shared_evidence_ids"]), (reference, reference))
+        self.assertNotIn("model_binding", str(review))
+
+    def test_custom_merge_requires_prediction_evidence_and_marks_incomplete_inputs(self):
+        graph = path(node("writer", "analysis"), node("final", "merge"), node("publish", "report"))
+        graph["nodes"][2]["data"]["failurePolicy"] = "degrade"
+        flow = self.save("资料不足和错误引证", graph, inputs={"prediction": True, "context": True})
+        self.context.pop("chart_data")
+        fact = self.context["facts"][0]
+        generate = self.engine.models.generate
+
+        async def insufficient(mid, role, data, settings, budget):
+            if "peer_results" not in data:
+                raise ServiceError("CALL_TIMEOUT", "private-timeout-detail")
+            raw = await generate(mid, role, data, settings, budget)
+            raw.update(conclusion_codes=["MODEL_UP", "INSUFFICIENT"], evidence_ids=[fact["id"]])
+            return raw
+
+        with patch.object(self.engine.models, "generate", side_effect=insufficient):
+            task = self.run_flow(flow, "仅引用行情事实", prediction=self.p, context=self.context)
+        result = completed(task)
+        self.assertEqual(result["analysis"]["facts"], [fact])
+        conflict, = result["conflicts"]
+        self.assertEqual((conflict["step"], conflict["role"], conflict["reason"]), ("final", "main", "未引用上游预测"))
+        self.assertIn(INSUFFICIENT_NOTE, result["analysis"]["limitations"])
+        rows = self.events(task)
+        review, = [row for row in rows if row["kind"] == "workflow_merge"]
+        self.assertEqual(review["entries"][0], {"step": "writer", "status": "degraded", "error": "CALL_TIMEOUT"})
+        self.assertEqual([(row["status"], row["reason"]) for row in review["checks"]],
+                         [("excluded", "missing_prediction"), ("limited", "insufficient_evidence")])
+        self.assertNotIn("private-timeout-detail", str(review))
+        self.assertEqual(next(e["status"] for e in rows if e["kind"] == "node_result" and e["step"] == "final"), "degraded")
+
     def test_charts_describe_only_present_series_and_never_invent_missing_points(self):
         flow = self.save("核实序列", path(node("writer", "analysis"), node("plot", "chart", renderer="chart_bar"),
                                       node("publish", "report", renderer="report_evidence")))
