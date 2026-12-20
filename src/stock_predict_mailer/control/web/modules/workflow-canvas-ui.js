@@ -102,8 +102,89 @@ window.WorkflowCanvasUI = (() => {
     const {nodes,edges}=graph, origin=nodes[0]?.position;
     if(nodes.length<2 || nodes.some(({position:p})=>p.x!==origin.x || p.y!==origin.y))return graph;
     const arranged=edges.length && layout(graph,()=>({width:224,height:320}));
-    if(arranged)return {...graph,nodes:arranged};
+    if(arranged){
+      // Long chains would otherwise shrink to illegible text between the side panels.
+      if(nodes.length>4 && new Set(arranged.map(n=>n.position.x)).size===nodes.length){
+        const columns=Math.ceil(Math.sqrt(nodes.length*1.4));
+        const order=new Map([...arranged].sort((a,b)=>a.position.x-b.position.x).map((n,i)=>[n.id,i]));
+        return {...graph,nodes:arranged.map(node=>{
+          const i=order.get(node.id);
+          return {...node,position:{x:48+(i%columns)*312,y:64+Math.floor(i/columns)*336}};
+        })};
+      }
+      return {...graph,nodes:arranged};
+    }
     return {...graph,nodes:nodes.map((node,i)=>({...node,position:{x:48+i%4*312,y:64+Math.floor(i/4)*368}}))};
+  }
+
+  // Keep the built-in revision hash stable. Only project the stock template
+  // coordinates on screen and when the owner explicitly makes a new copy.
+  function templateLayout(item){
+    const graph=item.graph;
+    if(item.id!=='system' && !(item.builtin && item.id==='stock-prediction-analysis'))return graph;
+    if(!graph.nodes.every(({position:p},index)=>{
+      const row=Math.floor(index/4), column=index%4;
+      return p?.x===36+(row%2?3-column:column)*248 && p.y===160+row*232;
+    }))return graph;
+    return {...graph,nodes:graph.nodes.map((node,i)=>({...node,position:{...node.position,x:36+(i%4)*248}}))};
+  }
+
+  const distance=(a,b)=>Math.abs(b.x-a.x)+Math.abs(b.y-a.y);
+  function roundedPath(points){
+    const path=points.filter((point,i)=>!i || distance(point,points[i-1])>.01);
+    let d='M '+path[0].x+' '+path[0].y;
+    for(let i=1;i<path.length-1;i++){
+      const p=path[i], a=path[i-1], b=path[i+1], r=Math.min(9,distance(a,p)/2,distance(p,b)/2);
+      const shifted=q=>(p.x+Math.sign(q.x-p.x)*r)+' '+(p.y+Math.sign(q.y-p.y)*r);
+      d+=' L '+shifted(a)+' Q '+p.x+' '+p.y+' '+shifted(b);
+    }
+    const end=path.at(-1);
+    return d+' L '+end.x+' '+end.y;
+  }
+  function clearSegment(a,b,boxes,source,target){
+    const left=Math.min(a.x,b.x)-5, right=Math.max(a.x,b.x)+5;
+    const top=Math.min(a.y,b.y)-5, bottom=Math.max(a.y,b.y)+5;
+    return !boxes.some(box=>box.id!==source && box.id!==target && box.left<right && box.right>left && box.top<bottom && box.bottom>top);
+  }
+  function lead(point,sign,boxes){
+    let step=24;
+    for(const box of boxes){
+      if(box.id===point.id || box.top>point.y+6 || box.bottom<point.y-6)continue;
+      const available=sign>0?box.left-point.x:point.x-box.right;
+      if(available>0)step=Math.min(step,available*.41);
+    }
+    return {x:point.x+sign*step,y:point.y};
+  }
+  // Keep unobstructed forward curves. For a return or a blocked span, use
+  // actual card boundaries to choose a free horizontal track with rounded turns.
+  function edgeRouter(boxes){
+    const tracks=[];
+    return (from,to)=>{
+      if(to.x>from.x && clearSegment(from,to,boxes,from.id,to.id))return null;
+      const a=lead(from,1,boxes), b=lead(to,-1,boxes);
+      const left=Math.min(a.x,b.x), right=Math.max(a.x,b.x);
+      const candidates=new Set([(a.y+b.y)/2]);
+      for(const box of boxes){
+        if(box.left>right+6 || box.right<left-6)continue;
+        candidates.add(box.top-24);candidates.add(box.bottom+24);
+        candidates.add(box.top-12);candidates.add(box.bottom+12);
+      }
+      let best, score=Infinity;
+      for(const y of candidates){
+        const run=Math.abs(y-a.y)+Math.abs(y-b.y);
+        if(run>=score || Math.min(Math.abs(y-a.y),Math.abs(y-b.y))<10)continue;
+        const p={x:a.x,y}, q={x:b.x,y};
+        if(!clearSegment(a,p,boxes) || !clearSegment(q,b,boxes) || !clearSegment(p,q,boxes))continue;
+        const shares=tracks.filter(t=>t.left<right && t.right>left && Math.abs(y-t.y)<16);
+        const near=boxes.some(box=>box.left<right && box.right>left &&
+          (Math.abs(box.top-y)<20 || Math.abs(box.bottom-y)<20));
+        const cost=run+(near?40:0)+shares.length*260;
+        if(cost<score){best=y;score=cost;}
+      }
+      if(best==null)return null;
+      tracks.push({left,right,y:best});
+      return roundedPath([from,a,{x:a.x,y:best},{x:b.x,y:best},b,to]);
+    };
   }
 
   function install(api) {
@@ -492,5 +573,5 @@ window.WorkflowCanvasUI = (() => {
         api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动、复制或按 Delete 删除`);
       },ignoreClick(){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);}};
   }
-  return {install,normalize,decorate,markdown,layout,initialLayout};
+  return {install,normalize,decorate,markdown,layout,initialLayout,templateLayout,edgeRouter};
 })();

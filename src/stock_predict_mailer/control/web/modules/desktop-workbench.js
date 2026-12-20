@@ -53,10 +53,10 @@ window.DesktopWorkbench = (() => {
 
   const systemPosition = index => {
     const row=Math.floor(index/4), column=index%4;
-    return {x:36+(row%2?3-column:column)*248,y:160+row*232};
+    return {x:36+column*248,y:160+row*232};
   };
   const defaultGraph = () => {
-    if (systemTemplate) return normalizeGraph({...systemTemplate, mode:'system'});
+    if (systemTemplate) return normalizeGraph({...CanvasUI.templateLayout({id:'system',graph:systemTemplate}),mode:'system'});
     const spec = [
       ['prediction','input','资料输入'], ['evidence','validation','资料校验'], ['forecast','forecast','预测归档'],
       ['knowledge','knowledge','知识检索'], ['context','retrieval','MCP 上下文'], ['main','analysis','主分析'],
@@ -122,7 +122,7 @@ window.DesktopWorkbench = (() => {
   function restoreCanvas() {
     clearTimeout(lastRunTimer);lastRun=null;++lastRunRequest;++recordRequest;
     canvasPan = defaultCanvasPan(); canvasZoom = .72; hasViewport = false;
-    savedGraph = definition ? normalizeGraph({...definition.graph, mode:definition.mode}, {historical:true}) :
+    savedGraph = definition ? normalizeGraph({...CanvasUI.templateLayout(definition), mode:definition.mode}, {historical:true}) :
       blankCanvas ? {version:2,mode:'custom',nodes:[],edges:[]} : defaultGraph();
     graph = editableGraph(savedGraph); nodeDrafts.clear();setDraftWarning('');
     for(const [key,value] of definition?.draft_edits || [])nodeDrafts.set(key,value);
@@ -1394,18 +1394,34 @@ window.DesktopWorkbench = (() => {
     return article;
   }
 
-  function edgePath(edge,source,target) {
-    const anchor = (node, direction, portId) => {
-      const {x,y}=nodePosition(node), element=nodeElement(node.id);
-      const nodeBox=element?.getBoundingClientRect();
-      const port=element?.querySelector(`.desktop-flow-port.${direction}[data-port="${CSS.escape(portId)}"]`)?.getBoundingClientRect();
-      if(port?.width) return {x:x+(port.left+port.width/2-nodeBox.left)/canvasZoom,
-        y:y+(port.top+port.height/2-nodeBox.top)/canvasZoom};
-      return {x:x+(direction==='out'?(element?.offsetWidth || 208):0),y:y+(element?.offsetHeight || 100)/2};
+  function canvasRoutes(view) {
+    const elements=new Map(Array.from($('desktop-workflow-nodes').children,el=>[el.dataset.workflowNode,el]));
+    const boxes=new Map(view.nodes.map(node=>{
+      const {x,y}=nodePosition(node), element=elements.get(node.id);
+      return [node.id,{id:node.id,element,left:x,top:y,right:x+(element?.offsetWidth || 208),
+        bottom:y+(element?.offsetHeight || 100),ports:new Map()}];
+    }));
+    const route=CanvasUI.edgeRouter([...boxes.values()]);
+    // A newly opened graph can render before its saved zoom reaches the surface.
+    // Measure in the currently painted coordinate system and discard screen jitter.
+    const scale=new DOMMatrixReadOnly($('desktop-workflow-surface').style.transform || undefined).a;
+    const local=delta=>Math.round(delta/scale*64)/64;
+    function anchor(id,direction,portId='value'){
+      const box=boxes.get(id), key=direction+'-'+portId;
+      if(box.ports.has(key))return box.ports.get(key);
+      box.bounds??=box.element?.getBoundingClientRect();
+      const port=box.element?.querySelector(`.desktop-flow-port.${direction}[data-port="${CSS.escape(portId)}"]`)?.getBoundingClientRect();
+      const point=port?.width?{id,x:box.left+local(port.left+port.width/2-box.bounds.left),
+        y:box.top+local(port.top+port.height/2-box.bounds.top)}:
+        {id,x:direction==='out'?box.right:box.left,y:(box.top+box.bottom)/2};
+      box.ports.set(key,point);
+      return point;
+    }
+    return edge=>{
+      const from=anchor(edge.source,'out',edge.output), to=anchor(edge.target,'in',edge.input);
+      if(showingRun() && edge.lane!=null)return WorkflowPrediction.nextRow(from,to,edge.lane);
+      return route(from,to) || edgeCurve(from,to);
     };
-    const from=anchor(source,'out',edge.output || 'value'), to=anchor(target,'in',edge.input || 'value');
-    if(showingRun() && edge.lane!=null)return WorkflowPrediction.nextRow(from,to,edge.lane);
-    return edgeCurve(from,to);
   }
   function edgeCurve(from,to) {
     const dx=to.x-from.x, dy=Math.abs(to.y-from.y);
@@ -1433,13 +1449,14 @@ window.DesktopWorkbench = (() => {
     if (!layer) return;
     const focused=layer.contains(document.activeElement) && document.activeElement.dataset.edgeId;
     const paths = [];
-    for (const edge of shownGraph().edges) {
-      if (moved && !moved.has(edge.source) && !moved.has(edge.target)) continue;
+    const view=shownGraph(), route=canvasRoutes(view);
+    const changes=[];
+    for (const edge of view.edges) {
       const source = nodeById(edge.source), target = nodeById(edge.target);
       if (!source || !target) continue;
-      const geometry = edgePath(edge,source,target);
+      const geometry = route(edge);
       if (moved) {
-        for(const path of layer.querySelectorAll(`[data-edge-id="${CSS.escape(edge.id)}"],[data-edge-hit="${CSS.escape(edge.id)}"]`))path.setAttribute('d',geometry);
+        changes.push([edge.id,geometry]);
         continue;
       }
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -1470,7 +1487,13 @@ window.DesktopWorkbench = (() => {
       }
       paths.push(group);
     }
-    if (!moved) {
+    if (moved) {
+      const updates=new Map(changes);
+      for(const path of layer.querySelectorAll('[data-edge-id],[data-edge-hit]')){
+        const d=updates.get(path.dataset.edgeId || path.dataset.edgeHit);
+        if(d && path.getAttribute('d')!==d)path.setAttribute('d',d);
+      }
+    }else{
       layer.replaceChildren(...paths);
       if(focused)(layer.querySelector(`[data-edge-id="${CSS.escape(focused)}"]`) || $('desktop-workflow-canvas')).focus({preventScroll:true});
     }
@@ -4278,7 +4301,13 @@ window.DesktopWorkbench = (() => {
     const viewTop = Math.max(20, toolbarBottom + 16);
     const viewRight = desktop.matches && inspectorLeft > 120 ? inspectorLeft - 16 : canvas.clientWidth - 20;
     const viewBottom = composerTop > viewTop + 100 ? composerTop - 16 : canvas.clientHeight - 20;
-    if(!view && showingRun() && shownGraph().edges.some(edge=>edge.lane!=null)){left-=30;right+=30;}
+    if(!view && shownGraph().edges.length){
+      const lines=$('desktop-workflow-edge-paths').getBBox();
+      if(lines.width || lines.height){
+        left=Math.min(left,lines.x-6);right=Math.max(right,lines.x+lines.width+6);
+        top=Math.min(top,lines.y-6);bottom=Math.max(bottom,lines.y+lines.height+6);
+      }
+    }
     const width = right - left, height = bottom - top;
     canvasZoom = Math.min(1, (viewRight - viewLeft) / width, (viewBottom - viewTop) / height);
     if (!(canvasZoom > 0)) canvasZoom = Math.min(1, canvas.clientWidth / width, canvas.clientHeight / height);

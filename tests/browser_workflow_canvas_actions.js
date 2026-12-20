@@ -131,8 +131,30 @@
         assert(restored.graph.nodes.length===4&&restored.edits.length===2&&restored.edits.every(([id,item])=>item.label==='待修改 '+id),
           '撤销批量删除后未恢复两个独立表单');
       }finally{window.confirm=previousConfirm;}
+      const routed={version:2,nodes:[
+        newNode('input','entry',60,130,{fields:[]}),
+        newNode('template','brief',680,130,{template:'{{entry.message}}'}),
+        newNode('output','reply',370,130,{source:'brief.value',format:'text'})
+      ],edges:[edge('entry','brief'),edge('brief','reply')]};
+      DesktopWorkbench.useDefinition({...model,id:'canvas-routes',graph:routed,draft_edits:[]});
+      WorkflowChat.showCanvas();DesktopWorkbench.fitCanvas();
+      const sample=checkWorkflowGeometry('绕开中间卡片',{fit:true});
+      const line=()=>board().querySelector('path[data-source="entry"][data-target="brief"]');
+      const firstRoute=line().getAttribute('d');
+      assert(firstRoute.includes(' Q '),'被挡住的直线没有绕行');
+      await stage('routed');
+      const grab=center(card('reply'));
+      drag(card('reply'),grab,{x:grab.x,y:grab.y+220},board());
+      checkWorkflowGeometry('移开第三张卡片后');
+      assert(line().getAttribute('d').includes(' C '),'移开第三张卡片后未恢复直接连线');
+      $('desktop-workflow-undo').click();
+      checkWorkflowGeometry('撤销移动后');
+      assert(line().getAttribute('d')===firstRoute,'撤销未还原原始路径 '+firstRoute+' / '+line().getAttribute('d'));
+      $('desktop-workflow-redo').click();
+      checkWorkflowGeometry('重做移动后');
+      assert(line().getAttribute('d').includes(' C '),'重做未恢复直接连线');
       window.canvasQA={stage:'passed',reload:true,comment:true,singleRun:true,fullRun:true,blocked:true,
-        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true};
+        multiMove:true,multiDelete:true,restoredDrafts:2,inputProtected:true,findNode:true,layout:true,sample};
       return;
     }
     DesktopWorkbench.useDefinition(null,{empty:true});WorkflowChat.showCanvas();

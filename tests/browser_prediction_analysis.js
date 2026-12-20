@@ -63,6 +63,7 @@
     if(copy.builtin || copy.graph.nodes.length!==13)throw Error('副本节点丢失');
     state.flow=copy.id;
     await shot('canvas');
+    state.geometry=checkWorkflowGeometry('预测模板副本',{fit:true});
     const open=async()=>{
       click($('desktop-focus'),'运行流程');
       return wait(()=>document.querySelector('[data-workflow-prediction-input][open] form'),'预测输入窗口');

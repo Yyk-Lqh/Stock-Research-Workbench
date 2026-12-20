@@ -60,6 +60,7 @@
       await wait(()=>window.predictionPanelsContinue===node.id,'Screenshot timed out '+node.id);
     }
     for(const node of graph.nodes)await checkPanel(node);
+    const geometry=checkWorkflowGeometry('系统预测画布',{fit:true});
     document.querySelector('[data-workflow-node="charts"]').click();
     const form=$('workflow-node-editor'), renderer=form.elements.renderer;
     renderer.value='chart_bar';renderer.dispatchEvent(new Event('input',{bubbles:true}));form.requestSubmit();
@@ -73,6 +74,6 @@
     DesktopWorkbench.useDefinition({id:'prediction-panels',revision:'fixture',name:'预测设置验收',mode:'custom',graph});
     WorkflowChat.showCanvas();
     for(const node of graph.nodes.slice(-2))await checkPanel(node);
-    window.predictionPanelsQA={stage:'passed',panels:graph.nodes.length};
+    window.predictionPanelsQA={stage:'passed',panels:graph.nodes.length,geometry};
   })().catch(error=>{window.predictionPanelsQA={stage:'failed',error:error.message};});
 })();
