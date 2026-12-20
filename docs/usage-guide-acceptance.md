@@ -1,5 +1,7 @@
 # 使用指引审计与验收
 
+最新章节入口见[工作台使用指引](console-workbench.md#使用指引)。本页按时间保留各轮验证记录，最近一轮见[全模块更新](#2026-12-20-全模块更新)。
+
 基线为 `codex/account-pages-full-width` 的 HEAD `3f62fdb` 加当时已有的工作区改动。通过左侧头像菜单打开使用指引。用独立临时工作区、合成资料、Mock 模型及 gstack 浏览器。没有修改实际工作区的资料、流程、账户或配置。
 
 ## 修改前审计
@@ -56,3 +58,51 @@
 - 从指引搜索打开章节，按浏览器后退可继续原搜索。从章节打开快捷入口后再返回，浏览器会恢复离开时的滚动位置与按钮焦点。
 
 用 `python scripts/run_workflow_browser.py --case usage-guide --case usage-guide-narrow` 复跑桌面普通分析、专业流程、快捷入口、延迟响应，以及 390px 深色搜索和章节历史。用例在一次性工作区执行，报告使用本地 Mock。
+
+## 2026-12-20 全模块更新
+
+从 `1d7ccd9` 建立独立工作树。原指引的 12 个章节地址全部保留，现有 6 组共 32 章。打开「头像菜单 → 使用指引」可从合成示例开始，或搜索页面、操作、错误提示和节点标识。阅读指引不提交任务。
+
+### 问题和修正
+
+| 复现现象 | 原因和处理 | 复验方法 |
+| --- | --- | --- |
+| 本机 Ollama 提示缺密钥，外部主 Agent 被当成无模型 | 原就绪检查对不同服务使用相同的密钥条件。现在按本轮选择、主 Agent 和默认配置读取模型，并复用模型目录的分析可用性判断 | 切换本机、外部和 Mock 配置，检查就绪提示与按钮落点。配置读取失败时正文和最近任务仍可查看 |
+| 找不到预测复盘、报告对比及部分专业节点 | 原页面把多个流程放在同一章，缺少入口和完成标志。现在分别说明分析前归档、到期观测、评估回执与历史表现，并为每类节点标记对应说明 | 逐个比对后端目录和前端节点库。查找 `market_breadth` 应定位到「市场涨跌分布」 |
+| 查「导入预测」先看到错误排查，查「下载报告」无结果 | 原搜索只按章节文字匹配。现在优先识别具体步骤的别名和节点标识，展示匹配段落 | 试搜「导入预测」「下载报告」「观测 CSV」和「模型已删除」，检查摘要、定位与后退 |
+| 切章保留了上一章的滚动位置，目录移走后键盘焦点不可见 | 切章时定位到正文开头，按「返回目录」时让当前项进入可见区域。浏览器后退仍使用离开时的阅读位置 | 在 320 像素窄屏切章，在桌面滚动目录后使用章末按钮，检查选中项、焦点和位置 |
+
+### 验证范围
+
+- 普通模式从快速上手创建独立示例会话，手动发送后分别从工作台和任务记录打开报告。专业模式按正文搭建、校验、保存并运行两节点回显流程，从记录核对结果。
+- `usage-guide-catalog` 在 1366 × 768 逐一打开 32 章，按 32 个节点标识和 24 组查询检查摘要及定位，并逐个打开 57 个模块快捷入口。核对模式、实际页签或面板、后退与焦点恢复。工具中心 8 个页签和设置 8 个面板均有入口。
+- `usage-guide-compact` 在 320 × 740 深色界面检查全部章节、检索、触控位置、标题焦点和横向溢出。原有桌面及 390 × 844 回归覆盖前进、后退、刷新和延迟响应。
+- 在独立合成数据预览中额外检查 73 个搜索词，以及 1440、1024、768、760 和 390 像素宽度下的全部章节。各尺寸都能选中目标章节，正文无横向溢出。
+
+### 复测
+
+在仓库根目录、已安装项目依赖的 Python 环境中运行。浏览器脚本使用 gstack `/browse` 和一次性本机工作区。
+
+```powershell
+$env:PYTHONPATH = "src;tests"
+python scripts/build_console.py --check --check-budget
+python -m unittest test_usage_guide test_workflow_browser_runner test_model_directory test_mode_isolation test_control test_forecast_console test_memory test_workflow -q
+$cases = Get-ChildItem -Path tests -Filter 'test_*.cjs' | Select-Object -ExpandProperty FullName
+node --test $cases
+python scripts/run_workflow_browser.py --case usage-guide --case usage-guide-narrow --case usage-guide-catalog --case usage-guide-compact
+```
+
+Python 3.11 和 3.13 各通过 157 项相关测试，Node 通过 26 项测试。控制台产物与源码一致，资源体积在现有预算内。工作台文档中的 32 个指引地址与页面目录一致。
+
+浏览器分批执行的 40 个不同场景均通过，包含 4 个指引用例和 36 个关联模块用例。运行目录下的 `run.json` 记录结果，`summary.json` 记录各场景回执。
+
+| 本次运行目录 | 场景数 | 内容 |
+| --- | ---: | --- |
+| `run-m8jatgjr` | 4 | 普通示例、专业回显、章节与搜索、跨页返回、窄屏和全部快捷入口 |
+| `run-xerhykfx` | 10 | 专家准备、行情、分析前检查、预测导入、评估恢复、报告对比等 |
+| `run-imlcthmf` | 11 | 流程目录与回放、模式隔离、工具、模型、知识检索等 |
+| `run-83ztezx6` | 15 | 自选股、研究首页、报告中心、观测预览、插件、主题与专业节点等 |
+
+本轮工作树的浏览器回执位于 `.tmp/workflow-browser/run-m8jatgjr/summary.json`。同目录的 `usage-guide-catalog/guide-start.png`、`usage-guide-catalog/market-node.png` 和 `usage-guide-compact/guide-observations.png` 分别记录快速上手、节点定位和窄屏观测步骤。临时截图和日志不纳入版本库，复测时脚本会输出新的路径。
+
+变更分为就绪检查修复 `94fe2f1`、章节与节点检索 `1d4cfdb`、搜索别名与导入说明 `9f90dff`。本轮验证使用合成数据和本机模拟服务，未连接真实付费模型、外部邮件通道或用户私有资料，未替换正式服务。
