@@ -500,21 +500,17 @@ window.DesktopWorkbench = (() => {
     return copy;
   }
 
+  const runViews=new WeakMap();
   function shownGraph() {
     if (!showingRun()) return graph;
     const current=shownTask(), metadata=current?.metadata?.workflow;
-    const run=metadata?.graph ? normalizeGraph({...metadata.graph,mode:metadata.mode},{historical:true}) : defaultGraph();
-    if (run.mode==='custom') return run;
     const events=archived?archivedEvents:runtime.events;
-    const plan=events.filter(event=>event.kind==='plan').at(-1)?.steps || [];
-    const sequence=plan.map(step=>step.id);
-    const main=run.nodes.findIndex(node=>node.id==='main');
-    const childNodes=sequence.filter(step=>Object.hasOwn(CHILDREN,step)).map(step=>({
-      id:'child-'+step, position:{x:0,y:190}, data:{label:CHILDREN[step],type:'review',actualKey:step, enabled:true,detail:'由主 Agent 决策并由后端串行执行'}
-    }));
-    if (childNodes.length) run.nodes.splice(main+1,0,...childNodes);
-    run.nodes.forEach((node,index)=>{node.position=systemPosition(index);});
-    run.edges=run.nodes.slice(1).map((node,index)=>({id:'run-'+index,source:run.nodes[index].id,target:node.id,condition:'always'}));
+    const plan=events.findLast(event=>event.kind==='plan');
+    const cached=current && runViews.get(current);
+    if(cached && cached.plan===plan && cached.template===systemTemplate && cached.catalog===workflowCatalog)return cached.run;
+    const run=metadata?.graph ? normalizeGraph({...metadata.graph,mode:metadata.mode},{historical:true}) : defaultGraph();
+    if(run.mode!=='custom')WorkflowPrediction.runLayout(run,plan?.steps || [],CHILDREN);
+    if(current)runViews.set(current,{plan,template:systemTemplate,catalog:workflowCatalog,run});
     return run;
   }
 
@@ -1144,7 +1140,8 @@ window.DesktopWorkbench = (() => {
     article.dataset.status = status;
     article.dataset.type = node.data.type;
     const kind=node.data.type, entry=NodeUI.entryKind(node.data.config);
-    const typeLabel=entry==='manual'?WorkflowLinks.toolType(node.data)||nodeTypeLabel(kind):NodeUI.entryNames[entry];
+    const role=kind==='review' && showingRun() && WorkflowPrediction.roleName(node.data.actualKey);
+    const typeLabel=role || (entry==='manual'?WorkflowLinks.toolType(node.data)||nodeTypeLabel(kind):NodeUI.entryNames[entry]);
     const valueGraph=shownGraph(), variables=NodeUI.isVariable(valueGraph);
     const agent=kind==='analysis', classifier=variables && kind==='classifier', logic=variables && kind==='branch';
     const knowledge=variables && NodeUI.knowledgeKinds.includes(kind);
@@ -1183,8 +1180,13 @@ window.DesktopWorkbench = (() => {
     const configured=(node.data.type==='database' && query ? `${query} · 最多 ${node.data.config?.limit ?? database.defaults.limit} 条` : '') ||
       (node.data.config?.review_seconds && '本人复核 · ' + PredictionReview.labels[node.data.config.review_seconds]) ||
       renderer || tool || node.data.config?.binding || (node.data.config?.model && safeProfiles().find(profile=>profile.id===node.data.config.model)?.name);
-    const modelName=id=>safeProfiles().find(item=>item.id===(id||AnalysisMode.model()))?.name || '待配置 · 模型';
+    const actual=showingRun()?(archived?archivedEvents:runtime.events):[];
+    const used=actual.findLast(event=>event.step===node.id && event.kind==='model' && event.model_id);
+    const endpoint=actual.findLast(event=>event.step===node.id && event.kind==='agent_endpoint');
+    const modelName=id=>showingRun()?used?.model_name || endpoint?.agent_name || used?.model_id || '模型未记录':
+      safeProfiles().find(item=>item.id===(id||AnalysisMode.model()))?.name || '待配置 · 模型';
     const summaries=compact?[]:article.dataset.draft?['缺少执行器 · 更换节点类型']:NodeUI.summary(node,valueGraph,modelName,showingRun());
+    if(role)summaries.splice(0,summaries.length,role+' · '+(STATUS_LABEL[status] || '未开始'));
     if(!compact && !summaries.length && !NodeUI.branched(kind)) summaries.push(configured || details.source || workflowCatalog?.nodes[kind]?.detail || '待配置');
     const errorMark=text(head,'span','⚠','workflow-node-invalid');errorMark.hidden=true;errorMark.title='节点有校验错误';
     const badge = document.createElement('span');
@@ -1196,28 +1198,31 @@ window.DesktopWorkbench = (() => {
     article.append(head);
     if(compactModel) {
       const cfg=node.data.config || {};
-      const actual=showingRun()?(archived?archivedEvents:runtime.events):[];
-      const used=actual.findLast(event=>event.step===node.id && event.kind==='model' && event.model_id);
-      const endpoint=actual.findLast(event=>event.step===node.id && event.kind==='agent_endpoint');
-      const inheritedAgent=agent && !variables && !cfg.model && !cfg.shared_model && forecastAgentService();
+      const inheritedAgent=!showingRun() && agent && !variables && !cfg.model && !cfg.shared_model && forecastAgentService();
       const id=cfg.model || cfg.shared_model || AnalysisMode.read('model',professional) ||
         settings?.agents?.main?.model_id || settings?.default_model_id;
-      const profile=safeProfiles().find(item=>item.id===id);
+      const profile=showingRun()?null:safeProfiles().find(item=>item.id===id);
       const service=used?null:endpoint?{name:endpoint.agent_name,enabled:true}:inheritedAgent;
       const keyword=classifier && cfg.strategy!=='model';
-      const name=keyword?'关键词匹配':service?.name || used?.model_name || profile?.name || (id?'模型不可用':'选择模型');
+      const name=keyword?'关键词匹配':service?.name || used?.model_name || profile?.name ||
+        (showingRun()?'未记录执行模型':id?'模型不可用':'选择模型');
+      const roles=agent && showingRun() && valueGraph.mode==='system'?valueGraph.nodes.filter(n=>n.data.type==='review'):null;
       if(agent) {
         const strategy=text(article,'div','','workflow-agent-card-strategy');
         text(strategy,'span','策略');
-        text(strategy,'strong',NodeUI.agentStrategies[cfg.strategy || 'fixed']);
+        text(strategy,'strong',roles?'系统编排':NodeUI.agentStrategies[cfg.strategy || 'fixed']);
         text(article,'small','模型','workflow-agent-card-caption');
       }
       const model=text(article,'div','','workflow-llm-card-model');
       if(!keyword && (service || used || profile))NodeUI.modelChip(model,name,service?.name || used?.model || profile?.model,service?'A2A':'CHAT');
       else text(model,'span',name,'workflow-llm-model-name');
       model.title=keyword?name:[name,service?'A2A':used?.model || profile?.model].filter(Boolean).join(' · ');
-      if(!keyword && !used && !(service?service.enabled:profile?.enabled))article.dataset.configState='missing';
-      if(agent) {
+      if(!showingRun() && !keyword && !used && !(service?service.enabled:profile?.enabled))article.dataset.configState='missing';
+      if(roles){
+        text(article,'small','委派角色','workflow-agent-card-caption');
+        text(text(article,'div','','workflow-agent-card-tools'),'small',
+          roles.map(role=>WorkflowPrediction.roleName(role.data.actualKey)).join('、') || '本轮未记录委派');
+      }else if(agent) {
         text(article,'small','工具箱','workflow-agent-card-caption');
         const tools=text(article,'div','','workflow-agent-card-tools');
         const enabled=(cfg.tools || []).filter(id=>!cfg.disabled_tools?.includes(id));
@@ -1240,7 +1245,8 @@ window.DesktopWorkbench = (() => {
       if(kind==='extract'){
         const binding=cfg.model || cfg.shared_model || AnalysisMode.model() || settings?.agents?.main?.model_id || settings?.default_model_id;
         const actual=(showingRun()?(archived?archivedEvents:runtime.events):[]).findLast(event=>event.step===node.id && event.kind==='model');
-        text(row,'strong',cfg.strategy==='model'?(actual?.model_name || safeProfiles().find(item=>item.id===binding)?.name || '跟随工作区模型'):'JSON 解析');
+        text(row,'strong',cfg.strategy==='model'?(showingRun()?actual?.model_name || '未记录执行模型':
+          safeProfiles().find(item=>item.id===binding)?.name || '跟随工作区模型'):'JSON 解析');
         text(row,'small',(cfg.fields || []).length+' 个参数');
       } else {
         const profile=workflowCatalog?.nodes.http?.options?.[cfg.target];
@@ -1398,6 +1404,7 @@ window.DesktopWorkbench = (() => {
       return {x:x+(direction==='out'?(element?.offsetWidth || 208):0),y:y+(element?.offsetHeight || 100)/2};
     };
     const from=anchor(source,'out',edge.output || 'value'), to=anchor(target,'in',edge.input || 'value');
+    if(showingRun() && edge.lane!=null)return WorkflowPrediction.nextRow(from,to,edge.lane);
     return edgeCurve(from,to);
   }
   function edgeCurve(from,to) {
@@ -1439,6 +1446,7 @@ window.DesktopWorkbench = (() => {
       path.setAttribute('d', geometry);
       path.setAttribute('class', edge.id===selectedEdge&&!showingRun()?'desktop-flow-edge selected':'desktop-flow-edge');
       path.dataset.edgeId = edge.id;
+      path.dataset.source=source.id;path.dataset.target=target.id;
       const activePort=runtimeFor(source.id).output?.selected;
       if(showingRun() && (statusFor(target.id)==='skipped' || activePort && edge.output!==activePort)) path.classList.add('skipped');
       path.setAttribute('tabindex', '0');
@@ -1643,17 +1651,24 @@ window.DesktopWorkbench = (() => {
     });
   }
 
+  let fittedRun=null;
   function renderCanvas() {
     const host = $('desktop-workflow-nodes');
     if (!host) return;
     const focusedId = document.activeElement?.dataset.workflowNode;
-    host.replaceChildren(...shownGraph().nodes.map(createNodeElement));
+    const view=shownGraph();
+    host.replaceChildren(...view.nodes.map(createNodeElement));
     for(const card of host.children)card.classList.toggle('box-selected',Boolean(canvasUI?.contains(card.dataset.workflowNode)));
     $('workflow-canvas-empty').hidden=Boolean(shownGraph().nodes.length);
     $('desktop-workflow-redo').disabled=!redoHistory.length || showingRun();
     refreshLibrary();
     renderEdges();
     canvasUI?.render();
+    const next=showingRun() && view.mode==='system'?shownTask()?.id+'-'+view.nodes.length:null;
+    if(next && fittedRun!==next && canvasVisible()){
+      requestAnimationFrame(()=>{if(fittedRun===next && showingRun() && canvasVisible())fitCanvas();});
+    }
+    fittedRun=next;
     if (focusedId) nodeElement(focusedId)?.focus({preventScroll: true});
     updateSaveState();
   }
@@ -2443,7 +2458,8 @@ window.DesktopWorkbench = (() => {
       put('desktop-node-heading',(!showingRun() && nodeDrafts.get(id)?.label) || node?.data.label || '节点详情');
       $('desktop-node-heading').onclick=null;
       const entry=NodeUI.entryKind(node?.data.config);
-      put('desktop-node-type',entry==='manual'?WorkflowLinks.toolType(node?.data)||nodeTypeLabel(node?.data.type):NodeUI.entryNames[entry]);
+      put('desktop-node-type',node?.data.type==='review' && showingRun()?WorkflowPrediction.roleName(node.data.actualKey):
+        entry==='manual'?WorkflowLinks.toolType(node?.data)||nodeTypeLabel(node?.data.type):NodeUI.entryNames[entry]);
       $('desktop-node-type').title=spec?.detail || '';
       $('desktop-node-heading').title=node?.data.label || '';
       $('desktop-node-icon').replaceChildren(...(node?[NodeUI.icon(node.data.type,agent)]:[]));
@@ -2860,7 +2876,8 @@ window.DesktopWorkbench = (() => {
       ['来源仓库',trigger?.event?.repository],['GitHub 事件',NodeUI.githubEvents[trigger?.event?.type]],
       ['分支',trigger?.event?.branch],['标签',trigger?.event?.tag],
       ['耗时',(step?.duration_ms ?? info.duration)==null?null:(step?.duration_ms ?? info.duration)+' ms'],
-      ['来源',info.source || step?.source],['错误码',state==='canceled'?null:problem?.code || step?.code],
+      ['来源',node?.data.type==='review'?WorkflowPrediction.roleName(node.data.actualKey):info.source || step?.source],
+      ['错误码',state==='canceled'?null:problem?.code || step?.code],
       state==='canceled'?['中止原因','任务已取消']:['错误或跳过原因',output?.reason || step?.reason || problem?.message || info.failure],
       ['运行时间',workflow?.started_at || record.value.status.timestamp]]));
     if(node?.data.type==='database' && Number.isInteger(result?.row_count)){
@@ -4245,6 +4262,7 @@ window.DesktopWorkbench = (() => {
     const viewTop = Math.max(20, toolbarBottom + 16);
     const viewRight = desktop.matches && inspectorLeft > 120 ? inspectorLeft - 16 : canvas.clientWidth - 20;
     const viewBottom = composerTop > viewTop + 100 ? composerTop - 16 : canvas.clientHeight - 20;
+    if(!view && showingRun() && shownGraph().edges.some(edge=>edge.lane!=null)){left-=30;right+=30;}
     const width = right - left, height = bottom - top;
     canvasZoom = Math.min(1, (viewRight - viewLeft) / width, (viewBottom - viewTop) / height);
     if (!(canvasZoom > 0)) canvasZoom = Math.min(1, canvas.clientWidth / width, canvas.clientHeight / height);

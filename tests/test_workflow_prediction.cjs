@@ -27,4 +27,23 @@ const old={prediction:{value:0,synthetic:true},context:null,notify:true,recipien
 assert.equal(JSON.stringify(window.WorkflowPrediction.withoutDelivery(old)),'{"prediction":{"value":0,"synthetic":true},"context":null}');
 assert.equal(old.notify,true);
 assert.throws(()=>window.WorkflowPrediction.authorizeDelivery({},null)(old),/交付节点/);
+const names=['prediction','evidence','forecast','knowledge','context','main','merge','charts','report','delivery'];
+const roles={risk:'风险',advice:'建议',prediction:'预测'};
+for(let count=0;count<=3;count++){
+  const view={nodes:names.map(id=>({id})),edges:[]};
+  const members=Object.keys(roles).slice(0,count);
+  window.WorkflowPrediction.runLayout(view,['main',...members,...members,'merge'].map(id=>({id})),roles);
+  assert.equal(view.nodes.length,10+count);
+  assert.equal(view.edges.length,count?8+count*2:9);
+  const edge=(a,b)=>view.edges.some(row=>row.source===a && row.target===b);
+  assert.equal(edge('main','merge'),count===0);
+  for(const member of members){
+    assert.ok(edge('main','child-'+member) && edge('child-'+member,'merge'));
+    assert.ok(!members.some(peer=>edge('child-'+peer,'child-'+member)));
+  }
+  assert.equal(new Set(view.nodes.map(n=>JSON.stringify(n.position))).size,view.nodes.length);
+}
+const legacy={nodes:[{id:'previous'}],edges:[]};
+window.WorkflowPrediction.runLayout(legacy,[{id:'risk'}],roles);
+assert.deepEqual(legacy,{nodes:[{id:'previous'}],edges:[]});
 console.log('预测资料原文定位、转义键、重复字段、缺失及空值通过');

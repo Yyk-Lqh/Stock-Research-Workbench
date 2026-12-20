@@ -182,14 +182,59 @@ window.WorkflowPrediction = (() => {
     return authorize;
   }
 
+  // The system plan lists roles in reservation order. Siblings receive independent
+  // inputs and join only after all delegates finish. Never alter the frozen graph.
+  function runLayout(run,steps,roles){
+    const before=['prediction','evidence','forecast','knowledge','context'];
+    const after=['main','merge','charts','report','delivery'];
+    const nodes=new Map(run.nodes.map(node=>[node.id,node]));
+    if(nodes.size!==10 || ![...before,...after].every(id=>nodes.has(id)))return;
+    const active=[...new Set(steps.map(step=>step.id).filter(id=>Object.hasOwn(roles,id)))];
+    const branches=active.map((step,index)=>({
+      id:'child-'+step,position:{x:350,y:440+(index-(active.length-1)/2)*140},
+      data:{label:roles[step],type:'review',actualKey:step,enabled:true,config:{},
+        detail:'主分析委派的独立复核步骤。各角色完成后统一汇总。'}
+    }));
+    const edges=[];
+    const connect=(source,target,lane)=>edges.push({id:'run-'+edges.length,source,target,condition:'always',lane});
+    before.forEach((id,index)=>{
+      nodes.get(id).position={x:60+index*274,y:100};
+      if(index)connect(before[index-1],id);
+    });
+    connect('context','main',240);
+    run.nodes.splice(run.nodes.indexOf(nodes.get('main'))+1,0,...branches);
+    if(branches.length){
+      nodes.get('main').position={x:60,y:410};
+      for(const child of branches){connect('main',child.id);connect(child.id,'merge');}
+      nodes.get('merge').position={x:640,y:440};
+      nodes.get('charts').position={x:900,y:440};
+      nodes.get('report').position={x:1160,y:440};
+      nodes.get('delivery').position={x:1160,y:632};
+      connect('merge','charts');connect('charts','report');connect('report','delivery',580);
+    }else{
+      after.forEach((id,index)=>{
+        nodes.get(id).position={x:60+index*274,y:id==='main'?298:328};
+        if(index)connect(after[index-1],id);
+      });
+    }
+    run.edges=edges;
+  }
+
+  function nextRow(from,to,lane){
+    const a=from.x+24,b=to.x-24;
+    return `M ${from.x} ${from.y} H ${a-10} q 10 0 10 10 V ${lane-10} q 0 10 -10 10 H ${b+10} q -10 0 -10 10 V ${to.y-10} q 0 10 10 10 H ${to.x}`;
+  }
+
   const seriesNames={observed:'观测',forecast:'预测',backtest:'历史预测'};
   const units={trading_days:'交易日',calendar_days:'自然日',hours:'小时'};
   const transports={file:'本机文件模拟',mcp:'授权 MCP 服务',smtp:'SMTP 邮件服务'};
   const mailStates={sent:'已发送',submitted:'已提交给邮件服务',simulated:'本机模拟成功',uncertain:'结果不确定',
     failed:'投递失败',partial:'各收件人状态不同',canceled:'已取消',not_due:'尚未到重试时间'};
   const reviewers={main:'主分析',prediction:'预测复核',risk:'风险复核',advice:'建议复核',merge:'汇总'};
+  const roleName=key=>Object.hasOwn(reviewers,key)?reviewers[key]:'角色复核';
   const codeLabels={MODEL_UP:'上行',MODEL_DOWN:'下行',MODEL_FLAT:'持平',MARKET_RISK:'市场风险',DATA_LIMITED:'资料受限',
-    INSUFFICIENT:'资料不足',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可验证的上下文',MODEL_UNVERIFIED:'模型输出未经独立验证'};
+    INSUFFICIENT:'资料不足',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可验证的上下文',MODEL_UNVERIFIED:'模型输出未经独立验证',
+    VERIFY:'核对模型与资料',WAIT:'等待补充证据'};
   const horizon=value=>value?.value!=null?[value.value,units[value.unit] || value.unit].join(' '):null;
   const origin=synthetic=>synthetic===true?'合成数据':synthetic===false?'上游标记为非合成':'未记录数据标记';
   const simpleSeries=series=>Object.entries(series || {}).map(([kind,n])=>
@@ -225,6 +270,22 @@ window.WorkflowPrediction = (() => {
     if(kind==='delivery')info([['当前通道',transports[policy?.transport] || '未读取配置'],['合成数据',
       policy?.allow_synthetic==null?'未读取配置':policy.allow_synthetic?'允许投递':'禁止投递']],
       '单步调试不投递。通知与收件地址仅用于当次运行。结果不确定时先核对回执。');
+  }
+
+  function zoomChart(image,caption,text){
+    if(!image.isConnected)return;
+    const dialog=text(document.body,'dialog','','plugin-dialog workflow-run-dialog workflow-figure-view');
+    dialog.setAttribute('aria-label',image.alt);
+    const header=text(dialog,'header','','plugin-dialog-head');
+    text(header,'strong',image.alt);
+    const close=text(header,'button','关闭');
+    close.type='button';close.onclick=()=>dialog.close();
+    const frame=text(dialog,'div','');
+    frame.tabIndex=0;frame.setAttribute('role','region');frame.setAttribute('aria-label','图表，可横向滚动');
+    frame.append(image.cloneNode());
+    if(caption)text(dialog,'p',caption,'hint');
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
   }
 
   function receipt(host,{node,workflow,events,tools,input,result,data,state,typed},{text,terms,nodeSection}){
@@ -312,6 +373,18 @@ window.WorkflowPrediction = (() => {
           ['授权地址',result.authorized+' / '+result.recipients],['合成数据',result.synthetic_allowed?'允许':'禁止']],
       };
       show(result.label || '工具检查',[['检查结果',result.ready?'资料齐备':'资料不足'],...(rows[result.tool] || [])],result.reason);
+    }else if(kind==='review' && system){
+      const key=node.data.actualKey;
+      const leaf=data?.children?.find(row=>row.role===key);
+      const review=analysis?.agent_review?.entries?.find(row=>row.step===key);
+      const codes=review?.conclusions || leaf?.result?.conclusions || step?.summary;
+      show('角色复核',[
+        ['复核角色',reviewers[key]],['收到的资料',leaf?.data_fields?.map(name=>({prediction:'原预测',facts:'资料事实'})[name] || name).join('、')],
+        ['判断',Array.isArray(codes)?codes.map(code=>codeLabels[code] || code).join('、'):null],
+        ['引用编号',(review?.evidence_ids || leaf?.result?.evidence_ids)?.join('、')],
+        ['限制',review?.uncertainty?.map(code=>codeLabels[code] || code).join('、')],
+        ['失败原因',review?.error || leaf?.error],['工具',leaf?.tools?.join('、')]],
+        review?.error?'本次复核失败，汇总未采纳此角色的判断。':'该角色独立复核，最终取舍见结果汇总。');
     }else if(kind==='merge'){
       const review=last('workflow_merge') || (system?analysis?.agent_review:null);
       if(!review){
@@ -349,7 +422,10 @@ window.WorkflowPrediction = (() => {
         if(event.svg){
           const image=new Image();image.alt=title;
           image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(event.svg);
-          item.append(image);
+          const enlarge=text(item,'button','');
+          enlarge.type='button';enlarge.setAttribute('aria-label','放大查看'+title);
+          enlarge.append(image);text(enlarge,'span','放大查看');
+          enlarge.onclick=()=>zoomChart(image,event.caption,text);
         }else text(item,'strong',title);
         if(event.caption)text(item,'figcaption',event.caption,'hint');
         if(figure){
@@ -404,5 +480,5 @@ window.WorkflowPrediction = (() => {
     return true;
   }
 
-  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt};
+  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt,runLayout,nextRow,roleName};
 })();

@@ -16396,14 +16396,59 @@ window.WorkflowPrediction = (() => {
     return authorize;
   }
 
+  // The system plan lists roles in reservation order. Siblings receive independent
+  // inputs and join only after all delegates finish. Never alter the frozen graph.
+  function runLayout(run,steps,roles){
+    const before=['prediction','evidence','forecast','knowledge','context'];
+    const after=['main','merge','charts','report','delivery'];
+    const nodes=new Map(run.nodes.map(node=>[node.id,node]));
+    if(nodes.size!==10 || ![...before,...after].every(id=>nodes.has(id)))return;
+    const active=[...new Set(steps.map(step=>step.id).filter(id=>Object.hasOwn(roles,id)))];
+    const branches=active.map((step,index)=>({
+      id:'child-'+step,position:{x:350,y:440+(index-(active.length-1)/2)*140},
+      data:{label:roles[step],type:'review',actualKey:step,enabled:true,config:{},
+        detail:'主分析委派的独立复核步骤。各角色完成后统一汇总。'}
+    }));
+    const edges=[];
+    const connect=(source,target,lane)=>edges.push({id:'run-'+edges.length,source,target,condition:'always',lane});
+    before.forEach((id,index)=>{
+      nodes.get(id).position={x:60+index*274,y:100};
+      if(index)connect(before[index-1],id);
+    });
+    connect('context','main',240);
+    run.nodes.splice(run.nodes.indexOf(nodes.get('main'))+1,0,...branches);
+    if(branches.length){
+      nodes.get('main').position={x:60,y:410};
+      for(const child of branches){connect('main',child.id);connect(child.id,'merge');}
+      nodes.get('merge').position={x:640,y:440};
+      nodes.get('charts').position={x:900,y:440};
+      nodes.get('report').position={x:1160,y:440};
+      nodes.get('delivery').position={x:1160,y:632};
+      connect('merge','charts');connect('charts','report');connect('report','delivery',580);
+    }else{
+      after.forEach((id,index)=>{
+        nodes.get(id).position={x:60+index*274,y:id==='main'?298:328};
+        if(index)connect(after[index-1],id);
+      });
+    }
+    run.edges=edges;
+  }
+
+  function nextRow(from,to,lane){
+    const a=from.x+24,b=to.x-24;
+    return `M ${from.x} ${from.y} H ${a-10} q 10 0 10 10 V ${lane-10} q 0 10 -10 10 H ${b+10} q -10 0 -10 10 V ${to.y-10} q 0 10 10 10 H ${to.x}`;
+  }
+
   const seriesNames={observed:'观测',forecast:'预测',backtest:'历史预测'};
   const units={trading_days:'交易日',calendar_days:'自然日',hours:'小时'};
   const transports={file:'本机文件模拟',mcp:'授权 MCP 服务',smtp:'SMTP 邮件服务'};
   const mailStates={sent:'已发送',submitted:'已提交给邮件服务',simulated:'本机模拟成功',uncertain:'结果不确定',
     failed:'投递失败',partial:'各收件人状态不同',canceled:'已取消',not_due:'尚未到重试时间'};
   const reviewers={main:'主分析',prediction:'预测复核',risk:'风险复核',advice:'建议复核',merge:'汇总'};
+  const roleName=key=>Object.hasOwn(reviewers,key)?reviewers[key]:'角色复核';
   const codeLabels={MODEL_UP:'上行',MODEL_DOWN:'下行',MODEL_FLAT:'持平',MARKET_RISK:'市场风险',DATA_LIMITED:'资料受限',
-    INSUFFICIENT:'资料不足',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可验证的上下文',MODEL_UNVERIFIED:'模型输出未经独立验证'};
+    INSUFFICIENT:'资料不足',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可验证的上下文',MODEL_UNVERIFIED:'模型输出未经独立验证',
+    VERIFY:'核对模型与资料',WAIT:'等待补充证据'};
   const horizon=value=>value?.value!=null?[value.value,units[value.unit] || value.unit].join(' '):null;
   const origin=synthetic=>synthetic===true?'合成数据':synthetic===false?'上游标记为非合成':'未记录数据标记';
   const simpleSeries=series=>Object.entries(series || {}).map(([kind,n])=>
@@ -16439,6 +16484,22 @@ window.WorkflowPrediction = (() => {
     if(kind==='delivery')info([['当前通道',transports[policy?.transport] || '未读取配置'],['合成数据',
       policy?.allow_synthetic==null?'未读取配置':policy.allow_synthetic?'允许投递':'禁止投递']],
       '单步调试不投递。通知与收件地址仅用于当次运行。结果不确定时先核对回执。');
+  }
+
+  function zoomChart(image,caption,text){
+    if(!image.isConnected)return;
+    const dialog=text(document.body,'dialog','','plugin-dialog workflow-run-dialog workflow-figure-view');
+    dialog.setAttribute('aria-label',image.alt);
+    const header=text(dialog,'header','','plugin-dialog-head');
+    text(header,'strong',image.alt);
+    const close=text(header,'button','关闭');
+    close.type='button';close.onclick=()=>dialog.close();
+    const frame=text(dialog,'div','');
+    frame.tabIndex=0;frame.setAttribute('role','region');frame.setAttribute('aria-label','图表，可横向滚动');
+    frame.append(image.cloneNode());
+    if(caption)text(dialog,'p',caption,'hint');
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
   }
 
   function receipt(host,{node,workflow,events,tools,input,result,data,state,typed},{text,terms,nodeSection}){
@@ -16526,6 +16587,18 @@ window.WorkflowPrediction = (() => {
           ['授权地址',result.authorized+' / '+result.recipients],['合成数据',result.synthetic_allowed?'允许':'禁止']],
       };
       show(result.label || '工具检查',[['检查结果',result.ready?'资料齐备':'资料不足'],...(rows[result.tool] || [])],result.reason);
+    }else if(kind==='review' && system){
+      const key=node.data.actualKey;
+      const leaf=data?.children?.find(row=>row.role===key);
+      const review=analysis?.agent_review?.entries?.find(row=>row.step===key);
+      const codes=review?.conclusions || leaf?.result?.conclusions || step?.summary;
+      show('角色复核',[
+        ['复核角色',reviewers[key]],['收到的资料',leaf?.data_fields?.map(name=>({prediction:'原预测',facts:'资料事实'})[name] || name).join('、')],
+        ['判断',Array.isArray(codes)?codes.map(code=>codeLabels[code] || code).join('、'):null],
+        ['引用编号',(review?.evidence_ids || leaf?.result?.evidence_ids)?.join('、')],
+        ['限制',review?.uncertainty?.map(code=>codeLabels[code] || code).join('、')],
+        ['失败原因',review?.error || leaf?.error],['工具',leaf?.tools?.join('、')]],
+        review?.error?'本次复核失败，汇总未采纳此角色的判断。':'该角色独立复核，最终取舍见结果汇总。');
     }else if(kind==='merge'){
       const review=last('workflow_merge') || (system?analysis?.agent_review:null);
       if(!review){
@@ -16563,7 +16636,10 @@ window.WorkflowPrediction = (() => {
         if(event.svg){
           const image=new Image();image.alt=title;
           image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(event.svg);
-          item.append(image);
+          const enlarge=text(item,'button','');
+          enlarge.type='button';enlarge.setAttribute('aria-label','放大查看'+title);
+          enlarge.append(image);text(enlarge,'span','放大查看');
+          enlarge.onclick=()=>zoomChart(image,event.caption,text);
         }else text(item,'strong',title);
         if(event.caption)text(item,'figcaption',event.caption,'hint');
         if(figure){
@@ -16618,7 +16694,7 @@ window.WorkflowPrediction = (() => {
     return true;
   }
 
-  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt};
+  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery,panel,receipt,runLayout,nextRow,roleName};
 })();
 
 /* Desktop professional workflow canvas. Mobile keeps the original shell. */
@@ -17123,21 +17199,17 @@ window.DesktopWorkbench = (() => {
     return copy;
   }
 
+  const runViews=new WeakMap();
   function shownGraph() {
     if (!showingRun()) return graph;
     const current=shownTask(), metadata=current?.metadata?.workflow;
-    const run=metadata?.graph ? normalizeGraph({...metadata.graph,mode:metadata.mode},{historical:true}) : defaultGraph();
-    if (run.mode==='custom') return run;
     const events=archived?archivedEvents:runtime.events;
-    const plan=events.filter(event=>event.kind==='plan').at(-1)?.steps || [];
-    const sequence=plan.map(step=>step.id);
-    const main=run.nodes.findIndex(node=>node.id==='main');
-    const childNodes=sequence.filter(step=>Object.hasOwn(CHILDREN,step)).map(step=>({
-      id:'child-'+step, position:{x:0,y:190}, data:{label:CHILDREN[step],type:'review',actualKey:step, enabled:true,detail:'由主 Agent 决策并由后端串行执行'}
-    }));
-    if (childNodes.length) run.nodes.splice(main+1,0,...childNodes);
-    run.nodes.forEach((node,index)=>{node.position=systemPosition(index);});
-    run.edges=run.nodes.slice(1).map((node,index)=>({id:'run-'+index,source:run.nodes[index].id,target:node.id,condition:'always'}));
+    const plan=events.findLast(event=>event.kind==='plan');
+    const cached=current && runViews.get(current);
+    if(cached && cached.plan===plan && cached.template===systemTemplate && cached.catalog===workflowCatalog)return cached.run;
+    const run=metadata?.graph ? normalizeGraph({...metadata.graph,mode:metadata.mode},{historical:true}) : defaultGraph();
+    if(run.mode!=='custom')WorkflowPrediction.runLayout(run,plan?.steps || [],CHILDREN);
+    if(current)runViews.set(current,{plan,template:systemTemplate,catalog:workflowCatalog,run});
     return run;
   }
 
@@ -17767,7 +17839,8 @@ window.DesktopWorkbench = (() => {
     article.dataset.status = status;
     article.dataset.type = node.data.type;
     const kind=node.data.type, entry=NodeUI.entryKind(node.data.config);
-    const typeLabel=entry==='manual'?WorkflowLinks.toolType(node.data)||nodeTypeLabel(kind):NodeUI.entryNames[entry];
+    const role=kind==='review' && showingRun() && WorkflowPrediction.roleName(node.data.actualKey);
+    const typeLabel=role || (entry==='manual'?WorkflowLinks.toolType(node.data)||nodeTypeLabel(kind):NodeUI.entryNames[entry]);
     const valueGraph=shownGraph(), variables=NodeUI.isVariable(valueGraph);
     const agent=kind==='analysis', classifier=variables && kind==='classifier', logic=variables && kind==='branch';
     const knowledge=variables && NodeUI.knowledgeKinds.includes(kind);
@@ -17806,8 +17879,13 @@ window.DesktopWorkbench = (() => {
     const configured=(node.data.type==='database' && query ? `${query} · 最多 ${node.data.config?.limit ?? database.defaults.limit} 条` : '') ||
       (node.data.config?.review_seconds && '本人复核 · ' + PredictionReview.labels[node.data.config.review_seconds]) ||
       renderer || tool || node.data.config?.binding || (node.data.config?.model && safeProfiles().find(profile=>profile.id===node.data.config.model)?.name);
-    const modelName=id=>safeProfiles().find(item=>item.id===(id||AnalysisMode.model()))?.name || '待配置 · 模型';
+    const actual=showingRun()?(archived?archivedEvents:runtime.events):[];
+    const used=actual.findLast(event=>event.step===node.id && event.kind==='model' && event.model_id);
+    const endpoint=actual.findLast(event=>event.step===node.id && event.kind==='agent_endpoint');
+    const modelName=id=>showingRun()?used?.model_name || endpoint?.agent_name || used?.model_id || '模型未记录':
+      safeProfiles().find(item=>item.id===(id||AnalysisMode.model()))?.name || '待配置 · 模型';
     const summaries=compact?[]:article.dataset.draft?['缺少执行器 · 更换节点类型']:NodeUI.summary(node,valueGraph,modelName,showingRun());
+    if(role)summaries.splice(0,summaries.length,role+' · '+(STATUS_LABEL[status] || '未开始'));
     if(!compact && !summaries.length && !NodeUI.branched(kind)) summaries.push(configured || details.source || workflowCatalog?.nodes[kind]?.detail || '待配置');
     const errorMark=text(head,'span','⚠','workflow-node-invalid');errorMark.hidden=true;errorMark.title='节点有校验错误';
     const badge = document.createElement('span');
@@ -17819,28 +17897,31 @@ window.DesktopWorkbench = (() => {
     article.append(head);
     if(compactModel) {
       const cfg=node.data.config || {};
-      const actual=showingRun()?(archived?archivedEvents:runtime.events):[];
-      const used=actual.findLast(event=>event.step===node.id && event.kind==='model' && event.model_id);
-      const endpoint=actual.findLast(event=>event.step===node.id && event.kind==='agent_endpoint');
-      const inheritedAgent=agent && !variables && !cfg.model && !cfg.shared_model && forecastAgentService();
+      const inheritedAgent=!showingRun() && agent && !variables && !cfg.model && !cfg.shared_model && forecastAgentService();
       const id=cfg.model || cfg.shared_model || AnalysisMode.read('model',professional) ||
         settings?.agents?.main?.model_id || settings?.default_model_id;
-      const profile=safeProfiles().find(item=>item.id===id);
+      const profile=showingRun()?null:safeProfiles().find(item=>item.id===id);
       const service=used?null:endpoint?{name:endpoint.agent_name,enabled:true}:inheritedAgent;
       const keyword=classifier && cfg.strategy!=='model';
-      const name=keyword?'关键词匹配':service?.name || used?.model_name || profile?.name || (id?'模型不可用':'选择模型');
+      const name=keyword?'关键词匹配':service?.name || used?.model_name || profile?.name ||
+        (showingRun()?'未记录执行模型':id?'模型不可用':'选择模型');
+      const roles=agent && showingRun() && valueGraph.mode==='system'?valueGraph.nodes.filter(n=>n.data.type==='review'):null;
       if(agent) {
         const strategy=text(article,'div','','workflow-agent-card-strategy');
         text(strategy,'span','策略');
-        text(strategy,'strong',NodeUI.agentStrategies[cfg.strategy || 'fixed']);
+        text(strategy,'strong',roles?'系统编排':NodeUI.agentStrategies[cfg.strategy || 'fixed']);
         text(article,'small','模型','workflow-agent-card-caption');
       }
       const model=text(article,'div','','workflow-llm-card-model');
       if(!keyword && (service || used || profile))NodeUI.modelChip(model,name,service?.name || used?.model || profile?.model,service?'A2A':'CHAT');
       else text(model,'span',name,'workflow-llm-model-name');
       model.title=keyword?name:[name,service?'A2A':used?.model || profile?.model].filter(Boolean).join(' · ');
-      if(!keyword && !used && !(service?service.enabled:profile?.enabled))article.dataset.configState='missing';
-      if(agent) {
+      if(!showingRun() && !keyword && !used && !(service?service.enabled:profile?.enabled))article.dataset.configState='missing';
+      if(roles){
+        text(article,'small','委派角色','workflow-agent-card-caption');
+        text(text(article,'div','','workflow-agent-card-tools'),'small',
+          roles.map(role=>WorkflowPrediction.roleName(role.data.actualKey)).join('、') || '本轮未记录委派');
+      }else if(agent) {
         text(article,'small','工具箱','workflow-agent-card-caption');
         const tools=text(article,'div','','workflow-agent-card-tools');
         const enabled=(cfg.tools || []).filter(id=>!cfg.disabled_tools?.includes(id));
@@ -17863,7 +17944,8 @@ window.DesktopWorkbench = (() => {
       if(kind==='extract'){
         const binding=cfg.model || cfg.shared_model || AnalysisMode.model() || settings?.agents?.main?.model_id || settings?.default_model_id;
         const actual=(showingRun()?(archived?archivedEvents:runtime.events):[]).findLast(event=>event.step===node.id && event.kind==='model');
-        text(row,'strong',cfg.strategy==='model'?(actual?.model_name || safeProfiles().find(item=>item.id===binding)?.name || '跟随工作区模型'):'JSON 解析');
+        text(row,'strong',cfg.strategy==='model'?(showingRun()?actual?.model_name || '未记录执行模型':
+          safeProfiles().find(item=>item.id===binding)?.name || '跟随工作区模型'):'JSON 解析');
         text(row,'small',(cfg.fields || []).length+' 个参数');
       } else {
         const profile=workflowCatalog?.nodes.http?.options?.[cfg.target];
@@ -18021,6 +18103,7 @@ window.DesktopWorkbench = (() => {
       return {x:x+(direction==='out'?(element?.offsetWidth || 208):0),y:y+(element?.offsetHeight || 100)/2};
     };
     const from=anchor(source,'out',edge.output || 'value'), to=anchor(target,'in',edge.input || 'value');
+    if(showingRun() && edge.lane!=null)return WorkflowPrediction.nextRow(from,to,edge.lane);
     return edgeCurve(from,to);
   }
   function edgeCurve(from,to) {
@@ -18062,6 +18145,7 @@ window.DesktopWorkbench = (() => {
       path.setAttribute('d', geometry);
       path.setAttribute('class', edge.id===selectedEdge&&!showingRun()?'desktop-flow-edge selected':'desktop-flow-edge');
       path.dataset.edgeId = edge.id;
+      path.dataset.source=source.id;path.dataset.target=target.id;
       const activePort=runtimeFor(source.id).output?.selected;
       if(showingRun() && (statusFor(target.id)==='skipped' || activePort && edge.output!==activePort)) path.classList.add('skipped');
       path.setAttribute('tabindex', '0');
@@ -18266,17 +18350,24 @@ window.DesktopWorkbench = (() => {
     });
   }
 
+  let fittedRun=null;
   function renderCanvas() {
     const host = $('desktop-workflow-nodes');
     if (!host) return;
     const focusedId = document.activeElement?.dataset.workflowNode;
-    host.replaceChildren(...shownGraph().nodes.map(createNodeElement));
+    const view=shownGraph();
+    host.replaceChildren(...view.nodes.map(createNodeElement));
     for(const card of host.children)card.classList.toggle('box-selected',Boolean(canvasUI?.contains(card.dataset.workflowNode)));
     $('workflow-canvas-empty').hidden=Boolean(shownGraph().nodes.length);
     $('desktop-workflow-redo').disabled=!redoHistory.length || showingRun();
     refreshLibrary();
     renderEdges();
     canvasUI?.render();
+    const next=showingRun() && view.mode==='system'?shownTask()?.id+'-'+view.nodes.length:null;
+    if(next && fittedRun!==next && canvasVisible()){
+      requestAnimationFrame(()=>{if(fittedRun===next && showingRun() && canvasVisible())fitCanvas();});
+    }
+    fittedRun=next;
     if (focusedId) nodeElement(focusedId)?.focus({preventScroll: true});
     updateSaveState();
   }
@@ -19066,7 +19157,8 @@ window.DesktopWorkbench = (() => {
       put('desktop-node-heading',(!showingRun() && nodeDrafts.get(id)?.label) || node?.data.label || '节点详情');
       $('desktop-node-heading').onclick=null;
       const entry=NodeUI.entryKind(node?.data.config);
-      put('desktop-node-type',entry==='manual'?WorkflowLinks.toolType(node?.data)||nodeTypeLabel(node?.data.type):NodeUI.entryNames[entry]);
+      put('desktop-node-type',node?.data.type==='review' && showingRun()?WorkflowPrediction.roleName(node.data.actualKey):
+        entry==='manual'?WorkflowLinks.toolType(node?.data)||nodeTypeLabel(node?.data.type):NodeUI.entryNames[entry]);
       $('desktop-node-type').title=spec?.detail || '';
       $('desktop-node-heading').title=node?.data.label || '';
       $('desktop-node-icon').replaceChildren(...(node?[NodeUI.icon(node.data.type,agent)]:[]));
@@ -19483,7 +19575,8 @@ window.DesktopWorkbench = (() => {
       ['来源仓库',trigger?.event?.repository],['GitHub 事件',NodeUI.githubEvents[trigger?.event?.type]],
       ['分支',trigger?.event?.branch],['标签',trigger?.event?.tag],
       ['耗时',(step?.duration_ms ?? info.duration)==null?null:(step?.duration_ms ?? info.duration)+' ms'],
-      ['来源',info.source || step?.source],['错误码',state==='canceled'?null:problem?.code || step?.code],
+      ['来源',node?.data.type==='review'?WorkflowPrediction.roleName(node.data.actualKey):info.source || step?.source],
+      ['错误码',state==='canceled'?null:problem?.code || step?.code],
       state==='canceled'?['中止原因','任务已取消']:['错误或跳过原因',output?.reason || step?.reason || problem?.message || info.failure],
       ['运行时间',workflow?.started_at || record.value.status.timestamp]]));
     if(node?.data.type==='database' && Number.isInteger(result?.row_count)){
@@ -20868,6 +20961,7 @@ window.DesktopWorkbench = (() => {
     const viewTop = Math.max(20, toolbarBottom + 16);
     const viewRight = desktop.matches && inspectorLeft > 120 ? inspectorLeft - 16 : canvas.clientWidth - 20;
     const viewBottom = composerTop > viewTop + 100 ? composerTop - 16 : canvas.clientHeight - 20;
+    if(!view && showingRun() && shownGraph().edges.some(edge=>edge.lane!=null)){left-=30;right+=30;}
     const width = right - left, height = bottom - top;
     canvasZoom = Math.min(1, (viewRight - viewLeft) / width, (viewBottom - viewTop) / height);
     if (!(canvasZoom > 0)) canvasZoom = Math.min(1, canvas.clientWidth / width, canvas.clientHeight / height);

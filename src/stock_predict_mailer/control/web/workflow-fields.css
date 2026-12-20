@@ -50,6 +50,12 @@ select[data-prediction-fields] { width: 100%; min-width: 0; }
 .workflow-proof-detail[open] > dl { max-height: 42dvh; overflow-y: auto; }
 .workflow-chart-proof img { display: block; width: 100%; background: #fff; border-radius: 5px; }
 .workflow-chart-proof figcaption { margin: 6px 0; }
+.workflow-chart-proof button { display: block; width: 100%; cursor: zoom-in; }
+.workflow-chart-proof button span { display: block; margin-top: 4px; color: var(--accent); }
+.plugin-dialog.workflow-figure-view { width: min(960px, calc(100vw - 28px)); }
+.workflow-figure-view > div { max-height: 70dvh; overflow: auto; }
+.workflow-figure-view img { display: block; width: 100%; min-width: 690px; background: white; }
+.workflow-figure-view header { position: sticky; top: 0; background: var(--surface); }
 .workflow-chart-proof details { padding: 4px 0; border: 0; }
 [data-prediction-setup] .desktop-flow-runtime { margin-block: 0; }
 [data-prediction-receipt] > p.hint { margin: 1px 0; overflow-wrap: anywhere; }

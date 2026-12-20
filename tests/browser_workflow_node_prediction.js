@@ -61,6 +61,40 @@
     if(expected)check(JSON.stringify(qa.run)===JSON.stringify(expected),'刷新后原任务、回执和事件数未改变');
     return {task,logs,data};
   }
+  function inspectConnections(task,logs){
+    const roles=task.artifacts[0].parts[0].data.children.map(row=>'child-'+row.role);
+    const paths=[...document.querySelectorAll('#desktop-workflow-edge-paths path[data-edge-id]')];
+    const nodes=[...$('desktop-workflow-nodes').children];
+    const has=(from,to)=>paths.some(path=>path.dataset.source===from && path.dataset.target===to);
+    check(roles.length===3 && roles.every(key=>has('main',key) && has(key,'merge')) &&
+      !paths.some(path=>roles.includes(path.dataset.source) && roles.includes(path.dataset.target)),
+      '真实委派的三路角色分别接收主分析资料并汇合，角色间无串行依赖');
+    check(roles.every(key=>logs.some(e=>e.kind==='step' && e.status==='completed' && 'child-'+e.step===key)),
+      '并行步骤均有独立事件');
+    for(const [role,name] of Object.entries({prediction:'预测复核',risk:'风险复核',advice:'建议复核'})){
+      check(one('header small',card('child-'+role)).textContent===name &&
+        one('.workflow-card-summary',card('child-'+role)).textContent.includes(name),'角色副标题与复核身份一致 '+name);
+    }
+    check(card('main').textContent.includes('系统编排') && card('main').textContent.includes('建议复核'),
+      '主分析卡片展示本轮委派，不套用自定义策略');
+    const merge=logs.findLast(e=>e.step==='merge' && e.kind==='model');
+    check(merge?.model_name && one('.workflow-card-summary',card('merge')).textContent.includes(merge.model_name),
+      '结果汇总卡片展示本轮实际模型名称');
+    const contains=(rect,p,gap)=>p.x>rect.left+gap && p.x<rect.right-gap && p.y>rect.top+gap && p.y<rect.bottom-gap;
+    const boxes=nodes.map(el=>[el.dataset.workflowNode,el.getBoundingClientRect()]);
+    for(const line of paths){
+      const {source,target}=line.dataset, length=line.getTotalLength(), map=line.getScreenCTM();
+      const sample=value=>line.getPointAtLength(value).matrixTransform(map);
+      check(contains(card(source).getBoundingClientRect(),sample(0),-8) &&
+        contains(card(target).getBoundingClientRect(),sample(length),-8),source+' 至 '+target+' 端点贴合卡片');
+      for(let i=10;i<length-10;i+=4){
+        const hit=boxes.find(([,box])=>contains(box,sample(i),3));
+        if(hit)throw Error(source+' 至 '+target+' 连线穿过 '+hit[0]);
+      }
+    }
+    check(paths.length===14,'13 张卡片使用 14 条业务连接');
+  }
+
   async function inspectReceipts(data,logs){
     const a=data.analysis,proof=a.forecast_evidence;
     const groups=[
@@ -68,6 +102,9 @@
       ['evidence','validation',['校验通过','1 个来源','预测 3 点']],
       ['forecast','forecast',['已新建',proof.definition.target_at,proof.definition.timezone,'本机合成基准',proof.forecast_id,proof.integrity_id]],
       ['context','retrieval',['1 次','3 条','17','保留已有序列']],
+      ['child-prediction','review',['预测复核','原预测','资料事实','prediction:'+a.prediction.prediction_id]],
+      ['child-risk','review',['风险复核','市场风险']],
+      ['child-advice','review',['建议复核','等待补充证据']],
       ['merge','merge',['纳入','主分析','风险复核','建议复核','重复引用','prediction:'+a.prediction.prediction_id]],
       ['charts','chart',['2 张','同时间点配对 6 组','Mock 历史数据','12 点','CNY']],
       ['report','report',[data.report_sha256,a.analysis_id,data.report_bytes+' 字节','事实 3','图表 2']],
@@ -76,6 +113,7 @@
     for(const [key,kind,terms] of groups){
       card(key).click();$('workflow-node-runtime-tab').click();
       const section=await wait(()=>panel().dataset.node===key && one('[data-prediction-receipt="'+kind+'"]',panel()),'缺少专属回执 '+key);
+      if(kind==='review')check($('desktop-node-type').textContent===terms[0],key+' 详情副标题对应本次角色');
       const visible=section.cloneNode(true);one('[data-prediction-raw]',visible)?.remove();
       for(const term of terms)check(visible.textContent.includes(term),key+' 展示 '+term);
       check(!section.textContent.includes('@example.invalid')&&!section.textContent.includes('report_path'),key+' 不泄露地址或报告路径');
@@ -83,6 +121,15 @@
         const figures=logs.filter(event=>event.kind==='chart'),images=[...section.querySelectorAll('img')];
         check(images.length===2 && images.every((img,i)=>decodeURIComponent(img.src.split(',')[1])===figures[i].svg),'按事件中成图逐一预览');
         await wait(()=>images.every(img=>img.naturalWidth>0),'图表无法解码');
+        const open=images[0].closest('button');
+        open.focus();open.click();
+        const zoom=await wait(()=>one('dialog.workflow-figure-view[open]'),'无法放大原图');
+        check(one('img',zoom).src===images[0].src && zoom.innerText.includes(figures[0].caption) &&
+          one('img',zoom).clientWidth>images[0].clientWidth,'放大图使用当次 SVG 与说明');
+        if(!saved)await shot('chart-detail');
+        button('关闭',zoom).click();
+        await wait(()=>!zoom.isConnected,'未清理本轮图片对话框');
+        check(document.activeElement===open,'关闭后焦点回到原图');
         one('details',section).open=true;
       }
       if(kind==='forecast')one('details',section).open=true;
@@ -90,7 +137,7 @@
       if(raw)check(!raw.open,key+' 原始摘要默认折叠');
       section.scrollIntoView({block:'start',behavior:'instant'});
       check(section.scrollWidth<=section.clientWidth+1 && panel().scrollWidth<=panel().clientWidth+1,key+' 长编号和时间轴可换行');
-      if(!saved || kind==='merge' || kind==='chart')await shot((saved?'replay-':'receipt-')+kind);
+      if(!saved || kind==='merge' || kind==='chart')await shot((saved?'replay-':'receipt-')+(kind==='review'?key:kind));
     }
   }
   const original=window.fetch, posted=[];
@@ -154,6 +201,7 @@
     const {task,logs,data}=await verify(id,saved?.run);
     await wait(()=>running()&&card('delivery')?.dataset.status==='completed','交付完成后画布状态');
     await shot(saved?'replay':'result');
+    inspectConnections(task,logs);
     await inspectReceipts(data,logs);
     check(JSON.stringify(logs)===JSON.stringify(await events(id)) && posted.length===(saved?0:1),
       '查看原件和节点未提交新任务或改变事件');
