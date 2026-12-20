@@ -12489,6 +12489,121 @@ window.WorkflowNodeUI = (() => {
     });expand.ariaLabel='展开编辑代码';
     return {wrap,toolbar,input,copy};
   }
+  function locateText(input,message) {
+    if(!input.matches('.workflow-transform-editable textarea'))return;
+    const line=Number(message.match(/第\s*(\d+)\s*行/u)?.[1]);
+    const lines=input.value.split('\n'), index=line?line-1:0;
+    if(index<0 || index>=lines.length)return;
+    const name=message.match(/未绑定变量\s*·\s*([A-Za-z_]\w*)|变量\s+([\w-]+\.\w+)\s+缺失/);
+    const variable=name?.[1] || name?.[2];
+    if(!variable && !line)return;
+    const before=lines.slice(0,index).reduce((size,row)=>size+row.length+1,0);
+    const offset=variable?input.value.indexOf(variable,before):-1;
+    const start=offset>=0?offset:before, end=offset>=0?start+variable.length:start+lines[index].length;
+    input.setSelectionRange(start,end);
+    const preview=input.parentElement.querySelector('.workflow-transform-highlight');
+    if(!preview)return;
+    const tree=document.createTreeWalker(preview,NodeFilter.SHOW_TEXT);
+    let pos=start;
+    for(let token=tree.nextNode();token;token=tree.nextNode()){
+      if(pos>=token.length){pos-=token.length;continue;}
+      const range=document.createRange();range.setStart(token,pos);range.collapse(true);
+      const rect=range.getBoundingClientRect(), area=preview.getBoundingClientRect();
+      input.scrollTop=Math.max(0,rect.top-area.top+preview.scrollTop-input.clientHeight/3);
+      input.scrollLeft=offset>=0?Math.max(0,rect.left-area.left+preview.scrollLeft-36):0;
+      input.dispatchEvent(new Event('scroll'));break;
+    }
+  }
+
+  const exampleFor=type=>({number:0,boolean:false,list:[1,2],object:{score:0},file:'示例文件',file_list:['示例文件']})[type] ?? '示例文本';
+
+  function previewTemplate(editor,variables,refs) {
+    const section=text(editor.wrap,'div','','workflow-template-actions');
+    const launch=knowledgeButton(section,'预览模板',show);launch.ariaLabel='预览模板';launch.className='btn tiny';
+    text(section,'small','仅用手填样例，不运行上游','hint');
+    const feedback=text(editor.wrap,'small','','warn');
+    function show(){
+      let aliases;
+      feedback.textContent='';
+      try{aliases=variables.read(false);}
+      catch(error){feedback.textContent=error.message;error.field?.focus();return;}
+      const scope=AnalysisMode.capture(), template=editor.input.value;
+      const dialog=element('dialog','plugin-dialog workflow-knowledge-dialog workflow-template-preview');
+      dialog.ariaLabel='预览模板';
+      const header=text(dialog,'div','','workflow-llm-section-title');
+      text(header,'h3','预览模板');
+      const close=knowledgeButton(header,'关闭',()=>dialog.close());close.className='btn tiny';
+      text(dialog,'p','只发送本段模板与下方示例，不读取上游、文件或运行记录。样例不会写入草稿。请勿粘贴凭据。','hint');
+      const examples=text(dialog,'div','','workflow-preview-examples'), fields=[];
+      function sample(name,source,direct=false){
+        const ref=refs.find(item=>item.ref===source), kind=ref?.type;
+        const field=control(examples,name,'textarea',JSON.stringify(exampleFor(kind)));
+        field.rows=2;field.spellcheck=false;field.autocomplete='off';field.ariaLabel=name+' 示例 JSON';
+        field.dataset[direct?'previewRef':'previewName']=name;
+        const hint=text(field.parentElement,'small',[direct?'直接引用':source,types[kind] || '类型待定'].join(' · '),'hint');
+        hint.title=ref?.label || '请核对来源，预览不校验连线';
+        fields.push({field,name,group:direct?'variables':'bindings'});
+      }
+      for(const {name,source} of aliases)sample(name,source);
+      for(const source of new Set(references({mode:'jinja2',template})))sample(source,source,true);
+      if(!fields.length)text(examples,'small','此模板没有声明输入变量。','hint');
+      text(dialog,'small','按 JSON 填写，文本加双引号。模板最多 4,000 字，示例与结果各限 12 KB。','hint');
+      const controls=text(dialog,'div','','workflow-template-actions');
+      const run=knowledgeButton(controls,'生成预览',generate);run.className='btn primary';
+      const state=text(controls,'small','','hint');state.role='status';
+      const error=text(dialog,'p','','warn');error.role='alert';
+      const locate=knowledgeButton(dialog,'返回错误位置',()=>{
+        dialog.close();editor.input.focus();locateText(editor.input,error.textContent);
+      });
+      locate.className='btn tiny';locate.hidden=true;
+      const output=text(dialog,'output','','workflow-answer-preview');output.hidden=true;
+      let active;
+      function clear(){
+        active?.abort();active=null;run.disabled=false;
+        output.textContent=state.textContent=error.textContent='';output.hidden=locate.hidden=true;
+        fields.forEach(({field})=>field.removeAttribute('aria-invalid'));
+      }
+      async function generate(){
+        if(active)return;
+        clear();
+        const body={template,bindings:Object.create(null),variables:Object.create(null)};
+        for(const {field,group,name} of fields){
+          try{
+            body[group][name]=JSON.parse(field.value,(_,value)=>{
+              if(typeof value==='number' && !Number.isFinite(value))throw Error();
+              return value;
+            });
+          }catch(_){
+            error.textContent=name+' 的示例不是有效 JSON。请检查引号、括号和数字范围。';
+            field.setAttribute('aria-invalid','true');field.focus();return;
+          }
+        }
+        const request=active=new AbortController();
+        const current=()=>dialog.open && request===active && editor.input.isConnected &&
+          AnalysisMode.current(scope) && template===editor.input.value;
+        run.disabled=true;state.textContent='正在渲染…';
+        try {
+          const result=await api('workflows/template/preview','POST',body,request.signal,scope);
+          if(!current())return;
+          output.textContent=result.value;output.hidden=false;
+          state.textContent=result.value.length?new TextEncoder().encode(result.value).length+' 字节':'结果为空文本';
+          output.scrollIntoView({block:'nearest'});
+        } catch(exception) {
+          if(!current())return;
+          const issue=exception.issues?.[0];
+          state.textContent='';error.textContent=issue?.message || exception.message;
+          locate.hidden=issue?.field!=='template';error.scrollIntoView({block:'nearest'});
+        } finally {
+          if(request===active){active=null;run.disabled=false;}
+        }
+      }
+      dialog.addEventListener('input',clear);
+      dialog.onclose=()=>{clear();dialog.remove();};
+      document.body.append(dialog);dialog.showModal();
+      (fields[0]?.field || run).focus();
+    }
+  }
+
   function conversionSettings(host, config, refs) {
     const changed=()=>host.dispatchEvent(new Event('input',{bubbles:true}));
     const named=text(host,'section','','workflow-transform-section'), variables=inputBindings(named,config.bindings,refs,changed);
@@ -12500,6 +12615,8 @@ window.WorkflowNodeUI = (() => {
       editor.input.setRangeText(value,editor.input.selectionStart,editor.input.selectionEnd,'end');
       editor.input.dispatchEvent(new Event('input',{bubbles:true}));
     });
+    previewTemplate(editor,variables,refs);
+    text(host,'small','Jinja2 支持条件、单层循环、workflow_json 与显式转义 escape。缺失的变量会阻止本步运行。','hint');
     return draft=>({template:editor.input.value,mode:'jinja2',bindings:variables.read(draft)});
   }
   function codeSettings(host,config,refs) {
@@ -12507,13 +12624,20 @@ window.WorkflowNodeUI = (() => {
     const programInputs=text(host,'section','','workflow-transform-section');
     const variables=inputBindings(programInputs,config.bindings,refs,changed);
     const editor=transformEditor(host,'PYTHON3','program',config.program ?? codeExample);
+    text(host,'small','只允许一个 main，参数须与输入同名。最多 4,000 字和 16 条语句，仅作局部赋值，最后返回与输出变量同名的对象。不能导入模块、读写文件或联网。','hint');
     const syncInputs=knowledgeButton(variables.header,'↻',()=>{
       const params=editor.input.value.match(/^\s*def\s+main\(([^)]*)\)/m)?.[1];
       if(params===undefined){editor.input.focus();return;}
       const names=params.split(',').map(text=>text.trim().split(':')[0].trim()).filter(Boolean);
-      if(names.length<=12 && names.every(name=>/^[A-Za-z_][\w]{0,39}$/.test(name)))variables.apply([...new Set(names)]);
+      if(names.length>12 || new Set(names).size!==names.length || names.some(name=>!/^[A-Za-z_]\w{0,39}$/.test(name))){
+        editor.input.focus();syncFeedback.textContent='请检查 main 形参。最多 12 项，名称有效且不重复。';return;
+      }
+      const removed=variables.read(true).filter(item=>item.source && !names.includes(item.name));
+      if(removed.length && !confirm('同步后会移除以下输入绑定：'+removed.map(item=>item.name).join('、')+'。继续吗？'))return;
+      variables.apply(names);syncFeedback.textContent='已同步 '+names.length+' 项输入，请核对来源。';
     });syncInputs.ariaLabel='从 main 同步输入变量';
     variables.header.insertBefore(syncInputs,variables.header.querySelector('button'));
+    const syncFeedback=text(programInputs,'small','','hint');syncFeedback.role='status';
     const output=text(host,'section','','workflow-transform-section');
     const fields=[], typesShown={text:'String',number:'Number',boolean:'Boolean',object:'Object',list:'Array'};
     const header=reviewHeading(output,'输出变量',()=>add({name:'',type:'text'}).name.focus(),'添加代码输出变量');
@@ -14666,7 +14790,7 @@ window.WorkflowNodeUI = (() => {
   }
   return {groups, icon, modelChip, modelSettings, agentFeatures, llmOutputList, agentStrategies, toolBadge, label, appearance, isVariable, flowName, needsLibrary, knowledgeKinds, knowledgeCard, variableTypes, sourceTypes, branched, branchSummary, ports, inputPorts, outputs,
     defaults, summary, settings, types, typeMatches, references, acceptsReference, fieldUsage, upstream, edgeField, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
-    entryKind, entryNames, githubEvents, startConfig, variableEditors, repeatKinds, requestKinds};
+    entryKind, entryNames, githubEvents, startConfig, variableEditors, repeatKinds, requestKinds, locateText};
 })();
 
 /* Convert editable workflows to current node configuration without changing recorded runs. */
@@ -17786,7 +17910,7 @@ window.DesktopWorkbench = (() => {
       if(parent.isConnected && parent.hasAttribute('popover') && parent.showPopover && !parent.matches(':popover-open'))parent.showPopover();
     }
     field.setAttribute('aria-invalid','true');
-    const label=field.closest('label');
+    const label=field.closest('.workflow-transform-editor') || field.closest('label');
     if(label && message) {
       let error=label.querySelector('.workflow-field-error');
       if(!error)error=text(label,'small','','warn workflow-field-error');
@@ -17795,6 +17919,7 @@ window.DesktopWorkbench = (() => {
     }else field.addEventListener('input',()=>field.removeAttribute('aria-invalid'),{once:true});
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(message)NodeUI.locateText(field,message);
   }
 
   async function modelDraft(model,description,format) {

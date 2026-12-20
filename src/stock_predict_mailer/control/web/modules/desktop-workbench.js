@@ -1845,7 +1845,7 @@ window.DesktopWorkbench = (() => {
       if(parent.isConnected && parent.hasAttribute('popover') && parent.showPopover && !parent.matches(':popover-open'))parent.showPopover();
     }
     field.setAttribute('aria-invalid','true');
-    const label=field.closest('label');
+    const label=field.closest('.workflow-transform-editor') || field.closest('label');
     if(label && message) {
       let error=label.querySelector('.workflow-field-error');
       if(!error)error=text(label,'small','','warn workflow-field-error');
@@ -1854,6 +1854,7 @@ window.DesktopWorkbench = (() => {
     }else field.addEventListener('input',()=>field.removeAttribute('aria-invalid'),{once:true});
     field.focus({preventScroll:true});
     field.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(message)NodeUI.locateText(field,message);
   }
 
   async function modelDraft(model,description,format) {

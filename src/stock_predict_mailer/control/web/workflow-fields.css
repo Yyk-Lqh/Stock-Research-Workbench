@@ -20,3 +20,12 @@
 .workflow-repeat-dialog .workflow-review-row > button { min-height: 32px; border-radius: 6px; }
 .workflow-repeat-dialog .workflow-review-value { overflow: hidden; text-overflow: ellipsis; text-align: start; }
 .workflow-repeat-dialog .workflow-review-row button:focus-visible { outline: 2px solid var(--accent); }
+.workflow-template-actions { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
+.workflow-template-preview { width: min(560px,calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; }
+.workflow-template-preview .workflow-preview-examples { display: grid; gap: 10px; margin-block: 12px; }
+.workflow-template-preview label { display: grid; gap: 4px; overflow-wrap: anywhere; font-size: 13px; }
+.workflow-template-preview textarea { width: 100%; font-family: monospace; font-size: 13px; resize: vertical; }
+.workflow-template-preview output:not([hidden]) { display: block; margin-top: 10px; min-height: 48px; }
+.workflow-template-preview [role="alert"]:empty { display: none; }
+#desktop-node-config :is(input,button,textarea,select)[aria-invalid="true"] { scroll-margin-block: 38px; }
+.workflow-transform-editor > .workflow-field-error { display: block; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
