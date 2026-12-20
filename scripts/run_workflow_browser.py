@@ -59,6 +59,7 @@ GROUPS = {
         Scenario("node-repeat", "node_repeat", 20430, "workflowNodeRepeatQA"),
         Scenario("node-returns", "node_returns", 20431, "workflowNodeReturnsQA"),
         Scenario("node-samples", "node_samples", 20432, "workflowNodeSamplesQA"),
+        Scenario("node-transform", "node_transform", 20433, "workflowNodeTransformQA"),
         Scenario("node-sources", "node_sources", 20434, "workflowNodeSourcesQA",
                  fixture=HTTP_FIXTURE, options=("--backup-service",)),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
