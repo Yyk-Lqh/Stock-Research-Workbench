@@ -19,6 +19,7 @@
 | X5 | 526b5c8、8664c44、8b0bdd9、c92ded9、4d71d50、0c0c89f、0b3d348。回放不触发草稿操作，汇合连线按本次来源和实际出口区分。旧配置和事件不自动改写，同名节点、版本、模式和身份的迟到结果不回填 | node-editing、classifier、upgrade、canvas-polling、node-database |
 | X6 | 9655c7f、2e27228。重建所选组内引用、边与位置，保留外部来源并提示补接 | node-ports、canvas-actions |
 | X7 | cb30660、e23179d、835d299、948627e、48bfad1、2579bd0、7dc65d7、1767ccc、bdaf1a8、bf5847c、aad495f。调试列出上游，首帧适配、焦点、键盘与命中检查通过 | node-views、node-returns、data、prediction-panels、classifier |
+| X8 | 4c53e73。已取消的预测对话尚在清理时立即重试。等待期间让出任务锁，恢复后复核流程。重放同一提交只得到一个任务，超时或流程已删除时不新建任务 | chat、test_workflow_chat |
 
 2026-12-20 · 独立克隆 · `codex/professional-node-upgrade` · 修改前基线 `be05a8f` · [分批计划](professional-node-plan.md) · [专项验收](professional-node-acceptance.md)
 
@@ -186,7 +187,7 @@
 | N03 | 多库去重、来源到模型和回复，空命中可解释，任一库越权失败 | node-knowledge、knowledge-multi、chat | `var-knowledge-retrieval-v2` | 297a650、ded3e45、44dd68e、8b0bdd9 | 多库授权、记忆过滤、空集、撤回与只含引用编号的旧记录已验证 |
 | N04 | 单库文本及预测截止前后各跑，撤权与无结果分开，核对引用版本 | node-knowledge、node-prediction、knowledge-single、knowledge-time | `var-knowledge`、`pred-knowledge` | e3a1e8f、297a650、2d016bd | 两种流程已验，时间窗说明与资料不可用分开。预测侧见 58、knowledge-time |
 | N05 | 两段回复按模板有序，失败重试无重复消息，自动触发拒绝 | node-returns、node-knowledge、llm、chat、knowledge-multi | `var-answer` | 9483fbe、06f3859 | 连续回复、单步隔离、重复提交与恢复已验证 |
-| N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | node-returns、node-chain、human-output | `var-output` | b233f73、9483fbe、06f3859、2e27228 | 具名行、类型默认、继续执行和多输出已验证 |
+| N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | node-returns、node-chain、human-output | `var-output` | b233f73、9483fbe、06f3859、2e27228、657b7bc | 具名行、类型默认、继续执行、多输出和两行说明回放已验证 |
 | N07 | 工具失败、上限、取消、撤权，核对模型收到的资料及实际调用次数 | agent、node-prediction、prediction-agent、joint-review | `var-analysis`、`pred-analysis` | 3ce2a81、8faa078、6bd4877、e40ec4f | 通用策略、主分析、并行委派、错误发生与下游收到错误的时序和只读重放通过 |
 | N08 | 两类加未命中各运行，改名和重排后核对每条连线与新旧运行 | node-routes、classifier、upgrade | `var-classifier` | 3e1fda7、c6c94e6、38e51c3、8664c44、bdaf1a8、0b3d348 | 未声明策略的旧版导入继续按关键词。显式模型、重排、旧图首屏及出口与回放通过 |
 | N09 | 数值与文本误比拒绝。重排前后双命中、单命中与默认，查冻结图 | node-routes、node-ports、branch、input、revisions | `var-branch` | 3e1fda7、c6c94e6、38e51c3、16bbede、e23179d、0b3d348 | 类型、短路、可见范围、重排、默认出口、互斥汇合及旧版本已验 |
@@ -195,7 +196,7 @@
 | N12 | 正常达标、上限、退出标记、跨图引用与取消，查逐轮结果 | node-repeat、repeat、subgraph、subgraph-default | `var-loop` | f8ce78e、0c8cb4c、38e51c3 | 初始化、退出、上限、取消和回放已验 |
 | N13 | 命名输出传至下游，重复参数、返回异型、宿主操作、超限均拒绝 | node-transform、code-template、subgraph | `var-code` | 474c769、b6c7659、eba4a3b | 受限命名返回、行级诊断、重试与下游通过 |
 | N14 | 条件、循环和转义预览等于实际值，缺变量和超长报出可修正原因 | node-transform、migration、code-template、input | `var-template` | 87e2261、b6c7659、36d62ff | 受限模板预览等于实际结果，缺失与限额已验 |
-| N15 | 各出口汇合后值正确，空组、类型冲突、互斥冲突和不执行分支无残留 | node-routes、node-transform、input、data、branch | `var-aggregate` | c1675cf、7a25e15、466c681、0b3d348 | 互斥、分组、对象与列表命中和空位已验，未输入路径标虚线 |
+| N15 | 各出口汇合后值正确，空组、类型冲突、互斥冲突和不执行分支无残留 | node-routes、node-transform、input、data、branch | `var-aggregate` | c1675cf、7a25e15、466c681、0b3d348、1f8ec47 | 互斥、分组、对象与列表命中和空位已验。未走的输入标虚线，聚合卡按回执显示字段，旧任务缺记录时标明未知 |
 | N16 | 合成文档和有序列表入提取器。未处理、空内容、删除及另一身份均验证 | node-sources、data、list、stock-research | `var-document` | d8ee0dd、4539791、eba4a3b、812e42a | 可读无正文保留来源并进空分支。空上传、撤回、截断及多文件顺序已验 |
 | N17 | 本轮、会话、局部各测，批量顺序和重置可查，取消或其他会话无污染 | node-transform、session、subgraph | `var-assign` | 601c857、c1675cf、7a25e15、466c681 | 批量改序、暂存提交、重启和隔离通过 |
 | N18 | 自然语言、JSON、空值、错误字段和默认处理，检查下游收到的类型和原因 | node-sources、http、data、code-template | `var-extract` | 79eceaa、9946411、eba4a3b | 模型和 JSON、缺失、类型、默认及下游通过 |
@@ -245,3 +246,4 @@
 | X5 | P1，D2242、R279、U776。草稿和历史同 ID，动态预览只识别部分出口，迟到响应可覆盖当前编辑 | 读取按所有者、模式、流程、版本、节点和当前请求核对。回放保留当时名称和路径，缺少运行证据注明未知 |
 | X6 | P1，workflow-canvas-ui.js 289、360、413。框选已能移动和删除，复制仍只取单卡 | 重建所选节点、边与内部引用，保留合法外部来源，同一操作撤销，不跨身份粘贴 |
 | X7 | P2，面板实测。库展开可挡住入口，部分校验只在表单底部，状态大量依赖小图标 | 画布聚焦、明确状态、校验导航、可见焦点、可触达的最后一项与键盘返回，复核深浅主题及十个宽度 |
+| X8 | P1，收尾回归新增。见 `run-kv1s24hj/chat/failed.png` 与 `np-retry-red.log`。已取消的预测对话先显示终态，工作线程尚未退出，即时重试偶发 BUSY | `orchestrator.py` 在旧线程退出时通知，`workflow_chat.py` 在等待后复核版本。用 `test_workflow_chat` 强制保留收尾窗口，再用 `chat` 复测恢复与刷新 |

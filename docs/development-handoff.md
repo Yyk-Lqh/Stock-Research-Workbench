@@ -1,5 +1,15 @@
 # 工作台交接与验收 · 2026-12-20
 
+## 专业节点专项验收交接 · 2026-12-20
+
+代码在独立克隆的 `codex/professional-node-upgrade`，从 `be05a8f` 接续，功能和测试截至 `4c53e73`。参见[最终验收](professional-node-acceptance.md)、[32 项矩阵](professional-node-matrix.md)和[运行记录的判读](professional-workflow.md)。本机的 `.tmp/专业节点验收索引.html` 可按节点名、类型、场景或分辨率查找原始证据，旁边有同名 Markdown。文件仅在验收机上提供，仓库不包含试用库、密钥或截图。
+
+- 从仓库根运行 `python scripts/run_workflow_browser.py --list` 取得场景清单。用 `--browse` 指定 gstack /browse 可执行文件，重复 `--case` 选择一组。每组读取 `run.json` 的退出码与计数，逐项核对 `summary.json` 和各场景 `result.json`。若本机浏览器中断，保留出错目录，按场景重开浏览器再验。
+- 改聚合卡时同时跑 node-routes、node-review、node-transform、data。编辑按绑定展示，回放按 `workflow_aggregate` 事件区分命中、空集与无证据。改面板时另跑 node-chain 与 node-views，核对两行说明、窄屏滚动、旧结果与当前表单隔离。
+- 修改预测对话重试时运行 `test_workflow_chat` 和浏览器 `chat`。要同时验证旧任务退出、超时与等待期间删除流程，保留重复提交的幂等性。
+- 修改脚本模块后重建 `memory.js`，再运行 `python scripts/build_console.py --check --check-budget`。本轮未提高原有预算。`workflow-nodes.css` 距上限仅 82 字节，继续扩展前先合并重复规则。
+- 本机试用只用模拟模型、合成资料、回环接口和文件交付。仅在原独立克隆中可使用 `.tmp/np-resume-workbench.py` 恢复既有试用环境。端口 19737，关闭调度，保留原来的隔离工作区。无需改正式环境或主线。
+
 ## 专业节点第 6 批交接 · 2026-12-20
 
 复测回放与切换时，同时运行 `validation`、`draft-safety`、`schedule`、`node-routes`、`node-review`、`agent` 与 `prediction-agent`。回放不能使用当前编辑图的触发、计划、校验或另存。模型故障事件、出口和下游结果可能分批到达。区分 `active_parents` 和具名数据字段，端口归属由 `routeDomain` 统一判断。
