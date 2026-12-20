@@ -248,6 +248,12 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
             item["name"] == field and not item["required"] and "default" not in item
             for item in node["config"].get("fields", ()))
 
+    def warn_record(ref, expected, **location):
+        source, _, port = ref.partition(".")
+        if expected != "any" and source in nodes and values.optional_record(nodes[source], port):
+            issues.append(issue("OPTIONAL_RECORD", f"列表 {ref} 可能没有选中记录，请为必填值设置默认值或处理空结果分支",
+                                severity="warning", **location))
+
     for key in order:
         node = nodes[key]
         links = incoming[key]
@@ -279,6 +285,9 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
                 issues.extend(issue("SINGLE_INPUT", message,
                                     **edge_location(edge, index)) for index, edge in links_at_port if index in conflicts)
             if spec.get("required") and "default" not in spec:
+                if node["type"] == "output" and "fields" in node["config"]:
+                    for index, edge in links_at_port:
+                        warn_record(values.edge_reference(nodes[edge["source"]], edge), spec["type"], **edge_location(edge, index))
                 delivered = {cube for index, edge in links_at_port for cube in signal[index]
                              if not optional(nodes[edge["source"]], values.edge_reference(nodes[edge["source"]], edge).split(".", 1)[1])}
                 if not available(delivered, on[key]):
@@ -286,14 +295,19 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
         config = node["config"]
         checks = []
         if node["type"] == "aggregate" and config.get("mode") == "groups":
-            checks = [(f"groups.{index}", group["sources"]) for index, group in enumerate(config["groups"])]
-        elif node["type"] == "aggregate" and config.get("mode") == "exclusive" and not groups.get("sources"):
-            checks = [("sources", config.get("sources", []))]
-        for field_path, refs in checks:
+            checks = [(f"groups.{index}", group["sources"], group["type"]) for index, group in enumerate(config["groups"])]
+        elif node["type"] == "aggregate" and config.get("mode") == "exclusive":
+            if groups.get("sources"):
+                for index, edge in groups["sources"]:
+                    warn_record(values.edge_reference(nodes[edge["source"]], edge), config["value_type"], **edge_location(edge, index))
+            else:
+                checks = [("sources", config.get("sources", []), config["value_type"])]
+        for field_path, refs, expected in checks:
             sources = []
             for ref in refs:
                 if isinstance(ref, str) and ref in seen:
                     source, field = ref.split(".", 1)
+                    warn_record(ref, expected, node=key, field=field_path)
                     sources.append((ref, seen[ref], optional(nodes[source], field)))
             if not available({cube for _, cubes, maybe in sources if not maybe for cube in cubes}, on[key]):
                 issues.append(issue("MISSING_INPUT", "互斥汇合在部分路径没有必定产生的值", node=key, field=field_path))
@@ -304,6 +318,9 @@ def paths(nodes, order, incoming, outgoing, ports, outputs, debug):
             if node["type"] == "output" and "fields" in config:
                 optional_paths = {f"fields.{i}.source" for i, item in enumerate(config["fields"])
                             if not item["required"] or "default" in item}
+                for ref, expected, path in values.output_reference_specs(config):
+                    if path not in optional_paths and isinstance(ref, str) and ref in seen:
+                        warn_record(ref, expected, node=key, field=path)
                 required = ((ref, path) for ref, _, path in values.output_reference_specs(config) if path not in optional_paths)
             else:
                 required = ((ref, ref) for ref, _ in values.reference_requirements(node, groups.keys(), key))

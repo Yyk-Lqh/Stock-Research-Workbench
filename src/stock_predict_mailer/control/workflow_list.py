@@ -114,6 +114,13 @@ def outputs(config):
     return {"value": collection, "result": collection, "first_record": item_type, "last_record": item_type}
 
 
+def optional_output(config, field):
+    """Only scalar selections can be null when no item is available."""
+    if config.get("operation") == "item":
+        return field == "value"
+    return field in ("first_record", "last_record")
+
+
 def output(items):
     return {"value": items, "result": items, "first_record": items[0] if items else None,
             "last_record": items[-1] if items else None}
@@ -203,7 +210,7 @@ def file_properties(knowledge, owner, reference, requested, key):
 
 
 async def evaluate(engine, config, items, request, values, budget, progress, key):
-    from .workflow_values import error, matches_type, resolve
+    from .workflow_values import error, matches_type
 
     if not isinstance(items, list) or len(items) > MAX_ITEMS:
         error(key, f"列表操作需要不超过 {MAX_ITEMS} 项的列表", "WORKFLOW_VALUE", field="source")
@@ -223,14 +230,18 @@ async def evaluate(engine, config, items, request, values, budget, progress, key
             props = await asyncio.to_thread(file_properties, engine.knowledge, owner, reference, requested, key)
             entries.append((reference, props))
     else:
-        if item_type != "any" and any(not matches_type(item, item_type) for item in items):
-            error(key, f"列表元素须为 {item_type} 类型", "WORKFLOW_VALUE", field="source")
-        entries = [(item, {"value": item}) for item in items]
+        entries = []
+        for index, item in enumerate(items, 1):
+            if item_type != "any" and not matches_type(item, item_type):
+                error(key, f"输入列表第 {index} 项须为 {item_type} 类型", "WORKFLOW_VALUE", field="source")
+            entries.append((item, {"value": item}))
     summary = {"item_type": item_type, "input_count": len(items)}
     if condition:
         field, op = condition["field"], condition["operator"]
         expected = compare_type(operands(item_type, field), op)
-        right = resolve(values, condition["ref"], key) if "ref" in condition else condition["value"]
+        if "ref" in condition and condition["ref"] not in values:
+            error(key, f"筛选比较变量 {condition['ref']} 缺失，或其分支未执行", "WORKFLOW_VARIABLE_MISSING", field="pipeline.filter.ref")
+        right = values[condition["ref"]] if "ref" in condition else condition["value"]
         if expected != "any" and not matches_type(right, expected):
             error(key, "比较变量的值与筛选类型不匹配", "WORKFLOW_VALUE", field="pipeline.filter.ref")
         if field == "extension":
@@ -243,9 +254,13 @@ async def evaluate(engine, config, items, request, values, budget, progress, key
     summary["filtered_count"] = len(entries)
     if ordering:
         field = ordering["field"]
-        keys = [entry[1][field] for entry in entries]
-        if keys and not any(all(matches_type(value, kind) for value in keys) for kind in ("number", "text", "boolean")):
-            error(key, "排序需要同类文本、数值或布尔值", "WORKFLOW_VALUE", field="pipeline.sort")
+        key_type = None
+        for index, (_, props) in enumerate(entries, 1):
+            if index == 1:
+                key_type = next((kind for kind in ("number", "text", "boolean") if matches_type(props[field], kind)), None)
+            if key_type is None or not matches_type(props[field], key_type):
+                error(key, f"待排序列表第 {index} 项类型不匹配，排序需要同类文本、数值或布尔值",
+                      "WORKFLOW_VALUE", field="pipeline.sort")
         entries.sort(key=lambda entry: entry[1][field], reverse=ordering["order"] == "desc")
         summary["sort"] = ordering
     if selection:

@@ -939,6 +939,20 @@ def edge_reference(node, edge):
     return edge["source"] + "." + edge.get("field", default)
 
 
+def optional_record(node, port):
+    return node.get("type") == "list" and workflow_list.optional_output(node["config"], port)
+
+
+def omit_empty_record(node, port, field, key, path):
+    """Typed outputs interpret an empty list selection as absent. Any keeps explicit JSON null."""
+    if field["type"] == "any" or not optional_record(node, port):
+        return False
+    if field["required"] and "default" not in field:
+        error(key, f"列表未选中记录，{field['name']} 需要非空值。请加空结果分支、设为可选或指定默认值",
+              "WORKFLOW_VALUE", field=path)
+    return True
+
+
 def output_reference_specs(config):
     for index, field in enumerate(config["fields"]):
         if "source" in field:
@@ -1484,7 +1498,17 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
             return {"value": found[0], "output": found[0]}
         return {"value": found, "output": found}
     if kind == "output" and "fields" in cfg:
-        provided = {**bound, **{field["name"]: values[field["source"]] for field in cfg["fields"] if field.get("source") in values}}
+        provided = dict(bound)
+        for index, field in enumerate(cfg["fields"]):
+            ref = field.get("source")
+            if ref not in values:
+                continue
+            if values[ref] is None:
+                origin, _, port = ref.partition(".")
+                producer = next((item["data"] for item in spec.get("graph", {}).get("nodes", ()) if item["id"] == origin), {})
+                if omit_empty_record(producer, port, field, key, f"fields.{index}.source"):
+                    continue
+            provided[field["name"]] = values[ref]
         provided.update({field["name"]: render_references(field["template"], values, key)
                          for field in cfg["fields"] if "template" in field})
         return {"value": bind_fields(cfg["fields"], provided, key, "WORKFLOW_VALUE", output=True)}
@@ -1698,6 +1722,9 @@ def bind_edges(node, links, nodes, values, key, *, tool_trace=None):
             continue
         ref = edge_reference(nodes[edge["source"]], edge)
         if ref in values:
+            if (values[ref] is None and node["type"] == "output" and "fields" in node["config"]
+                    and omit_empty_record(nodes[edge["source"]], ref.partition(".")[2], ports[port], key, port)):
+                continue
             grouped[port].append(values[ref])
             if port == "source" and tool_trace is not None:
                 tool_trace.append({"source": ref, "state": "unavailable"})
