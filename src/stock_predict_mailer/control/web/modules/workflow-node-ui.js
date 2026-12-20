@@ -1218,11 +1218,19 @@ window.WorkflowNodeUI = (() => {
     sections.iterations.insertBefore(slider,iterations.parentElement);
     slider.oninput=()=>{iterations.value=slider.value;};
     iterations.oninput=()=>{slider.value=iterations.value;};
-    if(prediction) {
-      const update=()=>{slider.disabled=iterations.disabled=strategy.value==='fixed';};
-      strategy.addEventListener('input',update);update();
-    }
-    readers.max_iterations=draft=>prediction && iterations.disabled && cfg.max_iterations===undefined?undefined:
+    const hint=text(sections.iterations,'small','','hint workflow-iteration-hint');
+    let chosenLimit=iterations.value;
+    const syncLimit=()=>{
+      const fixed=strategy.value==='fixed';
+      if(!iterations.disabled)chosenLimit=iterations.value;
+      slider.disabled=iterations.disabled=fixed;
+      slider.value=iterations.value=fixed?'1':chosenLimit;
+      sections.iterations.querySelector('.workflow-required').hidden=fixed;
+      hint.textContent=fixed?'顺序调用按列表读取已启用的工具，再生成一次回答。无需设置轮数。':
+        '包含生成最终回答的一轮。模型和工具调用还受工作区预算限制。';
+    };
+    strategy.addEventListener('input',syncLimit);syncLimit();
+    readers.max_iterations=draft=>iterations.disabled?cfg.max_iterations:
       draft && !iterations.value?'':Number(iterations.value);
     const failureTitle=text(sections.failure,'div','','workflow-llm-section-title');
     failureTitle.append(sections.failure.querySelector('h4'));sections.failure.prepend(failureTitle);

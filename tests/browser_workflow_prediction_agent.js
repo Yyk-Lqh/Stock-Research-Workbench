@@ -65,6 +65,7 @@
     assert($('desktop-workflow-inspector').offsetWidth===360 && !config().querySelector('[name=agent_tools]'),'Forecast inspector still uses old panel');
     assert(field('instruction').value==='复核本轮预测与证据','Existing forecast instruction changed');
     assert(field('strategy').value==='fixed','Old forecast flow did not default to its existing strategy');
+    assert(field('max_iterations').disabled && field('max_iterations').value==='1','Forecast fixed strategy showed unused iterations');
     assert(config().textContent.includes('预测分析结果') && config().querySelector('[aria-label="当前轮文件"]').disabled,
       'Forecast output or attachment contract was misrepresented');
     assert($('desktop-node-llm-actions').querySelector('a').pathname.endsWith('/agent'),'Agent documentation link missing');
@@ -77,6 +78,7 @@
     await stage('strategy');
     click(menu,'ReAct');
     assert(field('strategy').value==='react','Forecast ReAct unavailable');
+    assert(!field('max_iterations').disabled && field('max_iterations').value==='3','Forecast ReAct limit lost');
     config().querySelector('.workflow-agent-strategy-button').click();
     click(menu,'FunctionCalling');
     const model=profiles.find(item=>item.model==='deepseek-v4-flash');

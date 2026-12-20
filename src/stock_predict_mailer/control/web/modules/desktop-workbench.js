@@ -2725,8 +2725,14 @@ window.DesktopWorkbench = (() => {
           response_mode:usedModel?.response_mode,cases:receipt?.cases,selected:branch?.selected,files:attachments?.files},true);
       } else {
         const setup=events.findLast(event=>event.kind==='agent_strategy');
+        if(setup)host.append(terms([
+          ['实际策略',NodeUI.agentStrategies[setup.strategy] || setup.strategy],
+          ['轮数上限',setup.strategy==='fixed'?1:setup.max_iterations ?? '未知'],
+          ['开始时剩余工具次数',setup.remaining_tool_calls ?? '未知'],
+        ]));
         const processing=events.filter(event=>['agent_iteration','agent_failure','model_exit'].includes(event.kind))
-          .map(({iteration,action,tool,policy,code,reason,selected})=>({iteration,action,tool,policy,code,reason,selected}));
+          .map(({iteration,action,tool,policy,code,reason,selected,tools_used,usage})=>
+            ({iteration,action,tool,policy,code,reason,selected,tools_used,usage}));
         agentRunData(host,'输入',input ?? (setup?{strategy:setup.strategy,query_size:setup.query_size,tools:setup.tools}:{}));
         agentRunData(host,'数据处理',processing);
       }

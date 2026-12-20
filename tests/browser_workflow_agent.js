@@ -88,12 +88,22 @@
     set(config().querySelector('[name=label]'),'Agent 2');
     const model=await wait(()=>[...field('model').options].find(option=>option.textContent.includes('deepseek-v4-flash')),'Fixture model missing');
     set(field('model'),model.value);
+    assert(field('strategy').value==='fixed' && field('max_iterations').disabled &&
+      field('max_iterations').value==='1' && config().querySelector('.workflow-iteration-hint').textContent.includes('一次'),
+    'Fixed execution advertised an ineffective round budget');
     config().querySelector('.workflow-agent-strategy-button').click();
     const menu=config().querySelector('.workflow-agent-strategy-picker');
     assert(menu.matches(':popover-open') && button(menu,'FunctionCalling') && button(menu,'ReAct'),'Strategy popup missing');
     await stage('strategy');
     click(menu,'ReAct');
     assert(field('strategy').value==='react','ReAct selection did not update the node draft');
+    assert(!field('max_iterations').disabled && field('max_iterations').value==='3','ReAct limit not enabled');
+    set(field('max_iterations'),'5');
+    config().querySelector('.workflow-agent-strategy-button').click();click(menu,'顺序调用');
+    assert(field('max_iterations').disabled && field('max_iterations').value==='1','Fixed rounds must be one');
+    config().querySelector('.workflow-agent-strategy-button').click();click(menu,'ReAct');
+    assert(field('max_iterations').value==='5','Switching back lost the unsaved iteration limit');
+    set(field('max_iterations'),'3');
     config().querySelector('.workflow-agent-strategy-button').click();
     click(menu,'FunctionCalling');
     config().querySelector('[aria-label="添加工具"]').click();
@@ -165,6 +175,8 @@
     await wait(()=>history().textContent.includes('已读取演示资料（完整流程）'),'Full workflow did not complete');
     assert(history().textContent.includes('SUCCESS') && history().textContent.includes('原生工具调用'),'Run status or actual provider mode missing');
     assert(history().querySelector('.workflow-agent-run-banner').textContent.includes('16'),'Provider usage was not accumulated');
+    assert(history().textContent.includes('实际策略') && history().textContent.includes('FunctionCalling') &&
+      history().textContent.includes('开始时剩余工具次数'),'Missing execution budget snapshot');
     await stage('runtime');
     edit();
     $('workflow-canvas-nav').click();

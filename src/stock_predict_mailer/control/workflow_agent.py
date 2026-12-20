@@ -306,8 +306,10 @@ async def execute(engine, config, request, values, settings, budget, spec, key, 
 
 
 def record_strategy(budget, key, config, tools, query, system, model):
-    budget.progress.emit("agent_strategy", step=key, strategy=config.get("strategy", "fixed"),
-                         max_iterations=config.get("max_iterations", 3), tools=tools, query_size=len(query),
+    strategy = config.get("strategy", "fixed")
+    limit = 1 if strategy == "fixed" else config.get("max_iterations", 3)
+    budget.progress.emit("agent_strategy", step=key, strategy=strategy,
+                         max_iterations=limit, tools=tools, query_size=len(query),
                          instruction_size=len(system), model_id=model,
                          remaining_tool_calls=budget.limits["max_tool_calls"] - budget.progress.tools)
     return budget.reserved_usd
