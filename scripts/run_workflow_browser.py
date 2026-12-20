@@ -52,6 +52,8 @@ GROUPS = {
         Scenario("draft-safety", "draft_safety", 19780, "workflowDraftSafetyQA"),
         Scenario("node-editing", "node_editing", 19780, "workflowEditingQA", fixture="browser_node_editing_fixture.py"),
         Scenario("node-ports", "node_ports", 19780, "workflowPortsQA"),
+        Scenario("node-knowledge", "node_knowledge", 19784, "workflowNodeKnowledgeQA", options=SEED_KNOWLEDGE,
+                 fixture="browser_node_knowledge_fixture.py"),
         Scenario("input", "start", 18794, "workflowStartQA", reload_on_pass=True),
         Scenario("lifecycle", "lifecycle", 18794, "workflowLifecycleQA"),
         Scenario("knowledge-multi", "knowledge", 18795, "workflowKnowledgeQA", options=SEED_KNOWLEDGE, query="?knowledge=multi"),
