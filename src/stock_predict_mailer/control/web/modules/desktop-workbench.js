@@ -213,7 +213,7 @@ window.DesktopWorkbench = (() => {
     return node?[[id,safeNodeData(edit,node.data.type)]]:[];
   });
 
-  function normalizeGraph(raw, {historical=false}={}) {
+  function normalizeGraph(raw, {historical=false,imported=false}={}) {
     if (!raw || ![1,2].includes(raw.version) || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges) ||
         raw.nodes.length > 24 || raw.edges.length > 64) throw Error('流程文件版本、节点或连线数量无效');
     const typed=raw.nodes.some(node=>node?.data?.type==='input' && Object.hasOwn(node.data.config || {},'fields'));
@@ -245,9 +245,6 @@ window.DesktopWorkbench = (() => {
           {legacy:legacyData(data.legacy || data)} : {})
       }};
     });
-    // Imported definitions without layout are serialized with all coordinates at the origin.
-    if(historical && nodes.length>1 && nodes.every(({position:p})=>!p.x && !p.y))
-      nodes.forEach((node,i)=>{node.position=systemPosition(i);});
     const edges = raw.edges.map(edge=>{
       if (!edge || typeof edge.source!=='string' || typeof edge.target!=='string') throw Error('流程文件中有无效连线');
       return {id:String(edge.id||[edge.source,edge.output,edge.target,edge.input,edge.field].filter(Boolean).join('-')),source:edge.source,target:edge.target,
@@ -255,7 +252,8 @@ window.DesktopWorkbench = (() => {
     });
     const canvas=CanvasUI.normalize(raw.canvas);
     const normalized={version:2,mode:raw.mode==='system'?'system':'custom',nodes,edges,...(canvas?{canvas}:{})};
-    return historical || !typed?normalized:window.WorkflowNodeUpgrade.graph(normalized);
+    const value=historical || imported?CanvasUI.initialLayout(normalized):normalized;
+    return historical || !typed?value:window.WorkflowNodeUpgrade.graph(value);
   }
 
   function editableGraph(raw) {
@@ -922,8 +920,10 @@ window.DesktopWorkbench = (() => {
     updateWorkspaceTabs(); update(); applyCanvasViewport();
     if(value?.builtin && !hasViewport && graph.nodes.length>12){
       libraryOpen=inspectorOpen=false;syncCanvasPanels();
-      requestAnimationFrame(()=>{if(definition===value && !hasViewport)fitCanvas();});
     }
+    if(!hasViewport && graph.nodes.length)requestAnimationFrame(()=>{
+      if(definition===value && !hasViewport && !showingRun() && canvasVisible())fitCanvas();
+    });
     loadLastRun();
     setMessage(value?.upgrade ? value.name+' · 已载入新版节点，请保存新版本' :
       value ? value.name + ' · 已打开可编辑草稿' : '已打开本机画布');
@@ -1077,7 +1077,7 @@ window.DesktopWorkbench = (() => {
     const matching=()=>AnalysisMode.current(scope) && scope.mode===professional && graph===source;
     try {
       if (file.size>384*1024) throw Error('流程文件超过 384 KiB');
-      const candidate=normalizeGraph({...JSON.parse(await file.text()),mode:'custom'});
+      const candidate=normalizeGraph({...JSON.parse(await file.text()),mode:'custom'},{imported:true});
       if (!matching()) return;
       const blocked=blockedLiteral(candidate,[]);
       if(blocked)throw Error(blocked);

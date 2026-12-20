@@ -96,6 +96,16 @@ window.WorkflowCanvasUI = (() => {
     return nodes.map(node=>({...node,position:positions.get(node.id)}));
   }
 
+  // Some exported revisions stored one placeholder coordinate for every node.
+  // Derive a usable copy on entry, never arrange ordinary edits or the saved object.
+  function initialLayout(graph){
+    const {nodes,edges}=graph, origin=nodes[0]?.position;
+    if(nodes.length<2 || nodes.some(({position:p})=>p.x!==origin.x || p.y!==origin.y))return graph;
+    const arranged=edges.length && layout(graph,()=>({width:224,height:320}));
+    if(arranged)return {...graph,nodes:arranged};
+    return {...graph,nodes:nodes.map((node,i)=>({...node,position:{x:48+i%4*312,y:64+Math.floor(i/4)*368}}))};
+  }
+
   function install(api) {
     const {board,rail,layer,button}=api;
     const surface=board.querySelector('.desktop-flow-surface');
@@ -482,5 +492,5 @@ window.WorkflowCanvasUI = (() => {
         api.boxSelect(selection);if(selection.length)api.message(`已框选 ${selection.length} 个节点，可拖动、复制或按 Delete 删除`);
       },ignoreClick(){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);}};
   }
-  return {install,normalize,decorate,markdown,layout};
+  return {install,normalize,decorate,markdown,layout,initialLayout};
 })();

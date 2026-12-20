@@ -26,4 +26,14 @@ for(const source of ['end','start','missing']){
   assert.equal(layout({nodes,edges:[...edges,{source,target:'start'}]},measure),null);
 }
 assert.equal(layout({nodes:[...nodes,nodes[0]],edges},measure),null);
+const {initialLayout}=window.WorkflowCanvasUI;
+const stacked={nodes:nodes.map(n=>({...n,position:{x:60,y:80}})),edges};
+const raw=JSON.stringify(stacked), view=initialLayout(stacked);
+assert.equal(JSON.stringify(stacked),raw);
+assert.strictEqual(initialLayout(view),view);
+assert.equal(new Set(view.nodes.map(n=>JSON.stringify(n.position))).size,nodes.length);
+assert.deepEqual(view.edges,edges);
+const cycle=initialLayout({...stacked,edges:[...edges,{source:'end',target:'start'}]});
+assert.equal(cycle.edges.length,edges.length+1);
+assert.equal(new Set(cycle.nodes.map(n=>JSON.stringify(n.position))).size,nodes.length);
 console.log('画布排布与无效草稿保护通过');

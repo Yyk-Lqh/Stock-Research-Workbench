@@ -565,7 +565,13 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
             raise RuntimeError("工作流浏览器加载的资源与本地构建不一致")
     if scenario.prepare:
         browser("js", scenario.prepare)
-    browser("eval", "tests/" + script)
+
+    def launch_checks():
+        if scenario.name in ("prediction-panels", "prediction-analysis", "upgrade", "canvas-actions"):
+            browser("eval", "tests/browser_workflow_geometry.js")
+        browser("eval", "tests/" + script)
+
+    launch_checks()
     if scenario.dataset_checks:
         result = desktop_checks(scenario, browser)
         view = read_object(browser("js", "JSON.stringify({width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth-innerWidth})"))
@@ -610,7 +616,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 browser("screenshot", str(folder / "before-reload.png"))
                 browser("reload")
                 browser("wait", "--networkidle")
-                browser("eval", "tests/" + script)
+                launch_checks()
                 reloaded = True
             elif stage in scenario.success:
                 if stage == "ready-narrow":
