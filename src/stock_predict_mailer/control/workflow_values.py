@@ -1531,10 +1531,11 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         initial = {row["name"]: row["value"] if "value" in row else resolve(values, row["source"], key) for row in cfg["variables"]}
         for row in cfg["variables"]:
             check_value(row, initial[row["name"]], key, "WORKFLOW_VALUE")
-        return await workflow_subgraph.evaluate(engine, kind, cfg, initial, settings, budget, progress, key, upstream=values)
+        return await workflow_subgraph.evaluate(engine, kind, cfg, initial, settings, budget, progress, key,
+                                                upstream=values, session=session)
     source = bound["source"] if "source" in bound and not explicit_variable_source(node) else resolve(values, cfg["source"], key)
     if "body" in cfg:
-        return await workflow_subgraph.evaluate(engine, kind, cfg, source, settings, budget, progress, key)
+        return await workflow_subgraph.evaluate(engine, kind, cfg, source, settings, budget, progress, key, session=session)
     if kind in EXPRESSION_SCOPE:
         return compute(kind, cfg, source, budget, key)
     if kind == "extract":

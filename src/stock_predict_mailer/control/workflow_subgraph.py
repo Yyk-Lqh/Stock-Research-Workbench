@@ -152,6 +152,7 @@ class RoundProgress(Progress):
         super().__init__(parent.store, parent.tid, parent.budget)
         self.parent = parent
         self.nodes = {}
+        self.failure = {}
 
     def reserve_step(self, count=True):
         self.parent.reserve_step(count)
@@ -160,6 +161,12 @@ class RoundProgress(Progress):
         if kind == "step":
             item = self.nodes.setdefault(data["step"], {"node": data["step"], "label": data["label"]})
             item.update({name: data[name] for name in ("status", "code", "duration_ms") if name in data})
+        elif kind == "node_result" and data["status"] == "failed":
+            self.failure["child_node"] = data["step"]
+            if field := data.get("field"):
+                self.failure["child_field"] = field
+                if data["step"] in self.nodes:
+                    self.nodes[data["step"]]["field"] = field
         elif kind == "branch":
             self.nodes[data["step"]]["selected"] = data["selected"]
         elif kind == "workflow_code_attempt":
@@ -169,7 +176,16 @@ class RoundProgress(Progress):
             self.nodes[data["step"]]["exit"] = data["selected"]
 
 
-async def evaluate(engine, kind, config, source, settings, budget, progress, key, *, upstream=None):
+def _input_summary(value):
+    """Describe the local binding without copying its keys or contents into history."""
+    kind = {str: "text", bool: "boolean", int: "number", float: "number", list: "list", dict: "object"}
+    summary = {"type": kind.get(type(value), "null")}
+    if isinstance(value, (list, dict, str)):
+        summary["size"] = len(value)
+    return summary
+
+
+async def evaluate(engine, kind, config, source, settings, budget, progress, key, *, upstream=None, session=None):
     from . import workflow_values as values
 
     graph = config["body"]
@@ -185,14 +201,19 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
     async def execute(value, ordinal):
         started = time.monotonic()
         child = RoundProgress(progress)
-        receipt = {"step": key, "mode": kind, "index": ordinal}
+        # A child has no session names of its own. Its result can still echo the input.
+        protected = bool(session and session.protected) or values.redact(value) != value or bool(values.FILE_ID.search(str(value)))
+        summary = {"protected": True} if protected else _input_summary(value)
+        receipt = {"step": key, "mode": kind, "index": ordinal, "input_summary": {field: summary, counter: ordinal}}
 
         def emit(status, **details):
             progress.emit("workflow_subgraph_round", status=status, nodes=list(child.nodes.values()),
                           duration_ms=round((time.monotonic() - started) * 1000), **receipt, **details)
 
+        location = "source"
         try:
             values.check_value(declared, value, key, "WORKFLOW_VALUE")
+            location = "body"
             request = {"message": "", "parameters": {field: value, counter: ordinal}}
             result = await values.run(engine, spec, request, settings, budget, child)
             budget.check()
@@ -206,16 +227,23 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
                 values.check_value(declared, output, key, "WORKFLOW_VALUE")
                 if locals_ is not None:
                     output = {row["name"]: output.get(row["name"], value[row["name"]]) for row in locals_}
-                    for row in locals_:
+                    for index, row in enumerate(locals_):
+                        location = f"variables.{index}"
                         values.check_value(row, output[row["name"]], key, "WORKFLOW_VALUE")
+                    location = "variables"
                     values.check_value(declared, output, key, "WORKFLOW_VALUE")
         except asyncio.CancelledError:
             emit("canceled", code="CANCELLED")
             raise
         except ServiceError as exc:
-            emit("canceled" if exc.code == "CANCELLED" else "failed", code=exc.code, reason=exc.message)
+            reason = values.FILE_ID.sub("[已隐藏]", values.redact(exc.message))[:320]
+            emit("canceled" if exc.code == "CANCELLED" else "failed", code=exc.code, reason=reason, **child.failure)
+            if exc.code in ITEM_FAILURES:
+                unit = "项" if kind == "iteration" else "轮"
+                values.error(key, f"第 {ordinal + 1} {unit} · {reason}", exc.code, field=location)
             raise
-        emit("completed", output=values.summarize(output))
+        hidden = protected or values.FILE_ID.search(str(output))
+        emit("completed", output={"protected": True} if hidden else values.summarize(output))
         return output, should_break
 
     if kind == "iteration":
@@ -255,7 +283,11 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
         budget.check()
         return {"value": result, "processed": len(source), "skipped": skipped}
 
-    values.check_value(declared, source, key, "WORKFLOW_VALUE")
+    try:
+        values.check_value(declared, source, key, "WORKFLOW_VALUE")
+    except values.FieldError as exc:
+        exc.field = "variables" if locals_ is not None else "source"
+        raise
     until = (workflow_expression.compile_expression(config["until"], {field, counter}, key, "停止条件")
              if "until" in config else None)
     break_reached = False
@@ -265,14 +297,22 @@ async def evaluate(engine, kind, config, source, settings, budget, progress, key
                   **({"local." + name: item for name, item in source.items()} if locals_ is not None else {})}
         tests = config.get("conditions", ())
         combine = all if config.get("logic", "and") == "and" else any
-        condition = False if break_reached else (
-            workflow_expression.evaluate(until, {field: source, counter: index}, key) if until is not None else
-            bool(tests) and combine(workflow_branch.check(test, test["source"], scoped, key, f"conditions.{i}", legacy=False)
-                                    for i, test in enumerate(tests)))
+        condition = False
+        if not break_reached and until is not None:
+            try:
+                condition = workflow_expression.evaluate(until, {field: source, counter: index}, key)
+            except ServiceError as exc:
+                if exc.code != "WORKFLOW_EXPRESSION":
+                    raise
+                values.error(key, "停止条件 · " + exc.message.removeprefix(key + " · "), exc.code, field="until")
+        elif not break_reached and tests:
+            condition = combine(workflow_branch.check(test, test["source"], scoped, key, f"conditions.{i}", legacy=False)
+                                for i, test in enumerate(tests))
         if type(condition) is not bool:
             values.error(key, "停止条件需要返回布尔值", "WORKFLOW_VALUE", field="until")
         if break_reached or condition or index == config["limit"]:
             reason = "break" if break_reached else "condition" if condition else "limit"
             progress.emit("workflow_subgraph_stop", step=key, reason=reason, rounds=index)
+            budget.check()
             return {"value": source, "rounds": index, **(source if locals_ is not None else {})}
         source, break_reached = await execute(source, index)

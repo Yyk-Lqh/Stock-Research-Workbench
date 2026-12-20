@@ -6,8 +6,8 @@ import base64
 import json
 import time
 
-from jinja2 import StrictUndefined, TemplateError, Undefined, meta, nodes
-from jinja2.runtime import LoopContext
+from jinja2 import StrictUndefined, TemplateError, Undefined, UndefinedError, meta, nodes
+from jinja2.runtime import LoopContext, TemplateReference
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -31,8 +31,15 @@ class WorkflowTemplateEnvironment(ImmutableSandboxedEnvironment):
     def is_safe_attribute(self, obj, attr, value):
         return isinstance(obj, LoopContext) and attr in ("index", "index0", "first", "last", "length")
 
+    @staticmethod
+    def output_value(value):
+        # Check the rendered value, not its spelling. A data field can itself be named "self".
+        if isinstance(value, (TemplateReference, LoopContext)):
+            raise ValueError("不能直接输出模板内部对象，请使用业务字段或 loop.index 等循环属性")
+        return value
 
-ENV = WorkflowTemplateEnvironment(undefined=StrictUndefined, autoescape=False)
+
+ENV = WorkflowTemplateEnvironment(undefined=StrictUndefined, autoescape=False, finalize=WorkflowTemplateEnvironment.output_value)
 ENV.globals.clear()
 
 
@@ -241,6 +248,7 @@ def render_message(text, mode, values, key, field, budget, *, bindings=None):
         if len(result.encode()) <= 12000:
             return result
     else:
+        budget.check()
         deadline = time.monotonic() + 0.2
         try:
             template, refs = jinja_template(text, bindings)
@@ -253,14 +261,26 @@ def render_message(text, mode, values, key, field, budget, *, bindings=None):
             for chunk in template.generate(**scope):
                 budget.check()
                 size += len(chunk.encode())
-                if time.monotonic() > deadline or size > 12000:
-                    raise ValueError("模板超出执行时间或结果长度上限")
+                if size > 12000:
+                    raise ValueError("模板输出超过 12 KB，请减少循环项或缩短输出文本")
+                if time.monotonic() > deadline:
+                    raise ValueError("模板超出执行时间上限")
                 chunks.append(chunk)
+            budget.check()
             if time.monotonic() > deadline:
                 raise ValueError("模板超出执行时间上限")
             return "".join(chunks)
         except (ValueError, TypeError, TemplateError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else "变量或运算无效"
+            if isinstance(exc, UndefinedError):
+                # UndefinedError may quote a lookup key supplied by a private upstream value.
+                reason = "字段或索引不存在，请核对绑定的数据结构"
+            trace = exc.__traceback__
+            while trace is not None:
+                if trace.tb_frame.f_code.co_filename == "<template>":
+                    reason = f"第 {trace.tb_lineno} 行 · {reason}"
+                    break
+                trace = trace.tb_next
             error(key, f"Jinja2 渲染失败 · {reason}", "WORKFLOW_TEMPLATE", field=field)
     error(key, "渲染后的消息超过 12 KB", "INPUT_TOO_LARGE", field=field)
 
