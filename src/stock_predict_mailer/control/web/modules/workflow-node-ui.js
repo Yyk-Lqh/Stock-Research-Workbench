@@ -128,15 +128,18 @@ window.WorkflowNodeUI = (() => {
     if(variables && kind==='output' && Object.hasOwn(cfg,'template'))return [{id:'value',label:'依赖',type:'any'}];
     if(variables && kind==='assign' && cfg.operation==='reset')return [{id:'value',label:'依赖',type:'any'}];
     const first=cfg.assignments?.[0];
-    const type=kind==='loop' && Array.isArray(cfg.variables)?null:kind==='assign' ? first?.source || first && !['overwrite','append'].includes(first.operation)?'any':first?.value_type || cfg.value_type || 'any' :
-      kind==='document' ? cfg.source_mode==='variable'?'any':cfg.mode==='list'?'file_list':'file' :
+    const dependency=kind==='assign' && first?Boolean(first.source) || !['overwrite','append'].includes(first.operation):
+      ['classifier','document','extract','list',...knowledgeKinds].includes(kind) && cfg.source_mode==='variable';
+    const type=dependency?'any':kind==='loop' && Array.isArray(cfg.variables)?null:kind==='assign' ? first?.value_type || cfg.value_type || 'any' :
+      kind==='document' ? cfg.mode==='list'?'file_list':'file' :
       kind==='list' && cfg.pipeline?.item_type==='file' ? 'file_list' :
       kind==='branch' && configRows(cfg.cases).some(item=>item.operation==='contains') ? 'text' :
       kind==='code' && Object.hasOwn(cfg,'program') ? null : sourceTypes[kind];
     return [{id:'value',label:variables?'依赖':'输入',type:'any'},
-      ...(variables && type?[{id:'source',label:['http','tool','analysis'].includes(kind)?'参数对象':'数据输入',
-        type,required:!['http','tool','analysis'].includes(kind) && !presenceBranch(node)}]:[]),
-      ...(variables && kind==='aggregate' && cfg.mode!=='object'?[{id:'sources',label:'聚合输入',type:'list',itemType:cfg.value_type,required:cfg.mode!=='groups'}]:[])];
+      ...(variables && type?[{id:'source',label:dependency?'仅依赖':['http','tool','analysis'].includes(kind)?'参数对象':'数据输入',
+        type,required:!dependency && !cfg.source && !['http','tool','analysis'].includes(kind) && !presenceBranch(node)}]:[]),
+      ...(variables && kind==='aggregate' && cfg.mode!=='object'?[{id:'sources',label:cfg.mode==='groups'?'分组依赖':'聚合输入',
+        type:'list',itemType:cfg.value_type,required:cfg.mode!=='groups' && !cfg.sources?.length}]:[])];
   }
   const configRows = value => Array.isArray(value) ? value.filter(item=>item!=null) : [];
   function llmPorts(cfg) {
@@ -250,6 +253,32 @@ window.WorkflowNodeUI = (() => {
   }
   function branchCase(index) {
     return {id:'case_'+crypto.randomUUID().slice(0,8),label:'CASE '+index,logic:'and',conditions:[]};
+  }
+  function boundSources(graph,id,port) {
+    return graph.edges.filter(edge=>edge.target===id && edge.input===port).map(edge=>{
+      const from=graph.nodes.find(item=>item.id===edge.source);
+      return edge.source+'.'+(from?edgeField(from,edge):edge.field || edge.output || 'value');
+    });
+  }
+  function dataCard(node,graph) {
+    const {type,config:cfg}=node.data;
+    if(type==='document'){
+      const source=(cfg.source_mode!=='variable' && boundSources(graph,node.id,'source')[0]) || cfg.source;
+      return source?[(cfg.mode==='list'?'多文件':'单文件')+' · '+source]:['待配置 · 文件来源'];
+    }
+    if(type==='assign'){
+      const rules=configRows(cfg.assignments || (cfg.name?[cfg]:[]));
+      if(!rules.length)return ['待配置 · 赋值规则'];
+      const local=rules.filter(row=>row.scope!=='conversation').length;
+      return [[local?'本轮 '+local:'',local<rules.length?'会话 '+(rules.length-local):''].filter(Boolean).join(' · '),
+        ...rules.map(row=>[row.name,{set:'固定值',reset:'恢复默认值',append:'追加列表'}[row.operation] || '覆盖'].join(' · '))];
+    }
+    if(cfg.mode==='groups')return configRows(cfg.groups).map(group=>group.name+' · '+(types[group.type] || '未选类型'));
+    if(cfg.mode==='object')return configRows(cfg.entries).map(entry=>entry.name+' · '+entry.source);
+    const wired=boundSources(graph,node.id,'sources'), refs=wired.length?wired:configRows(cfg.sources);
+    if(!refs.length)return ['待配置 · 聚合来源'];
+    return [(cfg.mode==='exclusive'?'互斥 · '+(types[cfg.value_type] || '未选类型'):'列表')+
+      ' · '+refs.length+(wired.length?' 条连线':' 个来源'),...refs];
   }
   function summary(node, graph, model, historical=false) {
     const kind=node.data.type, cfg=node.data.config, variables=isVariable(graph);
@@ -3890,10 +3919,7 @@ window.WorkflowNodeUI = (() => {
       const valueType=control(host,'汇合输出类型','select',cfg.value_type || 'text',{...valueTypes,file:types.file,file_list:types.file_list});
       const sources=[], entries=[];
       const sourceList=element('div'), namedList=element('div'), groupList=element('div');
-      const wires=graph.edges.filter(edge=>edge.target===node.id && edge.input==='sources').map(edge=>{
-        const from=graph.nodes.find(item=>item.id===edge.source);
-        return edge.source+'.'+(from?edgeField(from,edge):edge.field || edge.output || 'value');
-      });
+      const wires=boundSources(graph,node.id,'sources');
       const wired=text(host,'div','','workflow-aggregate-wires');
       if(wires.length){
         text(wired,'p','来源由聚合输入端口决定。仅收集本轮激活的连线，未激活连线不占位。断开全部聚合输入后可编辑原来的配置来源。','hint');
@@ -4328,6 +4354,6 @@ window.WorkflowNodeUI = (() => {
     queueMicrotask(()=>{if(dialog.isConnected && reopen.checkVisibility() && !dialog.open)dialog.showModal();});
   }
   return {groups, icon, modelChip, modelSettings, agentFeatures, llmOutputList, agentStrategies, toolBadge, label, appearance, isVariable, flowName, needsLibrary, knowledgeKinds, knowledgeCard, variableTypes, sourceTypes, branched, branchSummary, ports, inputPorts, outputs,
-    defaults, summary, settings, types, typeMatches, references, acceptsReference, fieldUsage, upstream, edgeField, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
+    defaults, summary, dataCard, settings, types, typeMatches, references, acceptsReference, fieldUsage, upstream, edgeField, toolEvent, humanAction, pendingInput, runFields, scheduleDefaults, triggerLabel,
     entryKind, entryNames, githubEvents, startConfig, variableEditors, repeatKinds, requestKinds, locateText};
 })();

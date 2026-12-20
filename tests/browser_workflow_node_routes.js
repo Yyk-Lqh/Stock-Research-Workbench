@@ -519,6 +519,8 @@
       '聚合来源状态和实际入口不一致');
     await view('merge');
     const sources=one('.workflow-aggregate-receipt',runtime());
+    assert(card('merge').textContent.includes('互斥 · 文本 · 3 个来源')&&
+      !one('.workflow-card-inlet',card('merge')).textContent.includes('*'),'聚合配置完整时不能要求额外输入');
     check(sources?.textContent.includes(chosen+'.value · 已命中')&&bypass.every(key=>sources.textContent.includes(key+'.value · 未命中'))&&
       !sources.textContent.includes(message),'互斥汇合面板显示本轮来源及未选路径，无重复的输入原文');
     if(index===0){

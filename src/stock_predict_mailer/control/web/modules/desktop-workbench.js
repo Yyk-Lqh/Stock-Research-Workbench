@@ -1262,11 +1262,13 @@ window.DesktopWorkbench = (() => {
       if(body && !children.length)text(region,'small',kind==='iteration'?'局部输入 item / index':'局部输入 state / round','hint');
     }
     if(dataNode){
-      const cfg=node.data.config, refs=NodeUI.upstream(valueGraph,node.id);
-      const rows=kind==='document'?(cfg.source?[refs.find(item=>item.ref===cfg.source)?.label || cfg.source]:[]):
-        kind==='assign'?(cfg.assignments || (cfg.name?[cfg]:[])).map(item=>[item.name,{set:'固定值',reset:'恢复默认值',append:'追加列表'}[item.operation]].filter(Boolean).join(' · ')):
-        cfg.mode==='groups'?(cfg.groups || []).map(item=>item.name):[...(cfg.sources || []),...(cfg.entries || []).map(item=>item.name)];
-      for(const label of rows.filter(Boolean).slice(0,3))text(article,'small',label,'workflow-data-card-row').title=label;
+      const rows=NodeUI.dataCard(node,valueGraph).filter(Boolean);
+      if(!rows.length || rows[0].startsWith('待配置'))article.dataset.configState='missing';
+      const shown=rows.length>3?[...rows.slice(0,2),'另有 '+(rows.length-2)+' 项']:rows;
+      for(const [index,label] of shown.entries()){
+        const line=text(article,'small',label,'workflow-data-card-row');
+        line.title=index===2 && rows.length>3?rows.slice(2).join('、'):label;
+      }
     }
     if(report){
       const cfg=node.data.config || {}, refs=NodeUI.upstream(valueGraph,node.id);

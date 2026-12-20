@@ -213,6 +213,8 @@
     assert(rowControls().every((row,i)=>row===original[i]),'下移后原顺序没有恢复');
     apply();
     check(eq(config('write').assignments,writes),'按序保存会话列表追加、布尔覆盖和本轮数值覆盖，来源按类型过滤');
+    check(card('write').textContent.includes('本轮 1 · 会话 2')&&one('.workflow-card-inlet',card('write')).textContent.includes('仅依赖')&&
+      !one('.workflow-card-inlet',card('write')).textContent.includes('*'),'已明确绑定的首条赋值只保留依赖，卡片区分本轮和会话');
     await shot('assignment-settings');
   }
   async function groupEditor(){

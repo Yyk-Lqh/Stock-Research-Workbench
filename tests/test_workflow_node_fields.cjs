@@ -35,6 +35,15 @@ for(const mode of ['groups','exclusive','list']){
   assert.equal(input.required,mode!=='groups');
 }
 
+const sourcePort=(kind,cfg)=>ui.inputPorts(node('a',kind,cfg),true)[1];
+assert.equal(sourcePort('assign',{assignments:[{operation:'set',value:0,value_type:'number'}]}).required,false);
+assert.equal(sourcePort('assign',{assignments:[{operation:'append',value_type:'list'}]}).required,true);
+assert.equal(sourcePort('list',{source:'a.items'}).required,false);
+assert.equal(sourcePort('aggregate',{mode:'exclusive',sources:['a.score']}).required,false);
+assert.equal(sourcePort('document',{source:'a.notes',source_mode:'variable'}).label,'仅依赖');
+const collector=node('a','aggregate',{mode:'exclusive',sources:['up.old'],value_type:'number'});
+const graphWithWire={nodes:[collector,node('up','input',{})],edges:[wire('up','a','score','sources')]};
+assert.deepEqual([...ui.dataCard(collector,graphWithWire)],['互斥 · 数值 · 1 条连线','up.score']);
 const reviewer=node('review','human',{actions:[{id:'allow',label:'接受'}],fields:[{name:'comment',type:'text'}]});
 const first=node('left','llm',{format:'text'},'研究'), second=node('right','llm',{format:'text'},'研究');
 const result=node('result','output',{fields:[]});
