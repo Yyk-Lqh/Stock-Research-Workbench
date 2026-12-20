@@ -159,5 +159,28 @@ window.WorkflowPrediction = (() => {
     return ['sent','submitted','simulated'].includes(status)?'completed':'degraded';
   }
 
-  return {locate,inputNavigation,preflight,deliveryState};
+  function withoutDelivery(input){
+    const data={...input};
+    for(const key of ['notify','recipient','recipients'])delete data[key];
+    return data;
+  }
+
+  function authorizeDelivery(form,node,transport){
+    if(!node)return request=>{
+      if(request.notify)throw Error('本流程没有启用的邮件交付节点，请移除 notify 授权。');
+    };
+    const authorize=PredictionReview.inputs(form);
+    const {reviewNotify,reviewTo,request}=form.elements;
+    const route=transport==='file'?'本机文件模拟':'提交给邮件服务';
+    reviewNotify.parentElement.lastChild.textContent=' '+(node.data.config?.review_seconds?
+      '本轮生成报告后，请我复核邮件':'仅本轮按授权直接投递，不再复核')+' · '+route;
+    request.addEventListener('input',()=>{
+      if(!reviewNotify.checked && !reviewTo.value)return;
+      reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();
+      form.querySelector('[role=status]').textContent='输入已更改，如需投递请重新授权。';
+    });
+    return authorize;
+  }
+
+  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery};
 })();

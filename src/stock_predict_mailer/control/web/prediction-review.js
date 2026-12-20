@@ -27,7 +27,7 @@ window.PredictionReview = (() => {
     };
     return request => {
       if (request.notify && !reviewNotify.checked)
-        throw Error('请在本轮勾选复核邮件，或从 JSON 中移除 notify 授权。');
+        throw Error('请在本轮勾选邮件授权，或从 JSON 中移除 notify 授权。');
       if (!reviewNotify.checked) return;
       const recipients = reviewTo.value.split(/\r?\n/).map(address => address.trim()).filter(Boolean);
       if (!recipients.length) throw Error('请填写已授权的收件人。');

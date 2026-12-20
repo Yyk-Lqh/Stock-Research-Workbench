@@ -23,4 +23,8 @@ check('{"facts":[],"context":{"facts":[]}}','context.facts','[]');
 check('{"prediction":null}','prediction.horizon','null',false);
 for(const status of ['submitted','simulated','sent'])assert.equal(window.WorkflowPrediction.deliveryState(status),'completed');
 for(const status of ['uncertain','failed','partial','not_due',null])assert.equal(window.WorkflowPrediction.deliveryState(status),'degraded');
+const old={prediction:{value:0,synthetic:true},context:null,notify:true,recipient:'private',recipients:['private']};
+assert.equal(JSON.stringify(window.WorkflowPrediction.withoutDelivery(old)),'{"prediction":{"value":0,"synthetic":true},"context":null}');
+assert.equal(old.notify,true);
+assert.throws(()=>window.WorkflowPrediction.authorizeDelivery({},null)(old),/交付节点/);
 console.log('预测资料原文定位、转义键、重复字段、缺失及空值通过');

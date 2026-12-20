@@ -71,6 +71,8 @@ GROUPS = {
         Scenario("prediction-panels", "prediction_panels", 18796, "predictionPanelsQA"),
         Scenario("node-database", "node_database", 20437, "workflowNodeDatabaseQA",
                  fixture="browser_node_database_fixture.py"),
+        Scenario("node-prediction", "node_prediction", 20438, "workflowNodePredictionQA",
+                 fixture="browser_node_prediction_fixture.py", options=STOCK),
         Scenario("migration", "migration", 18796, "legacyNodesQA"),
         Scenario("upgrade", "node_upgrade", 18796, "workflowUpgradeQA"),
         Scenario("branch", "branch", 18796, "workflowBranchQA"),

@@ -16373,7 +16373,30 @@ window.WorkflowPrediction = (() => {
     return ['sent','submitted','simulated'].includes(status)?'completed':'degraded';
   }
 
-  return {locate,inputNavigation,preflight,deliveryState};
+  function withoutDelivery(input){
+    const data={...input};
+    for(const key of ['notify','recipient','recipients'])delete data[key];
+    return data;
+  }
+
+  function authorizeDelivery(form,node,transport){
+    if(!node)return request=>{
+      if(request.notify)throw Error('本流程没有启用的邮件交付节点，请移除 notify 授权。');
+    };
+    const authorize=PredictionReview.inputs(form);
+    const {reviewNotify,reviewTo,request}=form.elements;
+    const route=transport==='file'?'本机文件模拟':'提交给邮件服务';
+    reviewNotify.parentElement.lastChild.textContent=' '+(node.data.config?.review_seconds?
+      '本轮生成报告后，请我复核邮件':'仅本轮按授权直接投递，不再复核')+' · '+route;
+    request.addEventListener('input',()=>{
+      if(!reviewNotify.checked && !reviewTo.value)return;
+      reviewNotify.checked=false;reviewTo.value='';reviewNotify.onchange();
+      form.querySelector('[role=status]').textContent='输入已更改，如需投递请重新授权。';
+    });
+    return authorize;
+  }
+
+  return {locate,inputNavigation,preflight,deliveryState,withoutDelivery,authorizeDelivery};
 })();
 
 /* Desktop professional workflow canvas. Mobile keeps the original shell. */
@@ -19610,8 +19633,8 @@ window.DesktopWorkbench = (() => {
       <button type="button" class="btn" data-close>关闭</button></div><p role="status"></p></form>`;
     const form=dialog.querySelector('form'), field=form.elements.request, status=form.querySelector('[role=status]');
     const submit=form.querySelector('[type=submit]');
-    const review=snapshot.graph.nodes.some(n=>n.data.type==='delivery' && n.data.config?.review_seconds);
-    const mail=review && run && PredictionReview.inputs(form);
+    const delivery=snapshot.graph.nodes.find(n=>n.data.type==='delivery' && n.data.enabled!==false);
+    const mail=run && WorkflowPrediction.authorizeDelivery(form,delivery,settings?.mail?.transport);
     field.value=JSON.stringify(currentTestInput(),null,2);
     dialog.querySelector('[data-sample]').onclick=()=>{
       replaceInput(window.sample());
@@ -19644,16 +19667,16 @@ window.DesktopWorkbench = (() => {
         if (!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error('预测输入需要使用 JSON 对象');
         const input=parsed.schema_version==='1' && parsed.prediction_id ? {prediction:parsed} : parsed;
         if (!input.prediction && !input.conversation_id) throw Error('请提供预测或可续用预测的专业会话');
-        const request={notify:false,...input};
-        if(review) {
-          if(mail)mail(request);
-          delete input.notify;delete input.recipient;delete input.recipients;
-        }
-        write(inputKey,input,scope);
+        const saved=WorkflowPrediction.withoutDelivery(input);
+        if(Object.hasOwn(input,'notify') && typeof input.notify!=='boolean')throw Error('notify 只能是布尔值。');
+        const request={...saved,notify:input.notify===true};
+        if(mail)mail(request);
+        write(inputKey,saved,scope);
         if (!run) {
           dialog.close();
+          inspectedGraph=null;
           deriveRuntime(task);renderCanvas();renderInspector();
-          setMessage('预测流程输入已保存');
+          setMessage('预测流程输入已保存。邮件授权仅在本轮运行时填写。');
           return;
         }
         const next=JSON.stringify(request);
@@ -19702,11 +19725,11 @@ window.DesktopWorkbench = (() => {
 
   function currentTestInput() {
     const saved=AnalysisMode.active()===professional && read(canvasKey('prediction-input'));
-    if (saved) return saved;
+    if (saved) return WorkflowPrediction.withoutDelivery(saved);
     let input;
     try { input=JSON.parse($('task-data').value); } catch (_) { input={}; }
     const cid=$('conversation-id').value, question=$('conversation-message').value;
-    return {...input,...(cid?{conversation_id:cid}:{}),...(question?{message:question}:{}),...window.KnowledgeUI?.selection(),
+    return {...WorkflowPrediction.withoutDelivery(input),...(cid?{conversation_id:cid}:{}),...(question?{message:question}:{}),...window.KnowledgeUI?.selection(),
       model_id:AnalysisMode.read('model'), ...(AnalysisMode.read('tools') ? {tools:AnalysisMode.tools()} : {}), notify:false};
   }
   function explainError(error, fieldName) {
