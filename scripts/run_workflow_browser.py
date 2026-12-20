@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -12,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1178,6 +1181,44 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     raise RuntimeError(f"Scenario timed out at {last or 'initialization'}")
 
 
+def fixture_ports(scenario: Scenario) -> list[int]:
+    """Include fixed provider ports shared by otherwise independent cases."""
+    ports = {scenario.port}
+    ports.update(int(value) for name, value in pairwise(scenario.options) if name.endswith("-port"))
+    return sorted(ports - {0})
+
+
+@contextmanager
+def reserve_ports(scenario: Scenario, *, timeout=180):
+    """Prevent concurrent runs of this checkout from sharing Windows loopback listeners."""
+    from stock_predict_mailer.lock_files import open_lock_file
+
+    directory = TEMP / "workflow-browser" / "ports"
+    directory.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + timeout
+    # Lock in port order. Closing the descriptors releases all locks, even on
+    # interruption or partial acquisition. No PID files or stale lock deletion.
+    with ExitStack() as claims:
+        for port in fixture_ports(scenario):
+            handle = claims.enter_context(open_lock_file(directory / f"{port}.lock"))
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(f"验收端口 {port} 仍由其他浏览器场景使用，未启动 {scenario.name}") from exc
+                    time.sleep(.2)
+        yield
+
+
 def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> dict:
     folder.mkdir()
     log = folder / "fixture.log"
@@ -1194,7 +1235,7 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
         options += ("--joint-evidence", str(folder / "joint-evidence.json"))
     if scenario.name == "workflow-replay":
         options += ("--replay-fixture",)
-    with log.open("wb") as output:
+    with reserve_ports(scenario), log.open("wb") as output:
         fixture = subprocess.Popen([sys.executable, "-u", "tests/" + scenario.fixture, "--port", str(scenario.port),
                                     "--stop-on-stdin-eof", *options], cwd=ROOT, env=env, stdin=subprocess.PIPE,
                                    stdout=output, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
