@@ -26427,6 +26427,9 @@ window.ConsoleGuide = (() => {
   const root = document.querySelector?.('[data-view-pane="overview"]');
   const chapters = new Map(Array.from(root?.querySelectorAll('[data-guide-chapter]') || [],
     chapter => [chapter.dataset.guideChapter, chapter]));
+  const contents = root?.querySelector('.guide-index');
+  const topics = Array.from(contents?.querySelectorAll('[data-guide-topic]') || []);
+  const destinations = new WeakMap();
   const positions = new Map();
   const guideVisible = () => document.body.dataset.view === 'overview';
   const normal = () => window.DesktopWorkbench.setMode('hall');
@@ -26537,21 +26540,40 @@ window.ConsoleGuide = (() => {
     if (guideVisible() && next !== active) remember();
     active = next;
     for (const [key, chapter] of chapters) chapter.hidden = key !== active;
-    for (const link of root.querySelectorAll('.guide-index [data-guide-topic]')) {
+    root.querySelector('.guide-hit')?.classList.remove('guide-hit');
+    for (const link of topics) {
       if (link.dataset.guideTopic === active) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
     $('guide-topic').value = active;
+    const position = topics.findIndex(link => link.dataset.guideTopic === active);
+    for (const [control, target, label] of [
+      [$('guide-previous'), topics[position - 1], '上一章'],
+      [$('guide-next'), topics[position + 1], '下一章']
+    ]) {
+      control.hidden = !target;
+      if (!target) continue;
+      control.href = target.hash;
+      control.dataset.guideTopic = target.dataset.guideTopic;
+      control.textContent = label + ' · ' + target.textContent;
+    }
     const top = positions.get(next);
-    if (top) requestAnimationFrame(() => {
-      if (guideVisible() && active === next) scrollTo({top, behavior: 'instant'});
+    requestAnimationFrame(() => {
+      if (!guideVisible() || active !== next) return;
+      scrollTo({top: top || 0, behavior: 'instant'});
+      const link = contents.querySelector('[aria-current]');
+      if (!link || !contents.clientHeight) return;
+      const height = Math.min(contents.clientHeight, innerHeight - contents.getBoundingClientRect().top);
+      const y = link.offsetTop - contents.scrollTop;
+      if (y < 0 || y + link.offsetHeight > height) contents.scrollTop = link.offsetTop - Math.max(0, height / 2);
     });
   }
   function remember() { positions.set(active, scrollY); visit++; returningFocus = null; }
   function saveReadingContext() {
     if (!guideVisible()) return;
     const focused = document.activeElement;
-    const guide = {query: $('guide-query').value, top: scrollY, focus: root.contains(focused) ? focused.id : ''};
+    const guide = {query: $('guide-query').value, top: scrollY, focus: root.contains(focused) ? focused.id : '',
+      resultsTop: $('guide-search-links').scrollTop, indexTop: contents.scrollTop};
     history.replaceState({...history.state, guide}, '');
   }
   function restoreReadingContext(context) {
@@ -26563,6 +26585,8 @@ window.ConsoleGuide = (() => {
     const destination = location.hash;
     requestAnimationFrame(() => {
       if (!guideVisible() || location.hash !== destination) return;
+      $('guide-search-links').scrollTop = context.resultsTop || 0;
+      if (context.indexTop != null) contents.scrollTop = context.indexTop;
       const target = $(context.focus);
       if (target && root.contains(target)) {
         if (target.getClientRects().length) target.focus({preventScroll: true});
@@ -26571,10 +26595,25 @@ window.ConsoleGuide = (() => {
       scrollTo({top: context.top, behavior: 'instant'});
     });
   }
-  function choose(id) {
+  function choose(id, hit) {
     positions.delete(resolve(id));
     window.ConsoleNavigation.navigate('overview', {panel: id});
-    chapters.get(active)?.querySelector('h2').focus({preventScroll: true});
+    const title = chapters.get(active).querySelector('h2');
+    title.focus({preventScroll: true});
+    if (hit) {
+      hit.classList.add('guide-hit');
+      requestAnimationFrame(() => {
+        if (!guideVisible() || !hit.classList.contains('guide-hit')) return;
+        const last = hit.tagName === 'DT' ? hit.nextElementSibling : hit;
+        if (last.getBoundingClientRect().bottom > innerHeight) {
+          hit.scrollIntoView({block:'center', behavior:'instant'});
+          if (document.activeElement === title && title.getBoundingClientRect().bottom < 0) {
+            hit.tabIndex = -1;
+            hit.focus({preventScroll: true});
+          }
+        }
+      });
+    }
   }
   function installSearch() {
     const form = $('guide-search'), query = $('guide-query'), results = $('guide-search-results');
@@ -26583,36 +26622,50 @@ window.ConsoleGuide = (() => {
     const index = [...chapters].map(([id, article]) => {
       const title = article.querySelector('h2').textContent;
       const heading = normalize([title, article.dataset.guideKeywords || ''].join(' '));
-      const lines = [...article.querySelectorAll('p, li, dd:not(.guide-troubleshooting dd), .guide-troubleshooting dt')]
+      const lines = [...article.querySelectorAll('p, li, dt')]
         .filter(node => !node.closest('.guide-checks')).map(node => {
           const answer = node.tagName === 'DT' ? ' · ' + node.nextElementSibling.textContent : '';
           const value = (node.textContent + answer).trim().replace(/\s+/g, ' ');
-          return {value, normalized: normalize(value)};
+          const alias = node.dataset.guideNode || '';
+          const label = node.tagName === 'DT' ? node.textContent : node.querySelector('strong')?.textContent || '';
+          const normalized = normalize(value);
+          return {node, value, normalized, body: normalized + ' ' + alias, label: normalize(label), alias};
         });
-      return {id, title, heading, lines, body: heading + ' ' + lines.map(line => line.normalized).join(' ')};
+      return {id, title, heading, lines, body: heading + ' ' + lines.map(line => line.body).join(' ')};
     });
     function search() {
-      const terms = normalize(query.value).match(/[\p{L}\p{N}_]+/gu) || [];
+      const phrase = normalize(query.value.trim());
+      const terms = [...new Set(phrase.match(/[\p{L}\p{N}_]+/gu))];
       results.hidden = !terms.length;
       list.replaceChildren();
+      list.scrollTop = 0;
       if (!terms.length) { status.textContent = ''; return; }
       const hitCount = value => terms.filter(term => value.includes(term)).length;
+      // Prefer a complete match, then the named operation or the last qualifier in a multi-part query.
+      const relevance = line => hitCount(line.body) * 4 + (line.alias === phrase ? 8 : 0) +
+        (hitCount(line.label) === terms.length ? 2 : 0) + Number(line.body.includes(terms.at(-1)));
       const matches = index.filter(item => terms.every(term => item.body.includes(term)))
         .map(item => {
-          const preview = item.lines.reduce((best, line) =>
-            hitCount(line.normalized) > hitCount(best.normalized) ? line : best, item.lines[0]);
+          let preview = item.lines[0], rank = 0;
+          for (const line of item.lines) {
+            const value = relevance(line);
+            if (value > rank) { preview = line; rank = value; }
+          }
           const score = (hitCount(normalize(item.title)) === terms.length ? 4 : 0) +
-            (hitCount(preview.normalized) === terms.length ? 2 : 0) + Number(hitCount(item.heading) === terms.length);
+            (preview.alias === phrase ? 8 : 0) + (hitCount(preview.normalized) === terms.length ? 2 : 0) +
+            Number(hitCount(item.heading) === terms.length) + Number(hitCount(preview.label) === terms.length);
           return {...item, preview, score};
         }).sort((first, second) => second.score - first.score);
       status.textContent = matches.length ? `找到 ${matches.length} 个章节` : '没有匹配的章节，可换用更简短的关键词。';
-      for (const {id, title, preview: {value, normalized}} of matches) {
+      for (const {id, title, preview} of matches) {
+        const {value, normalized} = preview;
         const start = Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
         const link = text(entry, 'a', title, 'btn tiny');
         link.id = 'guide-match-' + id;
         link.href = id === 'start' ? '#overview' : '#overview/' + id;
         link.dataset.guideTopic = id;
+        if (relevance(preview)) destinations.set(link, preview.node);
         if (value) text(entry, 'p', (start ? '…' : '') + value.slice(start, start + 90) +
           (value.length > start + 90 ? '…' : ''), 'hint');
         list.append(entry);
@@ -26644,12 +26697,17 @@ window.ConsoleGuide = (() => {
       $('guide-topic').append(options);
     }
     $('guide-topic').onchange = event => choose(event.target.value);
+    $('guide-directory').onclick = () => {
+      scrollTo({top:0, behavior:'instant'});
+      const control = contents.clientHeight ? contents.querySelector('[aria-current]') : $('guide-topic');
+      control.focus({preventScroll:true});
+    };
     root.addEventListener('click', event => {
       const link = event.target.closest('[data-guide-topic]');
       if (link && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
-        choose(link.dataset.guideTopic);
-        if (link.closest('#guide-search-results')) clearSearch();
+        choose(link.dataset.guideTopic, destinations.get(link));
+        if ($('guide-query').value) clearSearch();
       }
       const button = event.target.closest('[data-guide-route]');
       if (!button) return;
@@ -26657,7 +26715,7 @@ window.ConsoleGuide = (() => {
       if (view === 'records') records(panel, mode);
       else {
         route(view, panel, mode);
-        if (view === 'tools' && panel === 'mcp') document.querySelector('[data-tools-tab="mcp"]').click();
+        if (view === 'tools' && panel) document.querySelector(`[data-tools-tab="${CSS.escape(panel)}"]`)?.click();
       }
     });
   }
