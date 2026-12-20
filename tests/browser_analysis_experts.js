@@ -62,7 +62,7 @@
       'Expected all grouped expert roles');
     assert(rows().every(row => row.querySelector('small')?.textContent), 'Missing use descriptions');
     assert(menu.querySelector('[aria-current=true]').firstChild.textContent === '通用分析', 'General not selected');
-    assert(!/专家界面 Mock|使用全局默认模型|管理模型/.test(menu.textContent), 'Model actions appeared in the expert panel');
+    assert(!/专家界面 Mock|使用工作区配置|管理模型/.test(menu.textContent), 'Model actions appeared in the expert panel');
     await checkpoint('menu');
     choose('金融综合专家');
     choose('股票综合专家');

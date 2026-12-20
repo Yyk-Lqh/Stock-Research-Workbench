@@ -14,3 +14,7 @@ uv run --locked stock-research-workbench --config config/agent-rf-example.toml r
 示例使用合成特征，报告走本地文件投递配置。接入实盘时，由数据面提供与训练一致的九列有限数值、标的、特征截面日期 `as_of`，并标记 `synthetic: false`。字段模板见 [rf-features.json](../examples/rf-features.json)。估值和财务分位需要在同一截面股票池中计算，财务因子须沿用训练脚本的公告日对齐口径。已同步的仓库尚缺训练脚本引用的量价及财务 CSV，因此当前验证使用合成特征。
 
 模型分数对应特征月份的下一月，表示该股在同一股票池的下月收益排名进入前 30% 的模型概率。v1 使用 `value` 和 `value_unit` 保存分数及口径，`confidence` 留空。`horizon` 用目标月的日数表达月频周期，`target_month_yyyymm` 标注具体目标月。报告会保留特征日期、模型版本和合成标记。超过有效期或目标月已结束的实盘输入应重新生成。
+
+控制台导入时会把原始 JSON 交给本机控制 API，按提交分析时使用的 v1 契约检查。缺少单位、包含重复字段或预测已过期时，页面显示原因并保留原草稿。校验通过后可以检查模型版本、数值和单位，再发送分析。报告下载失败时，页面显示可用的 HTTP 状态或服务错误，可以从同一报告重试。
+
+离线复跑使用 `python scripts/run_workflow_browser.py --case prediction-import`。该用例用合成预测和 Mock 分析覆盖导入、草稿保护、生成报告和下载重试。

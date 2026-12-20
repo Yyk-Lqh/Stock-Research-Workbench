@@ -77,7 +77,7 @@ $env:PYTHONPATH="$PWD\src;$PWD\tests"
 $env:PYTHONIOENCODING="utf-8"
 $env:TMP=$env:TEMP="$PWD\.tmp"
 $p=".venv/Scripts/python.exe"
-$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+$B="$HOME/.agents/skills/gstack/browse/dist/browse.exe"
 & $p scripts/build_console.py --check --check-budget
 & $p -m unittest -v test_forecast_review test_forecast_statistics test_forecast_guards test_forecast_scope test_forecast_recovery test_forecast_journey test_forecast_benchmark
 & $p scripts/check_business_scenarios.py

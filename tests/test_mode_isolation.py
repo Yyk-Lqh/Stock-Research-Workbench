@@ -143,7 +143,7 @@ class ModeIsolationTests(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/memory/" + mid, headers=PROFESSIONAL).status_code, 200)
         self.assertEqual(self.client.get("/api/memory", headers=STANDARD).json(), normal_memory)
 
-    def test_mode_rejection_discards_only_bounded_authenticated_json_before_responding(self):
+    def test_rejected_console_requests_discard_only_bounded_same_session_json(self):
         path = "/api/workflows/definitions/saved-flow/schedule"
 
         def send(headers):
@@ -165,19 +165,28 @@ class ModeIsolationTests(unittest.TestCase):
                 responses.append((status, body["error"]["code"], handler.rfile.tell()))
 
             handler.output = output
-            handler.handle_request(request.method)
-            return responses, len(request.content)
+            with patch("stock_predict_mailer.control.server.decode", side_effect=AssertionError("rejected body was decoded")):
+                handler.handle_request(request.method)
+            return responses, handler.rfile.tell(), len(request.content)
 
         cases = (
             ({}, True),
-            ({"X-CSRF-Token": ""}, False),
+            ({"X-CSRF-Token": ""}, True),
+            ({"X-CSRF-Token": "wrong-token"}, True),
+            ({"Cookie": "", "X-CSRF-Token": ""}, False),
+            ({"Origin": "http://other.invalid", "X-CSRF-Token": ""}, False),
+            ({"Host": "other.invalid", "X-CSRF-Token": ""}, False),
             ({"Content-Type": "text/plain"}, False),
             ({"Content-Length": str(1024 * 1024 + 1)}, False),
+            ({"Content-Length": str(1024 * 1024 + 1), "X-CSRF-Token": ""}, False),
         )
         for overrides, reads_body in cases:
             with self.subTest(overrides=overrides):
-                responses, size = send(overrides)
-                self.assertEqual(responses, [(403, "FORBIDDEN", size if reads_body else 0)])
+                responses, drained, size = send(overrides)
+                # Return the CSRF rejection immediately, then drain same-session JSON on close.
+                before_response = size if reads_body and "X-CSRF-Token" not in overrides else 0
+                self.assertEqual(responses, [(403, "FORBIDDEN", before_response)])
+                self.assertEqual(drained, size if reads_body else 0)
 
     def test_workflow_trigger_settings_and_replay_are_scoped_to_owner_and_mode(self):
         from test_workflow_chat import BASE

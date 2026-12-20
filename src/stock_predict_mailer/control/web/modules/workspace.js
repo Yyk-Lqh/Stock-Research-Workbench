@@ -365,8 +365,7 @@ window.Workbench = (() => {
   }
   async function previewPage(id) {
     const scope = AnalysisMode.capture();
-    const response=await fetch(`/api/tasks/${id}/report`,{headers:{'X-Memory-Key':scope.key, 'X-Analysis-Mode': displayedTaskMode()}});
-    if(!response.ok)throw new Error((await response.json().catch(()=>null))?.error?.message || '无法读取本次渲染页面。');
+    const response = await consoleResponse(`tasks/${id}/report`, {}, {...scope, mode:displayedTaskMode()});
     const html=await response.text();
     if(displayed?.id!==id||!AnalysisMode.current(scope)||document.querySelector('.report-page-preview[open]'))return;
     const dialog=document.createElement('dialog');dialog.className='plugin-dialog report-page-preview';
@@ -383,8 +382,7 @@ window.Workbench = (() => {
   }
   async function download(kind, extension) {
     const scope = AnalysisMode.capture(), id = displayed.id;
-    const response = await fetch(`/api/tasks/${id}/${kind}`, {headers: {'X-Memory-Key': scope.key, 'X-Analysis-Mode': displayedTaskMode()}});
-    if (!response.ok) { const error = await response.json(); throw new Error(error.error?.message || '下载失败'); }
+    const response = await consoleResponse(`tasks/${id}/${kind}`, {}, {...scope, mode:displayedTaskMode()});
     const url = URL.createObjectURL(await response.blob());
     const rebuilt=response.headers.get('X-Report-Source')==='reconstructed';
     const link = document.createElement('a'); link.href = url; link.download = `analysis-${id}${rebuilt?'-rebuilt':''}.${extension}`;

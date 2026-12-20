@@ -344,7 +344,7 @@ function notice(message, error = false) {
   clearTimeout(noticeTimer);
   noticeTimer = setTimeout(() => { el.hidden = true; }, error ? 12000 : 6000);
 }
-async function api(path, method = 'GET', body, signal, context) {
+async function consoleResponse(path, {method = 'GET', body, signal} = {}, context) {
   const options = {
     method,
     signal,
@@ -352,7 +352,7 @@ async function api(path, method = 'GET', body, signal, context) {
       'X-Knowledge-Scope': context?.knowledgeScope || window.KnowledgeUI?.scope() || 'local',
       ...(context?.knowledgeLibrary ? {'X-Knowledge-Library': context.knowledgeLibrary} : {}),
       ...(context?.mode ? {'X-Analysis-Mode': context.mode} : {})},
-    body: body === undefined ? undefined : JSON.stringify(body)
+    body
   };
   let response;
   try {
@@ -361,15 +361,24 @@ async function api(path, method = 'GET', body, signal, context) {
     if (signal?.aborted || error.name !== 'TypeError') throw error;
     throw new Error('无法连接控制台。请确认服务正在运行后重试。');
   }
-  let data;
+  if (!response.ok) {
+    const data = await consoleJSON(response, signal);
+    throw Object.assign(new Error(`${data?.error?.code || response.status} · ${data?.error?.message || '请求失败'}`),
+      {status:response.status, code:data?.error?.code, issues:data?.error?.issues, field:data?.error?.field});
+  }
+  return response;
+}
+async function consoleJSON(response, signal) {
   try {
-    data = await response.json();
+    return await response.json();
   } catch (error) {
     if (signal?.aborted || error.name === 'AbortError') throw error;
     throw Object.assign(new Error(`无法读取控制台响应（HTTP ${response.status}）。`), {status: response.status});
   }
-  if (!response.ok) throw Object.assign(new Error(`${data?.error?.code || response.status} · ${data?.error?.message || '请求失败'}`), {code:data?.error?.code, status:response.status, issues:data?.error?.issues, field:data?.error?.field});
-  return data;
+}
+async function api(path, method = 'GET', body, signal, context) {
+  const response = await consoleResponse(path, {method, body:JSON.stringify(body), signal}, context);
+  return consoleJSON(response, signal);
 }
 function action(label, fn) {
   const b = document.createElement('button');
@@ -672,6 +681,15 @@ document.addEventListener('click', event => {
 /* ---------- load ---------- */
 let configRead = 0;
 let consoleConfigState = 'loading';
+function ordinaryModelIssue(id = AnalysisMode.read('model')) {
+  if (!id || AnalysisMode.active() !== 'standard' || consoleConfigState !== 'ready') return;
+  const selected = profiles.find(profile => profile.id === id);
+  if (!selected?.enabled) {
+    const label = selected ? '模型已停用' : '模型已删除';
+    const subject = selected ? '模型「' + selected.name + '」已停用' : '本轮所选模型已删除';
+    return {label, message:subject + '。请选择其他模型，或使用工作区配置。'};
+  }
+}
 async function refresh() {
   const revision = ++configRead;
   consoleConfigState = 'loading';
@@ -1234,31 +1252,37 @@ document.querySelectorAll('#task-form input, #task-form select').forEach(el => {
 });
 $('form-to-json').onclick = () => { if (syncJSON()) notice('已用表单内容更新 JSON。'); };
 $('json-to-form').onclick = () => { try { syncForm(); } catch (error) { notice(error.message, true); } };
+let predictionImport = null;
 $('prediction-import').onchange = async event => {
   const field = event.currentTarget, file = field.files[0];
   if (!file) return;
-  const selected = $('conversation-id').value, draft = $('task-data').value;
+  field.value = '';
+  predictionImport?.abort();
+  const controller = predictionImport = new AbortController(), {signal} = controller;
+  const selected = $('conversation-id').value;
   const scope = AnalysisMode.capture();
+  const editor = $('task-data'), original = editor.value;
+  const current = () => predictionImport === controller && AnalysisMode.current(scope) && selected === $('conversation-id').value;
   try {
-    if (file.size > 1024 * 1024) throw new Error('预测文件须小于 1 MiB。');
-    const prediction = JSON.parse(await file.text());
-    if (!AnalysisMode.current(scope) || selected !== $('conversation-id').value) return;
-    if (draft !== $('task-data').value) throw Error('读取期间资料已改变，保留最新草稿。请重新导入。');
-    if (prediction?.schema_version !== '1' || typeof prediction.subject !== 'string' || !prediction.subject.trim() ||
-        !prediction.horizon || !(Date.parse(prediction.valid_until) > Date.now()) ||
-        (!Number.isFinite(prediction.value) && !['up', 'down', 'flat'].includes(prediction.direction))) {
-      throw new Error('请选择有效期内的 v1 预测文件。');
-    }
-    const previous = JSON.parse($('task-data').value || '{}');
-    const context = previous.context?.subject === prediction.subject &&
-      previous.prediction?.synthetic === prediction.synthetic ? previous.context : null;
-    $('task-data').value = JSON.stringify({prediction, context}, null, 2);
+    if (file.size > 1024 * 1024) throw new Error('预测文件不能超过 1 MiB。');
+    const body = await file.text();
+    if (!current()) return;
+    const response = await consoleResponse('predictions/validate', {method:'POST', body, signal}, scope);
+    const prediction = await consoleJSON(response, signal);
+    if (!current()) return;
+    if (editor.value !== original) throw new Error('分析资料在校验期间已修改，请重新选择预测文件。');
+    let previous;
+    try { previous = JSON.parse(original); } catch (_) { /* A valid import can replace malformed draft JSON. */ }
+    const context = previous?.context?.subject === prediction.subject &&
+      previous.prediction?.synthetic === prediction.synthetic && Array.isArray(previous.context.facts)
+      ? previous.context : null;
+    editor.value = JSON.stringify({prediction, context}, null, 2);
     syncForm(true);
     draftSchedule();
     window.AnalysisInput?.update();
     notice('预测已导入，请填写分析问题并发送。');
-  } catch (error) { if (AnalysisMode.current(scope)) notice(error.message, true); }
-  finally { field.value = ''; }
+  } catch (error) { if (current()) notice(error.message, true); }
+  finally { if (predictionImport === controller) predictionImport = null; }
 };
 $('load-mock').onclick = () => { applySample(); notice('已填入示例预测与两条事实，可以直接提交。'); };
 
@@ -1963,7 +1987,12 @@ $('task-form').onsubmit = async event => {
   let extension, canvasReceipt, pendingRun, receiptScope = start;
   try {
     window.AnalysisInput?.validate();
-    if (start.mode === 'standard') window.ModelDirectory?.checkSelection();
+    const modelIssue = ordinaryModelIssue();
+    if (start.mode === 'standard' && !modelIssue) window.ModelDirectory?.checkSelection();
+    if (modelIssue && !AnalysisMode.read('submission.' + $('conversation-id').value, start)) {
+      ComposerControls.openModels();
+      throw Error(modelIssue.message);
+    }
     window.ForecastUI?.validate();
     window.KnowledgeUI?.validateTaskSelection();
     const input = JSON.parse($('task-data').value);
@@ -2017,7 +2046,12 @@ $('task-form').onsubmit = async event => {
         new TextEncoder().encode(JSON.stringify([scope.knowledgeScope, body]))))).join('.');
       if (!AnalysisMode.sameOwner(scope)) return;
       const previous = AnalysisMode.read(submissionKey, scope);
-      body.submission_id = previous?.fingerprint === fingerprint ? previous.id : crypto.randomUUID();
+      const replay = previous?.fingerprint === fingerprint;
+      if (!replay && modelIssue) {
+        if (sameSelection() && AnalysisMode.current(scope)) ComposerControls.openModels();
+        throw Error(modelIssue.message);
+      }
+      body.submission_id = replay ? previous.id : crypto.randomUUID();
       AnalysisMode.write(submissionKey, {fingerprint, id:body.submission_id}, scope);
     }
     pendingRun = {conversation:cid, request:body.submission_id || crypto.randomUUID()};
@@ -2057,6 +2091,14 @@ $('task-form').onsubmit = async event => {
     if ((AnalysisMode.sameOwner(start) || pendingSubmissions.get(start.mode) === start && !start.key) && sameSelection()) {
       if (AnalysisMode.active() === start.mode) {
         if (extension?.workflow) window.DesktopWorkbench.explainError(error);
+        if (start.mode === 'standard' && error.code === 'MODEL_REQUIRED') {
+          const key = pendingRun && 'submission.' + pendingRun.conversation;
+          if (key && AnalysisMode.read(key, receiptScope)?.id === pendingRun.request) AnalysisMode.write(key, null, receiptScope);
+          refresh().then(() => {
+            if (sameSelection() && AnalysisMode.current(receiptScope) && document.body.dataset.view === 'analysis' &&
+                ordinaryModelIssue()) ComposerControls.openModels();
+          }).catch(() => {});
+        }
         if (start.mode === 'standard' && /TOOL_UNAVAILABLE|TOOL_CONTRACT_CHANGED/.test(error.message)) ToolsCenter.loadInstalled(true).catch(() => {});
         notice(error.message, true);
       } else submitErrors.set(start.mode, error.message);

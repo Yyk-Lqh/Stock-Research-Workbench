@@ -1,5 +1,15 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 控制台写入被拒绝时
+
+控制台写入须通过本机 Host、Origin、会话和 CSRF 校验。同一会话缺少有效 CSRF 令牌时，服务端先返回 `403 FORBIDDEN`，再用最多 1 秒读取并丢弃长度明确且未超限的 JSON，避免 Windows 关闭连接时丢失错误响应。被拒绝的正文不会进入 JSON 解析或业务处理。
+
+使用 `python scripts/run_workflow_browser.py --case console-rejected-save` 可核对拒绝后的模型草稿。重试只创建一项 Mock 配置。
+
+## 校验预测导入文件
+
+POST `/api/predictions/validate` 接收原始 v1 预测对象，大小上限为 1 MiB。使用任务提交的预测契约，成功返回规范化的预测。请求校验依赖同源会话和 CSRF，不创建任务、保存草稿或调用模型。过期、重复字段及无效值沿用服务端错误码。
+
 ## 如何使用事件还原节点路径
 
 沿用现有事件格式。变量流程的 `step.active_parents` 是本次实际进入的上游节点 ID 集合。区分同一来源的多个出口时，结合 `branch.selected`、`model_exit.selected` 与快照端口。普通命名字段可以叫 selected 或 error。不要把任意业务字段当成分支信号。旧的条件和分类记录缺少分支事件时，可以核对该节点结果内的 selected。没有证据时保留未知状态。

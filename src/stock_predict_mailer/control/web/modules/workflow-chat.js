@@ -1199,12 +1199,7 @@ window.WorkflowChat = (() => {
     return terminal(status) && events && [...events.values()].some(reply => reply.kind === 'workflow_reply' && valid(reply));
   }
   async function reportHtml(id, context) {
-    const response = await fetch('/api/tasks/'+encodeURIComponent(id)+'/report',
-      {headers:{'X-Memory-Key':context.key, 'X-Analysis-Mode':context.mode}});
-    if (!response.ok) {
-      const problem = await response.json().catch(() => null);
-      throw Error(problem?.error?.message || '无法读取此运行的报告。');
-    }
+    const response = await consoleResponse('tasks/'+encodeURIComponent(id)+'/report', {}, context);
     return {html:await response.text(), source:response.headers.get('X-Report-Source')};
   }
   function saveReport(html, filename) {

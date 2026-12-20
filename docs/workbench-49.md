@@ -37,7 +37,7 @@ $env:PYTHONPATH="$PWD\src;$PWD\tests"
 $env:PYTHONIOENCODING="utf-8"
 $env:TMP=$env:TEMP="$PWD\.tmp"
 $p=".venv/Scripts/python.exe"
-$B="C:/Users/31459/.agents/skills/gstack/browse/dist/browse.exe"
+$B="$HOME/.agents/skills/gstack/browse/dist/browse.exe"
 & $p scripts/run_workflow_browser.py --list
 & $p scripts/run_workflow_browser.py --browse $B
 ```

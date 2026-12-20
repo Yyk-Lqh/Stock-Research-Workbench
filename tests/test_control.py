@@ -396,6 +396,27 @@ class StandardTaskReceiptTests(unittest.TestCase):
             engine.submit({**payload, "message": "修改后的问题"}, owner)
         self.assertEqual(raised.exception.code, "TASK_CONFLICT")
 
+    def test_accepted_receipt_survives_disabling_and_deleting_an_explicit_model(self):
+        engine = Orchestrator(self.f.store)
+        model = self.f.store.put("models", {"name": "Temporary Mock", "provider": "mock"})
+        owner = engine.memory.create_owner()["owner"]
+        cid = engine.memory.new(owner)["id"]
+        payload = {"prediction": MockPredictionAdapter().fetch(), "conversation_id": cid,
+                   "model_id": model["id"], "submission_id": "accepted-before-model-change"}
+        with patch.object(engine, "_launch") as launch:
+            original = engine.submit(payload, owner)
+            self.f.store.put("models", {**model, "enabled": False}, model["id"])
+            self.assertEqual(engine.submit(payload, owner)["id"], original["id"])
+            with self.assertRaisesRegex(ServiceError, "已停用") as disabled:
+                engine.submit({**payload, "submission_id": "new-while-disabled"}, owner)
+            self.assertEqual(disabled.exception.code, "MODEL_REQUIRED")
+            self.f.store.delete("models", model["id"])
+            self.assertEqual(engine.submit(payload, owner)["id"], original["id"])
+            with self.assertRaisesRegex(ServiceError, "已删除") as deleted:
+                engine.submit({**payload, "submission_id": "new-after-deletion"}, owner)
+            self.assertEqual(deleted.exception.code, "MODEL_REQUIRED")
+        launch.assert_called_once()
+
     def test_file_receipt_refresh_keeps_recipient_and_saved_snapshot(self):
         from stock_predict_mailer.agent_service.mail import MailService
 
@@ -808,6 +829,30 @@ class ConsoleAPITests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, name)
                 file, _ = server.CONSOLE_ASSETS[name]
                 self.assertEqual(response.content, (Path(server.__file__).parent / "web" / file).read_bytes(), name)
+
+    def test_prediction_validation_uses_submission_contract_without_creating_tasks(self):
+        path = "/api/predictions/validate"
+        data = MockPredictionAdapter().fetch()
+        data.pop("direction", None)
+        data.update(value=0.27, value_unit="模型概率", metrics={"sample_score": 0.54})
+        self.assertEqual(self.client.post(path, headers={"X-CSRF-Token": ""}).status_code, 403)
+
+        validated = self.client.post(path, json=data)
+        self.assertEqual(validated.status_code, 200, validated.text)
+        self.assertEqual(validated.json(), data)
+
+        del data["value_unit"]
+        invalid = self.client.post(path, json=data)
+        self.assertEqual(invalid.status_code, 400, invalid.text)
+        self.assertIn("value_unit", invalid.json()["error"]["message"])
+        rejected = self.client.post("/api/tasks", json={"prediction": data})
+        self.assertEqual(rejected.json()["error"], invalid.json()["error"])
+
+        duplicate = self.client.post(path, content='{"subject":"first","subject":"second"}',
+                                     headers={"Content-Type": "application/json"})
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIn("重复", duplicate.json()["error"]["message"])
+        self.assertEqual(self.client.get("/api/tasks").json()["items"], [])
 
     def test_model_connection_test_is_bound_to_the_saved_revision(self):
         model = self.client.post("/api/models", json={"name": "Revision Mock", "provider": "mock"}).json()
