@@ -382,6 +382,8 @@ class VariableWorkflowTests(unittest.TestCase):
         problem = next(event for event in self.events(rejected)
                        if event["kind"] == "node_result" and event.get("status") == "failed")
         self.assertEqual((problem["step"], problem["field"]), ("document", "source"))
+        self.assertIn("第 2 份文件", str(rejected["metadata"]["error"]))
+        self.assertFalse(any(event["kind"] == "workflow_document" for event in self.events(rejected)))
         with self.assertRaises(ServiceError) as empty:
             kb.upload(owner, "empty.txt", b"", None)
         self.assertEqual(empty.exception.code, "FILE_LIMIT")
@@ -398,6 +400,31 @@ class VariableWorkflowTests(unittest.TestCase):
         denied = submit_files(self.save("其他工作区的文件", value), [doc["id"]])
         self.assertEqual(denied.status_code, 403, denied.text)
         self.assertEqual(denied.json()["error"]["issues"][0]["field"], "files")
+
+    def test_document_receipt_identifies_per_file_truncation_at_a_utf8_boundary(self):
+        owner = self.server.engine.memory.owner(self.access())
+        kb = self.server.engine.knowledge
+        docs = []
+        for name, content in (("long.txt", "A" + "核验" * 1800), ("small.txt", "零")):
+            doc = kb.upload(owner, name, content.encode(), None)
+            self.assertEqual(kb.process_one()["status"], "ready")
+            docs.append(doc["id"])
+        flow = self.save("分摊文档限额", {"version": 2, "nodes": [
+            node("start", "input", fields=[{"name": "docs", "type": "file_list", "required": True}]),
+            node("read", "document", mode="list", source="start.docs"),
+            node("out", "output", source="read.text", format="json"),
+        ], "edges": [edge("start", "read"), edge("read", "out")]})
+        task = self.run_flow(flow, "", docs=docs)
+        first, second = self.result(task)
+        self.assertEqual(second, "零")
+        self.assertNotIn("\ufffd", first)
+        receipt = next(event for event in self.events(task) if event["kind"] == "workflow_document")
+        self.assertEqual((receipt["encoding"], receipt["byte_limit"], receipt["per_file_limit"]), ("UTF-8", 12000, 6000))
+        self.assertEqual(receipt["files"][0]["bytes"], len(first.encode()))
+        self.assertLessEqual(len(first.encode()), 6000)
+        self.assertGreater(receipt["extracted_bytes"][0], 6000)
+        self.assertEqual(receipt["extracted_bytes"][1], receipt["files"][1]["bytes"])
+        self.assertNotIn("核验", str(receipt))
 
     def test_document_output_budget_counts_text_aliases_once(self):
         token = self.access()

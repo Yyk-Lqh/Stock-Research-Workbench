@@ -40,6 +40,7 @@ from .workflow_reply import ReplyPreview
 
 TYPES = ("text", "number", "boolean", "object", "list")
 FILE_TYPES = ("file", "file_list")
+DOCUMENT_TEXT_BYTES = 12_000
 FILE_ID = re.compile(r"[a-f0-9]{32}")
 TEXT_LIMITS = {"short": 256, "long": 4000, "select": 80}
 NAMES = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
@@ -1565,22 +1566,30 @@ async def evaluate(engine, node, request, values, settings, budget, spec, key, b
         if not matches_type(source, "file_list" if many else "file"):
             error(key, "请使用有效的知识库文件引用", "WORKFLOW_VALUE")
         refs = source if many else [source]
-        texts, origins = [], []
-        for ref in refs:
+        texts, origins, lengths = [], [], []
+        limit = DOCUMENT_TEXT_BYTES // len(refs) if refs else 0
+        for index, ref in enumerate(refs, 1):
             budget.check()
-            doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
+            try:
+                doc = await asyncio.to_thread(engine.knowledge.document, request["_knowledge_owner"], ref, True)
+            except ServiceError as exc:
+                error(key, f"第 {index} 份文件不可读取，请核对资料范围和处理状态", exc.code, field="source")
             if doc.get("step") == "retired":
-                error(key, "文档已撤销", "FORBIDDEN", field="source")
+                error(key, f"第 {index} 份文档已撤销", "FORBIDDEN", field="source")
             if doc["status"] != "ready":
-                error(key, "文档尚未完成处理", "WORKFLOW_VALUE", field="source")
+                error(key, f"第 {index} 份文档尚未完成处理", "WORKFLOW_VALUE", field="source")
             if doc.get("step") == "attachment":
-                error(key, "此文件仅可作为模型附件，文档提取需要已解析的文本资料", "WORKFLOW_VALUE", field="source")
-            content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"])
-            limit = 12_000 // len(refs)
-            texts.append(content.encode()[:limit].decode(errors="ignore"))
+                error(key, f"第 {index} 份文件仅可作为模型附件，文档提取需要已解析的文本资料", "WORKFLOW_VALUE", field="source")
+            content = "\n".join(chunk.get("text", "") for chunk in doc["chunks"]).encode()
+            if not content.strip():
+                error(key, f"第 {index} 份文档没有可提取文本，请检查文件内容", "WORKFLOW_VALUE", field="source")
+            lengths.append(len(content))
+            texts.append(content[:limit].decode(errors="ignore"))
             origins.append({field: doc[field] for field in ("id", "filename", "logical", "hash")})
-        progress.emit("workflow_document", step=key, files=[{"name": origin["filename"], "bytes": len(content.encode())}
-                      for origin, content in zip(origins, texts, strict=True)])
+        progress.emit("workflow_document", step=key, encoding="UTF-8", byte_limit=DOCUMENT_TEXT_BYTES,
+                      per_file_limit=limit, extracted_bytes=lengths, files=[
+                          {"name": origin["filename"], "bytes": len(text.encode())}
+                          for origin, text in zip(origins, texts, strict=True)])
         return {"value": texts, "text": texts, "source": origins, "files": refs} if many else {
             "value": texts[0], "text": texts[0], "source": origins[0], "file": source}
     if kind == "list":
