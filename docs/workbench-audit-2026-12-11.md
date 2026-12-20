@@ -108,3 +108,8 @@ uv run python scripts/run_workflow_browser.py --case record-recovery --case life
 - `uv build --offline` 构建 sdist 与 wheel，安装 wheel 后验证首页、会话 API、模型列表和静态资源。第二次安装重试使用明确的短路径 `TEMP`，解决沙箱临时路径中的 Windows PE 脚本资源写入错误。构建与安装均使用临时目录，仓库既有 `dist` 保持原样。
 
 在以 `main` 为基线的发布检出中，`test_forecast_evaluation test_workspace_backup` 共 72 项，71 项通过、1 项跳过。`test_mode_isolation test_report` 共 12 项通过。gstack 的 `record-recovery` 注入 HTTP 502 后成功重试，任务正文和执行事件各请求一次，关闭详情后焦点回到任务列表标题。`mode-isolation` 通过。用合成预测、Mock 模型和桌面知识夹具复跑了 [历史报告路径](../tests/browser_standard_report_journey.js)，1600 px 与 390 px 两次都从工作台和任务历史下载了同一份报告，并成功恢复对应的分析会话。
+
+## 12 月 20 日补充回归
+
+- A7 的写入拒绝场景由 [模式隔离测试](../tests/test_mode_isolation.py) 和 [模型草稿恢复](../tests/browser_console_rejected_save.js) 覆盖。后者使用临时会话验证同源请求缺少 CSRF 令牌时没有新增配置，随后重试只保存一次。
+- A8 的 [报告测试](../tests/test_report.py) 与 [知识发布测试](../tests/test_knowledge_vector_publish.py) 复用同一组确定性向量。文档入库、引用转义和撤回检查仍通过实际工作区执行，无需启动向量服务。

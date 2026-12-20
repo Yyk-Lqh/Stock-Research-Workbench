@@ -9,6 +9,7 @@ from stock_predict_mailer.knowledge_api import ingest_document, revoke
 from stock_predict_mailer.private_knowledge.embedding import EmbeddingAdapter
 from stock_predict_mailer.report import build_report, load_report
 from stock_predict_mailer.research import experiment
+from test_knowledge_vector_publish import synthetic_vectors
 
 
 class ReportTests(unittest.TestCase):
@@ -25,7 +26,7 @@ class ReportTests(unittest.TestCase):
             self.assertNotIn("合成数据演示，不可用于投资决策".encode(), body)
 
     def test_escaped_report_citations_and_revocation(self):
-        self.enterContext(patch.object(EmbeddingAdapter, "embed", side_effect=lambda _cfg, texts: [[1.0, 0.0] for _ in texts]))
+        self.enterContext(patch.object(EmbeddingAdapter, "embed", side_effect=synthetic_vectors))
         with tempfile.TemporaryDirectory() as folder:
             cfg = Config(Path(folder) / "state")
             document = Path(folder) / "note.md"
