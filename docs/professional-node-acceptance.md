@@ -1,5 +1,22 @@
 # 专业工作流节点专项验收
 
+## 第 2、3 批 · 2026-12-20
+
+路径相对独立克隆的 `.tmp/workflow-browser`。全部使用隔离工作区与合成账号。场景中的拒绝、超时、取消均由断言核对。每个目录下的 result.json 为回执，截图按文件名检索。
+
+| 场景与原问题 | 复测和结果 | 证据 |
+| --- | --- | --- |
+| N03、04。检索范围混用、旧回执残留原文、撤权后带回旧记忆 | node-knowledge 40 项。两种检索各接模型、直接回复与命名输出。7 次模型请求分别有 1、2、2、0、1、1、0 个引用，历史轮数 0、0、1、0、1、1、0。空命中可运行，无权阻断。撤回后核对请求、事件投影、面板、展开结果与账号切换 | 原问题 run-xrl3nlr1/node-knowledge/withdrawn-output.png。通过 run-47b1qkng/node-knowledge 下的 model-sources、classic-private-location、multi-no-hits、citation-withdrawn、after-retirement |
+| N05、06。默认值与显式返回混淆，最后一张卡可能被详情遮挡 | node-returns 39 项。5 节点图单步只算 3 步，没有正式回复和输出。两次正式运行各 18 条事件，均按顺序交付两条回复和两个返回。0 和 false 保留，缺失字段命中默认，另一次显式填值覆盖。模拟已受理但丢回执后复用原提交标识和任务。重复名定位到行 | run-_mjv6zej/node-returns 下的 return-ports、duplicate-name、debug-preview、recover-submission、latest-packets、replay-canvas。原粘贴回归 run-h5b_1bmd/canvas-actions/failed.png，修复后 run-_mjv6zej/canvas-actions |
+| N07。顺序调用只生成一次，却允许编辑轮数并按旧值记账 | 先得到 fixed / 9，修复为实际 fixed / 1，冻结配置仍是 9。切换保留未应用轮数，FunctionCalling 仍为 3。调试、授权、回放、用量、上限转异常，预测与通用画布均通过 | run-47b1qkng 的 agent、prediction-agent 下有 settings、runtime、replay。原错误见 `.tmp/np-agent-red-.venv.log` |
+| N08、09。旧分类策略和重排可能改变路由含义，组合条件缺少未求值信息 | node-routes 26 项，分类和 IF/ELSE 各在重排前后走两个具名出口与默认出口，共 12 次。核对稳定出口、聚合命中、短路和冻结图。关键词或模型分别检查 | run-fautec_a/node-routes 下的 classifier-mode、classifier-keyword-error、branch-move、branch-new-market、classifier-history、branch-history |
+| N10。恢复时需复查动作和输入，重建同名动作不能误接旧线 | node-review 29 项，通过、退回、超时 3 条实跑，5 秒时限实测 5594 ms。断开及撤销恢复原线、页面刷新、批准重放保护。重启和非所有者由服务测试覆盖 | run-fautec_a/node-review 下的 review-detached、review-restored、approve-pending、revise-replay、timeout-replay |
+| N11、12。子图未完成参数丢失，高亮层挡住编辑框，错误位置难辨 | node-repeat 58 项，9 次运行。7 次完成，1 次达到上限按约拒绝，1 次在第二轮重试期间取消。确认行级错误、并发后顺序、局部初值、显式退出和只读回放 | 原问题 run-0x9m7648/node-repeat/failed.png。复测 run-a2l0ufmn/node-repeat 下的 each-code、each-incomplete、each-result、each-error、loop-limit、loop-canceled、repeat-replay |
+
+第 2 批另跑 `node-chain node-knowledge knowledge-multi knowledge-single llm agent chat prediction-agent`，run-47b1qkng 八项通过。Python 3.11 和 3.13 分别 40 项通过，见 `.tmp/np-phase2-models-*.log`，5 个工作流 CJS 脚本通过。子流程与局部路径分别在两版各通过 61 和 63 项，见 `.tmp/np-repeat-v2-*.log`、`.tmp/np-paths-integration-*.log`。不同组有重复用例，不相加。
+
+提前处理第 6 批的 P0 问题。旧版 actualKey 不再为未知卡分配执行器。未应用编辑和子图旧卡中的嵌套凭据在写入前被拒绝。初次重构引入的加载失败保留在 run-mqot8_uw，修复后 run-_n7hsow9 的 migration、upgrade、node-editing、node-chain 全通过。两版联合演练 60-node-upgrade、61-node-legacy 在 `.tmp/scenarios-xgprzlx0` 和 `.tmp/scenarios-zkobg4h5` 通过。仅在临时库预置历史绑定，调度线程已停用。
+
 ## 第 1 批 · 入口与结构化输出 · 2026-12-20
 
 本轮独立克隆的证据根目录为 `.tmp/workflow-browser/`。每个场景有 result.json、夹具日志与截图。不在仓库中保存运行文件。已通过 gstack /browse 查看首链、错误定位、端口、草稿、迟到响应与入口截图，包括 `.tmp/np-view-dapsh04t/entries` 和 `.tmp/np-view-c00kuavp/ports`。

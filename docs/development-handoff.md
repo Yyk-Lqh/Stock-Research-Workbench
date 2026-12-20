@@ -4,6 +4,8 @@
 
 当前开发位于独立克隆的 `codex/professional-node-upgrade`。基线 be05a8f，计划 aff1b8a，首链与草稿 07503dd、77a1ef2、8648450、b233f73、9db4dd0，端口与复制 9655c7f、2bdbfaf，业务值保护 27dbc9a。[回执和复跑范围](professional-node-acceptance.md)按场景分组。继续用隔离服务，保留原开发环境。目录恢复新版本、显示上次运行和启用触发绑定是独立操作。
 
+第 2 批检索与授权 297a650、ded3e45、44dd68e，返回与粘贴 9483fbe、06f3859、2e27228，Agent 生效预算 8faa078。第 3 批 3e1fda7、76af5e9、c6c94e6、0c8cb4c、38e51c3。旧卡安全与显式迁移 737b414、3856c0d。切换模型、用户或资料范围后复测当前权限。旧绑定只用临时库预置，禁止以生产调度验证。
+
 ## 上一轮基线
 
 已用 git ls-remote 核实 GitHub main 为 `1b7fd5eca3e1ef6559c07858f7e55552d705d1d7`。此前从 f86def3 快进合并普通模式的 27 笔提交，[对应 CI](https://github.com/Yyk-Lqh/Stock-Research-Workbench/actions/runs/50434547048) 七项成功。本轮在独立克隆 .tmp/workbench-37 的 codex/forecast-review-center 分支本地开发，未推送或部署。原工作区保留历史修改，正式服务 8767 不参与测试。

@@ -163,16 +163,16 @@
 | --- | --- | --- | --- | --- | --- |
 | N01 | 输入 A 与消息 B 传值，确认 0、false、空数组和对象，不接收跨人文件 | input、node-chain、schedule、webhook、github-push、github-release | `var-input`、`pred-input` | 77a1ef2、9655c7f、27dbc9a | 手动与触发入口、业务默认值已验证，预测入口另验 |
 | N02 | 证券和问题到回环实际消息与命名结果，删字段定位，错误 Schema 走策略，撤权不出站 | llm、node-chain、knowledge-multi | `var-llm` | 77a1ef2、8648450、9db4dd0 | 结构化首链与迟到建议已验证，多库链单列 |
-| N03 | 多库去重、来源到模型和回复，空命中可解释，任一库越权失败 | knowledge-multi、chat | `var-knowledge-retrieval-v2` | 待记 | 已查基线，待专项验证 |
-| N04 | 单库文本及预测截止前后各跑，撤权与无结果分开，核对引用版本 | knowledge-single、knowledge-time | `var-knowledge`、`pred-knowledge` | 待记 | 已查基线，待专项验证 |
-| N05 | 两段回复按模板有序，失败重试无重复消息，自动触发拒绝 | llm、chat、knowledge-multi | `var-answer` | 待记 | 已查基线，待专项验证 |
-| N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | human-output、node-chain | `var-output` | b233f73、9655c7f、2bdbfaf | 命名端口与修复后重开已验证，继续执行另验 |
-| N07 | 工具失败、上限、取消、撤权，核对模型收到的资料及实际调用次数 | agent、prediction-agent、joint-review | `var-analysis`、`pred-analysis` | 待记 | 已查基线，待专项验证 |
-| N08 | 两类加未命中各运行，改名和重排后核对每条连线与新旧运行 | classifier、upgrade | `var-classifier` | 待记 | 已查基线，待专项验证 |
-| N09 | 数值与文本误比拒绝。重排前后双命中、单命中与默认，查冻结图 | branch、input、revisions | `var-branch` | 待记 | 已查基线，待专项验证 |
-| N10 | 同一运行通过、退回、过期分别核对，重启和重复提交不重做，越权拒绝 | human-output、joint-review | `var-human` | 待记 | 已查基线，待专项验证 |
-| N11 | 空列表、部分失败、并发保序、取消，重开不丢子图，项结果进入汇总 | repeat、subgraph、subgraph-default | `var-iteration` | 待记 | 已查基线，待专项验证 |
-| N12 | 正常达标、上限、退出标记、跨图引用与取消，查逐轮结果 | repeat、subgraph、subgraph-default | `var-loop` | 待记 | 已查基线，待专项验证 |
+| N03 | 多库去重、来源到模型和回复，空命中可解释，任一库越权失败 | knowledge-multi、chat | `var-knowledge-retrieval-v2` | 297a650、ded3e45、44dd68e | 多库授权、记忆过滤、空集和撤回回看通过 |
+| N04 | 单库文本及预测截止前后各跑，撤权与无结果分开，核对引用版本 | knowledge-single、knowledge-time | `var-knowledge`、`pred-knowledge` | e3a1e8f、297a650、2d016bd | 经典检索到模型和回复已验证，预测时点由 58 联测 |
+| N05 | 两段回复按模板有序，失败重试无重复消息，自动触发拒绝 | llm、chat、knowledge-multi | `var-answer` | 9483fbe、06f3859 | 连续回复、单步隔离、重复提交与恢复已验证 |
+| N06 | 字段 ticker 和 question 分别命中，嵌套与假值保留，重复名拒绝，无继续时不连 | human-output、node-chain | `var-output` | b233f73、9483fbe、06f3859、2e27228 | 具名行、类型默认、继续执行和多输出已验证 |
+| N07 | 工具失败、上限、取消、撤权，核对模型收到的资料及实际调用次数 | agent、prediction-agent、joint-review | `var-analysis`、`pred-analysis` | 3ce2a81、8faa078 | 通用与预测策略、额度、撤权与重放通过 |
+| N08 | 两类加未命中各运行，改名和重排后核对每条连线与新旧运行 | classifier、upgrade | `var-classifier` | 3e1fda7、c6c94e6、38e51c3 | 模型与关键词、出口排序、默认和回放通过 |
+| N09 | 数值与文本误比拒绝。重排前后双命中、单命中与默认，查冻结图 | branch、input、revisions | `var-branch` | 3e1fda7、c6c94e6、38e51c3 | 类型、短路、重排及聚合来源通过 |
+| N10 | 同一运行通过、退回、过期分别核对，重启和重复提交不重做，越权拒绝 | human-output、joint-review | `var-human` | 3e1fda7、c6c94e6、38e51c3 | 通过、退回、计时及旧动作隔离已验 |
+| N11 | 空列表、部分失败、并发保序、取消，重开不丢子图，项结果进入汇总 | repeat、subgraph、subgraph-default | `var-iteration` | 76af5e9、0c8cb4c、38e51c3 | 子图草稿、顺序、失败项与汇总已验 |
+| N12 | 正常达标、上限、退出标记、跨图引用与取消，查逐轮结果 | repeat、subgraph、subgraph-default | `var-loop` | f8ce78e、0c8cb4c、38e51c3 | 初始化、退出、上限、取消和回放已验 |
 | N13 | 命名输出传至下游，重复参数、返回异型、宿主操作、超限均拒绝 | code-template、subgraph | `var-code` | 待记 | 已查基线，待专项验证 |
 | N14 | 条件、循环和转义预览等于实际值，缺变量和超长报出可修正原因 | code-template、input | `var-template` | 待记 | 已查基线，待专项验证 |
 | N15 | 各出口汇合后值正确，空组、类型冲突、互斥冲突和不执行分支无残留 | input、data、branch | `var-aggregate` | 待记 | 已查基线，待专项验证 |

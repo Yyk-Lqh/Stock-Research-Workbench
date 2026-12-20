@@ -1,5 +1,13 @@
 # 控制台配置、MCP 与 A2A 接口 v1
 
+## 图 v2 的检索、策略与恢复
+
+工作流定义的 `draft_edits` 与图中旧版 `data.legacy` 都接受凭据检查。未映射节点、待替换节点或容器内部也不能夹带凭据。错误位置指向节点和配置区，例如 `body.nodes.1.data.legacy`，拒绝后不新增定义或修订。
+
+检索结果供当前有权的步骤消费，模型调用前按实际来源复查授权。运行事件中的检索摘要使用引用。读取旧回执时过滤原文，已存快照不改写。顺序策略在新 `agent_strategy` 事件记录 `max_iterations=1`，启动时预算见 `remaining_tool_calls`。旧定义里的轮数不会被回看覆盖。未提供用量时不得推算消费。
+
+分支记录包含 `skipped_cases`、`skipped_conditions`，与条件为假不同。人工恢复同时检查任务所有者、动作、截止时间与填写内容。子图失败定位包含可获得的 `child_node`、`child_field`。历史回放只读。
+
 ## 专业节点图 v2 · 2026-12-20
 
 `POST /api/workflows/validate` 按当前模式校验。保存定义用 `/api/workflows/definitions`，更新时保留 base_revision。结构合法的语义缺失项可随 draft 和 draft_edits 进入目录，存在问题时不能执行。未完成节点同样检查默认值、参数和局部子图里的凭据。字段错误返回 issues，包含可确定的 node、field 或 edge_index 等定位信息。导入的图作为自定义副本处理。

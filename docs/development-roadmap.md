@@ -4,6 +4,8 @@
 
 在 `codex/professional-node-upgrade` 以 32 种节点为范围。第 1 批已验证手动输入、结构化模型与命名输出，补齐端口绑定、复制、版本回看和草稿保护。T1–3 仅用合成触发。余项按[逐节点矩阵](professional-node-matrix.md)和[实施计划](professional-node-plan.md)推进，实测见[节点验收](professional-node-acceptance.md)。
 
+第 2、3 批已完成经典与多库检索、顺序回复和输出、Agent 两类流程、路由和两种容器的隔离实测。下一批继续检查数据转换、文件状态和工具调用。旧图兼容优先处理可导致越权或意外执行的缺口，保留已有配置和冻结版本。
+
 ## 此前的第二轮工作
 
 2026-12-19 · 本地分支 `codex/forecast-review-center` · [验收与后续交接](development-handoff.md)
