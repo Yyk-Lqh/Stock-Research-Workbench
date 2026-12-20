@@ -207,6 +207,9 @@ class PredictionChainTests(unittest.TestCase):
                          ["input", "validation", "forecast", "knowledge", "retrieval",
                           "analysis", "merge", "chart", "report", "delivery"])
         self.assertEqual([e["status"] for e in events if e["kind"] == "mail"], ["simulated"])
+        delivery, = [e for e in events if e["kind"] == "node_result" and e["step"] == "mail"]
+        self.assertEqual((delivery["status"], delivery["summary"]),
+                         ("completed", {"mail_status": "simulated", "delivery_counts": {"simulated": 1}}))
         self.assertEqual([e["tool_counts"] for e in events if e["kind"] == "tool" and e["status"] == "completed"],
                          [{"argument_count": 1, "fact_count": 1, "point_count": 13}])
         archive = ForecastArchive(self.store.root)

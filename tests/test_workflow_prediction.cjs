@@ -21,4 +21,6 @@ check(complex,'context.facts.3','[',false);
 check('{"prediction_id":"id","generated_at":"t","value":0}','prediction.value','0');
 check('{"facts":[],"context":{"facts":[]}}','context.facts','[]');
 check('{"prediction":null}','prediction.horizon','null',false);
+for(const status of ['submitted','simulated','sent'])assert.equal(window.WorkflowPrediction.deliveryState(status),'completed');
+for(const status of ['uncertain','failed','partial','not_due',null])assert.equal(window.WorkflowPrediction.deliveryState(status),'degraded');
 console.log('预测资料原文定位、转义键、重复字段、缺失及空值通过');

@@ -1,4 +1,6 @@
 """Mail delivery authorized by a workflow owner's two form submissions."""
+from collections import Counter
+
 from ..agent_service.contracts import ServiceError
 from ..delivery import address
 from . import workflow_entry
@@ -6,6 +8,18 @@ from . import workflow_entry
 CONFIRM = "mail_confirm"
 RECIPIENT = "mail_recipient"
 DIALOGS = (CONFIRM, RECIPIENT)
+
+
+def node_status(receipt):
+    if receipt is None:
+        return "skipped"
+    return "completed" if receipt["status"] in ("submitted", "simulated") else "degraded"
+
+
+def summary(receipt):
+    items = (receipt.get("deliveries") or [receipt]) if receipt else []
+    return {"mail_status": receipt["status"] if receipt else None,
+            "delivery_counts": dict(Counter(row["status"] for row in items))}
 
 
 def saved_receipt(result, workflow):

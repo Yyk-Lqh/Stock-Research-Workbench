@@ -9,7 +9,7 @@ from ..agent_service.analysis import identity, validate_analysis
 from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.reporting import render, save_report
-from . import prediction_review, workflow_agent, workflow_tools
+from . import prediction_review, workflow_agent, workflow_delivery, workflow_tools
 from .execution import LABELS
 from .forecast_scope import register as register_forecast
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
@@ -186,6 +186,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
         state.update(analysis=analysis, report=True)
     elif kind == "delivery":
         state["mail"] = await prediction_review.deliver(engine, state["analysis"], request, budget, progress, key)
+        state["degraded"] = workflow_delivery.node_status(state["mail"]) == "degraded"
     return state
 
 
@@ -314,6 +315,8 @@ def _join(upstream, alternatives, kind):
 
 
 def _node_summary(kind, state):
+    if kind == "delivery":
+        return {**summary(state), **workflow_delivery.summary(state.get("mail"))}
     if kind in ("input", "validation"):
         return {**summary(state), "material": workflow_tools.material_summary(state)}
     if kind == "forecast" and state.get("forecast"):

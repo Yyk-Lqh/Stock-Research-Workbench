@@ -3056,7 +3056,8 @@ window.DesktopWorkbench = (() => {
     }
     const result=current?.artifacts?.[0]?.parts?.[0]?.data;
     if(result?.analysis && !custom && !events.length) runtimeSet('report','completed',{source:'历史报告产物'});
-    if(result?.mail && !custom) runtimeSet('delivery',['sent','simulated'].includes(result.mail.status)?'completed':'degraded',{output:result.mail.status});
+    if(result?.mail && !custom)runtimeSet('delivery',WorkflowPrediction.deliveryState(result.mail.status),
+      {output:runtimeFor('delivery').output ?? {mail_status:result.mail.status}});
     if(result?.analysis?.charts && !custom) runtimeSet('charts',null,{output:`${result.analysis.charts.length} 个报告图表`});
   }
 

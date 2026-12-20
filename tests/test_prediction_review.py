@@ -8,6 +8,7 @@ from unittest.mock import patch
 import test_workflow_chat as chat
 import test_workflow_extended_nodes as extended
 from stock_predict_mailer.agent_service.adapters import MockContextAdapter
+from stock_predict_mailer.agent_service.contracts import ServiceError
 from test_workflow import graph
 from test_workflow_chat import BASE, MODE
 
@@ -79,6 +80,34 @@ class PredictionReviewTests(unittest.TestCase):
         self.assertEqual(task["status"]["state"], "completed", task.get("metadata", {}).get("error"))
         self.assertIsNone(self.server.engine.pauses.get(self.tid))
         return task["artifacts"][0]["parts"][0]["data"]
+
+    def test_partial_delivery_is_degraded_after_direct_and_reviewed_runs(self):
+        recipients = [ADDRESS, "other@example.invalid"]
+        self.policy(recipient_allowlist=recipients)
+        for review in (True, False):
+            if not review:
+                self.flow = self.save("直接交付", graph(), inputs={"prediction": True, "notify": False, "recipients": False})
+            payload = self.payload(self.flow, notify=True, recipients=recipients)
+            with self.subTest(review=review), patch.object(
+                self.server.engine, "notify", side_effect=[{"status": "simulated"}, ServiceError("MAIL_UNCERTAIN", "本地模拟")]
+            ) as send:
+                if review:
+                    self.await_review(payload)
+                    send.assert_not_called()
+                    self.assertEqual(self.respond("send").status_code, 202)
+                else:
+                    self.tid = self.submit(self.flow, payload)
+                result = self.completed()
+                self.assertEqual(send.await_count, 2)
+                self.assertEqual(result["mail"]["status"], "partial")
+                events = self.server.store.events(self.tid)
+                row, = [e for e in events if e["kind"] == "node_result" and e["step"] == "mail"]
+                self.assertEqual((row["status"], row["summary"]["mail_status"]), ("degraded", "partial"))
+                self.assertEqual(row["summary"]["delivery_counts"], {"simulated": 1, "uncertain": 1})
+                self.assertNotIn("@", str(row["summary"]))
+                self.assertEqual(self.submit(self.flow, payload), self.tid)
+                self.assertEqual(send.await_count, 2)
+        self.assertEqual(self.outbox(), [])
 
     def test_owner_preview_restart_send_once_and_keep_original_analysis(self):
         payload = self.start()

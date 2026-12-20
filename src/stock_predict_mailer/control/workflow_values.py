@@ -2099,7 +2099,7 @@ async def run(engine, spec, request, settings, budget, progress, *, resume=None,
         scopes[key] = {**values, **{key + "." + field: value for field, value in output.items()}}
         if "selected" in output and node["type"] in ("classifier", "branch"):
             selected[key] = output["selected"]
-        status = "degraded" if node["type"] == "delivery" and output["receipt"]["status"] not in ("submitted", "simulated") else "completed"
+        status = workflow_delivery.node_status(output["receipt"]) if node["type"] == "delivery" else "completed"
         if node["type"] == "tool" and "error" in output:
             status = "degraded"
         preview_output = previews.output(key, active, values, output)

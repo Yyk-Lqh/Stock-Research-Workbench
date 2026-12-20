@@ -22,7 +22,7 @@ from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
-from . import analysis_tools, finance_tools, market_context, prediction_review, role_tools
+from . import analysis_tools, finance_tools, market_context, prediction_review, role_tools, workflow_delivery
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -535,7 +535,6 @@ class Orchestrator:
             return
 
     def continue_workflow(self, tid, owner, body):
-        from . import workflow_delivery
         from .workflow_dependencies import check_resume
         from .workflow_values import bind_fields
 
@@ -1265,6 +1264,8 @@ class Orchestrator:
             except ServiceError as exc:
                 mail = {"status": "uncertain" if exc.code == "MAIL_UNCERTAIN" else "failed", "error": exc.code}
                 progress.emit("mail", step="mail", label=exc.message, status=mail["status"], code=exc.code)
+            progress.emit("node_result", step="mail", label="邮件交付回执", status=workflow_delivery.node_status(mail),
+                          summary=workflow_delivery.summary(mail))
         return {"analysis": analysis, "children": children, "conflicts": conflicts, "usage": budget.snapshot(),
                 "execution": execution, "mail": mail, **report_receipt, "knowledge": knowledge_result}
 

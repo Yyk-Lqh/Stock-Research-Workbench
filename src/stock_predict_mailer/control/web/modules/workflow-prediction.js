@@ -155,5 +155,9 @@ window.WorkflowPrediction = (() => {
     return clear;
   }
 
-  return {locate,inputNavigation,preflight};
+  function deliveryState(status){
+    return ['sent','submitted','simulated'].includes(status)?'completed':'degraded';
+  }
+
+  return {locate,inputNavigation,preflight,deliveryState};
 })();

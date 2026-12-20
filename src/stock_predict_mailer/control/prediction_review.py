@@ -7,6 +7,7 @@ from ..agent_service.mail import MailService
 from ..agent_service.reporting import saved_report
 from ..mail_core.bindings import mcp_profile, profile
 from ..mail_core.service import report_changed
+from . import workflow_delivery
 from .modes import PROFESSIONAL, require_mode, task_mode
 
 DIALOG = "prediction_review"
@@ -125,8 +126,8 @@ async def resume(engine, spec, state, budget, progress):
         reason = {"timeout": "等待复核超时，已保留报告", "skip": "用户选择仅保留报告",
                   "revise": "已退回，保留原报告。请修改输入后重新运行并复核。", "reject": "已拒绝投递，保留原报告"}[action]
         progress.emit("step", step=key, label=data["label"], status="skipped", reason=reason)
-    progress.emit("node_result", step=key, label=data["label"], status="completed" if receipt else "skipped",
-                  summary={"mail_status": receipt["status"] if receipt else None, "review": action,
+    progress.emit("node_result", step=key, label=data["label"], status=workflow_delivery.node_status(receipt),
+                  summary={**workflow_delivery.summary(receipt), "review": action,
                            "analysis_id": result["analysis"]["analysis_id"]})
     return {**result, "children": [], "usage": budget.snapshot(), "mail": receipt}
 
