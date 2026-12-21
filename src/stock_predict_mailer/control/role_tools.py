@@ -7,15 +7,19 @@ from .models import completion_reserve
 from .modes import STANDARD
 
 
+def required_calls(assignments):
+    """Each assigned role needs a read and an analysis, followed by one joint review."""
+    return 2 * len(assignments) + 1 if assignments else 0
+
+
 def freeze(engine, settings, request):
     plan = request["role_tools"]
     selected = request.get("_installed_tools", {})
     level = request["reasoning_effort"] or settings.get("default_reasoning_effort", DEFAULT_EFFORT)
     limits = envelope(level, settings["limits"])
-    if (request["_mode"] != STANDARD or request.get("_expert", {}).get("id") != "general"
-            or request["complexity"] == "simple" or request["depth"] >= limits["max_depth"]
+    if (request["_mode"] != STANDARD or request["complexity"] == "simple" or request["depth"] >= limits["max_depth"]
             or len(plan) > limits["max_subagents"]):
-        raise ServiceError("INVALID_INPUT", "工具分工需要通用分析、可委派的推理强度和足够的角色额度")
+        raise ServiceError("INVALID_INPUT", "普通模式分工需要自动或复杂任务、极高或 Ultra 推理强度和足够的角色额度")
     if len(set(plan.values())) != len(plan):
         raise ServiceError("INVALID_INPUT", "同一工具本轮只能分配给一个角色")
     models = {}

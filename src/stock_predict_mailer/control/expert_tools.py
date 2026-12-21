@@ -8,7 +8,7 @@ from time import monotonic
 from ..agent_service.charts import chart_data
 from ..agent_service.contracts import ServiceError, decode, instant
 from ..mail_core.bindings import endpoint_snapshot
-from . import analysis_tools, finance_tools, workflow_stock
+from . import analysis_tools, finance_tools, role_tools, workflow_stock
 from .analysis_experts import MARKET_EXPERTS
 from .market_quality import receipt_source
 from .workflow import check_tool
@@ -26,7 +26,9 @@ def declarations(engine, request, settings):
         live = authorized_mcp(engine.store)
         tools = [(binding, live[binding]) for binding in settings["agents"]["main"]["tools"] if binding in live]
     else:
-        tools = [(binding, item["name"]) for binding, item in selected.items() if binding not in analysis_tools.BUILTINS]
+        assigned = set(request.get("role_tools", {}).values())
+        tools = [(binding, item["name"]) for binding, item in selected.items()
+                 if binding not in analysis_tools.BUILTINS and binding not in assigned]
     available = {f"context_{index}": item for index, item in enumerate(tools[:12], 1)}
     for binding in selected or {}:
         if binding in finance_tools.CATALOG:
@@ -172,6 +174,14 @@ async def read(engine, binding, label, subject, budget, request=None, *, observa
             "synthetic": synthetic if synthetic is not None else prediction["synthetic"]}
 
 
+def _has_room(budget, request, reserve):
+    # Optional expert reads must leave one read and one model call per
+    # explicit assignment, plus the final review of the roles' findings.
+    assignments = (request or {}).get("role_tools", {})
+    return (budget.calls + reserve + role_tools.required_calls(assignments) < budget.limits["max_calls"]
+            and budget.progress.tools + len(assignments) < budget.limits["max_tool_calls"])
+
+
 async def lookup(engine, alias, arguments, available, data, budget, index, request=None):
     subject = data["prediction"]["subject"]
     binding, label = available.get(alias, (None, "未授权工具"))
@@ -196,7 +206,7 @@ async def lookup(engine, alias, arguments, available, data, budget, index, reque
         except ServiceError as exc:
             if exc.code in ("CANCELLED", "TASK_TIMEOUT"):
                 raise
-            if not exc.retryable or attempt or budget.calls + 1 >= budget.limits["max_calls"]:
+            if not exc.retryable or attempt or not _has_room(budget, request, 1):
                 return {**receipt, "code": exc.code}
             budget.progress.retries["main"] = budget.progress.retries.get("main", 0) + 1
     return receipt
@@ -219,11 +229,8 @@ async def analyze(engine, profile, request, data, settings, budget, notes, recei
     observations = data["tool_evidence"] = []
     attempted = set()
 
-    def has_room(reserve):
-        return budget.calls + reserve < budget.limits["max_calls"] and budget.progress.tools < budget.limits["max_tool_calls"]
-
     for _ in range(MAX_LOOKUPS):
-        if not has_room(2):
+        if not _has_room(budget, request, 2):
             notes.append("EXPERT_TOOL_LIMIT：已保留完成分析所需的调用额度，停止额外补查。")
             break
         try:
@@ -246,7 +253,7 @@ async def analyze(engine, profile, request, data, settings, budget, notes, recei
         for alias, arguments, _ in actions:
             if alias in attempted:
                 continue
-            if len(observations) >= MAX_LOOKUPS or not has_room(1):
+            if len(observations) >= MAX_LOOKUPS or not _has_room(budget, request, 1):
                 break
             attempted.add(alias)
             receipt = await lookup(engine, alias, arguments, available, data, budget, len(observations) + 1, request)

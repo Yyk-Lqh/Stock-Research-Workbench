@@ -58,6 +58,15 @@ class Budget:
         self.calls += 1
         self.reserved_usd += cost
 
+    @contextmanager
+    def hold_review(self):
+        """Keep one call available while children and their retries share this budget."""
+        self._pending_models += 1
+        try:
+            yield
+        finally:
+            self._pending_models -= 1
+
     def snapshot(self):
         return {"calls": self.calls, "reserved_usd": round(self.reserved_usd, 8) or self.reserved_usd,
                 "budget_usd": self.limits["budget_usd"]}

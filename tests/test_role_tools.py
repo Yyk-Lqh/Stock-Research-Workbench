@@ -8,7 +8,7 @@ from unittest.mock import patch
 from mock_tool_review import review_context
 from stock_predict_mailer.agent_service.adapters import MockContextAdapter, MockPredictionAdapter
 from stock_predict_mailer.agent_service.contracts import ServiceError
-from stock_predict_mailer.control import analysis_tools
+from stock_predict_mailer.control import analysis_experts, analysis_tools, expert_tools
 from stock_predict_mailer.control.models import Budget, RoleBudget
 from stock_predict_mailer.control.orchestrator import Orchestrator
 from test_control import Fixture
@@ -94,6 +94,44 @@ class RoleToolTests(unittest.IsolatedAsyncioTestCase):
         events = self.store.events(tid)
         self.assertCountEqual([e["step"] for e in events if e["kind"] == "tool_dispatch"], list(self.plan))
         self.assertEqual(sum(e["kind"] == "report" for e in events), 1)
+
+    async def test_expert_uses_role_results_without_declaring_assigned_tools(self):
+        expert = {"expert_id": "research-notes"}
+        with self.assertRaises(ServiceError):
+            self.admit(**expert)
+        analysis_experts.installations(self.store, self.owner, **expert, install=True)
+        tid, request, settings = self.admit(**expert)
+        self.assertEqual(expert_tools.declarations(self.engine, request, settings), {})
+
+        async def call(sid, name, arguments, **hooks):
+            hooks["before_call"]()
+            return self.response(sid, arguments)
+
+        with patch.object(self.engine.mcp, "call", side_effect=call) as calls:
+            task = await self.engine.execute(tid, request, frozen_settings=settings)
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        analysis = task["artifacts"][0]["parts"][0]["data"]["analysis"]
+        self.assertEqual(analysis["status"], "ok", analysis["limitations"])
+        self.assertEqual(analysis["expert"]["id"], expert["expert_id"])
+        self.assertIn("expert_review", analysis)
+        self.assertNotIn("expert_tools", analysis)
+        self.assertEqual(calls.await_count, 2)
+        self.assertEqual([row["role"] for row in analysis["tool_receipts"]], list(self.plan))
+        self.assertEqual([f["id"] for f in analysis["facts"]], ["prediction-fact", "risk-fact"])
+
+        tid, partial, settings = self.admit(**expert, role_tools={"risk": self.plan["risk"]})
+        available = expert_tools.declarations(self.engine, partial, settings)
+        self.assertEqual([binding for binding, _ in available.values()], [self.plan["prediction"]])
+        with patch.object(self.engine.mcp, "call", side_effect=call) as calls:
+            task = await self.engine.execute(tid, partial, frozen_settings=settings)
+        self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+        skipped, assigned = task["artifacts"][0]["parts"][0]["data"]["analysis"]["tool_receipts"]
+        self.assertEqual((skipped["status"], skipped["code"]), ("not_called", "EXPERT_TOOL_UNAVAILABLE"))
+        self.assertEqual((assigned["status"], assigned["role"]), ("returned", "risk"))
+        self.assertEqual(calls.await_count, 1)
+        self.revoke("risk")
+        with self.assertRaises(ServiceError):
+            self.admit(**expert)
 
     async def test_scope_requires_distinct_installed_read_grants_and_local_roles(self):
         for changes in ({"tools": []}, {"tool_selection": None}, {"complexity": "simple"},

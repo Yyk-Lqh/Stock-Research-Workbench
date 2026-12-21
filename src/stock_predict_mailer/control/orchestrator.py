@@ -8,6 +8,7 @@ import sqlite3
 import threading
 import time
 import uuid
+from contextlib import nullcontext
 from typing import Literal
 
 from pydantic import Field, ValidationError
@@ -1096,6 +1097,13 @@ class Orchestrator:
         if len(planned) > limit["max_subagents"]:
             notes.append("SUBAGENT_LIMIT：委派数量已按上限裁剪。")
         planned_roles = planned[:limit["max_subagents"]]
+        # A model may suggest extra roles. If all explicit work fits, leave space
+        # to review it. Otherwise keep the existing per-role partial results.
+        spare = budget.limits["max_calls"] - budget.calls - role_tools.required_calls(assignments)
+        hold_review = bool(assignments) and spare >= 0
+        if hold_review and len(planned_roles) > len(assignments) + spare:
+            planned_roles = planned_roles[:len(assignments) + spare]
+            progress.emit("adjustment", step="main", label="已为本轮指定的角色与最终汇总保留额度，减少额外委派。")
         if planned_roles:
             progress.emit("adjustment", label="复杂任务需要分工，加入 A2A 子步骤。",
                           steps=[{"id": role, "label": role} for role in planned_roles])
@@ -1186,13 +1194,14 @@ class Orchestrator:
         # Wait for cleanup on every exit, even when a sibling raises before its first call.
         jobs = [asyncio.create_task(delegate(role)) for role in planned_roles]
         if jobs:
-            try:
-                children = await asyncio.gather(*jobs)
-            finally:
-                for job in jobs:
-                    if not job.done():
-                        job.cancel()
-                await asyncio.gather(*jobs, return_exceptions=True)
+            with budget.hold_review() if hold_review else nullcontext():
+                try:
+                    children = await asyncio.gather(*jobs)
+                finally:
+                    for job in jobs:
+                        if not job.done():
+                            job.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
             budget.check()
             if contributions:
                 facts = role_tools.combine(self, request, progress, facts, contributions, receipts)
