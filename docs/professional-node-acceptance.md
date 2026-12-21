@@ -1,5 +1,20 @@
 # 专业工作流节点专项验收
 
+## 模型参数与共享 · 2026-12-21
+
+运行以下离线检查。浏览器场景使用 gstack `/browse`，测试工作区替换全部模型请求，不使用用户的密钥、工作区和计费服务。
+
+```sh
+python -m unittest discover -s tests -p "test_workflow_model_controls.py" -v
+python scripts/run_workflow_browser.py --case model-controls --case model-controls-compact --case model-controls-320
+python scripts/run_workflow_browser.py --case llm --case agent --case classifier --case http --case prediction-agent --case node-editing --case node-views
+```
+
+- 1440、390 和 320 像素分别打开通用 Agent、预测主分析、问题分类器、参数提取器和 LLM。调节滑块、数值、模式、开关和格式，保存后重开。切换模型时定位无效覆盖，再切回核对草稿。
+- 在旧版合成模型档案上用方向键将最大标记从 512 调至 513，再手动改为 200。核对调试请求、标题与服务端工具用量。模拟安全拒答，检查不重试、不发布被拒绝的文本。网关同名模型不能自动获得直连扩展。
+- 进入管理页再返回画布，检查两边的草稿。对比共享与非共享节点，检查同步、单次撤销和草稿保护。检查排序边界、授权工具选择和不可用能力的提示。
+- 按[模型和供应商能力](professional-workflow.md#模型和供应商能力)核对具体参数组合。上述模拟不证明供应商实际接受请求，也不验证计费或搜索结果质量。
+
 ## 节点说明与回放 · 2026-12-21
 
 从可编辑节点、自动入口和旧卡打开指引时，核对返回后的原节点、草稿与焦点。系统运行图另从预测、风险和建议三张复核卡逐一进入手册，再核对原回执、证据与只读状态。浏览器用例、合成样表与运行记录见[节点手册专项验收](usage-guide-acceptance.md#2026-12-21-节点手册与画布跳转)。

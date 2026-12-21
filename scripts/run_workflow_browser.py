@@ -85,6 +85,12 @@ GROUPS = {
                  prepare="sessionStorage.setItem('workflow-llm-schema-port','18894')"),
         Scenario("agent", "agent", 18865, "workflowAgentQA", options=("--agent-provider-port", "18895")),
         Scenario("classifier", "classifier", 18866, "workflowClassifierQA", options=("--classifier-provider-port", "18896")),
+        Scenario("model-controls", "model_controls", 19927, "modelControlsQA", options=("--workflow-model-controls",),
+                 query="#overview/node-logic/branch", viewport="1440x900"),
+        Scenario("model-controls-compact", "model_controls", 19927, "modelControlsQA", options=("--workflow-model-controls",),
+                 query="#overview/node-logic/branch", viewport="390x844"),
+        Scenario("model-controls-320", "model_controls", 19927, "modelControlsQA", options=("--workflow-model-controls",),
+                 query="#overview/node-logic/branch", viewport="320x720"),
     ),
     "extended": (
         Scenario("http", "request_nodes", 20181, "workflowRequestQA", fixture=HTTP_FIXTURE),
@@ -586,10 +592,12 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         browser("js", f"sessionStorage.setItem('finance-source-fixture', {json.dumps(paths)});")
     browser("goto", origin + "/" + scenario.query)
     browser("wait", "--networkidle")
-    if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY):
+    if scenario.name in ("tool-fields", "prediction-review", TOOL_DIRECTORY) or scenario.qa == "modelControlsQA":
         web = ROOT / "src" / "stock_predict_mailer" / "control" / "web"
         paths = ["memory.js", "modules/tools-center.js", "modules/tool-directory.js", "workflow-tool-fields.js",
                  "workflow-tools.css", "tools.css", "prediction-review.js", "tool-history.js", "tool-history.css", "tool-activity.js", "openapi-mock.js", "app.js"]
+        if scenario.qa == "modelControlsQA":
+            paths = ["memory.js", "modules/model-directory.js", "workflow-model-controls.js", "workflow-model-controls.css", "app.js"]
         expected = {Path(path).name: hashlib.sha256((web / path).read_bytes()).hexdigest() for path in paths}
         browser("js", """window.qaAssets = async names => {
           const urls = [...document.scripts, ...document.querySelectorAll('link[rel=stylesheet]')].map(el => el.src || el.href);
@@ -728,6 +736,8 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                 elif scenario.name == "node-editing" and stage in ("escape-message", "escape-schema", "escape-prompt"):
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("press", "Escape")
+                elif scenario.qa == "modelControlsQA" and stage == "keyboard-slider":
+                    browser("press", "ArrowRight")
                 elif scenario.name == "node-ports" and stage in ("insert-template", "insert-branch", "insert-again", "copy-group"):
                     browser("screenshot", str(folder / f"{stage}.png"))
                     browser("press", "Control+d" if stage == "copy-group" else "Enter")

@@ -437,10 +437,57 @@ def market_context_fixture(server):
             patch.object(workflow_stock, "daily_bars", side_effect=synthetic))
 
 
+def seed_model_controls(server):
+    """Exercise the direct adapter's exact endpoint match, with all model I/O replaced."""
+    from stock_predict_mailer.control import models
+
+    async def local_reply(url, payload, **_):
+        if (url != "https://api.deepseek.com/v1/chat/completions" or payload.get("max_tokens") != 200
+                or payload.get("thinking") != {"type": "disabled"} or "reasoning_effort" in payload
+                or payload.get("tools") != [{"type": "deepseek_web_search"}, {"type": "deepseek_read_url"}]
+                or payload.get("safety_check") != {"level": "high"} or payload.get("title") != {"enabled": True}
+                or {"enable_thinking", "enable_search", "enable_read_url", "enable_title", "response_format",
+                    "temperature", "top_p", "stop"} & payload.keys()):
+            raise ServiceError("INVALID_RESPONSE", "Unexpected model controls in synthetic request")
+        return {"choices": [{"finish_reason": "stop", "message": {
+            "role": "assistant", "content": '{"final":"合成参数已逐项核对"}', "title": "合成标题回执"}}],
+            "usage": {"total_tokens": 27, "server_tool_use": {"tool_search": 2, "tool_fetch": 1}}}
+
+    async def no_stream(*args, **kwargs):
+        raise ServiceError("INVALID_RESPONSE", "Streaming is disabled in the isolated controls fixture")
+
+    models.request_json, models.request_stream = local_reply, no_stream
+    native = server.store.put("models", {
+        "name": "test", "provider": "openai_compatible", "model": "deepseek-flash",
+        "base_url": "https://api.deepseek.com/v1", "api_key": "fixture-value",
+        "parameters": {"max_tokens": 512}, "supported_parameters": ["max_tokens", "response_format"],
+        "input_usd_per_million": 0, "output_usd_per_million": 0,
+        "reasoning_effort_map": {"high": "medium"},
+    })
+    with server.store.db() as db:
+        legacy = {k: v for k, v in native.items() if k not in ("workflow_capabilities", "config_revision")}
+        db.execute("UPDATE profiles SET body=? WHERE id=?", (json.dumps(legacy), native["id"]))
+    server.store.put("models", {"name": "离线通用参数", "provider": "mock",
+        "parameters": {"max_completion_tokens": 768, "top_p": 0.8, "temperature": 0.4},
+        "supported_parameters": ["max_completion_tokens", "temperature", "top_p", "enable_search",
+                                 "presence_penalty", "frequency_penalty", "enable_thinking", "reasoning_effort", "stop"]})
+    server.store.put("models", {
+        "name": "合成扩展能力", "provider": "openai_compatible", "model": "fixture-multimodal",
+        "base_url": "https://gateway.example.org/v1", "api_key": "fixture-value",
+        "input_usd_per_million": 0, "output_usd_per_million": 0,
+        "supported_parameters": ["max_tokens", "temperature", "response_format"], "parameters": {"max_tokens": 512},
+        "workflow_capabilities": ["stream", "image_url", "tool_calls"],
+    })
+    settings = server.store.settings()
+    settings["default_model_id"] = native["id"]
+    server.store.save_settings(settings)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8768)
     parser.add_argument("--model-service-port", type=int)
+    parser.add_argument("--workflow-model-controls", action="store_true", help="Use offline model parameter fixtures.")
     parser.add_argument("--model-service-evidence", type=Path)
     parser.add_argument("--review-fixtures", action="store_true")
     parser.add_argument("--review-load", type=int, choices=(100, 1000))
@@ -492,6 +539,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
                              require_embeddings=args.knowledge_embeddings)
+        if args.workflow_model_controls:
+            seed_model_controls(server)
         market_patches = market_context_fixture(server) if args.market_context_fixture or args.review_fixtures else ()
         quotes = None
         if args.port == 19621:

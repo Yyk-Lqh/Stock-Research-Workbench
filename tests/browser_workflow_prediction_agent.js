@@ -66,7 +66,8 @@
     assert(field('instruction').value==='复核本轮预测与证据','Existing forecast instruction changed');
     assert(field('strategy').value==='fixed','Old forecast flow did not default to its existing strategy');
     assert(field('max_iterations').disabled && field('max_iterations').value==='1','Forecast fixed strategy showed unused iterations');
-    assert(config().textContent.includes('预测分析结果') && config().querySelector('[aria-label="当前轮文件"]').disabled,
+    assert(config().textContent.includes('预测分析结果') && config().textContent.includes('预测入口没有文件变量') &&
+      !config().querySelector('select[aria-label="当前轮文件"]'),
       'Forecast output or attachment contract was misrepresented');
     const help=$('desktop-node-help');
     assert(help.getAttribute('href')==='#overview/node-prediction/prediction-analysis' && !help.target,'预测 Agent 未链接到站内主分析说明');
@@ -91,6 +92,9 @@
     const model=profiles.find(item=>item.model==='deepseek-v4-flash');
     assert(model,'Fixture model not loaded');
     set(field('model'),model.id);
+    click(config(),'选择已授权工具');
+    assert(config().querySelector('.workflow-agent-tool-picker').matches(':popover-open'),'授权工具入口未打开工具列表');
+    config().querySelector('.workflow-agent-tool-picker').hidePopover();
     config().querySelector('[aria-label="添加工具"]').click();
     const option=await wait(()=>config().querySelector('.workflow-agent-tool-choices button'),'Forecast tool not in picker');
     option.click();
