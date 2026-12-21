@@ -2610,14 +2610,6 @@ window.DesktopWorkbench = (() => {
       const compactModel=node?.data.type==='llm' || agent || classifier || logic || knowledge || review, extras=$('desktop-node-llm-actions'), actions=$('desktop-node-actions');
       actions.hidden=!node || showingRun() && !compactModel;
       const menu=extras.querySelector('details');
-      const help=extras.querySelector('a');
-      help.textContent=knowledge || review?'◫':'▣';
-      const helpNode=review?({human:'human-input',document:'doc-extractor',aggregate:'variable-aggregator',assign:'variable-assigner',
-        extract:'parameter-extractor',http:'http-request',list:'list-operator'}[node.data.type] || node.data.type):
-        agent?'agent':classifier?'question-classifier':logic?'ifelse':knowledge?
-          node.data.type==='knowledge-retrieval-v2'?'knowledge-retrieval-v2':'knowledge-retrieval':'llm';
-      help.href='https://docs.dify.ai/zh/cloud/use-dify/nodes/'+helpNode;
-      help.title=help.ariaLabel=(review || knowledge?NodeUI.label(node.data.type):agent?'Agent':classifier?'问题分类器':logic?'条件分支':'LLM')+' 节点说明';
       menu.open=false;extras.hidden=!compactModel;
       const actionsHost=compactModel?menu.querySelector('div'):actions;
       const blocked=debugReason(node);
@@ -2668,6 +2660,9 @@ window.DesktopWorkbench = (() => {
         connectionEditor(config,node);
         if(classifier || logic || knowledge || review)nodeSection(config,'').id='workflow-node-issues';
       }
+      const help=$('desktop-node-help');
+      help.hidden=!node;
+      if(node) WorkflowNodeGuide.bind(help,node.data,typed,showingRun(),config.querySelector('[data-workflow-entry]'));
       if(switching)config.scrollTop=0;
     }
     if(showingRun() || inspectorTab==='runtime')renderNodeRuntime(node);
@@ -4015,7 +4010,6 @@ window.DesktopWorkbench = (() => {
         <div class="workflow-node-heading-actions" id="desktop-node-actions">
           <button type="button" id="desktop-node-test" aria-label="单测所选节点" title="单测所选节点"><span class="sr-only">单测所选节点</span></button>
           <span id="desktop-node-llm-actions" hidden>
-            <a href="https://docs.dify.ai/zh/cloud/use-dify/nodes/llm" target="_blank" rel="noopener noreferrer" aria-label="LLM 节点说明" title="LLM 节点说明">▣</a>
             <details><summary aria-label="更多操作" title="更多操作">···</summary><div></div></details>
           </span>
           <button type="button" id="desktop-node-copy" aria-label="复制节点" title="复制节点">⧉</button>
@@ -4023,10 +4017,13 @@ window.DesktopWorkbench = (() => {
         </div><button type="button" id="desktop-node-close" aria-label="关闭节点配置" title="关闭节点配置">×</button>
       </div>
       <textarea id="desktop-node-description" name="detail" form="workflow-node-editor" maxlength="400" rows="2" aria-label="节点描述" placeholder="添加描述…"></textarea>
-      </header><div class="workflow-node-tabs" role="tablist" aria-label="节点详情视图">
-        <button type="button" id="workflow-node-config-tab" data-node-view="config" role="tab" aria-controls="desktop-node-config">设置</button>
-        <button type="button" id="workflow-node-runtime-tab" data-node-view="runtime" role="tab" aria-controls="desktop-node-runtime">上次运行</button>
+      </header><div class="workflow-node-tabs">
+        <div class="actions" role="tablist" aria-label="节点详情视图">
+          <button type="button" id="workflow-node-config-tab" data-node-view="config" role="tab" aria-controls="desktop-node-config">设置</button>
+          <button type="button" id="workflow-node-runtime-tab" data-node-view="runtime" role="tab" aria-controls="desktop-node-runtime">上次运行</button>
+        </div>
         <small id="desktop-node-state" role="status"></small>
+        <a id="desktop-node-help" href="#overview/nodes" hidden>节点说明</a>
       </div><section id="desktop-node-config" class="workflow-node-body" role="tabpanel" aria-labelledby="workflow-node-config-tab"></section>
       <section id="desktop-node-runtime" class="workflow-node-body" role="tabpanel" aria-labelledby="workflow-node-runtime-tab" tabindex="0"></section>`;
     function closeInspector() {

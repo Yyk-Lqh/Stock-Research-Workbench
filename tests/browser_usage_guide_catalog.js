@@ -1,6 +1,6 @@
 /* All guide chapters and destinations, only on the disposable local fixture. */
 (async () => {
-  const state = window.usageCatalogQA = {stage:'starting', width:innerWidth, chapters:[], nodes:[], routes:[]};
+  const state = window.usageCatalogQA = {stage:'starting', width:innerWidth, chapters:[], nodes:[], manuals:[], routes:[]};
   const assert = (ok, label) => { if (!ok) throw Error(label); };
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   async function wait(test, label) {
@@ -23,6 +23,15 @@
     const small = innerWidth <= 760;
     const visible = el => el?.checkVisibility() && !el.closest('[inert]');
     const chapter = key => root.querySelector('[data-guide-chapter="' + key + '"]');
+    const manual = path => root.querySelector('[data-guide-manual="' + path.split('/')[1] + '"]');
+    const checkLinks = article => {
+      for (const link of article.querySelectorAll('[data-guide-topic]')) {
+        const path = link.dataset.guideTopic;
+        assert((chapter(path) || manual(path)) && ConsoleGuide.resolve(path) === path &&
+          link.hash === (path === 'start' ? '#overview' : '#overview/' + path),
+          'Broken link from ' + article.querySelector('h2').textContent + ' to ' + path);
+      }
+    };
     const fits = () => document.documentElement.scrollWidth <= innerWidth + 1;
     const search = query => {
       input.value = query;
@@ -42,21 +51,25 @@
       const entry = root.querySelector('[data-guide-node="' + key + '"]');
       assert(entry && entry.textContent.includes(name) && entry.nextElementSibling?.textContent.trim(), 'Node entry ' + key);
       const result = search(key);
-      assert(result?.querySelector('a').dataset.guideTopic === entry.closest('article').dataset.guideChapter &&
-        result.querySelector('p').textContent.includes(name), 'Wrong node preview for ' + key);
+      const target = entry.closest('article').dataset.guideChapter + '/' + key;
+      assert(result?.querySelector('a').dataset.guideTopic === target && result.querySelector('a').textContent.includes(name) &&
+        result.querySelector('p').textContent.includes('用途与输入'), 'Wrong node preview for ' + key + ' · ' + result?.textContent);
       state.nodes.push(key);
     }
     const market = search('ｍａｒｋｅｔ＿ｂｒｅａｄｔｈ');
     assert(market.textContent.includes('市场涨跌分布'), 'Full-width identifier');
     $('guide-search').requestSubmit();
     await frame();
-    const hit = chapter('node-market').querySelector('.guide-hit');
-    assert(hit?.dataset.guideNode === 'market_breadth' && hit.getBoundingClientRect().top < innerHeight,
-      'Search did not bring the matching node into view');
+    const hit = $('guide-node-market_breadth-title');
+    assert(location.hash === '#overview/node-market/market_breadth' && visible(hit) &&
+      document.activeElement === hit && hit.getBoundingClientRect().top < innerHeight, 'Search did not open the node manual');
     await capture('market-node');
     for (const [query, target, excerpt] of [
       ['预测归档','forecasts'], ['MAE，RMSE','observations'], ['报告对比','reports'],
-      ['本机 Ollama','settings'], ['召回测试，汇总证据','knowledge'], ['IF／ELSE','node-logic'],
+      ['本机 Ollama','settings'], ['召回测试，汇总证据','knowledge'], ['IF／ELSE','node-logic/branch'],
+      ['MCP','mcp'], ['MCP 上下文','node-prediction/retrieval'], ['节点说明','nodes'],
+      ['预测归档节点','node-prediction/forecast'], ['主分析节点','node-prediction/prediction-analysis'],
+      ['风险复核','node-prediction/review-risk'], ['GitHub 集成事件','triggers/integration'],
       ['本轮分工','roles'], ['OpenAPI','extensions'], ['魔法日历','profile'], ['模型已删除','help'],
       ['预测复盘','forecasts','个人预测复盘'], ['导入预测','materials','导入上游预测 JSON'],
       ['下载报告','reports','查看报告'], ['配置模型','settings','模型服务'], ['模型密钥','settings','API 密钥'],
@@ -65,10 +78,84 @@
       ['取消任务','analysis','停止任务'], ['交易日历','forecasts','导入日历'], ['观测 CSV','observations','synthetic']
     ]) {
       const result = search(query);
-      assert(result?.querySelector('a').dataset.guideTopic === target && fits(), 'Unexpected first result for ' + query);
+      assert(result?.querySelector('a').dataset.guideTopic === target && fits(),
+        'Unexpected first result for ' + query + ' · ' + result?.querySelector('a').dataset.guideTopic);
       if (excerpt) assert(result.querySelector('p').textContent.includes(excerpt), 'Wrong preview for ' + query);
     }
     search('');
+    const manuals = [...$('guide-node-directory').querySelectorAll('a')];
+    const entries = [...root.querySelectorAll('dt[data-guide-node],dt[data-guide-variant]')];
+    assert(manuals.length === entries.length && manuals.length === root.querySelectorAll('[data-guide-manual]').length,
+      'Manual directory incomplete');
+    const examples = new Set();
+    for (const [n, shortcut] of manuals.entries()) {
+      const path = shortcut.dataset.guideTopic, [parent, key] = path.split('/');
+      const entry = entries[n], page = manual(path), heading = page.querySelector('h2');
+      assert(entry.querySelector('a').hash === shortcut.hash && entry.closest('article') === chapter(parent) &&
+        key === (entry.dataset.guideNode || entry.dataset.guideVariant), 'Wrong guide destination ' + path);
+      shortcut.click();
+      await frame();
+      assert(visible(page) && root.querySelectorAll('article:not([hidden])').length === 1 &&
+        location.hash === shortcut.hash && selector.value === parent && heading === document.activeElement &&
+        heading.textContent === shortcut.textContent, 'Manual navigation ' + path);
+      assert(fits() && page.scrollWidth <= page.clientWidth + 1, 'Horizontal overflow ' + path);
+      const sample = page.querySelector('.guide-checks p')?.textContent;
+      assert(page.querySelectorAll('ol li').length >= 3 && sample && !examples.has(sample) &&
+        ['用途与输入','输出与接线','遇到问题'].every(label => page.textContent.includes(label)), 'Incomplete manual ' + path);
+      examples.add(sample);
+      checkLinks(page);
+      for (const [direction, adjacent] of [['previous', manuals[n-1]], ['next', manuals[n+1]]]) {
+        const link = $('guide-' + direction);
+        assert(adjacent ? visible(link) && link.hash === adjacent.hash : !visible(link), 'Wrong manual ' + direction + ' ' + key);
+      }
+      if (key === 'code') {
+        await capture('manual-code');
+        const copy = page.querySelector('.guide-checks button'), code = page.querySelector('pre').textContent;
+        const status = page.querySelector('[role=status]');
+        // Do not write to a real clipboard during browser acceptance.
+        let copied;
+        const stub = {writeText:async text => {copied = text;}};
+        Object.defineProperty(navigator, 'clipboard', {configurable:true, value:stub});
+        try {
+          copy.click();
+          await frame();
+          assert(copied === code && status.textContent.includes('已复制'), 'Code sample was not copied verbatim');
+          stub.writeText = async () => {throw Error('Clipboard permission disabled');};
+          copy.click();
+          await frame();
+          assert(window.getSelection().toString() === code && status.textContent.includes('手动复制'), 'Copy fallback');
+          window.getSelection().removeAllRanges();
+        } finally {
+          delete navigator.clipboard;
+        }
+      }
+      state.manuals.push(path);
+    }
+    $('guide-previous').click();
+    await frame();
+    assert(location.hash === manuals.at(-2).hash, 'Previous manual');
+    $('guide-next').click();
+    await frame();
+    assert(location.hash === manuals.at(-1).hash, 'Next manual');
+    manual(state.manuals.at(-1)).querySelector('[data-guide-topic="nodes"]').click();
+    await frame();
+    assert(visible(chapter('nodes')), 'Manual directory link');
+    await capture('node-directory');
+    chapter('node-logic').querySelector('[data-guide-node="branch"] a').click();
+    await frame();
+    const branch = manual('node-logic/branch'), relative = branch.querySelector('[data-guide-topic="node-logic/aggregate"]');
+    relative.scrollIntoView({block:'center',behavior:'instant'});
+    relative.focus({preventScroll:true});
+    const before = scrollY;
+    relative.click();
+    await frame();
+    assert(visible(manual('node-logic/aggregate')), 'Related node link');
+    history.back();
+    await wait(() => visible(branch) && relative === document.activeElement && Math.abs(scrollY-before) <= 1,
+      'Restore manual reading position and focus');
+    ConsoleNavigation.navigate('overview', {panel:'node-logic/retired-node'});
+    await frame();
+    assert(visible(chapter('node-logic')) && location.hash === '#overview/node-logic', 'Unknown node fallback');
     state.stage = 'running';
     for (const [n, topic] of topics.entries()) {
       const key = topic.dataset.guideTopic, section = chapter(key);
@@ -93,8 +180,7 @@
         const rect = topic.getBoundingClientRect(), panel = index.getBoundingClientRect();
         assert(rect.top >= panel.top - 1 && rect.bottom <= Math.min(innerHeight,panel.bottom) + 1, 'Active link outside index ' + key);
       }
-      for (const link of section.querySelectorAll('[data-guide-topic]'))
-        assert(chapter(link.dataset.guideTopic), 'Broken link from ' + key);
+      checkLinks(section);
       state.chapters.push(key);
       if (['start','observations','node-logic','extensions'].includes(key)) await capture('guide-' + key);
 

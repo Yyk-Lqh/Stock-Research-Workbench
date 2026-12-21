@@ -290,6 +290,7 @@
           <p>专业模式</p>
           <a href="#overview/workflows" data-guide-topic="workflows">专业模式与工作流</a>
           <a href="#overview/canvas" data-guide-topic="canvas">画布编辑与单节点调试</a>
+          <a href="#overview/nodes" data-guide-topic="nodes">节点使用手册</a>
           <a href="#overview/triggers" data-guide-topic="triggers">流程对话与自动触发</a>
           <a href="#overview/node-models" data-guide-topic="node-models">模型、检索与回答节点</a>
           <a href="#overview/node-logic" data-guide-topic="node-logic">分支、人工介入与循环</a>
@@ -502,7 +503,7 @@
             <li><strong>留基准。</strong>填写基准值、来源、观测与可用时点，或选符合单位和时点要求的事实，点「用所选事实填写基准」。基准在预测生成时须已可用。复制后再改事实，基准不会随之更新。</li>
             <li><strong>查归档。</strong>做「分析前检查」后手动发送。到「任务记录 → 预测归档」核对标的、目标和基准。改动预测后要重新核对定义。分析中途失败时，也可查是否已完成归档。</li>
           </ol>
-          <p data-guide-terms="预测复盘 个人预测复盘">从研究首页「预测复盘」点状态，或在普通模式预测归档点「个人预测复盘」，按证券、预测生成日期（上海）和状态查询。它只统计本人普通主任务，专业流程请在原模式查看。待同步时按提示刷新。</p>
+          <p data-guide-terms="预测复盘 个人预测复盘 预测归档">从研究首页「预测复盘」点状态，或在普通模式预测归档点「个人预测复盘」，按证券、预测生成日期（上海）和状态查询。它只统计本人普通主任务，专业流程请在原模式查看。待同步时按提示刷新。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="records" data-guide-panel="forecasts" data-guide-mode="standard">打开普通模式预测归档</button>
             <button type="button" class="btn" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button>
@@ -537,6 +538,7 @@
           </ol>
           <p>要从模板开始，按场景或名称搜索，查看所需模型、资料和工具，再创建副本。先核对输入、授权和投递设置，再手动运行。</p>
           <dl class="guide-troubleshooting">
+            <dt>查节点用法</dt><dd>打开<a href="#overview/nodes" data-guide-topic="nodes">节点使用手册</a>，按用途查找配置步骤和示例。在画布里也可以选中一张卡，直接点「节点说明」。</dd>
             <dt>按问题搭流程</dt><dd><a href="#overview/canvas" data-guide-topic="canvas">编辑连线、调试节点</a>，用<a href="#overview/node-models" data-guide-topic="node-models">检索和模型</a>生成回答，按需加入<a href="#overview/node-logic" data-guide-topic="node-logic">分支、审批和循环</a>。</dd>
             <dt>按资料搭流程</dt><dd>用<a href="#overview/node-data" data-guide-topic="node-data">数据处理节点</a>转换文件和工具结果，或用<a href="#overview/node-prediction" data-guide-topic="node-prediction">预测分析节点</a>生成可追溯的报告。</dd>
             <dt>复用已保存的流程</dt><dd><a href="#overview/triggers" data-guide-topic="triggers">对话运行或设自动触发</a>，再<a href="#overview/runs" data-guide-topic="runs">按版本回看执行路径</a>。</dd>
@@ -556,6 +558,7 @@
             <li><strong>应用修改。</strong>点「保存节点」，再「校验流程」。改名、删字段或批量复制后，从问题列表定位下游。组内引用会随副本更新，原组外的输入仍需逐项核对。可撤销或重做后再次校验。</li>
             <li><strong>单步调试。</strong>点详情顶部的运行按钮，先读要执行的上游和跳过的节点。按「填写测试输入」准备值，确认后查看输入、输出、出口与错误。调试可能实际请求模型、HTTP 或工具，请先核对范围和费用。</li>
           </ol>
+          <p><strong>阅读节点说明。</strong>选中节点，在「设置」和「上次运行」右侧点「节点说明」。指引会定位到当前类型和流程，点「返回流程画布」继续编辑。也可查看<a href="#overview/nodes" data-guide-topic="nodes">全部节点</a>。</p>
           <p><strong>调试边界。</strong>预测归档和邮件交付不能单独调试，调试下游也会跳过它们。训练预测可看分数，调试结果不能当作正式登记的预测复用。</p>
           <p>找不到卡片时点「适配」。窄屏可关掉抽屉再选节点。长文本编辑弹窗按 Esc 放弃弹窗内改动。校验通过后，记得「保存流程」并确认版本。</p>
           <div class="actions">
@@ -564,15 +567,26 @@
             <a href="#overview/runs" data-guide-topic="runs">排查失败节点</a>
           </div>
         </article>
+        <article class="card guide-article" data-guide-chapter="nodes" data-guide-keywords="专业节点 节点说明 节点使用手册 节点目录 节点配置 节点用法 节点文档 节点帮助" aria-labelledby="guide-nodes-title" hidden>
+          <h2 id="guide-nodes-title" tabindex="-1">节点使用手册</h2>
+          <p data-guide-terms="节点说明 节点用法 节点手册 节点文档 节点帮助">按任务选择节点，查看输入、配置步骤、下游接线、示例和排错方法。你也可以在画布上选中节点，点详情面板的「节点说明」，直接查看当前流程的用法。</p>
+          <p class="hint">通用变量流程传递文本、列表或对象。预测分析流程传递预测资料、分析结果和报告。两个流程同名的节点请按用途选择。</p>
+          <div class="actions">
+            <button type="button" class="btn primary" data-guide-route="workflow-canvas">打开流程画布</button>
+            <a href="#overview/canvas" data-guide-topic="canvas">连线和单步调试</a>
+            <a href="#overview/runs" data-guide-topic="runs">核对运行记录</a>
+          </div>
+          <nav id="guide-node-directory" aria-label="按用途查找节点" class="stack mt-14"></nav>
+        </article>
         <article class="card guide-article" data-guide-chapter="triggers" data-guide-keywords="用户输入 资料输入 入口方式 开始节点 隐藏并预填 定时触发 Webhook GitHub 集成事件 分支推送 Release 订阅" aria-labelledby="guide-triggers-title" hidden>
           <h2 id="guide-triggers-title" tabindex="-1">流程对话与自动触发</h2>
           <p>要从「流程对话」提问，请用可运行的手动入口。要按时间或事件启动，在变量流程的「入口方式」中选择触发器。每个流程保留一个入口。</p>
           <dl class="guide-troubleshooting">
-            <dt data-guide-node="input">用户输入与资料输入</dt><dd>手动变量流程将对话正文传入 <code>message</code>。声明额外字段的类型、默认值和必填项，文件需先在可访问的知识库中处理完成。「隐藏并预填」使用版本中保存的值。预测分析从「资料输入」准备预测和事实。</dd>
+            <dt data-guide-node="input">用户输入</dt><dd>手动变量流程将对话正文传入 <code>message</code>。声明额外字段的类型、默认值和必填项，文件需先在可访问的知识库中处理完成。「隐藏并预填」使用版本中保存的值。预测流程请看<a href="#overview/node-prediction" data-guide-topic="node-prediction">资料输入</a>。</dd>
             <dt>流程对话</dt><dd>点「选择流程」，选已保存的手动流程，填写必填参数再发送。在「运行历史」核对结果。列表找不到流程时，检查是否仍为草稿、自动入口或缺少可用配置。</dd>
-            <dt>定时触发</dt><dd>填每日时间、时区和消息，给必填项配好默认值。保存版本后，从「运行流程」测试，再按需启用。本机控制台需保持运行。在运行历史区分定时测试和正式触发。</dd>
-            <dt>Webhook 触发</dt><dd>保存后用样例事件测试字段，再启用指定版本。由发送方保管签名密钥，按专用地址提交事件。重试同一事件时保留事件 ID 与原请求内容，在运行记录用 ID 核对。密钥轮换后同步更新发送方。</dd>
-            <dt>GitHub 集成事件</dt><dd>填写仓库与事件，分支推送可限定分支，Release 发布可选择包含预发布。保存并启用后配置订阅，核对回调与投递状态。若一直等待，检查专用回调路由、仓库、事件类型和投递记录。</dd>
+            <dt data-guide-variant="schedule">定时触发</dt><dd>填每日时间、时区和消息，给必填项配好默认值。保存版本后，从「运行流程」测试，再按需启用。本机控制台需保持运行。在运行历史区分定时测试和正式触发。</dd>
+            <dt data-guide-variant="webhook">Webhook 触发</dt><dd>保存后用样例事件测试字段，再启用指定版本。由发送方保管签名密钥，按专用地址提交事件。重试同一事件时保留事件 ID 与原请求内容，在运行记录用 ID 核对。密钥轮换后同步更新发送方。</dd>
+            <dt data-guide-variant="integration">GitHub 集成事件</dt><dd>填写仓库与事件，分支推送可限定分支，Release 发布可选择包含预发布。保存并启用后配置订阅，核对回调与投递状态。若一直等待，检查专用回调路由、仓库、事件类型和投递记录。</dd>
           </dl>
           <p><strong>换版前确认。</strong>保存新版本不会自动替换仍在使用的触发版本。先在目录核对启用标记，决定停用旧入口或启用新版本。测试触发也可能运行下游节点。</p>
           <div class="actions">
@@ -592,6 +606,7 @@
             <dt data-guide-node="trained_prediction">训练模型预测</dt><dd>用已启用的版本、行情快照、标的和截止日评分，核对固定周期。将 <code>prediction</code>、<code>score</code>、<code>source</code> 分别接到输出。只有正式运行可登记结果。<a href="#overview/trained" data-guide-topic="trained">准备可用版本</a>。</dd>
             <dt data-guide-node="answer">直接回复</dt><dd>在手动对话中将变量插入回复模板。可继续接下一步，核对最终消息及其顺序。自动入口请用输出节点保存结果。</dd>
             <dt data-guide-node="output">输出</dt><dd>为每个结果命名，选择变量、输入端口或文本模板。明确类型、必填和缺值处理。需要下游时开启继续执行，在运行记录逐项核对实际返回值。</dd>
+            <dt data-guide-variant="variable-delivery">邮件交付（流程回答）</dt><dd>把上游回答交给运行所有者确认，核对收件人后再投递。在运行记录里检查邮件回执。</dd>
           </dl>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-canvas">打开专业模式当前画布</button>
@@ -628,7 +643,7 @@
             <dt data-guide-node="template">模板转换</dt><dd>将上游字段绑定到模板变量，用手填 JSON 做「预览模板」。检查缺值、条件与循环的输出。预览只读样例，正式运行才取上游值。</dd>
             <dt data-guide-node="code">代码执行</dt><dd>给受限的 <code>main</code> 映射参数，声明返回字段和类型。用一组小输入调试，按报错行检查参数重名、缺项或返回类型。</dd>
             <dt data-guide-node="http">HTTP 请求</dt><dd>选授权目标，核对方法、参数、请求头、超时和允许的重试方式。先检查 <code>status_code</code> 和 <code>body</code> 再传给下游。目标变更时重新选取授权。</dd>
-            <dt data-guide-node="tool">内置工具与只读工具</dt><dd>从可用目录选工具，按需传整对象或逐字段映射，预览参数。将返回字段接到下游，分别处理空结果和错误。遇到失效绑定，先在<a href="#overview/tools" data-guide-topic="tools">工具中心</a>复核版本和授权。</dd>
+            <dt data-guide-node="tool">只读工具与内置工具</dt><dd>从可用目录选工具，按需传整对象或逐字段映射，预览参数。将返回字段接到下游，分别处理空结果和错误。遇到失效绑定，先在<a href="#overview/tools" data-guide-topic="tools">工具中心</a>复核版本和授权。</dd>
           </dl>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-canvas">打开专业模式当前画布</button>
@@ -640,13 +655,20 @@
           <h2 id="guide-node-prediction-title" tabindex="-1">预测分析节点</h2>
           <p>从目录打开预测分析流程或模板副本。在「资料输入」或「运行流程」中选预测，点「编辑事实与序列」。历史观测、本轮预测、历史预测共用单位。核对时间顺序、来源和区间后再应用。</p>
           <dl class="guide-troubleshooting">
+            <dt data-guide-variant="prediction-input">资料输入</dt><dd>读取本轮预测、事实与图表序列。先核对生成时间、有效期和合成标记，再交给资料校验。</dd>
             <dt data-guide-node="validation">资料校验</dt><dd>先点「校验资料」，按定位修正标的、事实和序列。预检不创建任务。运行时由资料校验节点把有效输入交给后续步骤，服务还会重新校验。</dd>
             <dt data-guide-node="forecast">预测归档</dt><dd>展开「设置本轮归档口径」，核对目标、指标、单位、平盘阈值、日历和事前基准。缺少评价定义不会生成归档。正式运行后从专业模式的任务记录核对。</dd>
+            <dt data-guide-variant="prediction-knowledge">知识检索（预测资料）</dt><dd>按预测时点筛选当时可见的知识片段，核对本轮是否允许模型读取。</dd>
             <dt data-guide-node="retrieval">MCP 上下文</dt><dd>选主 Agent 获准的只读工具，核对标的和实际返回的事实、时间与序列。已有同类序列优先保留，不同单位不能直接合并。也可按需接<a href="#overview/node-market" data-guide-topic="node-market">数据库</a>或知识检索。</dd>
-            <dt data-guide-node="merge">主分析与结果汇总</dt><dd>核对 <a href="#overview/node-models" data-guide-topic="node-models">Agent</a> 实际使用的模型、参与角色和汇合点。展开汇总看各方引用、分歧与排除原因。多位角色引用同一事实只能算一条来源。</dd>
+            <dt data-guide-variant="prediction-tool">内置工具（预测检查）</dt><dd>用本机检查或查询工具补充运行记录，按就绪状态决定后续路径。</dd>
+            <dt data-guide-variant="prediction-analysis">主分析（Agent）</dt><dd>根据已校验的预测和事实形成研判。检查主 Agent 的模型、工具授权和可用知识，再接结果汇总或报告。</dd>
+            <dt data-guide-variant="review-prediction">预测复核</dt><dd>系统运行图中的预测子 Agent。检查方向、原预测引用和汇总时的取舍。</dd>
+            <dt data-guide-variant="review-risk">风险复核</dt><dd>打开风险子 Agent 的判断与限制，核查风险提示引用的证据。</dd>
+            <dt data-guide-variant="review-advice">建议复核</dt><dd>核对建议子 Agent 列出的待查事项和缺失资料，沿连线回看汇总。</dd>
+            <dt data-guide-node="merge">结果汇总</dt><dd>核对主分析实际使用的模型、参与角色和汇合点。展开汇总看各方引用、分歧与排除原因。多位角色引用同一事实只能算一条来源。</dd>
             <dt data-guide-node="chart">图表</dt><dd>检查实际采用的点、日期、单位与序列来源。在运行记录中放大图表。缺图时先查有无合规序列和本次节点状态。</dd>
             <dt data-guide-node="report">报告</dt><dd>完成后从「查看分析报告」打开本次产物。留意原件或历史重建标识。报告节点完成后，整项任务可能还在等待复核或投递。</dd>
-            <dt data-guide-node="delivery">邮件交付</dt><dd>连接报告，按需设置「报告生成后」等待本人复核。本次运行还要授权收件人。只想留存时选「仅保留报告」。变量流程交付回答时按提示先确认意愿再核对地址。</dd>
+            <dt data-guide-node="delivery">邮件交付</dt><dd>连接报告，按需设置「报告生成后」等待本人复核。本次运行还要授权收件人。只想留存时选「仅保留报告」。变量流程请看<a href="#overview/node-models" data-guide-topic="node-models">流程回答交付</a>。</dd>
           </dl>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-catalog">打开专业模式流程目录</button>
@@ -678,6 +700,9 @@
             <li><strong>比较改动。</strong>对照两个版本的节点配置、连线、变量和工具绑定。旧节点提示兼容或失效时，先看原参数，手动换成支持的类型，补齐来源后重新校验并保存。</li>
             <li><strong>需要恢复时。</strong>当前版本损坏可点「查看版本记录」。从有效版本点「恢复此版本」，核对差异后点「确认恢复」。恢复会新增一个版本并保留历史。出现并发修改提示时重新读取，不要直接覆盖。</li>
           </ol>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-variant="legacy">旧版节点与兼容信息</dt><dd>旧卡没有可用执行器时，先核对原类型、标识和配置，再选择兼容的新类型。历史运行保持原样。</dd>
+          </dl>
           <p>回放只读。要验证修改，用新版本和明确的输入另行运行。自动触发仍要核对启用版本，已有任务和历史回执保持原样。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-catalog">打开流程目录</button>
@@ -737,7 +762,7 @@
         </article>
         <article class="card guide-article" data-guide-chapter="mcp" data-guide-keywords="MCP 服务 编辑授权 只读工具 测试与发现 主 Agent 授权 复核契约 本地金融资料 stdio" aria-labelledby="guide-mcp-title" hidden>
           <h2 id="guide-mcp-title" tabindex="-1">MCP 服务与授权</h2>
-          <p>要让分析能从一个 MCP 服务补查资料，先让控制台发现工具，再逐项授权、安装并为当前任务选择。只接入你信任且有权使用的服务。</p>
+          <p data-guide-terms="MCP MCP服务">要让分析能从一个 MCP 服务补查资料，先让控制台发现工具，再逐项授权、安装并为当前任务选择。只接入你信任且有权使用的服务。</p>
           <ol>
             <li><strong>保存服务。</strong>在「工具中心 → MCP 服务」点「添加 MCP 服务请求」，根据来源选择 HTTP 或本机 stdio，核对地址或启动程序。只做演练时也可以从「接入本地金融资料」选合成示例。</li>
             <li><strong>发现并复核。</strong>启用服务后点「测试与发现」。查看参数、返回结构和用途。点「编辑授权」，只给确需查询的工具「只读」权限，按提示复核并保存。邮件工具单独按投递用途授权。</li>

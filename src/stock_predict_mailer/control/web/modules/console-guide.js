@@ -5,13 +5,18 @@ window.ConsoleGuide = (() => {
     chapter => [chapter.dataset.guideChapter, chapter]));
   const contents = root?.querySelector('.guide-index');
   const topics = Array.from(contents?.querySelectorAll('[data-guide-topic]') || []);
+  const manuals = root ? WorkflowNodeGuide.install(chapters) : [];
   const destinations = new WeakMap();
   const positions = new Map();
   const guideVisible = () => document.body.dataset.view === 'overview';
   const normal = () => window.DesktopWorkbench.setMode('hall');
   const route = (view, panel, analysisMode) =>
     window.ConsoleNavigation.navigate(view, {panel, analysisMode, focus: true});
-  const resolve = id => chapters.has(id) ? id : 'start';
+  const resolve = id => {
+    if (chapters.has(id)) return id;
+    const parent = id?.split('/')[0];
+    return chapters.has(parent) ? parent : 'start';
+  };
   let active = 'start', visit = 0, scope, controller, retrying = false;
   let returningFocus;
   let configuration = {}, recent = {};
@@ -124,15 +129,17 @@ window.ConsoleGuide = (() => {
     active = next;
     for (const [key, chapter] of chapters) chapter.hidden = key !== active;
     root.querySelector('.guide-hit')?.classList.remove('guide-hit');
+    const subject = active.split('/')[0], manual = subject !== active;
     for (const link of topics) {
-      if (link.dataset.guideTopic === active) link.setAttribute('aria-current', 'location');
+      if (link.dataset.guideTopic === subject) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
-    $('guide-topic').value = active;
-    const position = topics.findIndex(link => link.dataset.guideTopic === active);
+    $('guide-topic').value = subject;
+    const sequence = manual ? manuals : topics;
+    const position = sequence.findIndex(link => link.dataset.guideTopic === active);
     for (const [control, target, label] of [
-      [$('guide-previous'), topics[position - 1], '上一章'],
-      [$('guide-next'), topics[position + 1], '下一章']
+      [$('guide-previous'), sequence[position - 1], manual ? '上一项' : '上一章'],
+      [$('guide-next'), sequence[position + 1], manual ? '下一项' : '下一章']
     ]) {
       control.hidden = !target;
       if (!target) continue;
@@ -140,10 +147,14 @@ window.ConsoleGuide = (() => {
       control.dataset.guideTopic = target.dataset.guideTopic;
       control.textContent = label + ' · ' + target.textContent;
     }
-    const top = positions.get(next);
+    // Fresh node links start at the instructions. History restores its own saved reading position.
+    const top = manual ? 0 : positions.get(next);
     requestAnimationFrame(() => {
       if (!guideVisible() || active !== next) return;
-      scrollTo({top: top || 0, behavior: 'instant'});
+      const page = chapters.get(active);
+      if (manual) page.querySelector('h2').focus({preventScroll: true});
+      if (manual && !contents.clientHeight) page.scrollIntoView({block: 'start', behavior: 'instant'});
+      else scrollTo({top: top || 0, behavior: 'instant'});
       revealCurrentTopic();
     });
   }
@@ -202,16 +213,16 @@ window.ConsoleGuide = (() => {
       const title = article.querySelector('h2').textContent;
       const heading = normalize([title, article.dataset.guideKeywords || ''].join(' '));
       const lines = [...article.querySelectorAll('p, li, dt')]
-        .filter(node => !node.closest('.guide-checks')).map(node => {
+        .filter(node => !node.closest('.guide-checks[aria-labelledby]')).map(node => {
           const answer = node.tagName === 'DT' ? ' · ' + node.nextElementSibling.textContent : '';
           const value = (node.textContent + answer).trim().replace(/\s+/g, ' ');
           const aliases = normalize(node.dataset.guideTerms || '').split(/\s+/).filter(Boolean);
-          if (node.dataset.guideNode) aliases.push(node.dataset.guideNode);
           const label = node.tagName === 'DT' ? node.textContent : node.querySelector('strong')?.textContent || '';
           const normalized = normalize(value);
           return {node, value, normalized, body: normalized + ' ' + aliases.join(' '), label: normalize(label), aliases};
         });
-      return {id, title, heading, lines, body: heading + ' ' + lines.map(line => line.body).join(' ')};
+      return {id, title, heading, lines, manual: article.dataset.guideManual,
+        body: heading + ' ' + lines.map(line => line.body).join(' ')};
     });
     function search() {
       const phrase = normalize(query.value.trim());
@@ -239,15 +250,16 @@ window.ConsoleGuide = (() => {
           return {...item, preview, score};
         }).sort((first, second) => second.score - first.score);
       status.textContent = matches.length ? `找到 ${matches.length} 个章节` : '没有匹配的章节，可换用更简短的关键词。';
-      for (const {id, title, preview} of matches) {
+      for (const {id, title, preview, manual} of matches) {
         const {value, normalized} = preview;
-        const start = Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
+        const exactNode = manual && exactAlias(preview);
+        const start = exactNode ? 0 : Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
-        const link = text(entry, 'a', title, 'btn tiny');
-        link.id = 'guide-match-' + id;
+        const link = text(entry, 'a', manual ? title + ' · 节点说明' : title, 'btn tiny');
+        link.id = 'guide-match-' + id.replace('/', '-');
         link.href = id === 'start' ? '#overview' : '#overview/' + id;
         link.dataset.guideTopic = id;
-        if (relevance(preview)) destinations.set(link, preview.node);
+        if (relevance(preview) && !exactNode) destinations.set(link, preview.node);
         if (value) text(entry, 'p', (start ? '…' : '') + value.slice(start, start + 90) +
           (value.length > start + 90 ? '…' : ''), 'hint');
         list.append(entry);
@@ -291,6 +303,12 @@ window.ConsoleGuide = (() => {
         event.preventDefault();
         choose(link.dataset.guideTopic, destinations.get(link));
         if ($('guide-query').value) clearSearch();
+      }
+      if (event.target.closest('[data-guide-canvas]') && !event.button && !event.ctrlKey && !event.metaKey &&
+          !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        route('workflow-canvas');
+        return;
       }
       const button = event.target.closest('[data-guide-route]');
       if (!button) return;
@@ -362,7 +380,8 @@ window.ConsoleGuide = (() => {
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}
   };
-  return {draftReady, load, render, resolve, showChapter, remember, saveReadingContext, restoreReadingContext, task(value) {
+  const readingNode = () => chapters.get(active)?.hasAttribute('data-guide-manual');
+  return {draftReady, load, render, resolve, showChapter, readingNode, remember, saveReadingContext, restoreReadingContext, task(value) {
     if (!AnalysisMode.sameOwner(scope) || !topLevel(value) || taskMode(value) !== 'standard') return;
     recent = {status: 'ready', data: value};
     render();

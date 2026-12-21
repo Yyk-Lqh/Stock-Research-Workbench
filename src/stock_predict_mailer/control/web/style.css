@@ -220,7 +220,7 @@ button { font: inherit; }
 .guide-article > p { margin:0 0 12px; }
 .guide-article ol { padding-inline-start:1.6em; margin:14px 0; }
 .guide-article li + li { margin-top:8px; }
-.guide-article .actions { flex-wrap:wrap; margin-top:14px; align-items:center; }
+.guide-article .actions { margin-top:14px; align-items:center; }
 .guide-start-actions { margin-bottom:14px; }
 .guide-checks dl > div { display:grid; grid-template-columns:7em minmax(0,1fr); gap:8px; }
 .guide-checks dl > div + div { margin-top:6px; }
@@ -235,6 +235,7 @@ button { font: inherit; }
   #guide-topic { width:100%; }
   .guide-index { display:none; }
   .guide-layout { display:block; }
+  [data-guide-manual] { scroll-margin-top:calc(var(--navigation-height) + var(--workspace-height)); }
   .guide-article { padding:16px; }
   .guide-checks dl > div { grid-template-columns:1fr; gap:2px; }
 }
@@ -3282,7 +3283,8 @@ body.dify-professional-view[data-view="analysis"] #desktop-focus .desktop-flow-i
 [data-theme="dark"] .workflow-classifier-json .json-string { color: #a5cff8; }
 [data-theme="dark"] .workflow-classifier-json .json-literal { color: #93ddab; }
 #desktop-node-llm-actions:not([hidden]) { display: flex; align-items: center; gap: 7px; }
-#desktop-node-llm-actions a, #desktop-node-llm-actions summary {
+#desktop-node-help { margin-left:auto; padding:6px 2px; font-size:12px; color:var(--accent); white-space:nowrap; }
+#desktop-node-llm-actions summary {
   display: block; color: var(--ink-2); padding: 2px 3px; text-decoration: none; list-style: none; cursor: pointer;
 }
 #desktop-node-llm-actions details { position: relative; }
