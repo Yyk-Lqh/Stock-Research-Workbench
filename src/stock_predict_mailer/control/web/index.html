@@ -279,6 +279,7 @@
           <a href="#overview/trained" data-guide-topic="trained">数据接入与训练预测</a>
           <a href="#overview/market" data-guide-topic="market">行情与数据源</a>
           <a href="#overview/experts" data-guide-topic="experts">专家模式</a>
+          <a href="#overview/collaboration" data-guide-topic="collaboration">角色、专家与工具联用</a>
         </div>
         <div data-guide-group="报告与预测复盘">
           <p>报告与预测复盘</p>
@@ -392,6 +393,7 @@
             <button type="button" class="btn primary" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button>
             <a href="#overview/settings" data-guide-topic="settings">配置模型</a>
             <a href="#overview/roles" data-guide-topic="roles">分配角色与预算</a>
+            <a href="#overview/collaboration" data-guide-topic="collaboration">跟着示例分派工具</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="materials" data-guide-keywords="上游预测 JSON 数值单位 有效期 周期 预测方向 置信度 填写模板 添加事实 分析资料" aria-labelledby="guide-materials-title" hidden>
@@ -451,6 +453,7 @@
             <li><strong>安装与选择。</strong>到「设置 → 专家模式」按名称、类别或标签查找，查看所需资料、交付内容和版本后安装。点卡片的「新建分析」，或在普通工作台输入区切换专家。每轮选一位，通用分析始终可选。</li>
             <li><strong>本轮准备。</strong>在专家菜单查看要求，打开分析资料补充事实，或选<a href="#overview/knowledge" data-guide-topic="knowledge">知识库</a>和检索范围。要把命中片段交给模型，另行勾选本轮授权。</li>
             <li><strong>按需补查。</strong>选支持 <code>tool_calls</code> 的分析模型，再点「选择本轮工具」。外部主 Agent 不支持专家视角。Mock 只适合演练。适用的日线专家还需<a href="#overview/market" data-guide-topic="market">确认本轮标的和行情授权</a>。</li>
+            <li><strong>与角色协作。</strong>从「本轮准备」核对专家可补查的工具数量和已分给角色的数量。按<a href="#overview/collaboration" data-guide-topic="collaboration">行情与财报联用示例</a>分工后，专家在汇总时可引用角色查到的事实。</li>
             <li><strong>回到依据。</strong>核对报告中的专家名称与版本。从研判点击预测、事实、知识片段或工具回执，核对来源后返回。工具已选、实际调用、被研判引用是三个不同的状态。</li>
             <li><strong>继续核对。</strong>在原会话最新的专家报告中点「继续核对」，把「尚缺资料」和「验证条件」追加到草稿。补齐资料并检查预测有效期与授权后再发送。</li>
           </ol>
@@ -463,6 +466,43 @@
             <a href="#overview/tools" data-guide-topic="tools">检查工具授权</a>
           </div>
         </article>
+        <article class="card guide-article" data-guide-chapter="collaboration" data-guide-keywords="普通模式 角色分工 专家协作 工具联用 专家工具 只读 MCP 角色补查" aria-labelledby="guide-collaboration-title" hidden>
+          <h2 id="guide-collaboration-title" tabindex="-1">角色、专家与工具联用</h2>
+          <p data-guide-terms="专家和工具一起用 角色专家工具联用 专家工具联动">在普通模式用一轮分析回答「行情和最近披露的财报是否支持这次预测？」让预测角色查行情，交给专家按需查财报，再从报告核对两份资料。</p>
+          <p><strong>只想用角色协作？</strong>在<a href="#overview/roles" data-guide-topic="roles">角色协作</a>保存模型和限额，回普通模式选择「通用分析」。不用选工具。选「复杂 · 允许拆分支」和「极高」，主 Agent 可按需要委派。报告的「协作与用量」会列出实际参与者。</p>
+          <h3>让预测角色查行情，专家按需查财报</h3>
+          <ol>
+            <li><strong>准备两项只读工具。</strong>在<a href="#overview/mcp" data-guide-topic="mcp">MCP 服务</a>接入本地金融资料，发现并复核「价格与成交量快照」和「财报披露快照」。给服务只读权限，按当前身份安装两项工具。用合成示例演练时，选择示例覆盖的标的和合成预测。</li>
+            <li data-guide-terms="配置角色授权 主Agent授权"><strong>指定可用范围。</strong>在「设置 → 角色协作」让主 Agent 可读取这两项工具，给本机「预测分析」勾选行情工具，保存全部设置。给该角色留出至少两次调用，用于补查和分析。</li>
+            <li><strong>选择专家和资料。</strong>安装<a href="#overview/experts" data-guide-topic="experts">投研底稿助手</a>，在普通模式新建分析，填写预测，核对标的与预测生成时间。使用支持 <code>tool_calls</code> 的模型，选择「自动判断」或「复杂 · 允许拆分支」，推理强度选「极高」或「Ultra」。</li>
+            <li data-guide-terms="专家按需查询 分派工具 工具分给角色"><strong>分配查询。</strong>打开「本轮工具」，勾选两项。行情选「预测分析补查事实」，财报保留「专家按需查询」。专家最多按需补查两项未分派的工具。若两项分别交给两个已授权角色，专家在汇总时复核结果。</li>
+            <li><strong>检查后再提交。</strong>在「分析前检查」确认行情显示「预测分析补查」、财报显示「专家按需查询」。预检不调用工具。点「发送消息」，在「工作进度」查看本轮分工。</li>
+          </ol>
+          <h3>核对本轮结果</h3>
+          <p data-guide-terms="谁调用了工具 已被专家研判引用 专家研判未引用">打开「报告与证据 → 本轮选择的工具」，逐项看执行者、状态和引用标记。「取得证据」表示查到了资料。点专家研判下的依据，分别查看角色事实和工具回执，再点「返回专家研判」。</p>
+          <p data-guide-terms="角色结论核对 协作与用量 共享引用">在「角色结论核对 → 分工与引用」核对每个角色的依据。「共享引用」表示多个步骤用了同一份资料。「协作与用量」中的总调用次数已包含角色调用。</p>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-terms="没有分工选项 找不到本轮分工 没有本轮分工 无法分工">勾选后没有分工选项</dt>
+            <dd>点「配置角色授权」，确认主 Agent 和本机角色都有同一只读 MCP 工具的权限。内置计算工具和外部 A2A 对端不接受这种分派。</dd>
+            <dt data-guide-terms="角色没有参与 角色未执行 仅主Agent 子角色没运行">报告只显示「仅主 Agent」</dt>
+            <dd>简单任务或「高」及以下强度不会委派。检查<a href="#overview/roles" data-guide-topic="roles">最大子 Agent 数和最大委派深度</a>。没有指定分工时，主 Agent 可自行完成任务。</dd>
+            <dt data-guide-terms="专家没有调用工具 专家不调用工具 专家无法补查 EXPERT_TOOL_UNAVAILABLE">专家无法按需补查</dt>
+            <dd>到「模型服务」核对 <code>tool_calls</code>。仅在服务确实支持时声明。也可以将只读 MCP 工具交给已授权的本机角色补查。</dd>
+            <dt data-guide-terms="工具未调用 选了工具没调用 EXPERT_TOOL_NOT_NEEDED EXPERT_TOOL_LIMIT">已选工具显示「未调用」</dt>
+            <dd>专家可能已有足够资料，或已达到补查上限。额度紧张时会优先保留指定角色和汇总所需的调用次数。到<a href="#overview/records" data-guide-topic="records">任务记录</a>核对原因。</dd>
+            <dt data-guide-terms="工具无结果 工具补查失败 角色超时 CHILD_TIMEOUT">工具显示「无结果」或「失败」</dt>
+            <dd>「无结果」时核对标的、资料覆盖范围和预测截止时间。「失败」时按错误码检查授权与时限。角色超时后，其他角色仍可完成任务，迟到的事实不会进入报告。</dd>
+            <dt data-guide-terms="分工不见了 分工消失 下一轮分工 追问分工">追问时没有沿用分工</dt>
+            <dd>设置保留可用权限，分工仅对一次提交有效。追问前重新指定角色。若更换了专家或标的，另行核对<a href="#overview/market" data-guide-topic="market">行情授权</a>。</dd>
+          </dl>
+          <div class="actions">
+            <button type="button" class="btn primary" data-guide-route="analysis" data-guide-mode="standard">回普通模式分析</button>
+            <button type="button" class="btn" data-guide-route="settings" data-guide-panel="roles">配置角色授权</button>
+            <button type="button" class="btn" data-guide-route="settings" data-guide-panel="models">核对模型能力</button>
+            <button type="button" class="btn" data-guide-route="tools" data-guide-panel="mcp">打开 MCP 服务</button>
+            <button type="button" class="btn" data-guide-route="settings" data-guide-panel="experts">选择分析专家</button>
+          </div>
+        </article>
         <article class="card guide-article" data-guide-chapter="records" data-guide-keywords="任务ID 错误码 任务贡献图 UTC 历史任务 已提交 取消运行 执行过程 邮件回执 失败原因" aria-labelledby="guide-records-title" hidden>
           <h2 id="guide-records-title" tabindex="-1">任务记录与报告</h2>
           <p>想知道一次请求有没有成功、卡在哪一步，从左栏「任务记录」查。这里只要有任务就能核对进度。只找普通模式的已完成报告时，可直接去<a href="#overview/reports" data-guide-topic="reports">报告中心</a>。</p>
@@ -471,6 +511,7 @@
             <li><strong>缩小日期。</strong>在「任务贡献图」点日期，或用方向键移动、Enter 或空格选中，Esc 清除。图表按状态更新时间统计近 365 个 UTC 日，受范围、搜索和状态筛选影响。</li>
             <li><strong>看执行过程。</strong>选任务核对 ID 与状态。运行中按详情提供的操作取消。失败时先记下首个异常步骤和错误码，专业流程还要核对<a href="#overview/runs" data-guide-topic="runs">实际版本与命中出口</a>。</li>
             <li><strong>看产物。</strong>有报告时点「查看报告与证据」，再核对引用、合成标记和降级说明。投递状态在任务详情的<a href="#overview/mail-receipts" data-guide-topic="mail-receipts">邮件回执</a>中查看。有些专业流程只返回文本、变量或表单，完成后直接看节点结果。</li>
+            <li><strong>核对分工。</strong>普通模式下，先看「协作与用量」里的实际参与者，再<a href="#overview/collaboration" data-guide-topic="collaboration">对照工具回执和角色引用</a>。若费用或时限不足，检查哪个角色降级、哪些事实进入了最终报告。</li>
           </ol>
           <p>找不到任务时，先清除日期、搜索词和状态条件，检查身份与模式，再载入更早的记录。报告中心按上海日期筛选，个人资料只统计近 28 个 UTC 日，跨日时数量可能不同。</p>
           <div class="actions">
@@ -785,6 +826,7 @@
             <li><strong>找工具。</strong>按名称、标识或标签搜索，配合状态和模式筛选。普通模式看「分析补查」「金融股票」，流程节点看「专业工作流」。结果为空时点「清空筛选」。</li>
             <li><strong>确认可用。</strong>展开来源与使用条件，按需点「安装」。在「已安装」核对状态。已安装仍不可用时，检查适用模式、模型能力和<a href="#overview/mcp" data-guide-topic="mcp">MCP 服务授权</a>。</li>
             <li><strong>按轮选择。</strong>普通分析从输入区「工具」勾选本轮需要的项目，按提示检查标的与参数。专业模式确认是通用流程还是预测流程，绑定到适用节点，映射输入和结果后校验流程。</li>
+            <li><strong>选执行者。</strong>已授权的只读 MCP 工具可由本机角色补查。选专家时，未分派的工具由专家按需查询。参照<a href="#overview/collaboration" data-guide-topic="collaboration">同一轮分查行情和财报</a>核对权限与执行结果。</li>
             <li><strong>查调用。</strong>点「调用记录」，按来源、结果和北京时间筛选。展开高级条件可填任务、流程、节点标识或错误码。点关联任务核对执行结果。下游有连线不代表已经使用该结果。</li>
           </ol>
           <p>目录按「最近调用」或「调用次数」排序时，统计当前身份与模式内已结束的尝试，含失败和重试。同一任务可能有多条记录。撤销授权后仍可看允许访问的历史，回看不会恢复权限。</p>
@@ -848,19 +890,22 @@
         </article>
         <article class="card guide-article" data-guide-chapter="roles" data-guide-keywords="主 Agent 子 Agent 外部 Agent A2A 本轮分工 读取工具 委派 推理强度 预算 超时 预算不足 ROLE_CALL_LIMIT" aria-labelledby="guide-roles-title" hidden>
           <h2 id="guide-roles-title" tabindex="-1">角色协作与运行边界</h2>
-          <p>如果希望不同角色分别核查预测、风险和建议，先在「设置」配置角色可用的模型和工具，再在通用分析中指定这次的分工。</p>
+          <p>普通模式的通用分析和已安装专家都能与角色协作。保存角色设置后，自动或复杂任务可由主 Agent 按需委派。想指定谁来补查资料，可在提交前分配工具。</p>
           <ol>
             <li><strong>角色协作。</strong>先给主 Agent 配置可读取的工具，再为本机角色勾选其中的子集。停用主 Agent 的工具授权会一同撤销下级权限。模型和限额留空时继承默认设置。</li>
             <li><strong>外部 Agent。</strong>需要外部分派时，填服务名称、A2A 地址、认证信息和单次费用预留上限，点「保存外部 Agent」。再回角色协作选择对端。外部对端不接收本机工具授权，绑定前先取消本机工具。</li>
             <li><strong>运行边界。</strong>设置子 Agent 数、委派深度、调用次数、总时限和费用预算。角色限额不能突破总额，角色费用填 0 只允许零费用调用。检查其他未保存修改后点「保存全部设置」。</li>
-            <li><strong>本轮分工。</strong>回通用分析，在「本轮工具」分配可用工具。角色分工需要自动或复杂任务，并选择极高或 Ultra 推理强度。不满足条件时可改回「主 Agent 先查询」。</li>
+            <li data-guide-terms="本轮分工"><strong>本轮分工。</strong>在普通模式选择自动或复杂任务，推理强度选极高或 Ultra。打开「本轮工具」，勾选已安装并授权的只读 MCP 工具，在下方选择角色。每个角色限一项，补查和分析至少需要两次调用。分工只对这次提交有效。</li>
+            <li><strong>配合专家。</strong>未分派的工具默认由「主 Agent 先查询」，选用专家时改为「专家按需查询」。专家最多按需补查两项。分给角色的工具仅由对应角色补查，专家汇总时复核。可在专家菜单核对分工数量。</li>
           </ol>
-          <p>完成后看报告「分工与引用」，检查实际参与者、引用和排除原因。超时时一起核对角色及任务限制，工具补查、模型调用和重试都要消耗额度。界面显示费用预留，实际费用以服务账单为准。</p>
+          <p>没有分工选项时，点「配置角色授权」，核对主 Agent 和本机角色是否都有同一工具的读取权限。专家无法按需补查时，可将工具分给已授权的本机角色。只有模型服务确实支持原生工具调用时，才在「模型能力」中声明 <code>tool_calls</code>。</p>
+          <p>发送前用「分析前检查」核对查询分工。完成后看报告「分工与引用」，检查实际参与者、引用和排除原因。超时时一起核对角色及任务限制，工具补查、模型调用和重试都要消耗额度。界面显示费用预留，实际费用以服务账单为准。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="settings" data-guide-panel="roles">打开角色协作</button>
             <button type="button" class="btn" data-guide-route="settings" data-guide-panel="endpoints">打开外部 Agent</button>
             <button type="button" class="btn" data-guide-route="settings" data-guide-panel="limits">打开运行边界</button>
             <a href="#overview/tools" data-guide-topic="tools">核对工具权限</a>
+            <a href="#overview/collaboration" data-guide-topic="collaboration">查看角色与专家联用示例</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="mail" data-guide-keywords="邮箱投递 收件人授权清单 SMTP MCP 邮件工具 本地文件 合成报告 synthetic 发件人 授权码 邮箱设置 邮件附件" aria-labelledby="guide-mail-title" hidden>
@@ -967,6 +1012,7 @@
             <dt>报告里的原文打不开，或旧报告无法继续核对</dt><dd>检查资料范围和原文版本是否仍可访问。需要继续核对时，打开原会话最新的<a href="#overview/experts" data-guide-topic="experts">专家报告</a>，检查草稿后追问。</dd>
             <dt>资料已发布，但知识库没有命中</dt><dd>清除多余条件，在<a href="#overview/knowledge" data-guide-topic="knowledge">召回测试</a>用原文词句试搜。检查文档版本、截止时刻、可用时间和当前库的索引状态。</dd>
             <dt>专家找不到，或行情开关不可用</dt><dd>确认当前身份已安装专家，检查模型是否支持工具调用。更换专家或证券后，按<a href="#overview/market" data-guide-topic="market">本轮行情</a>重新核对授权。</dd>
+            <dt>角色没有补查，或专家没有引用结果</dt><dd>核对本轮提交时的角色、工具与推理强度。按<a href="#overview/collaboration" data-guide-topic="collaboration">分工排查步骤</a>区分未调用、无结果、失败和已取得但未引用。</dd>
             <dt>已发现工具却无法选择</dt><dd>核对个人安装、服务启用、契约复核和主 Agent 只读权限。若更换过服务，按<a href="#overview/mcp" data-guide-topic="mcp">MCP 授权步骤</a>重新发现并绑定。</dd>
             <dt>校验提示变量失效，或分支缺少输入</dt><dd>从<a href="#overview/canvas" data-guide-topic="canvas">校验结果</a>回到原节点，核对变量 ID、类型和可达路径。互斥出口先汇合，必要时为可选字段设置符合类型的默认值。</dd>
             <dt>流程对话没有想要的流程，或定时仍跑旧版</dt><dd>流程对话只列可运行的手动入口。到<a href="#overview/triggers" data-guide-topic="triggers">流程目录和触发设置</a>核对已保存版与启用版。历史任务沿用原快照。</dd>
