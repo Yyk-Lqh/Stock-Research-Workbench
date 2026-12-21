@@ -58,6 +58,21 @@ class TestUsageGuide(unittest.TestCase):
         nodes = self.page.values("data-guide-node")
         self.assertCountEqual(nodes, list(catalog()["nodes"]))
 
+    def test_node_manual_covers_triggers_and_both_forms_of_shared_nodes(self):
+        library = catalog()
+        shared = {key for key, spec in library["nodes"].items() if spec.get("variables") and spec.get("input") != "value"}
+        variants = {("variable-" if key == "delivery" else "prediction-") + key for key in shared}
+        reviews = {"review-prediction", "review-risk", "review-advice"}
+        self.assertCountEqual(self.page.values("data-guide-variant"), [*library["triggers"], *variants, *reviews, "legacy"])
+        self.assertIn("nodes", self.page.values("index-link"))
+        self.assertEqual(self.page.values("id").count("guide-node-directory"), 1)
+
+    def test_node_help_stays_in_the_console(self):
+        for path in ("modules/desktop-workbench.js", "modules/workflow-node-guide.js", "memory.js"):
+            with self.subTest(path=path):
+                script = (INDEX.parent / path).read_text(encoding="utf-8")
+                self.assertNotIn("docs.dify.ai/", script)
+
     def test_shortcuts_use_real_panels_and_cover_settings(self):
         links = [e for e in self.page.elements if "data-guide-route" in e]
         for route, attribute in (("tools", "data-tools-tab"), ("settings", "data-panel"),
