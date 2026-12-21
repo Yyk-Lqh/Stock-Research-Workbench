@@ -1,4 +1,5 @@
 """Guard the in-app guide against changes in the live console and workflow catalog."""
+import re
 import unittest
 from collections import Counter
 from html.parser import HTMLParser
@@ -57,6 +58,13 @@ class TestUsageGuide(unittest.TestCase):
     def test_each_executable_node_has_a_single_searchable_entry(self):
         nodes = self.page.values("data-guide-node")
         self.assertCountEqual(nodes, list(catalog()["nodes"]))
+
+    def test_documented_chapter_routes_match_the_guide(self):
+        handbook = Path(__file__).resolve().parents[1] / "docs/console-workbench.md"
+        guide = handbook.read_text(encoding="utf-8").split("## 使用指引\n", 1)[1].split("\n## ", 1)[0]
+        documented = set(re.findall(r"`(#overview(?:/[a-z0-9-]+)?)`", guide))
+        chapters = self.page.values("index-link")
+        self.assertSetEqual(documented, {"#overview" if key == "start" else f"#overview/{key}" for key in chapters})
 
     def test_node_manual_covers_triggers_and_both_forms_of_shared_nodes(self):
         library = catalog()

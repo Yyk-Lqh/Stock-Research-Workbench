@@ -11183,7 +11183,11 @@ window.WorkflowNodeUI = (() => {
   function editableRows(host, title, initial, draw, fresh, max, readConfig, caption, open=false, hooks={}) {
     const group=element('fieldset','workflow-config-rows'), list=element('div'), rows=[];
     const trigger=(caption,action)=>{const button=element('button');button.type='button';button.textContent=caption;button.onclick=action;return button;};
-    const indexRows=()=>{if(hooks.index)rows.forEach(({box},i)=>hooks.index(box,i));};
+    const indexRows=()=>rows.forEach(({box,buttons},i)=>{
+      buttons.children[0].disabled=i===0;
+      buttons.children[1].disabled=i===rows.length-1;
+      hooks.index?.(box,i);
+    });
     const add=trigger('添加'+title,()=>{
       const row=append(fresh());row.open=true;
       row.dispatchEvent(new Event('input',{bubbles:true}));
@@ -11205,7 +11209,8 @@ window.WorkflowNodeUI = (() => {
         list.replaceChildren(...rows.map(item=>item.box));
         indexRows();
         box.dispatchEvent(new Event('input',{bubbles:true}));
-        buttons.children[delta===-1?0:1].focus();
+        const again=buttons.children[delta===-1?0:1];
+        (again.disabled?header:again).focus();
       };
       buttons.append(trigger('上移',()=>move(-1)),trigger('下移',()=>move(1)),trigger('删除',()=>{
         if(hooks.remove && !hooks.remove(value,get(true)))return;
@@ -11214,8 +11219,9 @@ window.WorkflowNodeUI = (() => {
         list.dispatchEvent(new Event('input',{bubbles:true}));
         ((rows[index] || rows[index-1])?.box.querySelector('summary') || add).focus();
       }));
+      row.buttons=buttons;
       body.append(buttons);rows.push(row);list.append(box);add.disabled=rows.length>=max;
-      hooks.index?.(box,rows.length-1);
+      indexRows();
       return box;
     }
     configRows(initial).forEach(append);
@@ -11225,16 +11231,25 @@ window.WorkflowNodeUI = (() => {
     const {items, state, inherited, source, manage, retry, externalAgent}=catalog;
     const options={'':externalAgent?'继承主 Agent 服务':'跟随工作区模型'};
     const caption=model=>`${model.name} · ${window.ModelDirectory?.sources[model.provider] || model.provider} / ${model.model}`;
+    const form=host.closest('form');
+    const requirements=()=>{
+      const field=key=>form.querySelector('[data-config-key="'+key+'"]');
+      return {tools:(field('strategy')?.value ?? cfg.strategy)==='function_calling' ||
+          (field('inference')?.value ?? cfg.inference)==='tools',
+        vision:field('vision')?.checked ?? Boolean(field('vision.source')?.value ?? cfg.vision),
+        stream:field('stream')?.checked ?? cfg.stream};
+    };
+    let needs=requirements();
     const modelIssue = model => {
+      if (!model.enabled) return '已停用';
       if (model.directoryReason) return model.directoryReason;
       const caps = model.workflow_capabilities || [];
-      const enabled=key=>host.closest('form').querySelector('[data-config-key="'+key+'"]')?.checked ?? cfg[key];
-      if ((cfg.strategy === 'function_calling' || cfg.inference === 'tools') && !caps.includes('tool_calls')) return '模型缺少 tool_calls 能力';
-      if (enabled('vision') && !caps.some(cap => cap === 'image_url' || cap === 'pdf_file')) return '模型缺少附件处理能力';
-      if (enabled('stream') && !caps.includes('stream')) return '模型缺少流式输出能力';
+      if (needs.tools && !caps.includes('tool_calls')) return '模型缺少 tool_calls 能力';
+      if (needs.vision && !caps.some(cap => cap === 'image_url' || cap === 'pdf_file')) return '模型缺少附件处理能力';
+      if (needs.stream && !caps.includes('stream')) return '模型缺少流式输出能力';
       return null;
     };
-    for(const model of items.filter(item=>item.enabled && !modelIssue(item)))options[model.id]=parameters?model.name:caption(model);
+    for(const model of items.filter(item=>item.enabled && !item.directoryReason))options[model.id]=parameters?model.name:caption(model);
     const binding=cfg.model || cfg.shared_model;
     const saved=items.find(item=>item.id===binding);
     if(binding && !Object.hasOwn(options,binding)) {
@@ -11255,45 +11270,21 @@ window.WorkflowNodeUI = (() => {
     const controls=parameters?text(parameters.parentElement,'div','','workflow-llm-model-actions'):host;
     const shared=parameters?checkbox(controls,'共享模型配置',Boolean(cfg.shared_model)):null;
     const outputMode=output?text(output,'p','','hint'):null;
-    const manageButton=text(controls,'button','管理模型');manageButton.type='button';manageButton.onclick=manage;
+    const manageButton=text(controls,'button','管理模型');manageButton.type='button';
+    manageButton.onclick=()=>{
+      if(parameters?.parentElement.matches(':popover-open'))parameters.parentElement.hidePopover();
+      manage(select.value || (!externalAgent && inherited));
+    };
     const retryButton=text(host,'button','重新读取模型');retryButton.type='button';retryButton.onclick=retry;
     retryButton.hidden=state!=='failed';
-    const parameterNames={temperature:'温度',max_tokens:'最大标记',max_completion_tokens:'最大标记',
-      top_p:'Top P',
-      enable_thinking:'思考模式',reasoning_effort:'思考强度',enable_search:'联网搜索',
-      frequency_penalty:'频率惩罚',presence_penalty:'存在惩罚',stop:'停止序列'};
-    const fields=parameters?Object.entries(parameterNames).map(([name,label])=>{
-      const row=element('div','workflow-llm-param');parameters.append(row);
-      const saved=cfg.parameters?.[name];
-      const toggle=checkbox(row,label,saved!==undefined);
-      toggle.setAttribute('aria-label','覆盖 · '+label);
-      const choices=['enable_thinking','enable_search'].includes(name)?{true:'开启（true）',false:'关闭（false）'}:
-        name==='reasoning_effort'?Object.fromEntries(['none','minimal','low','medium','high','xhigh','max'].map(v=>[v,v])):null;
-      const boolean=name.startsWith('enable_');
-      const stop=name==='stop', numeric=!choices && !stop;
-      row.classList.toggle('numeric',numeric);row.classList.toggle('multiline',stop);
-      const field=control(row,'',choices?'select':stop?'textarea':'input',stop && Array.isArray(saved)?saved.join('\n'):saved,choices);
-      field.setAttribute('aria-label',label);
-      if(numeric){field.type='number';field.step=name.startsWith('max_')?'1':'any';}
-      const pair=boolean?booleanParameter(row,field):null;
-      let range;
-      if(numeric) {
-        range=element('input');range.type='range';range.step=name.startsWith('max_')?'1':'0.01';
-        range.setAttribute('aria-label',label+'滑块');row.insertBefore(range,field.parentElement);
-        range.oninput=()=>{field.value=range.value;};
-      }
-      if(stop) {
-        field.rows=2;
-        text(row,'small','每行一项。按回车添加，清空该行删除。最多 4 项。','hint');
-      }
-      field.dataset.configKey='parameters.'+name;
-      field.dataset.modelValidation='';
-      field.addEventListener('input',()=>{if(field.value!=='')toggle.checked=true;});
-      toggle.addEventListener('input',()=>{
-        if(toggle.checked && !field.value && !stop)field.value=choices?Object.keys(choices)[0]:(field.min || '0');
+    const panel=parameters?WorkflowModelControls.mount(parameters,output,cfg,catalog,{element,control,checkbox}):null;
+    if(shared) {
+      shared.dataset.configKey='shared_model';
+      shared.addEventListener('input',()=>{
+        if(shared.checked && !select.value)select.value=inherited || '';
       });
-      return {name,row,toggle,field,numeric,range,stop,pair,note:text(row,'small','','hint')};
-    }):[];
+      select.addEventListener('input',()=>{if(!select.value)shared.checked=false;});
+    }
     let alternate;
     if(parameters) {
       const disclosure=parameters.parentElement;
@@ -11313,35 +11304,34 @@ window.WorkflowNodeUI = (() => {
         event.stopPropagation();select.value=alternate.value;select.dispatchEvent(new Event('input',{bubbles:true}));
       });
       disclosure.prepend(head);
-      button.onclick=()=>{
-        if(disclosure.matches(':popover-open'))return;
-        const panel=host.closest('.desktop-flow-inspector').getBoundingClientRect();
-        disclosure.style.left=Math.max(8,Math.min(innerWidth-356,panel.left-53))+'px';
-        disclosure.style.top=Math.max(8,panel.top-41)+'px';
+      disclosure.onbeforetoggle=event=>{
+        if(event.newState!=='open')return;
+        sync();
+        const rect=host.closest('.desktop-flow-inspector').getBoundingClientRect();
+        disclosure.style.left=Math.max(8,Math.min(innerWidth-356,rect.left-53))+'px';
+        disclosure.style.top=Math.max(8,Math.min(innerHeight-Math.min(545,innerHeight-24)-8,rect.top-41))+'px';
       };
-      disclosure.ontoggle=()=>button.setAttribute('aria-expanded',String(disclosure.matches(':popover-open')));
-      const format=output?.querySelector('[data-config-key=format]');
-      for(const [name,kind] of [['回复格式','format'],['读取链接','bool'],['内容安全检查','text'],['生成会话标题','bool']]) {
-        const row=element('div','workflow-llm-param');
-        const available=kind==='format' && Boolean(format), input=checkbox(row,name,kind==='format' && (!format || format.value==='json'));
-        input.disabled=!available;
-        if(!available)row.title=kind==='format'?'此节点使用固定 JSON 契约':'当前供应商适配器未声明此能力';
-        if(available) {
-          const value=control(row,'','select',format.value,{text:'文本',json:'JSON'});
-          value.setAttribute('aria-label','回复格式');
-          value.addEventListener('input',()=>{format.value=value.value;format.dispatchEvent(new Event('input',{bubbles:true}));});
-          input.addEventListener('input',()=>{format.value=input.checked?'json':'text';format.dispatchEvent(new Event('input',{bubbles:true}));});
-          format.addEventListener('input',()=>{value.value=format.value;input.checked=format.value==='json';});
-        } else {
-          const value=control(row,'','select','',{'':kind==='format'?'JSON':'未设置'});value.disabled=true;value.setAttribute('aria-label',name);
-          if(kind==='bool')booleanParameter(row,value)(false,'false');
-        }
-        const anchor=kind==='format'?fields.find(item=>item.name==='enable_search')?.row:fields.find(item=>item.stop)?.row;
-        parameters.insertBefore(row,anchor || null);
-      }
-      parameters.prepend(text(element('div'),'h4','参数'));
+      disclosure.ontoggle=()=>{
+        const open=disclosure.matches(':popover-open');
+        button.setAttribute('aria-expanded',String(open));
+        if(open)sync();
+      };
     }
+    let lastRequirements;
     const sync=()=>{
+      needs=requirements();
+      const key=JSON.stringify(needs);
+      if(key!==lastRequirements){
+        lastRequirements=key;
+        const byId=new Map(items.map(item=>[item.id,item]));
+        for(const menu of [select,alternate].filter(Boolean))for(const option of menu.options){
+          const model=byId.get(option.value);
+          if(!model)continue;
+          const reason=modelIssue(model);
+          option.disabled=Boolean(reason);
+          option.textContent=reason?reason+' · '+caption(model):parameters?model.name:caption(model);
+        }
+      }
       const service=!select.value && externalAgent;
       const id=select.value || (!service && inherited), profile=items.find(item=>item.id===id);
       const configured=profile && !modelIssue(profile);
@@ -11353,7 +11343,8 @@ window.WorkflowNodeUI = (() => {
         else if(profile)modelChip(chip,profile.name,profile.model);
       }
       select.disabled=state==='loading' && !binding;
-      if(shared)shared.disabled=!select.value;
+      if(alternate)alternate.disabled=select.disabled;
+      if(shared)shared.parentElement.hidden=!select.value && (!profile?.enabled || Boolean(service));
       status.textContent=state==='loading'?'正在读取模型配置…':state==='failed'?'模型配置读取失败，请重试。':
         service?(service.enabled?'继承主 Agent 服务 · '+service.name:'主 Agent 服务不可用，请选择模型。'):
         id && !profile?`模型已删除 · ${id}。请重新选择。`:
@@ -11363,68 +11354,21 @@ window.WorkflowNodeUI = (() => {
       status.toggleAttribute('data-problem',state!=='ready' || (service?!service.enabled:!profile?.enabled || !configured));
       if(state==='ready' && id && (!profile?.enabled || !configured))select.setAttribute('aria-invalid','true');
       else select.removeAttribute('aria-invalid');
+      const managed=panel?.sync(profile,{service,issue:status.hasAttribute('data-problem')?status.textContent:'',shared:shared?.checked,
+        source:select.value?'节点指定':source});
       if(outputMode) {
         const usesJson=output.querySelector('[data-config-key="format"]')?.value==='json' || output.querySelector('input[type=checkbox]')?.checked;
         outputMode.hidden=!usesJson || !profile?.enabled;
-        outputMode.textContent=profile?.workflow_capabilities?.includes('json_schema') && output.querySelector('[data-config-key=schema]')?.value.trim()?
+        outputMode.textContent=managed?'由提示词约束 JSON，收到回复后在本地校验。':profile?.workflow_capabilities?.includes('json_schema') && output.querySelector('[data-config-key=schema]')?.value.trim()?
           '供应商原生 Schema，结果仍在本地校验。':profile?.provider!=='mock' && profile?.supported_parameters?.includes('response_format')?
           '模型原生 JSON 对象，声明字段在本地校验。':'提示词约束 JSON，在本地解析并校验声明字段。';
       }
-      for(const {name,row,toggle,field,note,numeric,range,stop,pair} of fields) {
-        const supported=profile?.supported_parameters?.includes(name);
-        const token=name.startsWith('max_');
-        const activeToken=profile?.supported_parameters?.includes('max_completion_tokens') && !profile?.supported_parameters?.includes('max_tokens')?
-          'max_completion_tokens':'max_tokens';
-        row.hidden=token && name!==activeToken && !toggle.checked && !profile?.parameters?.[name];
-        toggle.disabled=!supported && !toggle.checked;
-        field.disabled=!toggle.checked;
-        if(pair)pair(!field.disabled && supported,field.value || String(profile?.parameters?.[name] ?? false));
-        row.title=supported?'':'当前模型不支持此参数';
-        if(numeric) {
-          field.min=token?1:name==='temperature'?(profile?.temperature_min ?? 0):name.endsWith('_penalty')?-2:0;
-          field.max=token?32768:name==='temperature'?(profile?.temperature_max ?? 2):name.endsWith('_penalty')?2:1;
-          const inherited=profile?.parameters?.[name] ?? {temperature:0.7,top_p:1,max_tokens:4096,max_completion_tokens:4096}[name];
-          range.min=field.min;range.max=field.max;range.disabled=!toggle.checked;
-          range.value=field.value || (inherited ?? field.min);
-          const span=Number(range.max)-Number(range.min);
-          range.style.setProperty('--llm-range',span?`${(Number(range.value)-Number(range.min))/span*100}%`:'0%');
-          field.placeholder=String(inherited ?? '');
-        }
-        const lines=stop?field.value.split('\n').filter(Boolean):null;
-        const invalid=toggle.checked && (!supported || !field.value ||
-          numeric && (Number(field.value)<Number(field.min) || Number(field.value)>Number(field.max) || token && !Number.isInteger(Number(field.value))) ||
-          stop && (!lines.length || lines.length>4 || lines.some(value=>value.length>128)));
-        if(invalid)field.setAttribute('aria-invalid','true');
-        else field.removeAttribute('aria-invalid');
-        note.textContent=toggle.checked && !supported?'所选模型未声明此参数。关闭覆盖或重新选择模型。':
-          invalid?(numeric?`允许范围 ${field.min} 至 ${field.max}`:'参数值无效'):'';
-      }
     };
-    host.closest('form').addEventListener('input',sync);
+    form.addEventListener('input',sync);
     sync();
-    return {model:()=>shared?.checked?undefined:select.value || undefined, ...(parameters?{
-      shared_model:()=>shared.checked?select.value || undefined:undefined, parameters:draft=>{
-      const values=Object.fromEntries(fields.filter(({toggle})=>toggle.checked).map(({name,field,numeric,stop})=>{
-        if(!draft && field.getAttribute('aria-invalid')==='true')throw Object.assign(Error('请修正模型参数覆盖。'),{field});
-        const value=field.value;
-        return [name,stop?value.split('\n').filter(Boolean):numeric?(draft?value:Number(value)):
-          name.startsWith('enable_')?value==='true':value];
-      }));
-      return Object.keys(values).length?values:undefined;
-    }}:{})};
-  }
-
-  function booleanParameter(row,field) {
-    field.parentElement.hidden=true;
-    const group=text(row,'div','','workflow-llm-boolean');
-    const choices=[['true','True'],['false','False']].map(([value,label])=>{
-      const button=text(group,'button',label);button.type='button';
-      button.onclick=()=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
-      return [value,button];
-    });
-    return (enabled,selected)=>choices.forEach(([value,button])=>{
-      button.disabled=!enabled;button.setAttribute('aria-pressed',String(value===selected));
-    });
+    return {model:()=>shared?.checked?undefined:select.value || undefined, ...(panel?{
+      shared_model:()=>shared.checked?select.value || undefined:undefined, parameters:panel.read,
+    }:{})};
   }
 
   function llmOutputList(output, fields, config={}) {
@@ -11593,6 +11537,7 @@ window.WorkflowNodeUI = (() => {
     readers.separate_reasoning=()=>reasoning.checked || undefined;
     const stream=checkbox(sections.output,'实时显示流式响应',cfg.stream);
     stream.dataset.configKey='stream';
+    const streamHint=text(sections.output,'small','','hint');
     readers.stream=()=>stream.checked || undefined;
     const vision=switchRow(sections.vision,'',cfg.vision);
     vision.dataset.configKey='vision';
@@ -11625,7 +11570,11 @@ window.WorkflowNodeUI = (() => {
       stream.setAttribute('aria-invalid',String(!caps.includes('stream') && stream.checked));
       vision.title=visual?'':'需要模型声明 image_url 或 pdf_file';
       stream.title=caps.includes('stream')?'':'需要模型声明 stream';
-      visionHint.hidden=!vision.checked;
+      streamHint.textContent=!caps.includes('stream')?'当前模型未声明流式输出能力。':
+        form.querySelector('.workflow-llm-parameter-body')?.hasAttribute('data-managed') && stream.checked?
+          '启用服务端扩展后，收到完整的安全检查结果才会显示内容。':'';
+      streamHint.hidden=!streamHint.textContent;
+      visionHint.hidden=visual && !vision.checked;
       const formats=[caps.includes('image_url') && 'PNG、JPEG、WebP',caps.includes('pdf_file') && 'PDF'].filter(Boolean);
       visionHint.textContent=visual?'已授权的 '+formats.join(' 或 ')+'，最多 3 个，合计 1.5 MB。其他文档请连接文档提取器。':vision.title;
       for(const input of [source,detail])input.closest('label').hidden=!vision.checked;
@@ -11707,7 +11656,7 @@ window.WorkflowNodeUI = (() => {
     const hint=text(output,'small','命名字段可直接供下游选择。Schema 用于校验结构，完整对象由 structured 返回。','hint');
     named.closest('label').after(hint);
     const advanced=element('details','workflow-llm-advanced');
-    text(advanced,'summary','更多输出选项');advanced.append(stream.closest('label'));output.append(advanced);
+    text(advanced,'summary','更多输出选项');advanced.append(stream.closest('label'),streamHint);output.append(advanced);
     format.closest('label').hidden=true;
     for(const field of [structured,named,format])field.addEventListener('input',invalidate);
     structured.addEventListener('input',()=>{
@@ -11860,10 +11809,7 @@ window.WorkflowNodeUI = (() => {
       picker.dataset.configKey=key;
       return picker;
     };
-    if(prediction) {
-      const allowed=control(sections.allowed,'','select','node',{node:'使用工具列表中已授权的工具'});
-      allowed.disabled=true;allowed.setAttribute('aria-label','允许的工具');
-    } else {
+    if(!prediction) {
       const allowed=connect(sections.allowed,'allowed_tools',refs,cfg.allowed_tools,'list');
       readers.allowed_tools=()=>allowed.value || undefined;
     }
@@ -11872,6 +11818,11 @@ window.WorkflowNodeUI = (() => {
     header.append(title);
     const count=text(header,'small','','hint');
     const add=text(header,'button','＋');add.type='button';add.setAttribute('aria-label','添加工具');
+    if(prediction) {
+      const choose=text(sections.allowed,'button','选择已授权工具');
+      choose.type='button';choose.onclick=()=>add.click();
+      text(sections.allowed,'small','仅使用下方工具列表中已启用的工具。','hint');
+    }
     const list=text(sections.tools,'div','','workflow-agent-tool-list');
     list.dataset.configKey='tools';list.tabIndex=-1;
     const picker=text(sections.tools,'div','','workflow-agent-tool-picker');picker.popover='auto';
@@ -12000,8 +11951,7 @@ window.WorkflowNodeUI = (() => {
     query.dataset.configKey='template';
     readers.template=()=>prediction && !query.value.trim()?undefined:query.value;
     if(prediction) {
-      const files=control(sections.files,'','select','',{'':'当前预测入口无文件变量'});
-      files.disabled=true;files.setAttribute('aria-label','当前轮文件');
+      text(sections.files,'small','预测入口没有文件变量。可在「上下文」选择使用本轮获准知识。','hint');
     } else {
       const file=connect(sections.files,'vision.source',refs.filter(item=>files(item.type)),cfg.vision?.source,['file','file_list']);
       readers.vision=()=>file.value?{source:file.value,detail:cfg.vision?.detail || 'auto'}:undefined;
@@ -17385,10 +17335,11 @@ window.WorkflowNodeGuide = (() => {
       see: ["knowledge","list","llm"]
     },
     "llm": {
-      terms: "大语言模型节点 LLM节点 结构化输出 消息角色 Jinja 提示词",
+      terms: "大语言模型节点 LLM节点 结构化输出 消息角色 Jinja 提示词 模型参数 共享模型配置 最大标记 Top P 恢复继承 停止序列",
       input: "对问题、文本或检索片段进行生成和归纳。先准备已启用且支持所需能力的模型。使用外部服务前，核对发送范围与费用。",
       steps: [
-        "接好上游，选本节点使用的模型或沿用允许的配置。检查温度、输出长度等参数是否受支持。第一轮可只设置模型与一条用户消息。",
+        "接好上游，选择模型或沿用工作区配置。点模型右侧的「模型参数」。调节滑块或直接输入数字即可覆盖。左侧开关控制是否覆盖，关闭后会恢复继承。最大标记限制输出长度，停止序列每行一个，最多 4 个。",
+        "勾选「共享模型配置」会引用同一个工作区模型档案。可沿用同画布共享节点的生成参数。要更新列出的其他节点，勾选「保存节点时同步生成参数」再保存。联网、链接、安全检查、标题、提示词和回复格式各自保留。「恢复继承」清除本节点参数覆盖。需要修改档案时点「管理模型」。",
         "按顺序编辑消息。System 写约束，User 插入问题变量，Assistant 可给回答示例。消息共 1 至 12 条，至少一条 User。通过变量选择器插入真实上游字段。",
         "要引用知识时，选择检索节点的 `result` 或 `hits` 作为上下文。需要图像或 PDF 时先检查模型能力，不支持直传的文档可先提取正文。",
         "先调试文本回答。需要结构化结果时再声明字段或对象结构，选择合适的异常处理方式，测试缺字段、类型错误和模型不可用的情况。"
@@ -17396,13 +17347,16 @@ window.WorkflowNodeGuide = (() => {
       output: "普通回答可接 `text`，`usage` 用于核对用量。结构化配置可输出声明字段或 `structured` 对象。按面板实际名称绑定，避免同名字段冲突。",
       example: "用户输入 → LLM → 直接回复。System 填「只用给定资料，若不足请说明」，User 插入 `message`，回复模板插入 LLM 的 `text`。输入一段合成说明，核对回复是否保留了限制条件。",
       fix: "空消息先确认插入了变量而非变量名文字。结构不符时检查模型、JSON 根对象、必填字段和类型。模板报错时按提示行号核对变量路径与结束标签。",
-      see: ["knowledge","analysis","answer","settings"]
+      see: ["model-controls","knowledge","analysis","answer","settings"]
     },
     "analysis": {
-      terms: "智能体节点 Agent节点 顺序调用 FunctionCalling ReAct 工具轮次",
+      terms: "智能体节点 Agent节点 顺序调用 FunctionCalling ReAct 工具轮次 模型参数 DeepSeek 联网搜索 读取链接 内容安全检查 生成会话标题 思考模式 思考强度 频率惩罚 存在惩罚",
       input: "把问题交给可调用工具的 Agent。适合需要先查资料再作答的变量流程。准备可用模型，以及本工作区和角色已授权的只读工具。",
       steps: [
         "选择模型和策略。「顺序调用」按列表读取启用的工具后回答。ReAct 按观察结果决定下一步。FunctionCalling 要求模型声明 `tool_calls` 能力。",
+        "点模型右侧的「模型参数」。左侧开关启用本节点覆盖，右侧 True 和 False 指定开或关。直连 DeepSeek Flash 时，调温度会关闭思考，调 Top P 会开启思考。频率与存在惩罚已停用。",
+        "需要模型联网时，按需打开「联网搜索」或「读取链接」。两项同时开请关闭思考。链接放在最后一条用户消息里，模型决定是否访问，可能增加费用。不要放入私密链接。",
+        "联网、加强安全检查或生成标题时，服务端决定采样和停止条件。按提示取消冲突的覆盖，点「保存节点」再调试。在「上次运行」核对模型用量、返回的标题和联网次数。原会话名保持不变。",
         "在工具列表里添加必要工具，检查实际启用状态、输入和授权。若工具接收对象参数，按其声明准备上游对象。无需补查时不要额外授权。",
         "在「指令」说明目标与限制，在「查询」插入用户问题。需要知识上下文时绑定上游检索列表。检查本轮将发给模型和工具的内容。",
         "多轮策略设置 1 到 10 的最大迭代次数，给最终回答留一轮。按需设置失败处理，再用合成问题调试，查看每次调用、观察结果与实际轮数。"
@@ -17410,7 +17364,7 @@ window.WorkflowNodeGuide = (() => {
       output: "可将 `text` 传给直接回复，用 `usage` 核对开销。结构化模式按声明字段或实际显示的输出端口取值。工具调用明细以运行记录为准。",
       example: "选顺序调用，只启用一个有权使用的本机示例查询工具，要求「依据工具结果概括，缺资料时列出缺项」。接「输出」查看回答，再到记录核对工具是否真的返回了数据。",
       fix: "工具不可选时重新核对安装、主 Agent 授权和工具契约。轮次耗尽时检查重复查询和任务总限额。预测分析画布请使用主分析说明。",
-      see: ["tool","prediction-analysis","roles","mcp"]
+      see: ["model-controls","tool","prediction-analysis","roles","mcp"]
     },
     "trained_prediction": {
       terms: "训练模型节点 训练版 模型评分 行情快照评分",
@@ -17466,7 +17420,7 @@ window.WorkflowNodeGuide = (() => {
       output: "运行记录可查看状态文本 `value` 和回执 `receipt`。跳过时不应发生正式投递，模拟回执只代表已生成本机记录。",
       example: "在本机模拟通道测试同一模板。第一轮选择跳过，检查没有投递。第二轮确认发送，填写预先授权的测试地址，核对模拟回执和正文。",
       fix: "校验失败时检查两个表单的顺序、发送出口和地址引用。地址未获授权时先核实清单。结果未知时按消息 ID 查回执，避免重复发送。",
-      see: ["human","mail","delivery"]
+      see: ["human","mail","mail-receipts","delivery"]
     },
     "classifier": {
       terms: "问题分类节点 问题分类器节点 关键词匹配 模型分类 分类出口",
@@ -17474,13 +17428,13 @@ window.WorkflowNodeGuide = (() => {
       steps: [
         "接入上游文本，例如用户输入的 `message`。在「分类方式」中选关键词匹配或模型分类，先确定各类别的边界。",
         "添加 1 至 8 个类别，填写可辨别的名称。关键词用英文逗号分隔，忽略大小写，出现任一个即算命中。按从上到下的顺序匹配，把更具体的类别放在前面。",
-        "模型分类需选择可用模型，并为每类写清说明与区分标准。切换分类方式后先核对保留的配置，再保存，原关键词不会继续作为强制匹配条件。",
+        "模型分类需选择可用模型，并为每类写清说明与区分标准。用模型右侧的「模型参数」调整输出长度等选项，回复固定为类别标识对象。切回关键词模式并保存会清除模型配置。",
         "将每类出口接到对应节点，按需启用并连接默认出口。用典型问题、同时含多类词的问题和无匹配问题分别测试。"
       ],
       output: "`selected` 或 `class_id` 表示选中出口，`label` 或 `class_label` 是显示名称，`class_name` 可查看分类说明。模型方式还可检查 `usage`。",
       example: "先设「公告」类，关键词填「公告,年报」，再设「行情」类，填「行情,收盘」。输入「年报披露」应走公告出口，输入「核对来源」应走已连接的默认出口。",
       fix: "走错出口时检查类别顺序和过宽的关键词。模型分类缺说明时补充正反例。未启用默认出口且无命中会失败，修改类别后务必核对下游连线。",
-      see: ["branch","aggregate","llm"]
+      see: ["model-controls","branch","aggregate","llm"]
     },
     "branch": {
       terms: "IFELSE 条件分支节点 条件判断 分支条件 ELIF",
@@ -17572,14 +17526,14 @@ window.WorkflowNodeGuide = (() => {
       steps: [
         "绑定用户输入的 `message` 或文档提取器的 `text`。如果上游返回文件列表，先选一条或逐项处理，避免把整个列表绑到文本输入。",
         "声明要提取的参数，逐项填写名称、类型、是否必填和缺失时的默认值。字段名必须唯一，数字和数字字符串应分别处理。",
-        "模型方式另选模型，在提取指令中说明证据范围和缺项处理。先用字段齐全的短样本测试，再分别去掉字段或改错类型。",
+        "模型方式另选模型，在提取指令中说明证据范围和缺项处理。用「模型参数」调整生成设置，结果按字段校验。直连 DeepSeek 时，指定提取工具会关闭思考，若需联网请选「提示词 JSON」。先试完整样本，再试缺项与错误类型。",
         "需要失败后继续时，打开「公开提取状态与用量」，按需启用失败状态返回。接条件分支判断成功后再引用必需字段。"
       ],
       output: "每个已声明字段可独立引用。开启诊断后，`__is_success` 为 1 或 0，`__reason` 解释失败，`__usage` 记录用量。运行记录区分已提取、使用默认、缺失和无效。",
       example: "声明必填文本 `symbol` 与必填数值 `count`，在直接解析模式输入下方 JSON。输出应是两项独立字段。再把 2 改成带引号的文本核对类型错误。",
       code: "{\"symbol\":\"DEMO.SZ\",\"count\":2}",
       fix: "检查文本是否为完整对象，有无多余的代码围栏。模型返回未声明字段可能导致校验失败。默认值只解决允许的缺项，不能把错误类型直接当成有效数据。",
-      see: ["document","branch","output"]
+      see: ["model-controls","document","branch","output"]
     },
     "list": {
       terms: "列表操作节点 数据筛选 排序 取前N项 首尾记录",
@@ -17751,13 +17705,14 @@ window.WorkflowNodeGuide = (() => {
       steps: [
         "将已校验的预测上下文接入主分析。核对继承的主 Agent、可用模型和策略。选择多轮工具调用时，先确认模型支持所选策略，给最后回答预留一轮。",
         "在「指令」写明证据要求，在「查询」插入预测标的或本轮目标。可引用 `request.subject`、`request.goal`、`request.direction`、`request.facts` 和 `request.constraints`。查询留空会使用本轮分析目标。",
-        "在「预测上下文」选择仅使用上游已校验事实，或同时使用本轮获准知识。按需启用只读工具并核对授权。预测入口没有本轮文件变量。",
+        "选工作区模型后，点「模型参数」调整本节点的生成设置。外部主 Agent 自行管理参数。预测结果使用固定结构。核对历史资料时请保持联网关闭，避免引入预测时点之后的信息。",
+        "在「预测上下文」选择仅使用上游已校验事实，或同时使用本轮获准知识。点「选择已授权工具」打开列表，添加并启用所需工具。预测入口没有本轮文件变量。",
         "用合成资料测试，展开运行记录核对实际模型、工具调用、引用与分析状态。看到复核卡时，分别检查各角色是否完成和哪些判断被采用。"
       ],
       output: "分析结果接「结果汇总」「图表」或「报告」。在汇总中核对分工和分歧。降级完成时，先读原因再引用结论。",
       example: "选择「仅上游已校验事实」，在普通文本查询中写「核对 {{request.subject}} 的预测依据，列出资料缺口」。先对照返回引用，再决定是否需要补充知识。",
       fix: "外部主 Agent 与节点单独设置的模型或指令可能不兼容。先检查角色协作设置、工具契约和轮次，确认返回的是有效预测分析结果。",
-      see: ["merge","roles","prediction-knowledge","analysis"]
+      see: ["model-controls","merge","roles","prediction-knowledge","analysis"]
     },
     "review-prediction": {
       terms: "预测子Agent 预测方向 复核预测",
@@ -17849,7 +17804,7 @@ window.WorkflowNodeGuide = (() => {
       output: "交付回执是该路径的终点。授权直接投递时不会再等待复核。单步调试不会发信。",
       example: "在允许合成数据的本地文件模拟环境选「等待本人复核」，填写已授权的测试地址。生成报告后选择「仅保留报告」，检查复核决定和未发送状态。",
       fix: "没有复核时检查节点是否启用、本轮授权及收件清单。结果不确定时先核对回执和服务记录，避免重复投递。变量流程中的回答交付有单独的说明。",
-      see: ["report","mail","variable-delivery"]
+      see: ["report","mail","mail-receipts","variable-delivery"]
     },
     "database": {
       terms: "项目任务库 本机数据库 SQLite 只读查询",
@@ -20014,7 +19969,9 @@ window.DesktopWorkbench = (() => {
       if(parent.isConnected && parent.hasAttribute('popover') && parent.showPopover && !parent.matches(':popover-open'))parent.showPopover();
     }
     field.setAttribute('aria-invalid','true');
-    const label=field.closest('.workflow-transform-editor') || field.closest('label');
+    const note=field.closest('.workflow-llm-param')?.querySelector('.workflow-param-note');
+    if(note && message)note.textContent=message;
+    const label=note?null:field.closest('.workflow-transform-editor') || field.closest('label');
     if(label && message) {
       let error=label.querySelector('.workflow-field-error');
       if(!error)error=text(label,'small','','warn workflow-field-error');
@@ -20076,10 +20033,25 @@ window.DesktopWorkbench = (() => {
     const selectedModel=AnalysisMode.read('model',professional), mainModel=settings?.agents?.main?.model_id;
     return {items:window.ModelDirectory?.workflowItems() || safeProfiles(),state:consoleConfigState,inherited:selectedModel || mainModel || settings?.default_model_id,
       externalAgent:prediction?forecastAgentService():null,
+      sharedNodes:id=>graph.nodes.filter(item=>item.id!==selected && item.data.config?.shared_model===id)
+        .map(item=>({id:item.id,label:item.data.label,config:item.data.config,dirty:nodeDrafts.has(item.id)})),
+      effort:$('task-effort')?.value || settings?.default_reasoning_effort,
+      roleTemperature:settings?.agents?.main?.temperature,globalTemperature:settings?.global_temperature,
       source:selectedModel?'运行入口选择':mainModel?'主角色模型':'工作区默认模型',
       schemaDraft:(model,description)=>modelDraft(model,description,'json'),
       promptDraft:(model,description)=>modelDraft(model,description,'text'),
-      manage:()=>window.ConsoleNavigation.navigate('settings',{panel:'models',focus:true}),
+      manage:id=>{
+        window.ConsoleNavigation.navigate('settings',{panel:'models',focus:true});
+        const profile=safeProfiles().find(item=>item.id===id);
+        if(!profile || !$('model-form')?.checkVisibility() || window.DesktopSettings?.saving('model'))return;
+        if($('model-form').hasAttribute('data-model-draft')){
+          notice('已保留模型表单的未保存修改。保存后可在列表中编辑「'+profile.name+'」。');
+          return;
+        }
+        editModel(profile);
+        $('model-form').querySelector('.desktop-model-advanced').open=true;
+        $('model-supported').focus();
+      },
       retry:()=>refreshConsole().catch(error=>notice(error.message,true))};
   }
   function compactEditor(form,saved) {
@@ -20149,7 +20121,8 @@ window.DesktopWorkbench = (() => {
         data.label=data.label.trim();data.detail=data.detail.trim();
         if(!data.label){feedback.textContent='请填写节点名称。';return;}
         document.activeElement?.blur();
-        commit({...graph,nodes:graph.nodes.map(item=>item.id===node.id?{...item,data}:item)},'节点配置已更新',node.id);
+        const change=WorkflowModelControls.save(form,graph.nodes,{...node,data});
+        commit({nodes:change.nodes},change.message,node.id);
       } catch(error) {showFieldError(form,error.field,error.message);}
     };
   }
@@ -20299,8 +20272,9 @@ window.DesktopWorkbench = (() => {
           if(!confirm(warning.join('\n')))return;
         }
         document.activeElement?.blur();
-        commit({nodes:graph.nodes.map(item=>item.id===node.id?{...item,data}:item),edges:graph.edges.filter(edge=>!affected.includes(edge))},
-          affected.length?`节点已更新，移除 ${affected.length} 条连线`:'节点配置已更新',node.id);
+        const change=WorkflowModelControls.save(form,graph.nodes,updated);
+        commit({nodes:change.nodes,edges:graph.edges.filter(edge=>!affected.includes(edge))},
+          affected.length?`节点已更新，移除 ${affected.length} 条连线`:change.message,node.id);
       } catch (error) {showFieldError(form,error.field,error.message);}
     };
     const result=Object.entries(NodeUI.outputs({...node,data:{...node.data,config:saved?.config||original}},true));
@@ -21102,6 +21076,9 @@ window.DesktopWorkbench = (() => {
       const usage=events.findLast(event=>event.kind==='agent_iteration' && event.action==='final')?.usage ||
         attempts.findLast(event=>event.usage)?.usage;
       nodeSection(host,'模型调用记录').append(terms([
+        ['生成的会话标题',attempts.find(event=>event.generated_title)?.generated_title],
+        ['服务端联网用量',attempts.some(event=>event.server_tool_use)?attempts.filter(event=>event.server_tool_use)
+          .map(({server_tool_use:counts})=>'搜索 '+(counts.tool_search||0)+' 次 · 读页 '+(counts.tool_fetch||0)+' 次 · 图片搜索 '+(counts.tool_image_search||0)+' 次'):null],
         ['实际用量',usage || (usedModel?'供应商未返回':'未调用供应商')],['预算预留（USD）',events.filter(event=>event.kind==='model').reduce((sum,event)=>sum+(event.reserved_usd || 0),0)],
         ['尝试',attempts.map(event=>[event.attempt, event.status, event.code, event.duration_ms==null?'':event.duration_ms+' ms'].filter(Boolean).join(' · '))],
         ['错误处理',modelFailure?[modelFailure.policy,modelFailure.code,modelFailure.reason].join(' · '):null],
@@ -23562,6 +23539,7 @@ window.DesktopSettings = (() => {
   overview.append(summary); $('settings').prepend(overview);
 
   const form = $('model-form');
+  form.addEventListener('input',()=>{form.dataset.modelDraft='';});
   const remote = form.querySelector('.desktop-model-remote');
   const advanced = form.querySelector('.desktop-model-advanced');
   const modelSearch = $('model-search');
@@ -23635,6 +23613,7 @@ window.DesktopSettings = (() => {
   }
 
   function openModelEditor(profile, focus) {
+    delete form.dataset.modelDraft;
     advanced.open = false;
     const name = $('model-editor-name');
     name.textContent = profile?.name || '';
@@ -27413,7 +27392,9 @@ window.ConsoleGuide = (() => {
       for (const {id, title, preview, manual} of matches) {
         const {value, normalized} = preview;
         const exactNode = manual && exactAlias(preview);
-        const start = exactNode ? 0 : Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
+        // Keep the prerequisite at the start of a short answer, even if the match is near the end.
+        const start = exactNode || value.length <= 90 ? 0 :
+          Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
         const link = text(entry, 'a', manual ? title + ' · 节点说明' : title, 'btn tiny');
         link.id = 'guide-match-' + id.replace('/', '-');

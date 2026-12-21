@@ -253,7 +253,9 @@ window.ConsoleGuide = (() => {
       for (const {id, title, preview, manual} of matches) {
         const {value, normalized} = preview;
         const exactNode = manual && exactAlias(preview);
-        const start = exactNode ? 0 : Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
+        // Keep the prerequisite at the start of a short answer, even if the match is near the end.
+        const start = exactNode || value.length <= 90 ? 0 :
+          Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
         const link = text(entry, 'a', manual ? title + ' · 节点说明' : title, 'btn tiny');
         link.id = 'guide-match-' + id.replace('/', '-');

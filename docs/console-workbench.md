@@ -230,14 +230,22 @@ browse attrs body
 | 搭建流程、调试节点、设置触发、回看版本 | `#overview/workflows`、`#overview/canvas`、`#overview/triggers`、`#overview/runs` |
 | 查每种节点的输入、配置、接线、示例和排错方法 | `#overview/nodes` |
 | 连接模型与检索、设计分支与循环、转换数据 | `#overview/node-models`、`#overview/node-logic`、`#overview/node-data` |
+| 调整模型参数、复制或同步覆盖、处理不可用选项 | `#overview/model-controls` |
 | 编排预测流程、核查数据库和市场样本 | `#overview/node-prediction`、`#overview/node-market` |
 | 发布文档、验证召回与引用 | `#overview/imports`、`#overview/knowledge` |
 | 安装工具、配置 MCP 授权、接入插件与 OpenAPI | `#overview/tools`、`#overview/mcp`、`#overview/extensions` |
-| 配置模型、角色、邮件和记忆 | `#overview/settings`、`#overview/roles`、`#overview/mail`、`#overview/memory` |
+| 配置模型、角色和记忆 | `#overview/settings`、`#overview/roles`、`#overview/memory` |
+| 配置发信、按本轮授权、逐地址查回执 | `#overview/mail`、`#overview/mail-receipts` |
 | 编辑个人资料、管理日历或更换主题 | `#overview/profile`、`#overview/personalization` |
 | 按症状排查 | `#overview/help` |
 
 桌面用左侧目录，窄屏用「选择指引章节」。输入「下载报告」「观测 CSV」或节点标识 `market_breadth`，从摘要进入对应段落。按 Enter 打开首条结果，Esc 清空搜索。章末可直接翻页或回目录。
+
+### 核对节点参数和邮件投递
+
+- 在 LLM、变量流程的 Agent、预测主分析、问题分类器或参数提取器的说明页，点「节点模型参数与共享」。搜索「参数不生效」可直接查看保存与验证步骤。用同一模型档案时，先区分单节点覆盖、从其他节点沿用和本次保存时同步。可用参数及冲突处理见[模型和供应商能力](professional-workflow.md#模型和供应商能力)。
+- 在「邮件与授权」先选通道和允许收件的地址。普通分析在提交前设置投递，预测流程在运行前授权并按节点设置复核，股票综合研究在回答后确认发送并填写单个邮箱。使用示例前核对合成报告权限。配置方法见[邮件与运行](mail-and-running.md)。
+- 搜索「收不到邮件」可查各状态的处理步骤。从「邮件回执与排查」选择普通或专业模式任务记录，找到原任务核对每个地址。模拟投递只写文件，通道受理后仍需核对实际收件。不要在结果未知时重复提交。
 
 ### 在画布和节点手册间切换
 

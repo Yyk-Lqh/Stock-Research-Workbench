@@ -20,12 +20,12 @@ window.ModelDirectory = (() => {
   function entry(id) {
     return directory?.analysis.find(item => item.id === id);
   }
+  const current = p => directory?.analysis.find(item => item.id===p.id && item.model===p.model &&
+    item.config_revision===(p.config_revision ?? null));
   function readiness(profile, use = 'chat') {
-    const item = entry(profile.id);
+    const item = current(profile);
     if (!profile.enabled) return '模型已停用';
-    if (item?.config_revision === profile.config_revision && item) {
-      return use === 'analysis' ? item.analysis_reason : item.reason;
-    }
+    if (item) return use === 'analysis' ? item.analysis_reason : item.reason;
     if (profile.provider === 'ollama') return '请先测试本机模型';
     if (profile.provider === 'openai_compatible') {
       if (!profile.has_secret) return '缺少 API Key';
@@ -34,10 +34,9 @@ window.ModelDirectory = (() => {
     return null;
   }
   function workflowItems() {
-    return profiles.map(profile => ({
-      ...profile,
-      directoryReason: readiness(profile),
-      workflow_capabilities: profile.provider === 'ollama' ? (entry(profile.id)?.capabilities || []) : profile.workflow_capabilities
+    return profiles.map(p => ({
+      ...p, directoryReason: readiness(p), workflow_rules: current(p)?.workflow_rules,
+      workflow_capabilities: p.provider==='ollama' ? current(p)?.capabilities || [] : p.workflow_capabilities
     }));
   }
   function activeFilters() { return Boolean(source.value || purpose.value); }
@@ -102,8 +101,8 @@ window.ModelDirectory = (() => {
       const value = await api('model-directory', 'GET', undefined, undefined, scope);
       if (read !== revision || !AnalysisMode.current(scope)) return;
       const state = () => JSON.stringify([
-        workflowItems().map(item => [item.id, item.directoryReason, item.workflow_capabilities]),
-        models().map(item => [item.version, item.available, item.reason, item.horizon, item.timezone]),
+        workflowItems().map(p => [p.id,p.directoryReason,p.workflow_capabilities,p.workflow_rules]),
+        models().map(p => [p.version,p.available,p.reason,p.horizon,p.timezone]),
       ]);
       const previous = state();
       directory = value;

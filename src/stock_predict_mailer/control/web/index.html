@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="/workflow-revisions.css">
 <link rel="stylesheet" href="/workflow-nodes.css">
 <link rel="stylesheet" href="/workflow-fields.css">
+<link rel="stylesheet" href="/workflow-model-controls.css">
 <link rel="stylesheet" href="/tool-trace.css">
 <link rel="stylesheet" href="/tool-mapping.css">
 </head>
@@ -293,6 +294,7 @@
           <a href="#overview/nodes" data-guide-topic="nodes">节点使用手册</a>
           <a href="#overview/triggers" data-guide-topic="triggers">流程对话与自动触发</a>
           <a href="#overview/node-models" data-guide-topic="node-models">模型、检索与回答节点</a>
+          <a href="#overview/model-controls" data-guide-topic="model-controls">节点模型参数与共享</a>
           <a href="#overview/node-logic" data-guide-topic="node-logic">分支、人工介入与循环</a>
           <a href="#overview/node-data" data-guide-topic="node-data">资料转换与工具节点</a>
           <a href="#overview/node-prediction" data-guide-topic="node-prediction">预测分析节点</a>
@@ -312,6 +314,7 @@
           <a href="#overview/settings" data-guide-topic="settings">设置与个人资料</a>
           <a href="#overview/roles" data-guide-topic="roles">角色协作与运行边界</a>
           <a href="#overview/mail" data-guide-topic="mail">邮件与授权</a>
+          <a href="#overview/mail-receipts" data-guide-topic="mail-receipts">邮件回执与排查</a>
           <a href="#overview/memory" data-guide-topic="memory">记忆管理</a>
           <a href="#overview/profile" data-guide-topic="profile">个人资料与魔法日历</a>
           <a href="#overview/personalization" data-guide-topic="personalization">个性化</a>
@@ -467,7 +470,7 @@
             <li><strong>选范围。</strong>先回到提交时的普通或专业模式。早期未归类的记录在「历史任务」中只读查看。按标的、流程名、任务 ID 或错误码搜索，再按状态筛选。</li>
             <li><strong>缩小日期。</strong>在「任务贡献图」点日期，或用方向键移动、Enter 或空格选中，Esc 清除。图表按状态更新时间统计近 365 个 UTC 日，受范围、搜索和状态筛选影响。</li>
             <li><strong>看执行过程。</strong>选任务核对 ID 与状态。运行中按详情提供的操作取消。失败时先记下首个异常步骤和错误码，专业流程还要核对<a href="#overview/runs" data-guide-topic="runs">实际版本与命中出口</a>。</li>
-            <li><strong>看产物。</strong>有报告时点「查看报告与证据」，再核对引用、合成标记、降级说明与<a href="#overview/mail" data-guide-topic="mail">邮件回执</a>。有些专业流程只返回文本、变量或表单，完成后直接看节点结果。</li>
+            <li><strong>看产物。</strong>有报告时点「查看报告与证据」，再核对引用、合成标记和降级说明。投递状态在任务详情的<a href="#overview/mail-receipts" data-guide-topic="mail-receipts">邮件回执</a>中查看。有些专业流程只返回文本、变量或表单，完成后直接看节点结果。</li>
           </ol>
           <p>找不到任务时，先清除日期、搜索词和状态条件，检查身份与模式，再载入更早的记录。报告中心按上海日期筛选，个人资料只统计近 28 个 UTC 日，跨日时数量可能不同。</p>
           <div class="actions">
@@ -611,7 +614,38 @@
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-canvas">打开专业模式当前画布</button>
             <button type="button" class="btn" data-guide-route="settings" data-guide-panel="models">核对模型能力</button>
+            <a href="#overview/model-controls" data-guide-topic="model-controls">调整与共享模型参数</a>
             <a href="#overview/node-logic" data-guide-topic="node-logic">处理空结果与分支</a>
+          </div>
+        </article>
+        <article class="card guide-article" data-guide-chapter="model-controls" data-guide-keywords="模型设置 模型参数 参数覆盖 共享模型配置 同步生成参数 恢复继承 最大标记 Top P 停止序列 思考模式 思考强度 联网搜索 读取链接 内容安全检查 生成会话标题" aria-labelledby="guide-model-controls-title" hidden>
+          <h2 id="guide-model-controls-title" tabindex="-1">节点模型参数与共享</h2>
+          <p data-guide-terms="模型参数 模型设置 参数按钮 找不到模型参数">在画布选中 LLM、Agent 或预测流程的主分析，点模型名称旁的「模型参数」打开「模型设置」。问题分类器和参数提取器须先选模型方式。外部主 Agent 自行管理参数。</p>
+          <h3>先改一个节点</h3>
+          <ol>
+            <li><strong>核对模型来源。</strong>节点未指定模型时，依次检查运行入口、主角色和工作区默认模型。点「管理模型」可查看档案、启用状态和支持的参数。修改档案会影响其他引用它的新运行。</li>
+            <li data-guide-terms="开关没反应 参数覆盖 关闭思考 关闭联网"><strong>区分继承和关闭。</strong>左侧开关决定是否由本节点覆盖，右侧按钮指定开启或关闭。要明确关闭思考，开启该项覆盖后选「关闭」。关掉左侧开关会改回继承。</li>
+            <li data-guide-terms="最大标记 最大令牌 输出上限 max_tokens max_completion_tokens"><strong>试调最大标记。</strong>选支持该项的模型，打开覆盖，核对带入的上限，再用滑块、数字框或方向键调整。留意「已覆盖」计数和行内提示。上限限制输出长度，不保证实际用满。</li>
+            <li data-guide-terms="保存参数 参数不生效 保存模型参数"><strong>保存并验证。</strong>关闭面板，点「保存节点」，校验并保存流程版本。用同一份短输入调试，在「上次运行」核对实际模型和参数。外部调用可能计费。旧记录仍显示当次配置。</li>
+          </ol>
+          <h3>让另一个节点沿用设置</h3>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-terms="共享模型配置 共享模型 参数共享 共享参数来源">让两个节点引用同一档案</dt><dd>在同一画布给两个节点选择同一模型，分别勾选「共享模型配置」并保存节点。原先跟随默认模型时，勾选会绑定当前解析出的模型。两边的生成参数仍可不同。</dd>
+            <dt data-guide-terms="沿用所选节点的生成参数 拷贝参数 复制参数">把 A 的参数复制给 B</dt><dd>打开 B 的模型设置，选 A 作为「共享参数来源」，点「沿用所选节点的生成参数」。检查 B 的覆盖项再保存。A 后续的调整不会自动写入 B。</dd>
+            <dt data-guide-terms="保存节点时同步生成参数 批量同步 同步参数">从 A 同步给列出的节点</dt><dd>先处理其他节点的草稿。在 A 核对目标名称和标识，勾选「保存节点时同步生成参数」，再保存节点。本次同步可撤销。各节点的联网、读取链接、安全检查、标题、提示词和输出格式保留各自设置。</dd>
+            <dt data-guide-terms="恢复继承 恢复默认参数 重置参数">清掉本节点的覆盖</dt><dd>点「恢复继承」，检查各项和共享范围，保持同步未勾选，再保存。模型选择、提示词和输出格式会保留。只恢复一项时关掉该行左侧开关即可。</dd>
+          </dl>
+          <h3>遇到不可用的选项</h3>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-terms="参数灰色 按钮点不了 参数冲突 温度 TopP 停止序列">温度、Top P 或停止序列不可调</dt><dd>先读参数旁的原因。换模型后若保留了不支持的覆盖，取消该项或换回兼容模型。直连 DeepSeek 时，调节温度或 Top P 可能同时切换思考模式，保存前请复查。联网、加强安全检查或生成标题时，服务端会接管这三项。</dd>
+            <dt data-guide-terms="联网搜索 读取链接 联网冲突 思考模式 DeepSeek">同时搜索和读取链接</dt><dd>在支持这两项的直连 Flash 模型中关闭思考，分别开启两项，把公开链接放在最后一条用户消息里。模型按需调用。参数提取器指定工具时若需联网，改选「提示词 JSON」。不要提交私密链接，历史复盘请关闭联网。</dd>
+            <dt data-guide-terms="生成会话标题 标题没变 内容安全检查 搜索次数">标题没变或没有搜索结果</dt><dd>在「上次运行」展开模型调用，核对服务返回的标题和调用次数。标题可能为空，原会话名会保留。内容被拦截时先检查输入和失败提示，下游无法使用被拒绝的输出。</dd>
+          </dl>
+          <div class="actions">
+            <button type="button" class="btn primary" data-guide-route="workflow-canvas">打开专业模式当前画布</button>
+            <button type="button" class="btn" data-guide-route="settings" data-guide-panel="models">核对模型档案</button>
+            <a href="#overview/nodes" data-guide-topic="nodes">查找节点说明</a>
+            <a href="#overview/runs" data-guide-topic="runs">查看运行记录</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="node-logic" data-guide-keywords="问题分类器 条件分支 IF ELSE 人工介入 审批 待确认 超时 迭代 循环 子图 变量聚合器" aria-labelledby="guide-node-logic-title" hidden>
@@ -673,7 +707,8 @@
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="workflow-catalog">打开专业模式流程目录</button>
             <button type="button" class="btn" data-guide-route="records" data-guide-panel="forecasts" data-guide-mode="professional">查看专业模式预测归档</button>
-            <a href="#overview/mail" data-guide-topic="mail">核对投递回执</a>
+            <a href="#overview/mail" data-guide-topic="mail">配置邮件与本轮授权</a>
+            <a href="#overview/mail-receipts" data-guide-topic="mail-receipts">核对投递回执</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="node-market" data-guide-keywords="数据库 项目任务库 本机 SQLite 同业营收比较 行业研究 市场涨跌分布 每日市场复盘 可比中位数 缺报" aria-labelledby="guide-node-market-title" hidden>
@@ -808,6 +843,7 @@
             <button type="button" class="btn" data-guide-route="settings" data-guide-panel="settings">打开默认参数</button>
             <button type="button" class="btn" data-guide-route="profile">打开个人资料</button>
             <a href="#overview/roles" data-guide-topic="roles">角色协作与限额</a>
+            <a href="#overview/model-controls" data-guide-topic="model-controls">调整节点模型参数</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="roles" data-guide-keywords="主 Agent 子 Agent 外部 Agent A2A 本轮分工 读取工具 委派 推理强度 预算 超时 预算不足 ROLE_CALL_LIMIT" aria-labelledby="guide-roles-title" hidden>
@@ -827,21 +863,47 @@
             <a href="#overview/tools" data-guide-topic="tools">核对工具权限</a>
           </div>
         </article>
-        <article class="card guide-article" data-guide-chapter="mail" data-guide-keywords="邮箱投递 收件人授权清单 邮件回执 SMTP MCP 邮件工具 本地文件 合成报告 synthetic 部分投递完成 结果未知" aria-labelledby="guide-mail-title" hidden>
+        <article class="card guide-article" data-guide-chapter="mail" data-guide-keywords="邮箱投递 收件人授权清单 SMTP MCP 邮件工具 本地文件 合成报告 synthetic 发件人 授权码 邮箱设置 邮件附件" aria-labelledby="guide-mail-title" hidden>
           <h2 id="guide-mail-title" tabindex="-1">邮件与授权</h2>
-          <p>头像 →「设置 → 邮件与授权」配置谁能收、用什么通道。保存授权不会发信。具体任务是否投递，还要在本轮明确选择。</p>
-          <ol>
-            <li><strong>设置通道。</strong>演练可用「本地文件（模拟）」。真实投递可选 SMTP，填写发件人、主机、端口和加密方式，凭据由服务端配置。用 MCP 时选有邮件用途授权的服务和工具。</li>
-            <li><strong>核对名单。</strong>在「收件人授权清单」每行填一个地址，检查图表内嵌或附件选项。「允许发送带 synthetic 标记的报告」单独控制合成资料投递。核对修改再「保存全部设置」。</li>
-            <li data-guide-terms="发送邮件 邮件发送 邮件投递 邮件报告"><strong>普通分析。</strong>打开「邮箱投递」，按需增删邮箱，选「分析完成后投递」。出现「授权以上邮箱并保存」时，确认确实要扩充授权范围。核对所有地址后再提交本轮分析，追问时重新确认。</li>
-            <li><strong>专业流程。</strong>配置<a href="#overview/node-prediction" data-guide-topic="node-prediction">邮件交付节点</a>和本轮收件人。启用报告复核后，运行所有者从原运行检查正文、图表和地址，再决定批准或仅保留报告。关闭窗口不会代替审批。</li>
-          </ol>
-          <p><strong>读回执。</strong>到「任务记录 → 任务详情」逐地址核对。「模拟投递」只写本地文件。「已提交服务器」表示通道受理，最终送达还需查邮箱。「部分投递完成」先查失败的地址。</p>
-          <p>结果未知时，先按消息 ID 和渠道记录核实，避免重复投递。只有在页面提供确认操作且已经核实结果时再确认。确认只更新回执，不会重发。</p>
+          <p>打开头像菜单里的「设置 → 邮件与授权」。普通模式和专业模式共用投递方式和收件人授权清单。保存设置不会发信，每次运行仍需选择是否投递。</p>
+          <h3>选择投递方式</h3>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-terms="模拟发信 本地文件 离线演练">本地文件（模拟）</dt><dd>适合先走通流程。用演示资料和测试地址，例如 <code>demo@example.invalid</code>。本机工作区的 <code>sent</code> 目录会生成 <code>.eml</code> 文件，外部邮箱收不到。真实投递前请更换示例地址。</dd>
+            <dt data-guide-terms="SMTP SMTP配置 SMTP设置 邮箱设置 发件人 邮箱授权码 SMTP授权码">SMTP 真实发信</dt><dd>填写发件人、SMTP 主机和端口，按邮箱服务要求选 SSL 或 STARTTLS。服务端默认从 <code>SMTP_USER</code> 和 <code>SMTP_PASSWORD</code> 读取账号和发信凭据。邮箱要求授权码时使用专用授权码。更换环境变量后重启控制台，不要把凭据填入对话、流程或代码。</dd>
+            <dt data-guide-terms="MCP邮件工具 邮件服务 send_email">MCP 邮件工具</dt><dd>先在<a href="#overview/mcp" data-guide-topic="mcp">服务与授权</a>核对服务、工具和邮件权限，再填写「MCP 邮件服务」和「MCP 工具名」。图表选择「正文内嵌」。</dd>
+          </dl>
+          <p data-guide-terms="授权收件人 收件人授权清单 白名单 多个收件人 图表附件"><strong>核对收件人和图表。</strong>清单每行一个地址，只加入允许接收报告的人。报告有图表时可选「正文内嵌」或「附件」。用 SMTP 测试时先发给自己，核对内容后再扩大范围。</p>
+          <p data-guide-terms="允许发送带synthetic标记的报告 合成报告 合成数据 Mock演示"><strong>使用示例资料。</strong>报告带 <code>synthetic</code> 标记时，即使本机演练也要核对「允许发送带 synthetic 标记的报告」。只在需要时开启，测试结束后恢复原设置。检查其他待保存的改动，再点「保存全部设置」。</p>
+          <h3>本轮怎样发送</h3>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-terms="发送邮件 邮件发送 邮件投递 邮箱投递 邮件报告 普通模式发邮件 普通模式邮件">普通模式的分析报告</dt><dd>从输入栏「连接器 → 邮件投递」打开「邮箱投递」，勾选「分析完成后投递」。增删收件人，最多 50 个，点「保存投递设置」。若提示未授权，先核实能否扩大清单，再选「授权以上邮箱并保存」。提交本轮分析后才会投递，追问时重新核对。</dd>
+            <dt data-guide-terms="专业模式邮件 专业模式发邮件 本轮授权 报告复核 直接投递">专业模式的预测报告</dt><dd>在<a href="#overview/node-prediction" data-guide-topic="node-prediction">预测分析流程</a>把「报告」接到启用的「邮件交付」。在「报告生成后」选直接投递或等待本人复核。保存流程，在「运行流程」填完资料后勾选本轮授权，每行填一个获准地址。再改输入会清除授权。选择复核时，运行所有者需打开原运行，核对报告、图表和地址后点「确认投递」或「仅保留报告」。</dd>
+            <dt data-guide-terms="研究问答邮件 股票综合研究邮件 发送研究回答">专业模式的股票综合研究</dt><dd>在「确认邮件发送」选「需要发送」，到「填写收件邮箱」填一个已授权地址，再点「发送邮件」。该模板发送本轮问题与研究回答，不附预测图表。只看回答时选「不用发送」。<a href="#overview/node-models" data-guide-topic="node-models">查看流程回答交付的接线</a>。</dd>
+          </dl>
+          <p>单节点调试会跳过发信。要验证投递，请运行完整流程，再到<a href="#overview/mail-receipts" data-guide-topic="mail-receipts">邮件回执与排查</a>逐地址核对。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="settings" data-guide-panel="delivery">打开邮件与授权</button>
-            <a href="#overview/records" data-guide-topic="records">查任务和邮件回执</a>
-            <a href="#overview/mcp" data-guide-topic="mcp">核对 MCP 权限</a>
+            <button type="button" class="btn" data-guide-route="analysis" data-guide-mode="standard">打开普通分析工作台</button>
+            <button type="button" class="btn" data-guide-route="workflow-catalog">打开专业模式流程目录</button>
+          </div>
+        </article>
+        <article class="card guide-article" data-guide-chapter="mail-receipts" data-guide-keywords="邮件回执 未收到邮件 收不到邮件 模拟投递 已提交服务器 部分投递完成 等待重试 结果未知 退信 重复发送 邮件附件" aria-labelledby="guide-mail-receipts-title" hidden>
+          <h2 id="guide-mail-receipts-title" tabindex="-1">邮件回执与排查</h2>
+          <p data-guide-terms="邮件回执 查看回执 发件记录 发送记录">进入发起分析时所用模式的「任务记录」，打开对应任务，在「任务详情 → 邮件回执」查看投递状态。多个地址要逐条核对。专业流程还可在原运行检查邮件交付步骤和复核决定。</p>
+          <dl class="guide-troubleshooting">
+            <dt data-guide-terms="没有回执 未请求通知 未请求邮件 保存后没发">没有投递回执</dt><dd>先核对是否提交了本轮分析并授权发信。检查流程是否走到交付节点、是否等待本人复核，或已跳过。复核超时只保留报告。若页面提示读取失败，点「重新读取详情」。</dd>
+            <dt data-guide-terms="模拟投递 本机模拟成功 eml">模拟投递</dt><dd>只生成本地邮件文件。要让外部邮箱收到，需要在<a href="#overview/mail" data-guide-topic="mail">邮件与授权</a>配置 SMTP 或获准的 MCP 邮件工具，再发起新的授权任务。切换通道不会补发历史模拟邮件。</dd>
+            <dt data-guide-terms="没有收到邮件 没收到邮件 收不到邮件 邮件没收到 未收到邮件 已提交服务器 已提交给邮件服务 退信">已提交服务器，收件箱里找不到</dt><dd>通道已受理，最终送达还需查收件箱。核对地址、时间和主题，展开同主题会话，检查垃圾邮件、隔离区与退信。仍找不到时，请发件方按时间和可见的消息 ID 查通道记录。</dd>
+            <dt data-guide-terms="部分投递完成 各收件人状态不同 多人投递">部分投递完成</dt><dd>例如甲已提交、乙失败，先查乙的地址、授权及错误提示。确认需要重新投递时，只选择明确失败的地址，避免给甲重复发信。</dd>
+            <dt data-guide-terms="等待重试 等待到期 投递失败 登录失败 认证失败">等待重试或投递失败</dt><dd>等待重试时先查重试进度，避免同时新建同一投递。确定失败后核对主机、端口与加密方式、发件账号、服务端凭据及收件授权。合成报告还要检查发送许可。</dd>
+            <dt data-guide-terms="结果未知 结果不确定 发送中断 重复发送">结果未知</dt><dd>连接中断前可能已经发出，系统不会自动重发。先查通道记录并向收件人核实。只有页面提供确认操作且已有明确证据时才确认。确认只更新回执，不会再次发信。</dd>
+            <dt data-guide-terms="没有附件 看不到图表 图片不显示 正文内嵌 PNG">收到邮件却没有图表附件</dt><dd>先打开原报告核对是否有图表，再查图表形式。正文内嵌时检查客户端的图片显示设置。附件模式查看 PNG 文件。研究问答发的是问题与回答。</dd>
+          </dl>
+          <div class="actions">
+            <button type="button" class="btn primary" data-guide-route="records" data-guide-mode="standard">查普通模式邮件回执</button>
+            <button type="button" class="btn" data-guide-route="records" data-guide-mode="professional">查专业模式邮件回执</button>
+            <a href="#overview/mail" data-guide-topic="mail">检查通道与本轮授权</a>
+            <a href="#overview/runs" data-guide-topic="runs">查看专业流程运行记录</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="memory" data-guide-keywords="长期记忆 跨会话召回 压缩阈值 近期轮数 记住报告格式 待保存 查看来源 更正 删除记忆" aria-labelledby="guide-memory-title" hidden>
@@ -909,7 +971,8 @@
             <dt>校验提示变量失效，或分支缺少输入</dt><dd>从<a href="#overview/canvas" data-guide-topic="canvas">校验结果</a>回到原节点，核对变量 ID、类型和可达路径。互斥出口先汇合，必要时为可选字段设置符合类型的默认值。</dd>
             <dt>流程对话没有想要的流程，或定时仍跑旧版</dt><dd>流程对话只列可运行的手动入口。到<a href="#overview/triggers" data-guide-topic="triggers">流程目录和触发设置</a>核对已保存版与启用版。历史任务沿用原快照。</dd>
             <dt>流程停在待确认或超时</dt><dd>由运行所有者打开<a href="#overview/runs" data-guide-topic="runs">原运行记录</a>，检查剩余时间、表单和操作。回放不会恢复已过期的审核。角色调用超时时核对<a href="#overview/roles" data-guide-topic="roles">运行边界</a>。</dd>
-            <dt>部分收件人失败，或投递结果未知</dt><dd>按地址看<a href="#overview/mail" data-guide-topic="mail">邮件回执</a>。先查消息 ID、通道和收件箱，记录已受理的地址，再决定如何处理失败项。</dd>
+            <dt>模型参数无法调节，或其他节点没跟着变</dt><dd>到<a href="#overview/model-controls" data-guide-topic="model-controls">节点模型参数与共享</a>检查能力限制、单项覆盖和同步范围。共享同一档案后，仍需明确选择要同步生成参数。</dd>
+            <dt>部分收件人失败，或投递结果未知</dt><dd>按地址看<a href="#overview/mail-receipts" data-guide-topic="mail-receipts">邮件回执</a>。先查消息 ID、通道和收件箱，记录已受理的地址，再决定如何处理失败项。</dd>
             <dt>刷新后找不到个人资料或长期记忆</dt><dd>核对浏览器、工作区和<a href="#overview/profile" data-guide-topic="profile">本机身份</a>。姓名和头像跨模式共享，<a href="#overview/memory" data-guide-topic="memory">记忆条目</a>按模式显示。关闭长期记忆不会清除历史。</dd>
           </dl>
           <div class="actions">
@@ -2181,6 +2244,7 @@
 
 <script src="/prediction-review.js" defer></script>
 <script src="/workflow-tool-fields.js" defer></script>
+<script src="/workflow-model-controls.js" defer></script>
 <script src="/tool-directory.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/knowledge-import.js" defer></script>

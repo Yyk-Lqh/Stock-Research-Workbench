@@ -21,7 +21,7 @@ from .models import response_usage, valid_workflow_parameter, workflow_model_par
 CONFIG = {"shared_model", "messages", "schema", "separate_reasoning", "stream", "retry", "on_error",
           "vision", "memory_turns"}
 OUTPUTS = {"text": "text", "reasoning_content": "text", "usage": "object"}
-TERMINAL = {"CANCELLED", "TASK_TIMEOUT", "BUDGET_EXHAUSTED", "STEP_LIMIT", "FORBIDDEN", "WORKFLOW_PROFILE_CHANGED"}
+TERMINAL = {"CANCELLED", "TASK_TIMEOUT", "BUDGET_EXHAUSTED", "STEP_LIMIT", "FORBIDDEN", "WORKFLOW_PROFILE_CHANGED", "CONTENT_FILTERED"}
 TEMPLATE_BYTES = 12_000
 
 
@@ -249,13 +249,10 @@ def validate_profile(cfg, profile, settings, key, field):
         error(key, "模型未声明聊天流式能力", "PARAMETER_UNSUPPORTED", field=field or "stream")
     if cfg.get("vision") and not set(caps).intersection({"image_url", "pdf_file"}):
         error(key, "模型未声明图像或 PDF 输入能力", "PARAMETER_UNSUPPORTED", field=field or "vision")
-    for name in cfg.get("parameters", ()):
-        if name not in profile["supported_parameters"]:
-            error(key, f"此模型不支持 {name}", "PARAMETER_UNSUPPORTED", field=field or f"parameters.{name}")
     try:
-        workflow_model_parameters(profile, settings, cfg.get("parameters", {}))
+        workflow_model_parameters(profile, settings, cfg.get("parameters", {}), force_tool=cfg.get("inference") == "tools")
     except ServiceError as exc:
-        error(key, exc.message, exc.code, field=field or "parameters.temperature")
+        error(key, exc.message, exc.code, field=field or getattr(exc, "field", "parameters.temperature"))
 
 
 def message_refs(cfg):

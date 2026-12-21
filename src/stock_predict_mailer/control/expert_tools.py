@@ -212,7 +212,7 @@ async def analyze(engine, profile, request, data, settings, budget, notes, recei
         notes.append("EXPERT_MARKET_SCOPE：行情查询未启用，或本轮标的尚未确认为受支持的沪深代码。")
     if not available:
         return await engine.models.generate(profile["id"], "main", data, settings, budget)
-    if profile["provider"] == "mock" or "tool_calls" not in profile["workflow_capabilities"]:
+    if profile["provider"] == "mock" or "tool_calls" not in profile.get("workflow_capabilities", ()):
         notes.append("EXPERT_TOOL_UNAVAILABLE：当前模型未声明可用的工具调用能力，本轮使用已有资料。")
         mark_skipped(receipts, available.values(), "EXPERT_TOOL_UNAVAILABLE", budget.progress)
         return await engine.models.generate(profile["id"], "main", data, settings, budget)
