@@ -17347,7 +17347,7 @@ window.WorkflowNodeGuide = (() => {
       output: "普通回答可接 `text`，`usage` 用于核对用量。结构化配置可输出声明字段或 `structured` 对象。按面板实际名称绑定，避免同名字段冲突。",
       example: "用户输入 → LLM → 直接回复。System 填「只用给定资料，若不足请说明」，User 插入 `message`，回复模板插入 LLM 的 `text`。输入一段合成说明，核对回复是否保留了限制条件。",
       fix: "空消息先确认插入了变量而非变量名文字。结构不符时检查模型、JSON 根对象、必填字段和类型。模板报错时按提示行号核对变量路径与结束标签。",
-      see: ["knowledge","analysis","answer","settings"]
+      see: ["model-controls","knowledge","analysis","answer","settings"]
     },
     "analysis": {
       terms: "智能体节点 Agent节点 顺序调用 FunctionCalling ReAct 工具轮次 模型参数 DeepSeek 联网搜索 读取链接 内容安全检查 生成会话标题 思考模式 思考强度 频率惩罚 存在惩罚",
@@ -17364,7 +17364,7 @@ window.WorkflowNodeGuide = (() => {
       output: "可将 `text` 传给直接回复，用 `usage` 核对开销。结构化模式按声明字段或实际显示的输出端口取值。工具调用明细以运行记录为准。",
       example: "选顺序调用，只启用一个有权使用的本机示例查询工具，要求「依据工具结果概括，缺资料时列出缺项」。接「输出」查看回答，再到记录核对工具是否真的返回了数据。",
       fix: "工具不可选时重新核对安装、主 Agent 授权和工具契约。轮次耗尽时检查重复查询和任务总限额。预测分析画布请使用主分析说明。",
-      see: ["tool","prediction-analysis","roles","mcp"]
+      see: ["model-controls","tool","prediction-analysis","roles","mcp"]
     },
     "trained_prediction": {
       terms: "训练模型节点 训练版 模型评分 行情快照评分",
@@ -17420,7 +17420,7 @@ window.WorkflowNodeGuide = (() => {
       output: "运行记录可查看状态文本 `value` 和回执 `receipt`。跳过时不应发生正式投递，模拟回执只代表已生成本机记录。",
       example: "在本机模拟通道测试同一模板。第一轮选择跳过，检查没有投递。第二轮确认发送，填写预先授权的测试地址，核对模拟回执和正文。",
       fix: "校验失败时检查两个表单的顺序、发送出口和地址引用。地址未获授权时先核实清单。结果未知时按消息 ID 查回执，避免重复发送。",
-      see: ["human","mail","delivery"]
+      see: ["human","mail","mail-receipts","delivery"]
     },
     "classifier": {
       terms: "问题分类节点 问题分类器节点 关键词匹配 模型分类 分类出口",
@@ -17434,7 +17434,7 @@ window.WorkflowNodeGuide = (() => {
       output: "`selected` 或 `class_id` 表示选中出口，`label` 或 `class_label` 是显示名称，`class_name` 可查看分类说明。模型方式还可检查 `usage`。",
       example: "先设「公告」类，关键词填「公告,年报」，再设「行情」类，填「行情,收盘」。输入「年报披露」应走公告出口，输入「核对来源」应走已连接的默认出口。",
       fix: "走错出口时检查类别顺序和过宽的关键词。模型分类缺说明时补充正反例。未启用默认出口且无命中会失败，修改类别后务必核对下游连线。",
-      see: ["branch","aggregate","llm"]
+      see: ["model-controls","branch","aggregate","llm"]
     },
     "branch": {
       terms: "IFELSE 条件分支节点 条件判断 分支条件 ELIF",
@@ -17533,7 +17533,7 @@ window.WorkflowNodeGuide = (() => {
       example: "声明必填文本 `symbol` 与必填数值 `count`，在直接解析模式输入下方 JSON。输出应是两项独立字段。再把 2 改成带引号的文本核对类型错误。",
       code: "{\"symbol\":\"DEMO.SZ\",\"count\":2}",
       fix: "检查文本是否为完整对象，有无多余的代码围栏。模型返回未声明字段可能导致校验失败。默认值只解决允许的缺项，不能把错误类型直接当成有效数据。",
-      see: ["document","branch","output"]
+      see: ["model-controls","document","branch","output"]
     },
     "list": {
       terms: "列表操作节点 数据筛选 排序 取前N项 首尾记录",
@@ -17712,7 +17712,7 @@ window.WorkflowNodeGuide = (() => {
       output: "分析结果接「结果汇总」「图表」或「报告」。在汇总中核对分工和分歧。降级完成时，先读原因再引用结论。",
       example: "选择「仅上游已校验事实」，在普通文本查询中写「核对 {{request.subject}} 的预测依据，列出资料缺口」。先对照返回引用，再决定是否需要补充知识。",
       fix: "外部主 Agent 与节点单独设置的模型或指令可能不兼容。先检查角色协作设置、工具契约和轮次，确认返回的是有效预测分析结果。",
-      see: ["merge","roles","prediction-knowledge","analysis"]
+      see: ["model-controls","merge","roles","prediction-knowledge","analysis"]
     },
     "review-prediction": {
       terms: "预测子Agent 预测方向 复核预测",
@@ -17804,7 +17804,7 @@ window.WorkflowNodeGuide = (() => {
       output: "交付回执是该路径的终点。授权直接投递时不会再等待复核。单步调试不会发信。",
       example: "在允许合成数据的本地文件模拟环境选「等待本人复核」，填写已授权的测试地址。生成报告后选择「仅保留报告」，检查复核决定和未发送状态。",
       fix: "没有复核时检查节点是否启用、本轮授权及收件清单。结果不确定时先核对回执和服务记录，避免重复投递。变量流程中的回答交付有单独的说明。",
-      see: ["report","mail","variable-delivery"]
+      see: ["report","mail","mail-receipts","variable-delivery"]
     },
     "database": {
       terms: "项目任务库 本机数据库 SQLite 只读查询",
@@ -27392,7 +27392,9 @@ window.ConsoleGuide = (() => {
       for (const {id, title, preview, manual} of matches) {
         const {value, normalized} = preview;
         const exactNode = manual && exactAlias(preview);
-        const start = exactNode ? 0 : Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
+        // Keep the prerequisite at the start of a short answer, even if the match is near the end.
+        const start = exactNode || value.length <= 90 ? 0 :
+          Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
         const link = text(entry, 'a', manual ? title + ' · 节点说明' : title, 'btn tiny');
         link.id = 'guide-match-' + id.replace('/', '-');
