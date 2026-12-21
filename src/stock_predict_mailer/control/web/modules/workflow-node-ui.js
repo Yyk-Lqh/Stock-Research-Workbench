@@ -540,7 +540,11 @@ window.WorkflowNodeUI = (() => {
   function editableRows(host, title, initial, draw, fresh, max, readConfig, caption, open=false, hooks={}) {
     const group=element('fieldset','workflow-config-rows'), list=element('div'), rows=[];
     const trigger=(caption,action)=>{const button=element('button');button.type='button';button.textContent=caption;button.onclick=action;return button;};
-    const indexRows=()=>{if(hooks.index)rows.forEach(({box},i)=>hooks.index(box,i));};
+    const indexRows=()=>rows.forEach(({box,buttons},i)=>{
+      buttons.children[0].disabled=i===0;
+      buttons.children[1].disabled=i===rows.length-1;
+      hooks.index?.(box,i);
+    });
     const add=trigger('添加'+title,()=>{
       const row=append(fresh());row.open=true;
       row.dispatchEvent(new Event('input',{bubbles:true}));
@@ -562,7 +566,8 @@ window.WorkflowNodeUI = (() => {
         list.replaceChildren(...rows.map(item=>item.box));
         indexRows();
         box.dispatchEvent(new Event('input',{bubbles:true}));
-        buttons.children[delta===-1?0:1].focus();
+        const again=buttons.children[delta===-1?0:1];
+        (again.disabled?header:again).focus();
       };
       buttons.append(trigger('上移',()=>move(-1)),trigger('下移',()=>move(1)),trigger('删除',()=>{
         if(hooks.remove && !hooks.remove(value,get(true)))return;
@@ -571,8 +576,9 @@ window.WorkflowNodeUI = (() => {
         list.dispatchEvent(new Event('input',{bubbles:true}));
         ((rows[index] || rows[index-1])?.box.querySelector('summary') || add).focus();
       }));
+      row.buttons=buttons;
       body.append(buttons);rows.push(row);list.append(box);add.disabled=rows.length>=max;
-      hooks.index?.(box,rows.length-1);
+      indexRows();
       return box;
     }
     configRows(initial).forEach(append);
@@ -582,16 +588,25 @@ window.WorkflowNodeUI = (() => {
     const {items, state, inherited, source, manage, retry, externalAgent}=catalog;
     const options={'':externalAgent?'继承主 Agent 服务':'跟随工作区模型'};
     const caption=model=>`${model.name} · ${window.ModelDirectory?.sources[model.provider] || model.provider} / ${model.model}`;
+    const form=host.closest('form');
+    const requirements=()=>{
+      const field=key=>form.querySelector('[data-config-key="'+key+'"]');
+      return {tools:(field('strategy')?.value ?? cfg.strategy)==='function_calling' ||
+          (field('inference')?.value ?? cfg.inference)==='tools',
+        vision:field('vision')?.checked ?? Boolean(field('vision.source')?.value ?? cfg.vision),
+        stream:field('stream')?.checked ?? cfg.stream};
+    };
+    let needs=requirements();
     const modelIssue = model => {
+      if (!model.enabled) return '已停用';
       if (model.directoryReason) return model.directoryReason;
       const caps = model.workflow_capabilities || [];
-      const enabled=key=>host.closest('form').querySelector('[data-config-key="'+key+'"]')?.checked ?? cfg[key];
-      if ((cfg.strategy === 'function_calling' || cfg.inference === 'tools') && !caps.includes('tool_calls')) return '模型缺少 tool_calls 能力';
-      if (enabled('vision') && !caps.some(cap => cap === 'image_url' || cap === 'pdf_file')) return '模型缺少附件处理能力';
-      if (enabled('stream') && !caps.includes('stream')) return '模型缺少流式输出能力';
+      if (needs.tools && !caps.includes('tool_calls')) return '模型缺少 tool_calls 能力';
+      if (needs.vision && !caps.some(cap => cap === 'image_url' || cap === 'pdf_file')) return '模型缺少附件处理能力';
+      if (needs.stream && !caps.includes('stream')) return '模型缺少流式输出能力';
       return null;
     };
-    for(const model of items.filter(item=>item.enabled && !modelIssue(item)))options[model.id]=parameters?model.name:caption(model);
+    for(const model of items.filter(item=>item.enabled && !item.directoryReason))options[model.id]=parameters?model.name:caption(model);
     const binding=cfg.model || cfg.shared_model;
     const saved=items.find(item=>item.id===binding);
     if(binding && !Object.hasOwn(options,binding)) {
@@ -612,45 +627,21 @@ window.WorkflowNodeUI = (() => {
     const controls=parameters?text(parameters.parentElement,'div','','workflow-llm-model-actions'):host;
     const shared=parameters?checkbox(controls,'共享模型配置',Boolean(cfg.shared_model)):null;
     const outputMode=output?text(output,'p','','hint'):null;
-    const manageButton=text(controls,'button','管理模型');manageButton.type='button';manageButton.onclick=manage;
+    const manageButton=text(controls,'button','管理模型');manageButton.type='button';
+    manageButton.onclick=()=>{
+      if(parameters?.parentElement.matches(':popover-open'))parameters.parentElement.hidePopover();
+      manage(select.value || (!externalAgent && inherited));
+    };
     const retryButton=text(host,'button','重新读取模型');retryButton.type='button';retryButton.onclick=retry;
     retryButton.hidden=state!=='failed';
-    const parameterNames={temperature:'温度',max_tokens:'最大标记',max_completion_tokens:'最大标记',
-      top_p:'Top P',
-      enable_thinking:'思考模式',reasoning_effort:'思考强度',enable_search:'联网搜索',
-      frequency_penalty:'频率惩罚',presence_penalty:'存在惩罚',stop:'停止序列'};
-    const fields=parameters?Object.entries(parameterNames).map(([name,label])=>{
-      const row=element('div','workflow-llm-param');parameters.append(row);
-      const saved=cfg.parameters?.[name];
-      const toggle=checkbox(row,label,saved!==undefined);
-      toggle.setAttribute('aria-label','覆盖 · '+label);
-      const choices=['enable_thinking','enable_search'].includes(name)?{true:'开启（true）',false:'关闭（false）'}:
-        name==='reasoning_effort'?Object.fromEntries(['none','minimal','low','medium','high','xhigh','max'].map(v=>[v,v])):null;
-      const boolean=name.startsWith('enable_');
-      const stop=name==='stop', numeric=!choices && !stop;
-      row.classList.toggle('numeric',numeric);row.classList.toggle('multiline',stop);
-      const field=control(row,'',choices?'select':stop?'textarea':'input',stop && Array.isArray(saved)?saved.join('\n'):saved,choices);
-      field.setAttribute('aria-label',label);
-      if(numeric){field.type='number';field.step=name.startsWith('max_')?'1':'any';}
-      const pair=boolean?booleanParameter(row,field):null;
-      let range;
-      if(numeric) {
-        range=element('input');range.type='range';range.step=name.startsWith('max_')?'1':'0.01';
-        range.setAttribute('aria-label',label+'滑块');row.insertBefore(range,field.parentElement);
-        range.oninput=()=>{field.value=range.value;};
-      }
-      if(stop) {
-        field.rows=2;
-        text(row,'small','每行一项。按回车添加，清空该行删除。最多 4 项。','hint');
-      }
-      field.dataset.configKey='parameters.'+name;
-      field.dataset.modelValidation='';
-      field.addEventListener('input',()=>{if(field.value!=='')toggle.checked=true;});
-      toggle.addEventListener('input',()=>{
-        if(toggle.checked && !field.value && !stop)field.value=choices?Object.keys(choices)[0]:(field.min || '0');
+    const panel=parameters?WorkflowModelControls.mount(parameters,output,cfg,catalog,{element,control,checkbox}):null;
+    if(shared) {
+      shared.dataset.configKey='shared_model';
+      shared.addEventListener('input',()=>{
+        if(shared.checked && !select.value)select.value=inherited || '';
       });
-      return {name,row,toggle,field,numeric,range,stop,pair,note:text(row,'small','','hint')};
-    }):[];
+      select.addEventListener('input',()=>{if(!select.value)shared.checked=false;});
+    }
     let alternate;
     if(parameters) {
       const disclosure=parameters.parentElement;
@@ -670,35 +661,34 @@ window.WorkflowNodeUI = (() => {
         event.stopPropagation();select.value=alternate.value;select.dispatchEvent(new Event('input',{bubbles:true}));
       });
       disclosure.prepend(head);
-      button.onclick=()=>{
-        if(disclosure.matches(':popover-open'))return;
-        const panel=host.closest('.desktop-flow-inspector').getBoundingClientRect();
-        disclosure.style.left=Math.max(8,Math.min(innerWidth-356,panel.left-53))+'px';
-        disclosure.style.top=Math.max(8,panel.top-41)+'px';
+      disclosure.onbeforetoggle=event=>{
+        if(event.newState!=='open')return;
+        sync();
+        const rect=host.closest('.desktop-flow-inspector').getBoundingClientRect();
+        disclosure.style.left=Math.max(8,Math.min(innerWidth-356,rect.left-53))+'px';
+        disclosure.style.top=Math.max(8,Math.min(innerHeight-Math.min(545,innerHeight-24)-8,rect.top-41))+'px';
       };
-      disclosure.ontoggle=()=>button.setAttribute('aria-expanded',String(disclosure.matches(':popover-open')));
-      const format=output?.querySelector('[data-config-key=format]');
-      for(const [name,kind] of [['回复格式','format'],['读取链接','bool'],['内容安全检查','text'],['生成会话标题','bool']]) {
-        const row=element('div','workflow-llm-param');
-        const available=kind==='format' && Boolean(format), input=checkbox(row,name,kind==='format' && (!format || format.value==='json'));
-        input.disabled=!available;
-        if(!available)row.title=kind==='format'?'此节点使用固定 JSON 契约':'当前供应商适配器未声明此能力';
-        if(available) {
-          const value=control(row,'','select',format.value,{text:'文本',json:'JSON'});
-          value.setAttribute('aria-label','回复格式');
-          value.addEventListener('input',()=>{format.value=value.value;format.dispatchEvent(new Event('input',{bubbles:true}));});
-          input.addEventListener('input',()=>{format.value=input.checked?'json':'text';format.dispatchEvent(new Event('input',{bubbles:true}));});
-          format.addEventListener('input',()=>{value.value=format.value;input.checked=format.value==='json';});
-        } else {
-          const value=control(row,'','select','',{'':kind==='format'?'JSON':'未设置'});value.disabled=true;value.setAttribute('aria-label',name);
-          if(kind==='bool')booleanParameter(row,value)(false,'false');
-        }
-        const anchor=kind==='format'?fields.find(item=>item.name==='enable_search')?.row:fields.find(item=>item.stop)?.row;
-        parameters.insertBefore(row,anchor || null);
-      }
-      parameters.prepend(text(element('div'),'h4','参数'));
+      disclosure.ontoggle=()=>{
+        const open=disclosure.matches(':popover-open');
+        button.setAttribute('aria-expanded',String(open));
+        if(open)sync();
+      };
     }
+    let lastRequirements;
     const sync=()=>{
+      needs=requirements();
+      const key=JSON.stringify(needs);
+      if(key!==lastRequirements){
+        lastRequirements=key;
+        const byId=new Map(items.map(item=>[item.id,item]));
+        for(const menu of [select,alternate].filter(Boolean))for(const option of menu.options){
+          const model=byId.get(option.value);
+          if(!model)continue;
+          const reason=modelIssue(model);
+          option.disabled=Boolean(reason);
+          option.textContent=reason?reason+' · '+caption(model):parameters?model.name:caption(model);
+        }
+      }
       const service=!select.value && externalAgent;
       const id=select.value || (!service && inherited), profile=items.find(item=>item.id===id);
       const configured=profile && !modelIssue(profile);
@@ -710,7 +700,8 @@ window.WorkflowNodeUI = (() => {
         else if(profile)modelChip(chip,profile.name,profile.model);
       }
       select.disabled=state==='loading' && !binding;
-      if(shared)shared.disabled=!select.value;
+      if(alternate)alternate.disabled=select.disabled;
+      if(shared)shared.parentElement.hidden=!select.value && (!profile?.enabled || Boolean(service));
       status.textContent=state==='loading'?'正在读取模型配置…':state==='failed'?'模型配置读取失败，请重试。':
         service?(service.enabled?'继承主 Agent 服务 · '+service.name:'主 Agent 服务不可用，请选择模型。'):
         id && !profile?`模型已删除 · ${id}。请重新选择。`:
@@ -720,68 +711,21 @@ window.WorkflowNodeUI = (() => {
       status.toggleAttribute('data-problem',state!=='ready' || (service?!service.enabled:!profile?.enabled || !configured));
       if(state==='ready' && id && (!profile?.enabled || !configured))select.setAttribute('aria-invalid','true');
       else select.removeAttribute('aria-invalid');
+      const managed=panel?.sync(profile,{service,issue:status.hasAttribute('data-problem')?status.textContent:'',shared:shared?.checked,
+        source:select.value?'节点指定':source});
       if(outputMode) {
         const usesJson=output.querySelector('[data-config-key="format"]')?.value==='json' || output.querySelector('input[type=checkbox]')?.checked;
         outputMode.hidden=!usesJson || !profile?.enabled;
-        outputMode.textContent=profile?.workflow_capabilities?.includes('json_schema') && output.querySelector('[data-config-key=schema]')?.value.trim()?
+        outputMode.textContent=managed?'由提示词约束 JSON，收到回复后在本地校验。':profile?.workflow_capabilities?.includes('json_schema') && output.querySelector('[data-config-key=schema]')?.value.trim()?
           '供应商原生 Schema，结果仍在本地校验。':profile?.provider!=='mock' && profile?.supported_parameters?.includes('response_format')?
           '模型原生 JSON 对象，声明字段在本地校验。':'提示词约束 JSON，在本地解析并校验声明字段。';
       }
-      for(const {name,row,toggle,field,note,numeric,range,stop,pair} of fields) {
-        const supported=profile?.supported_parameters?.includes(name);
-        const token=name.startsWith('max_');
-        const activeToken=profile?.supported_parameters?.includes('max_completion_tokens') && !profile?.supported_parameters?.includes('max_tokens')?
-          'max_completion_tokens':'max_tokens';
-        row.hidden=token && name!==activeToken && !toggle.checked && !profile?.parameters?.[name];
-        toggle.disabled=!supported && !toggle.checked;
-        field.disabled=!toggle.checked;
-        if(pair)pair(!field.disabled && supported,field.value || String(profile?.parameters?.[name] ?? false));
-        row.title=supported?'':'当前模型不支持此参数';
-        if(numeric) {
-          field.min=token?1:name==='temperature'?(profile?.temperature_min ?? 0):name.endsWith('_penalty')?-2:0;
-          field.max=token?32768:name==='temperature'?(profile?.temperature_max ?? 2):name.endsWith('_penalty')?2:1;
-          const inherited=profile?.parameters?.[name] ?? {temperature:0.7,top_p:1,max_tokens:4096,max_completion_tokens:4096}[name];
-          range.min=field.min;range.max=field.max;range.disabled=!toggle.checked;
-          range.value=field.value || (inherited ?? field.min);
-          const span=Number(range.max)-Number(range.min);
-          range.style.setProperty('--llm-range',span?`${(Number(range.value)-Number(range.min))/span*100}%`:'0%');
-          field.placeholder=String(inherited ?? '');
-        }
-        const lines=stop?field.value.split('\n').filter(Boolean):null;
-        const invalid=toggle.checked && (!supported || !field.value ||
-          numeric && (Number(field.value)<Number(field.min) || Number(field.value)>Number(field.max) || token && !Number.isInteger(Number(field.value))) ||
-          stop && (!lines.length || lines.length>4 || lines.some(value=>value.length>128)));
-        if(invalid)field.setAttribute('aria-invalid','true');
-        else field.removeAttribute('aria-invalid');
-        note.textContent=toggle.checked && !supported?'所选模型未声明此参数。关闭覆盖或重新选择模型。':
-          invalid?(numeric?`允许范围 ${field.min} 至 ${field.max}`:'参数值无效'):'';
-      }
     };
-    host.closest('form').addEventListener('input',sync);
+    form.addEventListener('input',sync);
     sync();
-    return {model:()=>shared?.checked?undefined:select.value || undefined, ...(parameters?{
-      shared_model:()=>shared.checked?select.value || undefined:undefined, parameters:draft=>{
-      const values=Object.fromEntries(fields.filter(({toggle})=>toggle.checked).map(({name,field,numeric,stop})=>{
-        if(!draft && field.getAttribute('aria-invalid')==='true')throw Object.assign(Error('请修正模型参数覆盖。'),{field});
-        const value=field.value;
-        return [name,stop?value.split('\n').filter(Boolean):numeric?(draft?value:Number(value)):
-          name.startsWith('enable_')?value==='true':value];
-      }));
-      return Object.keys(values).length?values:undefined;
-    }}:{})};
-  }
-
-  function booleanParameter(row,field) {
-    field.parentElement.hidden=true;
-    const group=text(row,'div','','workflow-llm-boolean');
-    const choices=[['true','True'],['false','False']].map(([value,label])=>{
-      const button=text(group,'button',label);button.type='button';
-      button.onclick=()=>{field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));};
-      return [value,button];
-    });
-    return (enabled,selected)=>choices.forEach(([value,button])=>{
-      button.disabled=!enabled;button.setAttribute('aria-pressed',String(value===selected));
-    });
+    return {model:()=>shared?.checked?undefined:select.value || undefined, ...(panel?{
+      shared_model:()=>shared.checked?select.value || undefined:undefined, parameters:panel.read,
+    }:{})};
   }
 
   function llmOutputList(output, fields, config={}) {
@@ -950,6 +894,7 @@ window.WorkflowNodeUI = (() => {
     readers.separate_reasoning=()=>reasoning.checked || undefined;
     const stream=checkbox(sections.output,'实时显示流式响应',cfg.stream);
     stream.dataset.configKey='stream';
+    const streamHint=text(sections.output,'small','','hint');
     readers.stream=()=>stream.checked || undefined;
     const vision=switchRow(sections.vision,'',cfg.vision);
     vision.dataset.configKey='vision';
@@ -982,7 +927,11 @@ window.WorkflowNodeUI = (() => {
       stream.setAttribute('aria-invalid',String(!caps.includes('stream') && stream.checked));
       vision.title=visual?'':'需要模型声明 image_url 或 pdf_file';
       stream.title=caps.includes('stream')?'':'需要模型声明 stream';
-      visionHint.hidden=!vision.checked;
+      streamHint.textContent=!caps.includes('stream')?'当前模型未声明流式输出能力。':
+        form.querySelector('.workflow-llm-parameter-body')?.hasAttribute('data-managed') && stream.checked?
+          '启用服务端扩展后，收到完整的安全检查结果才会显示内容。':'';
+      streamHint.hidden=!streamHint.textContent;
+      visionHint.hidden=visual && !vision.checked;
       const formats=[caps.includes('image_url') && 'PNG、JPEG、WebP',caps.includes('pdf_file') && 'PDF'].filter(Boolean);
       visionHint.textContent=visual?'已授权的 '+formats.join(' 或 ')+'，最多 3 个，合计 1.5 MB。其他文档请连接文档提取器。':vision.title;
       for(const input of [source,detail])input.closest('label').hidden=!vision.checked;
@@ -1064,7 +1013,7 @@ window.WorkflowNodeUI = (() => {
     const hint=text(output,'small','命名字段可直接供下游选择。Schema 用于校验结构，完整对象由 structured 返回。','hint');
     named.closest('label').after(hint);
     const advanced=element('details','workflow-llm-advanced');
-    text(advanced,'summary','更多输出选项');advanced.append(stream.closest('label'));output.append(advanced);
+    text(advanced,'summary','更多输出选项');advanced.append(stream.closest('label'),streamHint);output.append(advanced);
     format.closest('label').hidden=true;
     for(const field of [structured,named,format])field.addEventListener('input',invalidate);
     structured.addEventListener('input',()=>{
@@ -1217,10 +1166,7 @@ window.WorkflowNodeUI = (() => {
       picker.dataset.configKey=key;
       return picker;
     };
-    if(prediction) {
-      const allowed=control(sections.allowed,'','select','node',{node:'使用工具列表中已授权的工具'});
-      allowed.disabled=true;allowed.setAttribute('aria-label','允许的工具');
-    } else {
+    if(!prediction) {
       const allowed=connect(sections.allowed,'allowed_tools',refs,cfg.allowed_tools,'list');
       readers.allowed_tools=()=>allowed.value || undefined;
     }
@@ -1229,6 +1175,11 @@ window.WorkflowNodeUI = (() => {
     header.append(title);
     const count=text(header,'small','','hint');
     const add=text(header,'button','＋');add.type='button';add.setAttribute('aria-label','添加工具');
+    if(prediction) {
+      const choose=text(sections.allowed,'button','选择已授权工具');
+      choose.type='button';choose.onclick=()=>add.click();
+      text(sections.allowed,'small','仅使用下方工具列表中已启用的工具。','hint');
+    }
     const list=text(sections.tools,'div','','workflow-agent-tool-list');
     list.dataset.configKey='tools';list.tabIndex=-1;
     const picker=text(sections.tools,'div','','workflow-agent-tool-picker');picker.popover='auto';
@@ -1357,8 +1308,7 @@ window.WorkflowNodeUI = (() => {
     query.dataset.configKey='template';
     readers.template=()=>prediction && !query.value.trim()?undefined:query.value;
     if(prediction) {
-      const files=control(sections.files,'','select','',{'':'当前预测入口无文件变量'});
-      files.disabled=true;files.setAttribute('aria-label','当前轮文件');
+      text(sections.files,'small','预测入口没有文件变量。可在「上下文」选择使用本轮获准知识。','hint');
     } else {
       const file=connect(sections.files,'vision.source',refs.filter(item=>files(item.type)),cfg.vision?.source,['file','file_list']);
       readers.vision=()=>file.value?{source:file.value,detail:cfg.vision?.detail || 'auto'}:undefined;

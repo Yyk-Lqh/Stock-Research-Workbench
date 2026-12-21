@@ -14,6 +14,7 @@ window.DesktopSettings = (() => {
   overview.append(summary); $('settings').prepend(overview);
 
   const form = $('model-form');
+  form.addEventListener('input',()=>{form.dataset.modelDraft='';});
   const remote = form.querySelector('.desktop-model-remote');
   const advanced = form.querySelector('.desktop-model-advanced');
   const modelSearch = $('model-search');
@@ -87,6 +88,7 @@ window.DesktopSettings = (() => {
   }
 
   function openModelEditor(profile, focus) {
+    delete form.dataset.modelDraft;
     advanced.open = false;
     const name = $('model-editor-name');
     name.textContent = profile?.name || '';

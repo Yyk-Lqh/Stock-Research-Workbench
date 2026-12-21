@@ -1981,7 +1981,9 @@ window.DesktopWorkbench = (() => {
       if(parent.isConnected && parent.hasAttribute('popover') && parent.showPopover && !parent.matches(':popover-open'))parent.showPopover();
     }
     field.setAttribute('aria-invalid','true');
-    const label=field.closest('.workflow-transform-editor') || field.closest('label');
+    const note=field.closest('.workflow-llm-param')?.querySelector('.workflow-param-note');
+    if(note && message)note.textContent=message;
+    const label=note?null:field.closest('.workflow-transform-editor') || field.closest('label');
     if(label && message) {
       let error=label.querySelector('.workflow-field-error');
       if(!error)error=text(label,'small','','warn workflow-field-error');
@@ -2043,10 +2045,25 @@ window.DesktopWorkbench = (() => {
     const selectedModel=AnalysisMode.read('model',professional), mainModel=settings?.agents?.main?.model_id;
     return {items:window.ModelDirectory?.workflowItems() || safeProfiles(),state:consoleConfigState,inherited:selectedModel || mainModel || settings?.default_model_id,
       externalAgent:prediction?forecastAgentService():null,
+      sharedNodes:id=>graph.nodes.filter(item=>item.id!==selected && item.data.config?.shared_model===id)
+        .map(item=>({id:item.id,label:item.data.label,config:item.data.config,dirty:nodeDrafts.has(item.id)})),
+      effort:$('task-effort')?.value || settings?.default_reasoning_effort,
+      roleTemperature:settings?.agents?.main?.temperature,globalTemperature:settings?.global_temperature,
       source:selectedModel?'运行入口选择':mainModel?'主角色模型':'工作区默认模型',
       schemaDraft:(model,description)=>modelDraft(model,description,'json'),
       promptDraft:(model,description)=>modelDraft(model,description,'text'),
-      manage:()=>window.ConsoleNavigation.navigate('settings',{panel:'models',focus:true}),
+      manage:id=>{
+        window.ConsoleNavigation.navigate('settings',{panel:'models',focus:true});
+        const profile=safeProfiles().find(item=>item.id===id);
+        if(!profile || !$('model-form')?.checkVisibility() || window.DesktopSettings?.saving('model'))return;
+        if($('model-form').hasAttribute('data-model-draft')){
+          notice('已保留模型表单的未保存修改。保存后可在列表中编辑「'+profile.name+'」。');
+          return;
+        }
+        editModel(profile);
+        $('model-form').querySelector('.desktop-model-advanced').open=true;
+        $('model-supported').focus();
+      },
       retry:()=>refreshConsole().catch(error=>notice(error.message,true))};
   }
   function compactEditor(form,saved) {
@@ -2116,7 +2133,8 @@ window.DesktopWorkbench = (() => {
         data.label=data.label.trim();data.detail=data.detail.trim();
         if(!data.label){feedback.textContent='请填写节点名称。';return;}
         document.activeElement?.blur();
-        commit({...graph,nodes:graph.nodes.map(item=>item.id===node.id?{...item,data}:item)},'节点配置已更新',node.id);
+        const change=WorkflowModelControls.save(form,graph.nodes,{...node,data});
+        commit({nodes:change.nodes},change.message,node.id);
       } catch(error) {showFieldError(form,error.field,error.message);}
     };
   }
@@ -2266,8 +2284,9 @@ window.DesktopWorkbench = (() => {
           if(!confirm(warning.join('\n')))return;
         }
         document.activeElement?.blur();
-        commit({nodes:graph.nodes.map(item=>item.id===node.id?{...item,data}:item),edges:graph.edges.filter(edge=>!affected.includes(edge))},
-          affected.length?`节点已更新，移除 ${affected.length} 条连线`:'节点配置已更新',node.id);
+        const change=WorkflowModelControls.save(form,graph.nodes,updated);
+        commit({nodes:change.nodes,edges:graph.edges.filter(edge=>!affected.includes(edge))},
+          affected.length?`节点已更新，移除 ${affected.length} 条连线`:change.message,node.id);
       } catch (error) {showFieldError(form,error.field,error.message);}
     };
     const result=Object.entries(NodeUI.outputs({...node,data:{...node.data,config:saved?.config||original}},true));
@@ -3069,6 +3088,9 @@ window.DesktopWorkbench = (() => {
       const usage=events.findLast(event=>event.kind==='agent_iteration' && event.action==='final')?.usage ||
         attempts.findLast(event=>event.usage)?.usage;
       nodeSection(host,'模型调用记录').append(terms([
+        ['生成的会话标题',attempts.find(event=>event.generated_title)?.generated_title],
+        ['服务端联网用量',attempts.some(event=>event.server_tool_use)?attempts.filter(event=>event.server_tool_use)
+          .map(({server_tool_use:counts})=>'搜索 '+(counts.tool_search||0)+' 次 · 读页 '+(counts.tool_fetch||0)+' 次 · 图片搜索 '+(counts.tool_image_search||0)+' 次'):null],
         ['实际用量',usage || (usedModel?'供应商未返回':'未调用供应商')],['预算预留（USD）',events.filter(event=>event.kind==='model').reduce((sum,event)=>sum+(event.reserved_usd || 0),0)],
         ['尝试',attempts.map(event=>[event.attempt, event.status, event.code, event.duration_ms==null?'':event.duration_ms+' ms'].filter(Boolean).join(' · '))],
         ['错误处理',modelFailure?[modelFailure.policy,modelFailure.code,modelFailure.reason].join(' · '):null],
