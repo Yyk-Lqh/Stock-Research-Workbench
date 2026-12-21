@@ -28,7 +28,10 @@
     $('load-mock').click();
     const draft = JSON.parse($('task-data').value);
     const slow = subject === 'SLOW.SZ';
-    const cutoff = new Date(Date.now() - (slow ? 1800000 : split ? 1200000 : 600000)).toISOString().slice(0,19) + '+00:00';
+    const mixed = split === 'mixed';
+    const assigned = mixed ? ['prediction'] : ['prediction','risk'];
+    const age = slow ? 30 : mixed ? 24 : split && expert !== 'general' ? 26 : split ? 20 : 10;
+    const cutoff = new Date(Date.now() - age * 60000).toISOString().slice(0,19) + '+00:00';
     draft.prediction = {...draft.prediction, subject, generated_at:cutoff};
     delete draft.context;
     delete draft.chart_data;
@@ -50,18 +53,56 @@
     if (split) {
       $('task-effort').value = 'extreme';
       $('task-complexity').value = 'complex';
-      for (const [index, key] of ['prediction','risk'].entries()) {
+      for (const [index, key] of assigned.entries()) {
         const select = [...$('composer-popover').querySelectorAll('[data-assign-tool]')].find(node => node.dataset.assignTool === ids[index]);
-        assert(select && !select.value && select.options.length === 2 && select.options[1].value === key, 'Wrong eligible roles ' + key);
+        assert(select && !select.value && select.options.length === 2 && select.options[1].value === key, 'Wrong eligible roles ' + expert + ' / ' + key);
+        if (expert !== 'general') assert(select.options[0].text.includes('专家按需'), 'Unassigned expert tool is mislabeled');
         select.value = key;
         select.dispatchEvent(new Event('change',{bubbles:true}));
       }
       await wait(() => $('notice').hidden, 'sample notice cleared');
-      if (!slow) await screenshot('role-assignment');
+      if (!slow && expert === 'general') await screenshot('role-assignment');
+      if (mixed) await screenshot('role-expert-assignment');
+      if (expert !== 'general') {
+        ComposerControls.close();
+        if (mixed) {
+          assert(ComposerControls.selectExpert('general') && ComposerControls.selectExpert(expert), 'Cannot switch experts');
+          $('task-complexity').value = 'simple';
+          assert(ComposerControls.assignmentIssue()?.includes('自动或复杂'), 'Invalid assignment will be submitted');
+          $('task-complexity').value = 'complex';
+          assert(!ComposerControls.assignmentIssue(), 'Complex task incorrectly blocked');
+        }
+        $('composer-expert').click();
+        const preparation = $('composer-popover').querySelector('.expert-preparation');
+        preparation.open = true;
+        const summary = preparation.querySelector('[data-expert-runtime]').textContent;
+        assert(summary.includes(mixed ? '1 项只读上下文工具' : '本轮无可用只读上下文工具') &&
+          summary.includes(assigned.length + ' 项已分给角色'), 'Incorrect expert access scope: ' + summary);
+      }
     }
     ComposerControls.close();
     $('conversation-message').value = question;
     $('conversation-message').dispatchEvent(new Event('input', {bubbles:true}));
+    if (mixed) {
+      $('analysis-check-open').click();
+      await wait(() => $('check-dialog').open && !$('check-again').disabled, 'role preflight');
+      const preflight = $('check-list').textContent;
+      assert(preflight.includes('预测分析补查') && preflight.includes('专家按需查询') &&
+        $('check-summary').dataset.state !== 'blocked', 'Preflight lost roles: ' + preflight);
+      const profile = profiles.find(item => item.id === AnalysisMode.model());
+      const capabilities = profile.workflow_capabilities;
+      try {
+        profile.workflow_capabilities = [];
+        $('check-again').click();
+        await wait(() => !$('check-again').disabled, 'preflight without native tools');
+        const unavailable = $('check-list').textContent;
+        assert(unavailable.includes('预测分析补查') && unavailable.includes('专家无法按需补查') &&
+          !unavailable.includes('专家按需查询'), 'Unavailable tools appeared usable: ' + unavailable);
+      } finally {
+        profile.workflow_capabilities = capabilities;
+      }
+      $('check-close').click();
+    }
     let submitted, accepted;
     const original = window.fetch;
     window.fetch = async (path, options) => {
@@ -95,8 +136,9 @@
       } else if (split) {
         assert(task.metadata.tool_activity.length === 2 && task.metadata.tool_activity.every(item =>
           item.status === 'returned' && item.attempts === 1), 'Role dispatch was repeated or missing');
-        assert(result.facts.length === 4 && new Set(result.facts.map(f => f.id)).size === 4, 'Merged evidence missing or repeated');
-        for (const [index, key] of ['prediction','risk'].entries()) {
+        assert(result.facts.length === 2 * assigned.length && new Set(result.facts.map(f => f.id)).size === result.facts.length, 'Merged evidence missing or repeated');
+        assert(children.length === assigned.length && Object.keys(submitted.role_tools).length === assigned.length, 'Wrong delegation scope');
+        for (const [index, key] of assigned.entries()) {
           const child = children.find(row => row.role === key);
           assert(child.usage.calls === 2 && child.usage.max_calls === 2 + index &&
             child.usage.timeout_seconds === 8 + index, 'Incorrect role usage ' + key);
@@ -105,7 +147,18 @@
           assert(submitted.role_tools[key] === ids[index] && task.metadata.request.role_tools[key] === ids[index] &&
             child.tools.join() === ids[index] && own.status === 'returned' &&
             own.evidence_ids.some(id => child.result.evidence_ids.includes(id)) &&
-            other.evidence_ids.every(id => !child.result.evidence_ids.includes(id)), 'Incorrect role evidence for ' + key);
+            (other.evidence_ids || [other.id]).every(id => !child.result.evidence_ids.includes(id)), 'Incorrect role evidence for ' + key);
+        }
+        if (expert !== 'general') {
+          const refs = result.expert_review?.findings.flatMap(row => row.evidence_ids);
+          // The fixture returns INSUFFICIENT only when the initial decision had no facts.
+          assert(result.status === (mixed ? 'ok' : 'degraded') &&
+            result.limitations.some(item => item.startsWith('AGENT_INSUFFICIENT')) === !mixed &&
+            result.agent_review.entries.every(row => row.status === 'completed') &&
+            result.expert.id === expert && refs?.includes(result.facts[0].id),
+            'Expert did not review the role evidence: ' + JSON.stringify(result.limitations));
+          assert(mixed ? result.expert_tools?.length === 1 && result.expert_tools[0].binding === ids[1] && refs.includes('expert-tool:1')
+            : !result.expert_tools, 'Expert used an assigned tool or omitted its own evidence');
         }
       } else assert(!submitted.role_tools, 'Assignments leaked into another task');
       state.tasks.push({id:task.id, subject, cutoff, expert, chosen:submitted.tools, role_tools:submitted.role_tools, children:split ? children : undefined, receipts:result.tool_receipts,
@@ -267,6 +320,30 @@
 
     await api('memory/experts/research-notes','PUT');
     await ExpertSettings.refresh();
+    config.agents.prediction.timeout_seconds = 8;
+    await api('settings','PUT', config);
+    await refresh();
+    await run(ids, {expert:'research-notes', split:true});
+    const mixed = await run(ids, {expert:'research-notes', split:'mixed', question:'同时补查行情和财务数据'});
+    $('report-open').click();
+    AnalysisInput.open('report');
+    const combined = await wait(() => [...$('report').querySelectorAll('summary')].find(node => node.textContent.includes('本轮选择的工具') &&
+      node.parentElement.textContent.split('已被专家研判引用').length === 3), 'citations for expert and role tools');
+    combined.parentElement.open = true;
+    assert(combined.parentElement.textContent.includes('预测分析补查') && combined.parentElement.textContent.includes('专家补查'),
+      'Tool receipts do not identify both callers');
+    await screenshot('role-expert-report');
+    for (const ref of [mixed.facts[0].id,'expert-tool:1']) {
+      const link = [...$('report').querySelectorAll('[data-expert-evidence]')].find(el => el.dataset.expertEvidence === ref);
+      assert(link, 'Missing source link for ' + ref);
+      link.click();
+      const source = document.activeElement;
+      assert(ref === 'expert-tool:1' ? source.closest('details')?.open && source.textContent.includes('合成数据') :
+        source.dataset.id === ref, 'Did not navigate to the correct source for ' + ref);
+      button(source,'返回专家研判').click();
+      assert(document.activeElement === link, 'Failed to return to finding for ' + ref);
+    }
+    state.checks.push('Expert merged role-only evidence and mixed expert and assigned evidence without duplicate reads');
     const expert = await run([ids[1]], {expert:'research-notes'});
     assert(expert.tool_receipts.length === 1 && expert.tool_receipts[0].binding === ids[1] && expert.tool_receipts[0].status === 'returned' &&
       expert.expert_review?.findings.some(finding => finding.evidence_ids.includes('expert-tool:1')), 'The expert did not cite its selected filing evidence');
