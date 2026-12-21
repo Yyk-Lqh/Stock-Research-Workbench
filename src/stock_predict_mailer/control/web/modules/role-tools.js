@@ -8,12 +8,12 @@ window.RoleTools = (() => {
     return key ? roles[key] + '补查' : '';
   };
   const bounds = [
-    ['max_calls','调用上限（次）',50],
-    ['timeout_seconds','执行时限（秒）',120],
-    ['budget_usd','费用上限（美元）',100]
+    ['max_calls','调用上限 (次)',50],
+    ['timeout_seconds','执行时限 (秒)',120],
+    ['budget_usd','费用上限 (美元)',100]
   ];
   function limits(row, role) {
-    const group = text(row,'div','','grid-2 role-limits');
+    const group = text(row,'div','','role-limits');
     for (const [key, label, max] of bounds) {
       const wrap = text(group,'label','','field');
       text(wrap,'span',label);
@@ -104,6 +104,24 @@ window.RoleTools = (() => {
     const parent = $('role-main-tools');
     if (!parent || parent.dataset.grantsReady) return;
     parent.dataset.grantsReady = 'true';
+    const tools = new Map();
+    for (const service of servers) {
+      for (const name of service.allowed_tools) {
+        tools.set(service.id + ':' + name, {
+          title: service.name + ' · ' + name, read: service.effects[name] === 'read'
+        });
+      }
+    }
+    const names = text(parent.parentElement, 'span', '', 'role-tool-names');
+    names.id = 'role-tool-names';
+    parent.setAttribute('aria-describedby', names.id);
+    function describe() {
+      const labels = csv(parent.value).map(id => tools.get(id)?.title);
+      names.textContent = labels.every(Boolean) ? labels.join('、') : '';
+      parent.title = names.textContent ? names.textContent + ' · 点击编辑工具标识' : parent.placeholder;
+    }
+    parent.addEventListener('input', describe);
+    describe();
     for (const role of children) {
       const field = $('role-' + role + '-tools');
       const remote = $('role-' + role + '-endpoint_id');
@@ -115,23 +133,20 @@ window.RoleTools = (() => {
       field.closest('.role-row').append(group);
       function draw() {
         group.replaceChildren();
-        const choices = new Set(csv(parent.value));
         const selected = new Set(csv(field.value));
         const readable = new Map();
-        for (const service of servers) {
-          for (const name of service.allowed_tools) {
-            const id = service.id + ':' + name;
-            if (choices.has(id) && service.effects[name] === 'read')
-              readable.set(id,service.name + ' · ' + name);
-          }
+        for (const id of csv(parent.value)) {
+          const tool = tools.get(id);
+          if (tool?.read) readable.set(id, tool.title);
         }
-        if (remote.value) text(group,'p','外部 A2A 对端不接收工具授权。请先取消已勾选的工具。','hint');
+        if (remote.value) text(group,'p',selected.size ? '外部 A2A 对端不接收工具授权。请先取消已勾选的工具。' : '外部 A2A 对端不接收本机工具授权。','hint');
         if (!readable.size && !selected.size) {
-          if (!remote.value) text(group,'p','先为主 Agent 配置只读工具，再选择此角色可补查的资料。','hint');
+          if (!remote.value) text(group,'p','请先为主 Agent 配置只读工具。','hint');
           return;
         }
         text(group,'strong','可分配的只读工具');
-        for (const id of new Set([...selected, ...readable.keys()])) {
+        // Keep the same order across roles, with revoked grants still removable at the end.
+        for (const id of new Set([...readable.keys(), ...selected])) {
           const label = text(group,'label','','check');
           const box = document.createElement('input');
           box.type = 'checkbox';
@@ -146,7 +161,7 @@ window.RoleTools = (() => {
             if (remote.value || !readable.has(id)) draw();
           };
           label.append(box);
-          text(label,'span',readable.get(id) || id + ' · 上级授权已移除或不可用');
+          text(label,'span',readable.get(id) || (tools.get(id)?.title || id) + ' · 上级授权已移除或不可用');
         }
       }
       parent.addEventListener('input',draw);

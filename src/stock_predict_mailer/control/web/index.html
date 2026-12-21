@@ -1492,7 +1492,7 @@
           <button type="button" data-panel="models" class="active" aria-current="location" data-summary="管理工作区的模型连接、密钥和能力。" data-keywords="API Key Mock 提供商 服务 价格">模型服务</button>
           <button type="button" data-panel="experts" data-summary="安装普通模式可选的分析专家。" data-keywords="专家 模式 安装 策略 提示词">专家模式</button>
           <button type="button" data-panel="settings" data-config-group="defaults" data-summary="配置默认模型、温度和推理强度。" data-keywords="模型 温度 推理 默认 生成 settings 协作">默认参数</button>
-          <button type="button" data-panel="roles" data-config-group="roles" data-summary="为主 Agent 和其他角色设置模型及参数覆盖。" data-keywords="主 Agent 子 Agent 协作 专家">角色协作</button>
+          <button type="button" data-panel="roles" data-config-group="roles" data-summary="主 Agent 在本机统筹任务。可为每个协作角色单独设置模型、执行位置、限额和只读工具。" data-keywords="主 Agent 子 Agent 协作 专家 分工 工具 限额">角色协作</button>
           <button type="button" data-panel="endpoints" data-config-group="endpoints" data-summary="配置外部 Agent 的连接和费用预留。" data-keywords="A2A 地址 认证 token">外部 Agent</button>
           <button type="button" data-panel="limits" data-config-group="limits" data-summary="设置调用次数、运行时间和费用预算。" data-keywords="预算 超时 次数 上限 运行边界">运行边界</button>
         </div>
@@ -1657,11 +1657,25 @@
           </div>
         </div>
 
-        <div class="setting-group" data-settings-group="roles">
-          <h2>主 Agent 与角色覆盖</h2>
-          <p class="hint">单个角色的费用上限与任务总预算同时生效。留空继承总额，填 0 只允许零费用调用。报告显示预留金额，实际费用请核对服务账单。</p>
-          <p class="hint">模型和限额留空时继承默认设置。角色时限从补查开始，工具、模型、重试和对端轮询共用角色与任务额度，分派工具至少需要两次调用。角色限额不能提高运行边界。</p>
-          <p class="hint">本机角色只能从主 Agent 的只读工具中选择。保存后，在通用分析的「本轮工具」里指定分工才会补查。移除主 Agent 授权会同时撤销对应角色权限。</p>
+        <div class="setting-group role-panel" data-settings-group="roles">
+          <details class="role-guide">
+            <summary>
+              <span>默认模型 <strong id="role-default-model"></strong></span>
+              <span>任务上限 <strong id="role-task-limits"></strong></span>
+              <span class="role-guide-toggle">分工与限额说明</span>
+            </summary>
+            <div>
+              <p><strong>继承设置</strong>模型留空时使用默认模型。角色限额留空时继承运行边界，单独设置只能收紧限制。角色时限从补查开始计算。</p>
+              <p><strong>共享预算</strong>工具、模型、重试和对端轮询共用角色与任务额度。分派工具至少需要两次调用。费用上限填 0 只允许零费用调用。报告显示预留金额，实际费用以服务账单为准。</p>
+              <p><strong>工具分工</strong>点按「读取工具」可编辑标识，多个标识用英文逗号分隔。本机角色只能选择主 Agent 授权的只读工具，移除上级授权会一同撤销角色权限。保存后，在普通模式的「本轮工具」中指定分工。选用专家时，专家只按需调用未分派的工具。</p>
+            </div>
+          </details>
+          <template id="role-icons">
+            <svg data-icon="main" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><path d="M12 8v4M5 16v-4h14v4M12 12v4"/><circle cx="5" cy="18" r="2"/><circle cx="12" cy="18" r="2"/><circle cx="19" cy="18" r="2"/></svg>
+            <svg data-icon="prediction" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v16h18M6 15l5-5 3 3 6-7m-5 0h5v5"/></svg>
+            <svg data-icon="risk" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM12 7v5m0 4v.1"/></svg>
+            <svg data-icon="advice" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17c0-3-4-3-4-8a7 7 0 0 1 14 0c0 5-4 5-4 8zM10 21h4M12 17v-6m-2-1 2 2 2-2"/></svg>
+          </template>
           <div id="role-settings"></div>
         </div>
 

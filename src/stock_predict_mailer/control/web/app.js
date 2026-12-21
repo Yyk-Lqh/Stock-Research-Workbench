@@ -715,7 +715,6 @@ async function refresh() {
   renderSettings();
   window.ConsoleGuide?.render();
   if ($('workspace-health')) $('workspace-health').textContent = profiles.some(p=>p.id===settings.default_model_id&&p.enabled) ? '分析模型已配置' : '尚无可用默认模型';
-  window.DesktopSettings?.refresh();
 }
 globalThis.refreshConsole = refresh;
 
@@ -881,12 +880,15 @@ function renderSettings() {
   const container = $('role-settings');
   container.replaceChildren();
   for (const [role, title] of Object.entries(roles)) {
-    const row = document.createElement('div');
-    row.className = 'role-row';
-    text(row, 'h3', title);
-    const grid = document.createElement('div');
-    grid.className = 'grid-4';
-    row.append(grid);
+    const row = text(container, 'section', '', 'role-row');
+    row.dataset.role = role;
+    const head = text(row, 'header', '', 'role-heading');
+    head.append($('role-icons').content.querySelector(`[data-icon="${role}"]`).cloneNode(true));
+    const heading = text(head, 'h3', title);
+    heading.id = `role-${role}-title`;
+    row.setAttribute('aria-labelledby', heading.id);
+    text(head, 'p', '', 'desktop-role-effective');
+    const grid = text(row, 'div', '', 'role-fields');
     for (const [field, label, items] of [['model_id', '使用模型', profiles], ['endpoint_id', 'A2A 对端', endpoints]]) {
       const wrap = document.createElement('label');
       wrap.className = 'field';
@@ -894,7 +896,7 @@ function renderSettings() {
       const select = document.createElement('select');
       select.id = `role-${role}-${field}`;
       options(select, items, settings.agents[role][field], field === 'model_id' ? '继承默认模型' : '本机运行');
-      if (role === 'main' && field === 'endpoint_id') select.disabled = true;
+      if (role === 'main' && field === 'endpoint_id') wrap.hidden = select.disabled = true;
       wrap.append(select);
       grid.append(wrap);
     }
@@ -910,17 +912,20 @@ function renderSettings() {
     grid.append(tempWrap);
 
     const toolWrap = document.createElement('label');
-    toolWrap.className = 'field';
-    text(toolWrap, 'span', '读取工具');
+    toolWrap.className = 'field role-tools-field';
+    const toolLabel = text(toolWrap, 'span', '读取工具');
     const ti = document.createElement('input');
     ti.id = `role-${role}-tools`;
+    if (role === 'main') {
+      toolLabel.id = 'role-tool-label';
+      ti.setAttribute('aria-labelledby', toolLabel.id);
+    }
     ti.value = settings.agents[role].tools.join(',');
     ti.disabled = role !== 'main';
-    ti.placeholder = servers[0] ? `${servers[0].id}:get_context` : '先添加 MCP 服务';
+    ti.placeholder = servers.length ? '服务 ID:工具名，多个用英文逗号分隔' : '先添加 MCP 服务';
     toolWrap.append(ti);
     grid.append(toolWrap);
     if (role !== 'main') window.RoleTools?.limits(row, role);
-    container.append(row);
 
     const update = () => {
       const m = profiles.find(p => p.id === (row.querySelector('select').value || settings.default_model_id));
@@ -964,6 +969,7 @@ function renderSettings() {
   restoreSettingsEdits();
   window.RoleTools?.setup();
   renderAllowlist();
+  window.DesktopSettings?.refresh();
 }
 $('endpoint-save').onclick = async () => {
   try {
@@ -1059,7 +1065,7 @@ $('settings-form').onsubmit = async event => {
     ++configRead; settings = saved;
     for(const [id,original]of draft)if(settingsEdits.get(id)===original)settingsEdits.delete(id);
     if(!settingsEdits.size)clearSettingsEdits();
-    renderSettings();renderModels();window.DesktopSettings?.refresh();window.ConsoleGuide?.render();
+    renderSettings();renderModels();window.ConsoleGuide?.render();
     window.DesktopSettings?.settingsSaved('已保存，页面显示服务端生效配置。');
     await refresh().catch(error=>window.DesktopSettings?.settingsSaved('设置已保存。重新读取失败 · '+error.message,true));
     notice('设置已保存。');

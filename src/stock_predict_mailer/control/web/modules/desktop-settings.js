@@ -204,6 +204,8 @@ window.DesktopSettings = (() => {
   for(const [type,ids]of mailFields)for(const id of ids)label(id).dataset.desktopConditional=type;
   function edited(event){
     event.target.removeAttribute('aria-invalid');
+    if (event.target.closest('.role-row') && !$('settings-receipt').classList.contains('error-text'))
+      $('settings-receipt').textContent = '';
     event.target.closest('label')?.querySelector('.settings-field-error')?.remove();preview();
   }
   $('settings-form').addEventListener('input',edited); $('settings-form').addEventListener('change',edited);
@@ -221,18 +223,29 @@ window.DesktopSettings = (() => {
   function preview() {
     if(!settings)return;
     status('desktop-settings-edits',settingsDirty?`未保存修改 · ${settingsEdits.size} 项字段`:'当前协作设置已保存。');
+    draft.toggleAttribute('data-shared-edits', [...settingsEdits.keys()].some(id => !id.startsWith('role-')));
     const defaultId=$('default-model').value, model=profiles.find(p=>p.id===defaultId);
     $('desktop-settings-draft-values').textContent=`默认模型：${model?.name||'未选择'}；最多 ${$('limit-max_calls').value} 次调用 / ${$('limit-timeout_seconds').value} 秒 / $${$('limit-budget_usd').value} 费用预算；邮件：${{file:'本地文件模拟',smtp:'SMTP',mcp:'MCP 工具'}[$('mail-transport').value]}。`;
+    const limit = key => $('limit-' + key).value || '—';
+    const seconds = Math.min(limit('timeout_seconds'), limit('child_timeout_seconds'));
+    $('role-default-model').textContent = model ? model.name + (!model.enabled ? '（已停用）' : model.provider==='mock' ? '（离线模拟）' : '') : '未选择';
+    $('role-task-limits').textContent = `${limit('max_calls')} 次调用 · ${limit('timeout_seconds')} 秒 · $${limit('budget_usd')}`;
     for(const row of $('role-settings').querySelectorAll('.role-row')) {
-      row.querySelector('.desktop-role-effective')?.remove();
-      const select=row.querySelector('select'), role=select.id.replace(/^role-/,'').replace(/-model_id$/,'');
+      const role=row.dataset.role, select=$(`role-${role}-model_id`);
       const chosen=profiles.find(p=>p.id===(select.value||defaultId)), temp=$(`role-${role}-temperature`), endpoint=$(`role-${role}-endpoint_id`);
       temp.disabled=Boolean(chosen&&!chosen.supported_parameters.includes('temperature'));
+      temp.placeholder=temp.disabled?'不支持':'继承';
       temp.title=temp.disabled?'当前表单所选模型不支持温度；保存时不提交角色温度覆盖。':'留空继承模型或全局温度';
       if(chosen){temp.min=chosen.temperature_min;temp.max=chosen.temperature_max;}
       const temperature=chosen&&!chosen.supported_parameters.includes('temperature')?'模型不支持温度':temp.value!==''?'角色温度 '+temp.value:chosen?.parameters.temperature!=null?'模型温度 '+chosen.parameters.temperature:'全局温度 '+$('global-temperature').value;
       const remote=endpoints.find(item=>item.id===endpoint.value);
-      row.append(make('p',`${select.value?'角色指定':'继承默认'} · ${chosen?.name||'未选择模型'}${chosen&&!chosen.enabled?'（已停用）':''} · ${temperature} · ${remote?remote.name+(remote.enabled?'':'（已停用）'):'本机运行'}`,'hint desktop-role-effective'));
+      row.querySelector('.desktop-role-effective').textContent = `${remote?remote.name+(remote.enabled?'':'（已停用）'):'本机运行'} · ${chosen?.name||'未选择模型'}${chosen&&!chosen.enabled?'（已停用）':''} · ${temperature}`;
+      if(role!=='main') {
+        for(const key of ['max_calls','timeout_seconds','budget_usd']) {
+          const inherited = key==='timeout_seconds' ? seconds || '—' : limit(key);
+          $(`role-${role}-${key}`).placeholder = '继承 ' + inherited;
+        }
+      }
     }
     for(const[type,ids]of mailFields)for(const id of ids) {
       const inactive=$('mail-transport').value!==type;

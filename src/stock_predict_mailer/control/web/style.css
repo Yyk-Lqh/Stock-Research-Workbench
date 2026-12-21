@@ -596,9 +596,6 @@ pre {
 .setting-group:last-child { border-bottom: 0; }
 .setting-group > h2 { font-size: 13px; margin-bottom: 5px; }
 .setting-group > .hint { margin-bottom: 18px; }
-.role-row { padding: 15px 0; border-top: 1px solid var(--rule); }
-.role-row h3 { font-size: 12px; margin-bottom: 10px; color: var(--ink-2); }
-.role-row .grid-4 > label { min-width: 0; }
 .record-list { min-width: 0; }
 .dirty-flag { font-size: 11px; color: var(--warn); background: var(--warn-soft); border-radius: 3px; padding: 2px 8px; }
 /* 清单复述：跟着输入实时变，用左侧细线代替彩色卡片 */
@@ -1797,7 +1794,6 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
   .desktop-settings-draft { padding: 16px 0 22px; border-bottom: 1px solid var(--rule-strong) !important; margin-bottom: 18px; }
   .desktop-settings-draft h3 { font-size: 14px; margin-bottom: 7px; }
   #desktop-settings-draft-values { font-size: 12px; color: var(--ink-2); line-height: 1.8; margin-top: 12px; }
-  .desktop-role-effective { margin-top: 12px; color: var(--ink-2); }
   #settings-form > .submit-bar { position: sticky; bottom: 12px; z-index: 4; background: var(--surface-2); padding: 16px; border-radius: 6px; }
   .desktop-permission-editor { margin: 24px 0; padding-top: 18px; border-top: 1px solid var(--rule-strong) !important; }
   .desktop-permission-editor h3 { font-size: 15px; margin-bottom: 8px; }
