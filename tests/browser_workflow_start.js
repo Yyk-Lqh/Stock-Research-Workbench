@@ -169,10 +169,20 @@
       if(ui('feedback').classList.contains('warn')&&ui('feedback').textContent)throw Error(ui('feedback').textContent);
       return latest()?.textContent.includes('财报 {}')&&latest()?.textContent.includes('Reviewed synthetic reference.');
     },'Chat outputs missing');
+    // Output events can arrive before the final task status exposes the replay action.
+    await wait(()=>latest() && button(latest(),'在画布查看本次运行'),'Completed run has no canvas action');
     assert(!latest().querySelector('details[data-step="'+quote.id+'"]'),'Inactive path appeared in the chat timeline');
     await stage('timeline');
     press(latest(),'在画布查看本次运行');
     await wait(()=>card(out.id)?.dataset.status==='completed','Saved run could not open from chat');
+    card(start.id).click();
+    const help=$('desktop-node-help');
+    await wait(()=>help.checkVisibility() && help.hash==='#overview/triggers/input','Run did not retain the user input manual');
+    help.click();
+    await wait(()=>document.activeElement===$('guide-node-input-title'),'Input help did not open from a completed run');
+    history.back();
+    await wait(()=>document.activeElement===help && $('desktop-node-runtime').dataset.node===start.id &&
+      card(out.id)?.dataset.status==='completed' && $('workflow-node-config-tab').disabled,'Input help lost the read-only run');
     ui('nav').click();await DesktopWorkbench.setMode('hall');
     await wait(()=>$('conversation-message').value==='普通模式独立草稿','Mode switch erased standard draft');
     sessionStorage.setItem('workflow-start-qa-flow',flowName);

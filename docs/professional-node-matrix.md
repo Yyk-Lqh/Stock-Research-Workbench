@@ -1,5 +1,21 @@
 # 专业工作流节点能力与验收矩阵
 
+## 从节点能力查操作说明
+
+控制台的[节点使用手册](console-workbench.md#在画布和节点手册间切换)有 44 个说明页，执行类型仍为 32 种。入口方式、同名类型在另一流程的用法、系统复核和旧卡说明单独列页。每个节点可从所属章节打开，或从画布按当前配置直接定位。
+
+| 章节 | 手册页面标识 |
+| --- | --- |
+| `triggers` | `input`、`schedule`、`webhook`、`integration` |
+| `node-models` | `knowledge`、`knowledge-retrieval-v2`、`llm`、`analysis`、`trained_prediction`、`answer`、`output`、`variable-delivery` |
+| `node-logic` | `classifier`、`branch`、`aggregate`、`human`、`iteration`、`loop` |
+| `node-data` | `document`、`extract`、`list`、`assign`、`template`、`code`、`http`、`tool` |
+| `node-prediction` | `prediction-input`、`validation`、`forecast`、`prediction-knowledge`、`retrieval`、`prediction-tool`、`prediction-analysis`、`review-prediction`、`review-risk`、`review-advice`、`merge`、`chart`、`report`、`delivery` |
+| `node-market` | `database`、`industry`、`market_breadth` |
+| `runs` | `legacy` |
+
+将章节和页面标识接到 `#overview/` 后，例如 `#overview/node-logic/branch`。这里的标识用于页面定位，流程定义仍使用执行目录中的类型。
+
 ## 本轮结论与复测索引 · 2026-12-20
 
 按可执行类型互斥统计。N01–32 都有针对节点或其使用链的实质改动与验证，逐行见下方“正反例和验收账”。以下数字只针对本地契约，不将官方云服务、新的外部连接器、真实发送或实盘表现算入完成项。执行类型不因切换入口、提示词、工具或另一个流程而增加。

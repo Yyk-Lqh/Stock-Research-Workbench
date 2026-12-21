@@ -115,7 +115,14 @@
     try{groups()[1].querySelector('.workflow-branch-remove-group').click();}
     finally{window.confirm=originalConfirm;}
     assert(asked && graph().edges.some(edge=>edge.source===branch.id && edge.output===elif),'Connected ELIF was removed without confirmation');
-    assert($('desktop-node-llm-actions').querySelector('a').pathname.endsWith('/ifelse'),'Condition documentation link is wrong');
+    const help=$('desktop-node-help');
+    assert(help.getAttribute('href')==='#overview/node-logic/branch' && !help.target,'条件分支未链接到站内指引');
+    help.click();
+    await wait(()=>location.hash===help.hash&&$('guide-node-branch-title')===document.activeElement,'条件分支说明未定位');
+    history.back();
+    await wait(()=>location.hash==='#workflow-canvas'&&document.activeElement===help,'返回画布未恢复说明入口');
+    assert(groups().length===2&&groups()[1].querySelector('.workflow-branch-conditions > label > select').value==='or',
+      '查看说明后丢失分支条件');
     await stage('configured');
     $('desktop-node-test').click();
     const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug dialog missing');

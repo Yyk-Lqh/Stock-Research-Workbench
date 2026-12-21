@@ -144,6 +144,21 @@
       return from.left >= 0 && to.right <= innerWidth;
     }, 'Initial canvas does not fit both ends of the graph');
     await stage('canvas');
+    for (const id of ['review','mail_confirm','mail_recipient','mail']) {
+      document.querySelector(`[data-workflow-node="${id}"]`).click();
+      const help = $('desktop-node-help');
+      const path = id === 'review' ? 'node-logic/human' : 'node-models/variable-delivery';
+      await wait(() => help.checkVisibility() && help.hash === '#overview/' + path, 'Wrong form guide for ' + id);
+    }
+    $('desktop-node-help').click();
+    const instructions = await wait(() => document.querySelector('[data-guide-manual="variable-delivery"]:not([hidden])'),
+      'Research delivery instructions missing');
+    for (const term of ['股票综合研究','确认邮件发送','填写收件邮箱','发送研究邮件','mail_recipient.recipient']) {
+      if (!instructions.textContent.includes(term)) throw Error('Delivery instructions missing ' + term);
+    }
+    instructions.querySelector('[data-guide-canvas]').click();
+    await wait(() => $('desktop-workflow-inspector').dataset.node === 'mail' &&
+      document.activeElement === $('desktop-node-help'), 'Research delivery node was lost');
     window.checkResearchCanvasNarrow = async () => {
       const runButton = await wait(() => action($('desktop-focus'), '运行流程'), 'Run action missing on narrow canvas');
       const toolbar = runButton.getBoundingClientRect();

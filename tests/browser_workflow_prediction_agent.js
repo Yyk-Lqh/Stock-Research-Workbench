@@ -68,7 +68,14 @@
     assert(field('max_iterations').disabled && field('max_iterations').value==='1','Forecast fixed strategy showed unused iterations');
     assert(config().textContent.includes('预测分析结果') && config().querySelector('[aria-label="当前轮文件"]').disabled,
       'Forecast output or attachment contract was misrepresented');
-    assert($('desktop-node-llm-actions').querySelector('a').pathname.endsWith('/agent'),'Agent documentation link missing');
+    const help=$('desktop-node-help');
+    assert(help.getAttribute('href')==='#overview/node-prediction/prediction-analysis' && !help.target,'预测 Agent 未链接到站内主分析说明');
+    help.click();
+    const guide=await wait(()=>document.querySelector('[data-guide-manual="prediction-analysis"]:not([hidden])'),'预测流程说明未打开');
+    assert(guide.textContent.includes('主分析')&&guide.textContent.includes('复核'),'没有区分预测主分析与通用 Agent');
+    guide.querySelector('[data-guide-canvas]').click();
+    await wait(()=>location.hash==='#workflow-canvas' && document.activeElement===help,'返回画布丢失焦点');
+    assert(field('instruction').value==='复核本轮预测与证据','查看说明修改了原 Agent 指令');
     if(!$('workflow-node-library').hidden)$('workflow-library-toggle').click();
     $('desktop-focus').querySelector('[data-viewport-action=fit]').click();
     await stage('dark');

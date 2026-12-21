@@ -173,6 +173,7 @@ window.ConsoleNavigation = (() => {
         (value !== 'overview' || activePanel !== history.state?.panel || nextMode && nextMode !== AnalysisMode.active())) {
       window.ConsoleGuide.saveReadingContext();
     }
+    const fromNodeGuide = route === 'overview' && window.ConsoleGuide.readingNode();
     const shouldFocus = focus || drawerOpen();
     applying = true;
     try {
@@ -189,6 +190,8 @@ window.ConsoleNavigation = (() => {
       if (value === 'personalization') showPersonalPanel(activePanel);
       window.WorkflowChat?.syncView();
       if (shouldFocus) focusPage(value);
+      if (value === 'workflow-canvas' && fromNodeGuide && $('desktop-node-help')?.getClientRects().length)
+        $('desktop-node-help').focus({preventScroll: true});
       if (source) {
         const [, scope, library, id] = source, destination = routeHash;
         window.KnowledgeUI?.openLinkedDocument({scope, library, id}, () => routeHash === destination && location.hash === destination);
@@ -211,7 +214,7 @@ window.ConsoleNavigation = (() => {
     const hash = location.hash.slice(1);
     const alias = {mcp: 'tools', models: 'settings', collab: 'settings', appearance: 'personalization'};
     const personal = /^personalization(?:\/([^/]+))?$/.exec(hash);
-    const guide = /^overview(?:\/([^/]+))?$/.exec(hash);
+    const guide = /^overview(?:\/([^/]+(?:\/[^/]+)?))?$/.exec(hash);
     const section = hash.startsWith('settings/') && hash.slice('settings/'.length);
     const [base] = hash.split('/');
     const suffix = hash.slice(base.length + 1);

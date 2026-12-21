@@ -71,7 +71,31 @@
     };
     await ConsoleGuide.load();
     assert($('guide-readiness').textContent.includes('缺少 API 密钥'), 'Incomplete model was presented as ready');
+    const local = {id:selected, name:'验收本机模型', enabled:true, provider:'ollama', has_secret:false};
+    window.fetch = (url, options) => {
+      if (url === '/api/settings') return Promise.resolve(Response.json({default_model_id:selected}));
+      if (url === '/api/models') return Promise.resolve(Response.json([local]));
+      return originalFetch(url, options);
+    };
+    await ConsoleGuide.load();
+    assert($('guide-readiness').textContent.includes('测试本机模型') && !$('guide-readiness').textContent.includes('密钥'),
+      'Local models require an analysis diagnostic, not a remote key');
+    local.enabled = false;
+    await ConsoleGuide.load();
+    assert($('guide-readiness').textContent.includes('已停用'), 'Disabled model diagnostic missing');
+    const inherited = AnalysisMode.read('model', 'standard');
+    AnalysisMode.write('model', null, 'standard');
+    window.fetch = (url, options) => url === '/api/settings' ? Promise.resolve(Response.json({
+      ...originalSettings, agents:{main:{endpoint_id:'remote-main'}}
+    })) : originalFetch(url, options);
+    await ConsoleGuide.load();
+    assert($('guide-readiness').textContent.includes('外部主 Agent'), 'Inherited remote agent was ignored');
+    click($('guide-model'), 'Remote agent settings');
+    await wait(() => location.hash === '#settings/roles', 'Remote agent assignment destination');
+    AnalysisMode.write('model', inherited ?? null, 'standard');
     window.fetch = originalFetch;
+    history.back();
+    await wait(() => location.hash === '#overview', 'Return from role settings');
     const previousModel = AnalysisMode.read('model', 'standard');
     AnalysisMode.write('model', 'deleted-guide-model', 'standard');
     window.fetch = (url, options) => url === '/api/models' ? Promise.resolve(Response.json([

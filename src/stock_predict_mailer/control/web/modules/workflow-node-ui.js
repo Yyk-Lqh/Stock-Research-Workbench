@@ -3899,6 +3899,7 @@ window.WorkflowNodeUI = (() => {
     let entry;
     if(kind==='input') {
       const mode=control(host,'入口方式','select',entryKind(cfg),entryNames);
+      mode.dataset.workflowEntry='';
       entry=mode;
       const timing=element('div');
       const current={...scheduleDefaults(),...cfg.schedule};

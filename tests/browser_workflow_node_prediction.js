@@ -114,8 +114,22 @@
     ];
     for(const [key,kind,terms] of groups){
       card(key).click();$('workflow-node-runtime-tab').click();
-      const section=await wait(()=>panel().dataset.node===key && one('[data-prediction-receipt="'+kind+'"]',panel()),'缺少专属回执 '+key);
-      if(kind==='review')check($('desktop-node-type').textContent===terms[0],key+' 详情副标题对应本次角色');
+      const receipt=()=>panel().dataset.node===key && one('[data-prediction-receipt="'+kind+'"]',panel());
+      let section=await wait(receipt,'缺少专属回执 '+key);
+      if(kind==='review'){
+        check($('desktop-node-type').textContent===terms[0],key+' 详情副标题对应本次角色');
+        const help=$('desktop-node-help'), manual=key.replace('child-','review-');
+        check(help.checkVisibility() && help.hash==='#overview/node-prediction/'+manual && !help.target,key+' 对应站内复核说明');
+        help.click();
+        const title=await wait(()=>$('guide-node-'+manual+'-title')?.checkVisibility() && $('guide-node-'+manual+'-title'),
+          '复核指引不可见 '+key);
+        check(title.textContent===terms[0],key+' 打开正确角色');
+        title.closest('article').querySelector('[data-guide-canvas]').click();
+        // The inspector rebuilds its receipt when the canvas becomes visible again.
+        section=await wait(()=>running() && document.activeElement===help && receipt()?.checkVisibility() && receipt(),
+          '未返回复核快照 '+key);
+        check($('desktop-node-test').hidden && $('workflow-node-config-tab').disabled,key+' 保持只读');
+      }
       const visible=section.cloneNode(true);one('[data-prediction-raw]',visible)?.remove();
       for(const term of terms)check(visible.textContent.includes(term),key+' 展示 '+term);
       check(!section.textContent.includes('@example.invalid')&&!section.textContent.includes('report_path'),key+' 不泄露地址或报告路径');

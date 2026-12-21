@@ -3,21 +3,46 @@ window.ConsoleGuide = (() => {
   const root = document.querySelector?.('[data-view-pane="overview"]');
   const chapters = new Map(Array.from(root?.querySelectorAll('[data-guide-chapter]') || [],
     chapter => [chapter.dataset.guideChapter, chapter]));
+  const contents = root?.querySelector('.guide-index');
+  const topics = Array.from(contents?.querySelectorAll('[data-guide-topic]') || []);
+  const manuals = root ? WorkflowNodeGuide.install(chapters) : [];
+  const destinations = new WeakMap();
   const positions = new Map();
   const guideVisible = () => document.body.dataset.view === 'overview';
   const normal = () => window.DesktopWorkbench.setMode('hall');
   const route = (view, panel, analysisMode) =>
     window.ConsoleNavigation.navigate(view, {panel, analysisMode, focus: true});
-  const resolve = id => chapters.has(id) ? id : 'start';
+  const resolve = id => {
+    if (chapters.has(id)) return id;
+    const parent = id?.split('/')[0];
+    return chapters.has(parent) ? parent : 'start';
+  };
   let active = 'start', visit = 0, scope, controller, retrying = false;
   let returningFocus;
   let configuration = {}, recent = {};
   const chosenModel = () => AnalysisMode.read('model', 'standard');
+  const externalMain = () => !chosenModel() && configuration.data?.settings?.agents?.main?.endpoint_id;
   const model = () => {
     const defaults = configuration.data?.settings;
     const id = chosenModel() || defaults?.agents?.main?.model_id || defaults?.default_model_id;
     return configuration.data?.models.find(profile => profile.id === id);
   };
+  function modelMessage(selected) {
+    if (externalMain()) return '沿用外部主 Agent。请在「角色协作」核对分派。使用专家时需另选本机管理的分析模型。';
+    if (!selected) return chosenModel()
+      ? '本轮所选模型已删除。打开普通工作台选择其他模型，或使用工作区配置。'
+      : '尚未选择普通模式的模型。可配置默认模型或使用离线示例。';
+    const {name, provider} = selected;
+    if (!selected.enabled) return name + ' 已停用。打开普通工作台选择其他模型，或使用工作区配置。';
+    if (provider === 'mock') return 'Mock 离线示例 · ' + name + '。可用合成资料验证流程。';
+    if (provider === 'openai_compatible') {
+      if (!selected.has_secret) return name + ' 缺少 API 密钥，请在模型服务补齐。';
+      if (!modelConfigured(selected)) return name + ' 缺少价格配置，请在模型服务补齐。';
+    }
+    const reason = window.ModelDirectory?.readiness(selected, 'analysis');
+    if (reason) return name + ' · ' + reason + '。请在模型服务核对。';
+    return (provider === 'ollama' ? '本机 Ollama' : '外部 API') + ' · ' + name + '。本次仅读取配置，未测试连接。';
+  }
   function records(tab, mode, task) {
     route('records', undefined, mode);
     if (mode) window.DesktopRecords.useRange(mode);
@@ -41,15 +66,8 @@ window.ConsoleGuide = (() => {
     const selected = current && model();
     let message = '正在读取模型配置…';
     if (status === 'failed') message = '模型配置读取失败，可重新读取状态。';
-    if (status === 'ready') {
-      message = !selected && chosenModel() ? '本轮所选模型已删除。打开普通工作台选择其他模型，或使用工作区配置。' :
-        !selected ? '尚未选择普通模式的模型。可配置默认模型或使用离线示例。' :
-        !selected.enabled ? selected.name + ' 已停用。打开普通工作台选择其他模型，或使用工作区配置。' :
-        selected.provider === 'mock' ? 'Mock 离线示例 · ' + selected.name + '。可用合成资料验证流程。' :
-        !selected.has_secret ? selected.name + ' 缺少 API 密钥，请在模型服务补齐。' :
-        !modelConfigured(selected) ? selected.name + ' 缺少价格配置，请在模型服务补齐。' :
-        '模型配置齐备 · ' + selected.name + '。外部连接结果以「测试连接」为准。';
-    }
+    if (status === 'ready') message = modelMessage(selected);
+    $('guide-model').textContent = status === 'ready' && externalMain() ? '检查角色协作' : '检查模型设置';
     $('guide-readiness').textContent = message;
     $('guide-draft').textContent = !AnalysisMode.capture().owner ? '本机身份暂未就绪。' :
       draftReady() ? '有保留的资料或问题。打开工作台核对，发送时会重新校验。' :
@@ -98,26 +116,54 @@ window.ConsoleGuide = (() => {
       .then(page => page.items[0]), value => { recent = value; }));
     await Promise.all(reads);
   }
+  function revealCurrentTopic() {
+    const link = contents.querySelector('[aria-current]');
+    if (!link || !contents.clientHeight) return;
+    const height = Math.min(contents.clientHeight, innerHeight - contents.getBoundingClientRect().top);
+    const y = link.offsetTop - contents.scrollTop;
+    if (y < 0 || y + link.offsetHeight > height) contents.scrollTop = link.offsetTop - Math.max(0, height / 2);
+  }
   function showChapter(id) {
     const next = resolve(id);
     if (guideVisible() && next !== active) remember();
     active = next;
     for (const [key, chapter] of chapters) chapter.hidden = key !== active;
-    for (const link of root.querySelectorAll('.guide-index [data-guide-topic]')) {
-      if (link.dataset.guideTopic === active) link.setAttribute('aria-current', 'location');
+    root.querySelector('.guide-hit')?.classList.remove('guide-hit');
+    const subject = active.split('/')[0], manual = subject !== active;
+    for (const link of topics) {
+      if (link.dataset.guideTopic === subject) link.setAttribute('aria-current', 'location');
       else link.removeAttribute('aria-current');
     }
-    $('guide-topic').value = active;
-    const top = positions.get(next);
-    if (top) requestAnimationFrame(() => {
-      if (guideVisible() && active === next) scrollTo({top, behavior: 'instant'});
+    $('guide-topic').value = subject;
+    const sequence = manual ? manuals : topics;
+    const position = sequence.findIndex(link => link.dataset.guideTopic === active);
+    for (const [control, target, label] of [
+      [$('guide-previous'), sequence[position - 1], manual ? '上一项' : '上一章'],
+      [$('guide-next'), sequence[position + 1], manual ? '下一项' : '下一章']
+    ]) {
+      control.hidden = !target;
+      if (!target) continue;
+      control.href = target.hash;
+      control.dataset.guideTopic = target.dataset.guideTopic;
+      control.textContent = label + ' · ' + target.textContent;
+    }
+    // Fresh node links start at the instructions. History restores its own saved reading position.
+    const top = manual ? 0 : positions.get(next);
+    requestAnimationFrame(() => {
+      if (!guideVisible() || active !== next) return;
+      const page = chapters.get(active);
+      if (manual) page.querySelector('h2').focus({preventScroll: true});
+      if (manual && !contents.clientHeight) page.scrollIntoView({block: 'start', behavior: 'instant'});
+      else scrollTo({top: top || 0, behavior: 'instant'});
+      revealCurrentTopic();
     });
   }
   function remember() { positions.set(active, scrollY); visit++; returningFocus = null; }
   function saveReadingContext() {
     if (!guideVisible()) return;
     const focused = document.activeElement;
-    const guide = {query: $('guide-query').value, top: scrollY, focus: root.contains(focused) ? focused.id : ''};
+    const guide = {query: $('guide-query').value, top: scrollY, focus: root.contains(focused) ? focused.id : '',
+      resultsTop: $('guide-search-links').scrollTop, indexTop: contents.scrollTop};
     history.replaceState({...history.state, guide}, '');
   }
   function restoreReadingContext(context) {
@@ -129,6 +175,8 @@ window.ConsoleGuide = (() => {
     const destination = location.hash;
     requestAnimationFrame(() => {
       if (!guideVisible() || location.hash !== destination) return;
+      $('guide-search-links').scrollTop = context.resultsTop || 0;
+      if (context.indexTop != null) contents.scrollTop = context.indexTop;
       const target = $(context.focus);
       if (target && root.contains(target)) {
         if (target.getClientRects().length) target.focus({preventScroll: true});
@@ -137,10 +185,25 @@ window.ConsoleGuide = (() => {
       scrollTo({top: context.top, behavior: 'instant'});
     });
   }
-  function choose(id) {
+  function choose(id, hit) {
     positions.delete(resolve(id));
     window.ConsoleNavigation.navigate('overview', {panel: id});
-    chapters.get(active)?.querySelector('h2').focus({preventScroll: true});
+    const title = chapters.get(active).querySelector('h2');
+    title.focus({preventScroll: true});
+    if (hit) {
+      hit.classList.add('guide-hit');
+      requestAnimationFrame(() => {
+        if (!guideVisible() || !hit.classList.contains('guide-hit')) return;
+        const last = hit.tagName === 'DT' ? hit.nextElementSibling : hit;
+        if (last.getBoundingClientRect().bottom > innerHeight) {
+          hit.scrollIntoView({block:'center', behavior:'instant'});
+          if (document.activeElement === title && title.getBoundingClientRect().bottom < 0) {
+            hit.tabIndex = -1;
+            hit.focus({preventScroll: true});
+          }
+        }
+      });
+    }
   }
   function installSearch() {
     const form = $('guide-search'), query = $('guide-query'), results = $('guide-search-results');
@@ -149,36 +212,54 @@ window.ConsoleGuide = (() => {
     const index = [...chapters].map(([id, article]) => {
       const title = article.querySelector('h2').textContent;
       const heading = normalize([title, article.dataset.guideKeywords || ''].join(' '));
-      const lines = [...article.querySelectorAll('p, li, dd:not(.guide-troubleshooting dd), .guide-troubleshooting dt')]
-        .filter(node => !node.closest('.guide-checks')).map(node => {
+      const lines = [...article.querySelectorAll('p, li, dt')]
+        .filter(node => !node.closest('.guide-checks[aria-labelledby]')).map(node => {
           const answer = node.tagName === 'DT' ? ' · ' + node.nextElementSibling.textContent : '';
           const value = (node.textContent + answer).trim().replace(/\s+/g, ' ');
-          return {value, normalized: normalize(value)};
+          const aliases = normalize(node.dataset.guideTerms || '').split(/\s+/).filter(Boolean);
+          const label = node.tagName === 'DT' ? node.textContent : node.querySelector('strong')?.textContent || '';
+          const normalized = normalize(value);
+          return {node, value, normalized, body: normalized + ' ' + aliases.join(' '), label: normalize(label), aliases};
         });
-      return {id, title, heading, lines, body: heading + ' ' + lines.map(line => line.normalized).join(' ')};
+      return {id, title, heading, lines, manual: article.dataset.guideManual,
+        body: heading + ' ' + lines.map(line => line.body).join(' ')};
     });
     function search() {
-      const terms = normalize(query.value).match(/[\p{L}\p{N}_]+/gu) || [];
+      const phrase = normalize(query.value.trim());
+      const terms = [...new Set(phrase.match(/[\p{L}\p{N}_]+/gu))];
       results.hidden = !terms.length;
       list.replaceChildren();
+      list.scrollTop = 0;
       if (!terms.length) { status.textContent = ''; return; }
       const hitCount = value => terms.filter(term => value.includes(term)).length;
+      const compact = terms.join('');
+      const exactAlias = line => line.aliases.includes(phrase) || line.aliases.includes(compact);
+      // Prefer a complete match, then the named operation or the last qualifier in a multi-part query.
+      const relevance = line => hitCount(line.body) * 4 + (exactAlias(line) ? 8 : 0) +
+        (hitCount(line.label) === terms.length ? 2 : 0) + Number(line.body.includes(terms.at(-1)));
       const matches = index.filter(item => terms.every(term => item.body.includes(term)))
         .map(item => {
-          const preview = item.lines.reduce((best, line) =>
-            hitCount(line.normalized) > hitCount(best.normalized) ? line : best, item.lines[0]);
+          let preview = item.lines[0], rank = 0;
+          for (const line of item.lines) {
+            const value = relevance(line);
+            if (value > rank) { preview = line; rank = value; }
+          }
           const score = (hitCount(normalize(item.title)) === terms.length ? 4 : 0) +
-            (hitCount(preview.normalized) === terms.length ? 2 : 0) + Number(hitCount(item.heading) === terms.length);
+            (exactAlias(preview) ? 8 : 0) + (hitCount(preview.normalized) === terms.length ? 2 : 0) +
+            Number(hitCount(item.heading) === terms.length) + Number(hitCount(preview.label) === terms.length);
           return {...item, preview, score};
         }).sort((first, second) => second.score - first.score);
       status.textContent = matches.length ? `找到 ${matches.length} 个章节` : '没有匹配的章节，可换用更简短的关键词。';
-      for (const {id, title, preview: {value, normalized}} of matches) {
-        const start = Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
+      for (const {id, title, preview, manual} of matches) {
+        const {value, normalized} = preview;
+        const exactNode = manual && exactAlias(preview);
+        const start = exactNode ? 0 : Math.max(0, normalized.indexOf(terms.find(term => normalized.includes(term)) || '') - 14);
         const entry = document.createElement('div');
-        const link = text(entry, 'a', title, 'btn tiny');
-        link.id = 'guide-match-' + id;
+        const link = text(entry, 'a', manual ? title + ' · 节点说明' : title, 'btn tiny');
+        link.id = 'guide-match-' + id.replace('/', '-');
         link.href = id === 'start' ? '#overview' : '#overview/' + id;
         link.dataset.guideTopic = id;
+        if (relevance(preview) && !exactNode) destinations.set(link, preview.node);
         if (value) text(entry, 'p', (start ? '…' : '') + value.slice(start, start + 90) +
           (value.length > start + 90 ? '…' : ''), 'hint');
         list.append(entry);
@@ -210,12 +291,24 @@ window.ConsoleGuide = (() => {
       $('guide-topic').append(options);
     }
     $('guide-topic').onchange = event => choose(event.target.value);
+    $('guide-directory').onclick = () => {
+      scrollTo({top:0, behavior:'instant'});
+      revealCurrentTopic();
+      const control = contents.clientHeight ? contents.querySelector('[aria-current]') : $('guide-topic');
+      control.focus({preventScroll:true});
+    };
     root.addEventListener('click', event => {
       const link = event.target.closest('[data-guide-topic]');
       if (link && !event.button && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
         event.preventDefault();
-        choose(link.dataset.guideTopic);
-        if (link.closest('#guide-search-results')) clearSearch();
+        choose(link.dataset.guideTopic, destinations.get(link));
+        if ($('guide-query').value) clearSearch();
+      }
+      if (event.target.closest('[data-guide-canvas]') && !event.button && !event.ctrlKey && !event.metaKey &&
+          !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        route('workflow-canvas');
+        return;
       }
       const button = event.target.closest('[data-guide-route]');
       if (!button) return;
@@ -223,7 +316,7 @@ window.ConsoleGuide = (() => {
       if (view === 'records') records(panel, mode);
       else {
         route(view, panel, mode);
-        if (view === 'tools' && panel === 'mcp') document.querySelector('[data-tools-tab="mcp"]').click();
+        if (view === 'tools' && panel) document.querySelector(`[data-tools-tab="${CSS.escape(panel)}"]`)?.click();
       }
     });
   }
@@ -243,8 +336,9 @@ window.ConsoleGuide = (() => {
     }
   };
   $('guide-model').onclick = () => {
-    const profile = model(), anyReady = configuration.data?.models.some(item => item.enabled && modelConfigured(item) &&
-      (item.provider === 'mock' || item.has_secret));
+    if (externalMain()) return route('settings', 'roles');
+    const profile = model(), anyReady = configuration.data?.models.some(item =>
+      item.enabled && !window.ModelDirectory?.readiness(item, 'analysis'));
     route('settings', !chosenModel() && !profile && anyReady ? 'settings' : 'models');
   };
   $('guide-recent').onclick = () => {
@@ -286,7 +380,8 @@ window.ConsoleGuide = (() => {
     }catch(error){notice(error.message,true);}
     finally{button.disabled=false;}
   };
-  return {draftReady, load, render, resolve, showChapter, remember, saveReadingContext, restoreReadingContext, task(value) {
+  const readingNode = () => chapters.get(active)?.hasAttribute('data-guide-manual');
+  return {draftReady, load, render, resolve, showChapter, readingNode, remember, saveReadingContext, restoreReadingContext, task(value) {
     if (!AnalysisMode.sameOwner(scope) || !topLevel(value) || taskMode(value) !== 'standard') return;
     recent = {status: 'ready', data: value};
     render();
