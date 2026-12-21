@@ -1,6 +1,6 @@
 # 使用指引审计与验收
 
-最新章节入口见[工作台使用指引](console-workbench.md#使用指引)。本页按时间保留各轮验证记录，最近一轮见[节点手册与画布跳转](#2026-12-21-节点手册与画布跳转)。
+最新章节入口见[工作台使用指引](console-workbench.md#使用指引)。本页按时间保留各轮验证记录，最近一轮见[模型参数与邮件回执](#2026-12-21-模型参数与邮件回执)。
 
 基线为 `codex/account-pages-full-width` 的 HEAD `3f62fdb` 加当时已有的工作区改动。通过左侧头像菜单打开使用指引。用独立临时工作区、合成资料、Mock 模型及 gstack 浏览器。没有修改实际工作区的资料、流程、账户或配置。
 
@@ -145,4 +145,18 @@ Python 3.11 和 3.13 各通过 157 项相关测试，Node 通过 26 项测试。
 ```powershell
 python scripts/run_workflow_browser.py --case usage-guide --case usage-guide-narrow --case usage-guide-catalog --case usage-guide-compact
 python scripts/run_workflow_browser.py --case node-help --case node-help-compact --case input --case node-prediction --case stock-research
+```
+
+## 2026-12-21 模型参数与邮件回执
+
+在隔离工作区用 gstack `/browse` 跑指引和节点说明。桌面与 320 像素深色视口遍历 35 章、44 页手册和 32 个节点标识。桌面逐一进入 64 个快捷入口，检查目标、模式和后退焦点。
+
+- 从五类模型节点进入参数说明，核对模型来源、覆盖开关、同步范围和运行记录。搜索「共享模型配置」时，短摘要须保留「同一画布」这个条件。搜索「参数不生效」并按 Enter，页面应定位到保存与验证步骤。
+- 两种邮件交付节点均可查发信设置与回执。搜索「收不到邮件」应定位到查收说明。分别打开普通与专业任务记录后返回，检查阅读位置和当前模式。
+- 浏览器用例只用本机模拟服务和合成资料。复跑不需要配置真实邮箱或模型凭据。
+
+```sh
+python -m unittest discover -s tests -p "test_usage_guide.py" -v
+python scripts/run_workflow_browser.py --case usage-guide --case usage-guide-narrow --case usage-guide-catalog --case usage-guide-compact
+python scripts/run_workflow_browser.py --case node-help --case node-help-compact --case model-controls --case model-controls-compact --case model-controls-320
 ```

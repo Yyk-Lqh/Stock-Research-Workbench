@@ -75,12 +75,32 @@
       ['下载报告','reports','查看报告'], ['配置模型','settings','模型服务'], ['模型密钥','settings','API 密钥'],
       ['模型连接失败','help','基础地址'], ['个人资料','profile','头像'], ['测试连接','settings','计费'],
       ['行情授权','market','工具'], ['普通分析','analysis','新建分析'], ['发送邮件','mail','投递'],
+      ['模型参数','model-controls','模型设置'], ['参数不生效','model-controls','保存节点'],
+      ['共享模型配置','model-controls','同一画布'], ['同步参数','model-controls','保存节点时同步生成参数'],
+      ['恢复继承','model-controls','同步未勾选'], ['读取链接','model-controls','公开链接'],
+      ['生成会话标题','model-controls','原会话名'], ['SMTP 授权码','mail','SMTP_PASSWORD'],
+      ['普通模式发邮件','mail','分析完成后投递'], ['专业模式邮件','mail','本轮授权'],
+      ['研究问答邮件','mail','填写收件邮箱'], ['邮件回执','mail-receipts','任务详情'],
+      ['收不到邮件','mail-receipts','垃圾邮件'], ['结果未知','mail-receipts','不会自动重发'],
+      ['部分投递完成','mail-receipts','明确失败'], ['没有附件','mail-receipts','PNG'],
       ['取消任务','analysis','停止任务'], ['交易日历','forecasts','导入日历'], ['观测 CSV','observations','synthetic']
     ]) {
       const result = search(query);
       assert(result?.querySelector('a').dataset.guideTopic === target && fits(),
         'Unexpected first result for ' + query + ' · ' + result?.querySelector('a').dataset.guideTopic);
       if (excerpt) assert(result.querySelector('p').textContent.includes(excerpt), 'Wrong preview for ' + query);
+    }
+    for (const [query, destination, phrase] of [
+      ['参数不生效','model-controls','保存节点'], ['收不到邮件','mail-receipts','垃圾邮件']
+    ]) {
+      search(query);
+      $('guide-search').requestSubmit();
+      await frame();
+      const section = chapter(destination), hit = section.querySelector('.guide-hit');
+      const answer = hit?.tagName === 'DT' ? hit.nextElementSibling : hit;
+      assert(visible(section) && visible(hit) && answer.textContent.includes(phrase) &&
+        hit.getBoundingClientRect().top < innerHeight && answer.getBoundingClientRect().bottom > 0,
+        'Lookup did not reveal the matching answer for ' + query);
     }
     search('');
     const manuals = [...$('guide-node-directory').querySelectorAll('a')];
@@ -104,6 +124,11 @@
         ['用途与输入','输出与接线','遇到问题'].every(label => page.textContent.includes(label)), 'Incomplete manual ' + path);
       examples.add(sample);
       checkLinks(page);
+      if (['llm','analysis','prediction-analysis','classifier','extract'].includes(key))
+        assert(page.querySelector('[data-guide-topic="model-controls"]'), 'Missing model settings link for ' + key);
+      if (['delivery','variable-delivery'].includes(key))
+        assert(['mail','mail-receipts'].every(id => page.querySelector('[data-guide-topic="' + id + '"]')),
+          'Missing mail setup or receipt link for ' + key);
       for (const [direction, adjacent] of [['previous', manuals[n-1]], ['next', manuals[n+1]]]) {
         const link = $('guide-' + direction);
         assert(adjacent ? visible(link) && link.hash === adjacent.hash : !visible(link), 'Wrong manual ' + direction + ' ' + key);
@@ -182,7 +207,8 @@
       }
       checkLinks(section);
       state.chapters.push(key);
-      if (['start','observations','node-logic','extensions'].includes(key)) await capture('guide-' + key);
+      if (['start','observations','node-logic','extensions','model-controls','mail','mail-receipts'].includes(key))
+        await capture('guide-' + key);
 
       // The 320px case checks all text, touch targets and the dropdown. Desktop follows each shortcut.
       for (const action of section.querySelectorAll('[data-guide-route]')) {
