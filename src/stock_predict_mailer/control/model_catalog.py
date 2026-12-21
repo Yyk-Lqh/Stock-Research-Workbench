@@ -4,6 +4,7 @@ import asyncio
 import json
 
 from ..agent_service.contracts import ServiceError, utcnow
+from . import workflow_deepseek
 
 
 def receipt(store, profile):
@@ -59,6 +60,8 @@ def effective(store, profile, *, purpose="chat", testing=False):
     unavailable = issue(profile, test, purpose=purpose) if not testing else None
     if unavailable:
         raise ServiceError(*unavailable)
+    if "workflow_capabilities" not in profile:
+        profile = {**profile, "workflow_capabilities": []}
     if test and profile["provider"] == "ollama":
         return {**profile, "workflow_capabilities": [
             cap for cap in profile["workflow_capabilities"] if cap in test["capabilities"]
@@ -91,7 +94,8 @@ async def analysis_entries(store):
                 chat = analysis = ("OLLAMA_UNAVAILABLE", live)
             elif name not in live and name + ":latest" not in live:
                 chat = analysis = ("MODEL_NOT_FOUND", "本机 Ollama 未提供该模型，请重新发现")
-        capabilities = profile["workflow_capabilities"]
+        capabilities = profile.get("workflow_capabilities", [])
+        rules = workflow_deepseek.rules(profile)
         if profile["provider"] == "ollama":
             capabilities = [cap for cap in capabilities if test and cap in test["capabilities"]]
         entries.append({
@@ -99,6 +103,7 @@ async def analysis_entries(store):
             "purpose": "chat", "enabled": profile["enabled"], "available": chat is None,
             "reason": chat[1] if chat else None, "analysis_available": analysis is None,
             "analysis_reason": analysis[1] if analysis else None, "capabilities": capabilities,
+            **({"workflow_rules": rules} if rules else {}),
             "config_revision": profile.get("config_revision"), "test": test,
         })
     return entries

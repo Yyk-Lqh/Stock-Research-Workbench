@@ -167,7 +167,7 @@ async def test_connection(adapter, profile, settings, budget, prediction):
             raise ServiceError("INVALID_RESPONSE", "模型未正确识别合成测试图像")
 
     await check("analysis", analysis)
-    declared = profile["workflow_capabilities"]
+    declared = profile.get("workflow_capabilities", ())
     for capability, probe in (("stream", stream_probe), ("json_schema", schema_probe),
                               ("tool_calls", tool_probe), ("image_url", vision_probe),
                               ("reasoning_content", reasoning_probe)):
