@@ -228,6 +228,7 @@ browse attrs body
 | 使用已训练模型、核对行情来源、选择专家 | `#overview/trained`、`#overview/market`、`#overview/experts` |
 | 查看任务、对比报告、归档预测、登记到期观测 | `#overview/records`、`#overview/reports`、`#overview/forecasts`、`#overview/observations` |
 | 搭建流程、调试节点、设置触发、回看版本 | `#overview/workflows`、`#overview/canvas`、`#overview/triggers`、`#overview/runs` |
+| 查每种节点的输入、配置、接线、示例和排错方法 | `#overview/nodes` |
 | 连接模型与检索、设计分支与循环、转换数据 | `#overview/node-models`、`#overview/node-logic`、`#overview/node-data` |
 | 编排预测流程、核查数据库和市场样本 | `#overview/node-prediction`、`#overview/node-market` |
 | 发布文档、验证召回与引用 | `#overview/imports`、`#overview/knowledge` |
@@ -237,6 +238,14 @@ browse attrs body
 | 按症状排查 | `#overview/help` |
 
 桌面用左侧目录，窄屏用「选择指引章节」。输入「下载报告」「观测 CSV」或节点标识 `market_breadth`，从摘要进入对应段落。按 Enter 打开首条结果，Esc 清空搜索。章末可直接翻页或回目录。
+
+### 在画布和节点手册间切换
+
+选中流程画布中的卡片，点详情面板「设置」「上次运行」右侧的「节点说明」。当前标签页会打开对应的手册，点「返回流程画布」或使用浏览器后退即可继续查看原节点。阅读说明不会应用输入、保存流程版本或提交任务。
+
+- 在「使用指引 → 专业模式 → 节点使用手册」可浏览全部 44 页。各分类章节中的节点名称也能直接打开详解。含可复用代码、JSON 或表格的示例提供「复制示例」。
+- 同名节点按当前流程区分。例如变量流程的 Agent 是 `#overview/node-models/analysis`，预测流程的主分析是 `#overview/node-prediction/prediction-analysis`。在入口切换到定时、Webhook 或 GitHub 事件后，也能先阅读对应说明再决定是否应用。
+- 例如要理解条件判断，可直接打开 `#overview/node-logic/branch`。在运行记录中点风险子 Agent 的「节点说明」则会打开 `#overview/node-prediction/review-risk`。复核卡只在相应的委派记录中出现，回看时保留只读状态。
 
 阅读专业章节不会改变分析模式。使用指向特定模式的快捷按钮才会切换。浏览器后退可恢复原章节、搜索词、阅读位置和控件焦点。复测范围和命令见[使用指引验收](usage-guide-acceptance.md)。
 
