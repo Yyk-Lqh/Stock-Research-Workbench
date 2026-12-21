@@ -17454,12 +17454,13 @@ window.WorkflowNodeGuide = (() => {
       see: ["input","aggregate","answer"]
     },
     "variable-delivery": {
-      terms: "回答邮件 确认发送 收件人表单",
-      input: "用于手动变量流程，由运行所有者先确认发送意愿，再填写一个已获授权的收件地址。先准备上游回答，建议从带邮件确认的流程模板副本开始。",
+      terms: "回答邮件 确认邮件发送 填写收件邮箱 发送研究邮件 收件人表单 mail_confirm mail_recipient",
+      input: "用于手动变量流程，由运行所有者先确认发送意愿，再填写一个已获授权的收件地址。从「流程目录 → 股票综合研究」打开内置流程，需要修改时保存副本。",
       steps: [
         "在「邮件与授权」中核对通道与收件人清单。演练时使用本地文件模拟通道。不要在输入变量或模板里预设真实邮箱。",
-        "检查两个人工介入节点。第一步只确认是否发送，第二步要求填写必填文本 `recipient`。两个表单都需要发送和跳过动作。",
-        "把第一个表单的发送出口单独连到收件人表单，再把第二个表单的发送出口单独连到邮件交付。选择要投递的回答，收件邮箱绑定第二个表单的 `recipient`。",
+        "保留两个专用人工介入节点。「确认邮件发送」不设输入字段。「填写收件邮箱」只设一个必填文本 `recipient`，不能预填默认值。普通表单改名后仍缺少邮件专用设置。",
+        "两个表单都保留 `send` 和 `skip` 动作，只连接 `send` 出口。按「确认邮件发送 → 填写收件邮箱 → 发送研究邮件」的顺序连接，每一步只接前一步的发送出口。",
+        "点「发送研究邮件」，将「邮件正文」绑定到上游回答，将「收件邮箱」绑定到第二个表单的 `recipient`。原模板对应 `reply.value` 和 `mail_recipient.recipient`。",
         "保存后从手动入口整图运行。所有者在原运行中查看回答、决定是否发送并核对地址。自动入口和单节点调试不能用于这项投递。"
       ],
       output: "运行记录可查看状态文本 `value` 和回执 `receipt`。跳过时不应发生正式投递，模拟回执只代表已生成本机记录。",
@@ -17923,7 +17924,8 @@ window.WorkflowNodeGuide = (() => {
       if (variable && type === 'input') {
         const trigger = entry?.value || WorkflowNodeUI.entryKind(data.config);
         key = trigger === 'manual' ? 'input' : trigger;
-      } else if (variable && type === 'delivery') key = 'variable-delivery';
+      } else if (variable && (type === 'delivery' ||
+        type === 'human' && ['mail_confirm','mail_recipient'].includes(data.config?.dialog))) key = 'variable-delivery';
       else if (run && type === 'review') key = 'review-' + data.actualKey;
       else if (!variable && entries.has('prediction-' + type)) key = 'prediction-' + type;
       const target = entries.get(key) || entries.get('legacy');
