@@ -99,11 +99,14 @@ window.AnalysisCheck = (() => {
     catch (_) { return add('unknown','目录读取失败，请重新检查安装和授权。'); }
     if (!active(s)) return;
     const pending = [];
+    const expert = $('task-expert').value;
+    const unavailable = expert && expert !== 'general' && ComposerControls.expertRuntime().reason;
     for (const id of ids) {
       const item = catalog.find(row => row.id===id);
       const reason = ComposerControls.toolReason(item) || ComposerControls.consentIssue(item);
       if (reason) add('blocked',reason,item?.name || id);
       else if (item.kind==='mcp-tool') pending.push(item);
+      else if (unavailable) add('unknown',unavailable,item.name);
       else add('ok',item.market_revision?'本轮标的及行情来源授权有效。':'已安装，可用于本轮分析。',item.name);
     }
     if (!pending.length) return;
@@ -116,7 +119,12 @@ window.AnalysisCheck = (() => {
       const check = checks.find(row => row.binding===item.id);
       if (!check) add('unknown','未返回此工具的预检结果，请重新核对授权。',item.name);
       else if (check.reason) add('blocked',check.reason,item.name);
-      else add('ok','本轮参数符合已授权的工具要求。',item.name);
+      else if (unavailable && !RoleTools.assignedRole(item.id)) add('unknown',unavailable,item.name);
+      else {
+        const role = RoleTools.assignedRole(item.id);
+        const action = role ? roles[role] + '补查' : expert && expert !== 'general' ? '专家按需查询' : '主 Agent 先查询';
+        add('ok', action + ' · 本轮参数符合已授权的工具要求。', item.name);
+      }
     }
   }
   async function run() {

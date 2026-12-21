@@ -169,24 +169,25 @@ window.RoleTools = (() => {
       draw();
     }
   }
-  function prune(selected, expert) {
+  function prune(selected) {
     for (const [id, item] of plan) {
-      if (!selected.includes(id) || expert !== 'general' || !AnalysisMode.current(item.scope) ||
+      if (!selected.includes(id) || !AnalysisMode.current(item.scope) ||
           item.cid !== $('conversation-id').value) plan.delete(id);
     }
   }
-  function choice(list, item, scope, cid, repaint) {
-    const eligible = children.filter(key => {
-      const config = settings?.agents[key];
-      return config && !config.endpoint_id && config.tools.includes(item.id);
-    });
+  function authorized(role, id) {
+    const config = settings?.agents[role];
+    return config && !config.endpoint_id && config.tools.includes(id) && settings.agents.main.tools.includes(id);
+  }
+  function choice(list, item, scope, cid, repaint, defaultLabel) {
+    const eligible = children.filter(key => authorized(key, item.id));
     if (!eligible.length && !plan.has(item.id)) return;
     const wrap = text(list,'label','','role-assignment');
     text(wrap,'span','本轮分工');
     const select = document.createElement('select');
     select.setAttribute('aria-label', item.name + ' · 本轮分工');
     select.dataset.assignTool = item.id;
-    select.add(new Option('主 Agent 先查询',''));
+    select.add(new Option(defaultLabel,''));
     for (const role of eligible) {
       const limited = settings.agents[role].max_calls === 1 || settings.limits.max_calls === 1;
       const option = new Option(roles[role] + (limited ? ' · 至少需要两次调用' : '补查事实'), role);
@@ -207,16 +208,25 @@ window.RoleTools = (() => {
     if (current) text(wrap,'small','仅向此角色补充事实，汇总时复核。','hint');
   }
   function assignmentIssue(effort) {
-    if (plan.size && (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple'))
-      return '角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。';
+    if (!plan.size) return;
+    if (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple')
+      return '角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在本轮工具中取消分工。';
+    if (!settings?.limits.max_depth || plan.size > settings.limits.max_subagents)
+      return '角色分工超出运行边界，请检查委派深度和子 Agent 数量，或减少分工。';
+    for (const [id,{role}] of plan) {
+      if (!authorized(role,id)) return roles[role] + '的工具授权已变更，请重新选择本轮分工。';
+      if (settings.agents[role].max_calls === 1 || settings.limits.max_calls === 1)
+        return roles[role] + '补查和分析至少需要两次调用额度，请调整限额或取消分工。';
+    }
   }
-  function apply(request, selected, expert, effort) {
-    prune(selected, expert);
+  function apply(request, selected, effort) {
+    prune(selected);
     if (!plan.size) return;
     const issue = assignmentIssue(effort);
     if (issue) throw Error(issue);
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, limits, readLimits, usage, review, reservation, assignment, prune, choice, assignmentIssue, apply, clear:()=>plan.clear()};
+  return {setup, limits, readLimits, usage, review, reservation, assignment, prune, choice, assignmentIssue, apply,
+    assignedRole:id=>plan.get(id)?.role, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();
