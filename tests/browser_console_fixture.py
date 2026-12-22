@@ -209,7 +209,8 @@ def start_agent_provider(server, port, prediction=False, *, expert=False, tool_t
                         *(fact["id"] for fact in data.get("facts", [])[:1]),
                         *(item["citation_id"] for item in data.get("source_material", {}).get("results", [])[:1]),
                         *(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")]
-            answer = {"conclusion_codes": ["INSUFFICIENT"], "evidence_ids": selected,
+            has_facts = data["facts"] or any(item["status"] == "returned" for item in evidence)
+            answer = {"conclusion_codes": ["VERIFY" if has_facts else "INSUFFICIENT"], "evidence_ids": selected,
                       "uncertainty_codes": ["MODEL_UNVERIFIED"], "delegate_roles": []}
             if "question" in data:
                 answer["expert_review"] = {

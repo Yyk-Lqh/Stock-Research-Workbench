@@ -8585,12 +8585,12 @@ window.RoleTools = (() => {
     return key ? roles[key] + '补查' : '';
   };
   const bounds = [
-    ['max_calls','调用上限（次）',50],
-    ['timeout_seconds','执行时限（秒）',120],
-    ['budget_usd','费用上限（美元）',100]
+    ['max_calls','调用上限 (次)',50],
+    ['timeout_seconds','执行时限 (秒)',120],
+    ['budget_usd','费用上限 (美元)',100]
   ];
   function limits(row, role) {
-    const group = text(row,'div','','grid-2 role-limits');
+    const group = text(row,'div','','role-limits');
     for (const [key, label, max] of bounds) {
       const wrap = text(group,'label','','field');
       text(wrap,'span',label);
@@ -8681,6 +8681,24 @@ window.RoleTools = (() => {
     const parent = $('role-main-tools');
     if (!parent || parent.dataset.grantsReady) return;
     parent.dataset.grantsReady = 'true';
+    const tools = new Map();
+    for (const service of servers) {
+      for (const name of service.allowed_tools) {
+        tools.set(service.id + ':' + name, {
+          title: service.name + ' · ' + name, read: service.effects[name] === 'read'
+        });
+      }
+    }
+    const names = text(parent.parentElement, 'span', '', 'role-tool-names');
+    names.id = 'role-tool-names';
+    parent.setAttribute('aria-describedby', names.id);
+    function describe() {
+      const labels = csv(parent.value).map(id => tools.get(id)?.title);
+      names.textContent = labels.every(Boolean) ? labels.join('、') : '';
+      parent.title = names.textContent ? names.textContent + ' · 点击编辑工具标识' : parent.placeholder;
+    }
+    parent.addEventListener('input', describe);
+    describe();
     for (const role of children) {
       const field = $('role-' + role + '-tools');
       const remote = $('role-' + role + '-endpoint_id');
@@ -8692,23 +8710,20 @@ window.RoleTools = (() => {
       field.closest('.role-row').append(group);
       function draw() {
         group.replaceChildren();
-        const choices = new Set(csv(parent.value));
         const selected = new Set(csv(field.value));
         const readable = new Map();
-        for (const service of servers) {
-          for (const name of service.allowed_tools) {
-            const id = service.id + ':' + name;
-            if (choices.has(id) && service.effects[name] === 'read')
-              readable.set(id,service.name + ' · ' + name);
-          }
+        for (const id of csv(parent.value)) {
+          const tool = tools.get(id);
+          if (tool?.read) readable.set(id, tool.title);
         }
-        if (remote.value) text(group,'p','外部 A2A 对端不接收工具授权。请先取消已勾选的工具。','hint');
+        if (remote.value) text(group,'p',selected.size ? '外部 A2A 对端不接收工具授权。请先取消已勾选的工具。' : '外部 A2A 对端不接收本机工具授权。','hint');
         if (!readable.size && !selected.size) {
-          if (!remote.value) text(group,'p','先为主 Agent 配置只读工具，再选择此角色可补查的资料。','hint');
+          if (!remote.value) text(group,'p','请先为主 Agent 配置只读工具。','hint');
           return;
         }
         text(group,'strong','可分配的只读工具');
-        for (const id of new Set([...selected, ...readable.keys()])) {
+        // Keep the same order across roles, with revoked grants still removable at the end.
+        for (const id of new Set([...readable.keys(), ...selected])) {
           const label = text(group,'label','','check');
           const box = document.createElement('input');
           box.type = 'checkbox';
@@ -8723,7 +8738,7 @@ window.RoleTools = (() => {
             if (remote.value || !readable.has(id)) draw();
           };
           label.append(box);
-          text(label,'span',readable.get(id) || id + ' · 上级授权已移除或不可用');
+          text(label,'span',readable.get(id) || (tools.get(id)?.title || id) + ' · 上级授权已移除或不可用');
         }
       }
       parent.addEventListener('input',draw);
@@ -8731,24 +8746,25 @@ window.RoleTools = (() => {
       draw();
     }
   }
-  function prune(selected, expert) {
+  function prune(selected) {
     for (const [id, item] of plan) {
-      if (!selected.includes(id) || expert !== 'general' || !AnalysisMode.current(item.scope) ||
+      if (!selected.includes(id) || !AnalysisMode.current(item.scope) ||
           item.cid !== $('conversation-id').value) plan.delete(id);
     }
   }
-  function choice(list, item, scope, cid, repaint) {
-    const eligible = children.filter(key => {
-      const config = settings?.agents[key];
-      return config && !config.endpoint_id && config.tools.includes(item.id);
-    });
+  function authorized(role, id) {
+    const config = settings?.agents[role];
+    return config && !config.endpoint_id && config.tools.includes(id) && settings.agents.main.tools.includes(id);
+  }
+  function choice(list, item, scope, cid, repaint, defaultLabel) {
+    const eligible = children.filter(key => authorized(key, item.id));
     if (!eligible.length && !plan.has(item.id)) return;
     const wrap = text(list,'label','','role-assignment');
     text(wrap,'span','本轮分工');
     const select = document.createElement('select');
     select.setAttribute('aria-label', item.name + ' · 本轮分工');
     select.dataset.assignTool = item.id;
-    select.add(new Option('主 Agent 先查询',''));
+    select.add(new Option(defaultLabel,''));
     for (const role of eligible) {
       const limited = settings.agents[role].max_calls === 1 || settings.limits.max_calls === 1;
       const option = new Option(roles[role] + (limited ? ' · 至少需要两次调用' : '补查事实'), role);
@@ -8769,17 +8785,26 @@ window.RoleTools = (() => {
     if (current) text(wrap,'small','仅向此角色补充事实，汇总时复核。','hint');
   }
   function assignmentIssue(effort) {
-    if (plan.size && (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple'))
-      return '角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在工具中改回主 Agent 查询。';
+    if (!plan.size) return;
+    if (!['extreme','ultra'].includes(effort) || $('task-complexity').value === 'simple')
+      return '角色分工需要自动或复杂任务和极高或 Ultra 推理强度。也可在本轮工具中取消分工。';
+    if (!settings?.limits.max_depth || plan.size > settings.limits.max_subagents)
+      return '角色分工超出运行边界，请检查委派深度和子 Agent 数量，或减少分工。';
+    for (const [id,{role}] of plan) {
+      if (!authorized(role,id)) return roles[role] + '的工具授权已变更，请重新选择本轮分工。';
+      if (settings.agents[role].max_calls === 1 || settings.limits.max_calls === 1)
+        return roles[role] + '补查和分析至少需要两次调用额度，请调整限额或取消分工。';
+    }
   }
-  function apply(request, selected, expert, effort) {
-    prune(selected, expert);
+  function apply(request, selected, effort) {
+    prune(selected);
     if (!plan.size) return;
     const issue = assignmentIssue(effort);
     if (issue) throw Error(issue);
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, limits, readLimits, usage, review, reservation, assignment, prune, choice, assignmentIssue, apply, clear:()=>plan.clear()};
+  return {setup, limits, readLimits, usage, review, reservation, assignment, prune, choice, assignmentIssue, apply,
+    assignedRole:id=>plan.get(id)?.role, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();
 
@@ -8921,10 +8946,10 @@ window.ComposerControls = (() => {
     if (!model) return {reason:'当前没有可用模型，请先选择模型。'};
     if (model.provider === 'mock') return {reason:'Mock 模型仅模拟分析，无法按需调用工具。'};
     if (model.provider === 'openai_compatible' && model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
-    if (!(model.provider === 'ollama' ? window.ModelDirectory?.entry(model.id)?.capabilities : model.workflow_capabilities)?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
+    if (!(model.provider === 'ollama' ? window.ModelDirectory?.entry(model.id)?.capabilities : model.workflow_capabilities)?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力。专家无法按需补查，可分给已授权的本机角色。'};
     const catalog = window.ToolsCenter?.installedCatalog() || [];
     return {model, toolCount: catalog.filter(item => item.id !== marketId && !item.general_only &&
-      item.available && selectedTools.includes(item.id)).length};
+      item.available && selectedTools.includes(item.id) && !RoleTools.assignedRole(item.id)).length};
   }
   function selectExpert(id) {
     const expert = experts.find(item => item.id === id);
@@ -8989,7 +9014,9 @@ window.ComposerControls = (() => {
         fill.title = message.value.trim() ? '当前已有问题，可在专家目录用示例新建分析' : '填入后可编辑';
       }
       const state = expertRuntime();
-      const label = state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`;
+      const assigned = selectedTools.filter(RoleTools.assignedRole).length;
+      const label = (state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`) +
+        (assigned ? ` · ${assigned} 项已分给角色，专家汇总时复核` : '');
       if (runtime.textContent !== label) runtime.textContent = label;
       const query = $('task-knowledge-query').value.trim();
       knowledge.textContent = !query ? '本轮未设置知识检索。' : $('task-knowledge-consent').checked
@@ -9133,8 +9160,10 @@ window.ComposerControls = (() => {
     search.setAttribute('aria-label', search.placeholder);
     const status = text(host, 'p', '正在读取已安装工具…', 'hint');
     status.role = 'status';
-    if (currentExpert().id !== 'general') text(host, 'p', expertRuntime().reason ||
-      `${currentExpert().name}会在需要证据时补查，每轮最多调用两项。`, 'hint');
+    const specialist = currentExpert().id !== 'general';
+    const issue = specialist && expertRuntime().reason;
+    if (specialist) text(host, 'p', issue ||
+      `${currentExpert().name}可按需补查最多两项未分派的工具。已分派的工具由角色补查，专家汇总时复核。`, 'hint');
     const list = text(host, 'div', '', 'composer-connector-list composer-tool-choices');
     const previewLine = text(host, 'p', '', 'hint');
     previewLine.dataset.toolPreview = '';
@@ -9143,6 +9172,7 @@ window.ComposerControls = (() => {
     const retryPreview = row('重试参数预检', () => { search.focus(); refreshToolPreview(true); }, false, host);
     retryPreview.hidden = true;
     const clear = row('清空本轮选择', () => {writeTools([]); paint();}, false, host);
+    row('配置角色授权', () => settingsPage('roles'), false, host);
     row('打开工具中心', () => {close(); ConsoleNavigation.navigate('tools');}, false, host);
     let error = '';
     let loading = true;
@@ -9159,7 +9189,8 @@ window.ComposerControls = (() => {
         available.some(item => !reasonFor(item)) ? `已选 ${selectedTools.length} 项，最多 12 项。` : '当前没有可用于本轮的已安装工具。');
       clear.disabled = !selectedTools.length && !inheritedTools;
       const focused = document.activeElement;
-      const focusKey = list.contains(focused) && (focused.dataset.analysisTool || focused.dataset.removeAnalysisTool || focused.dataset.editTicker);
+      const focusKey = list.contains(focused) &&
+        ['analysisTool','removeAnalysisTool','editTicker','assignTool'].find(key => focused.dataset[key]);
       const offset = list.scrollTop;
       list.replaceChildren();
       if (error) { row('重试读取', read, false, list); return; }
@@ -9182,8 +9213,8 @@ window.ComposerControls = (() => {
         else if (item.id === marketId) text(caption, 'small', `允许本轮按需查询 ${marketTicker()} 的沪深日线`);
         else if (item.id === marketContextId) text(caption, 'small', `允许本轮在价格不足时查询 ${marketTicker()} 的历史收盘价`);
         else if (item.kind === 'builtin') text(caption, 'small', item.requirements);
-        if (field.checked && item.kind === 'mcp-tool' && currentExpert().id === 'general')
-          RoleTools.choice(list, item, scope, cid, paint);
+        if (field.checked && item.kind === 'mcp-tool')
+          RoleTools.choice(list, item, scope, cid, paint, !specialist ? '主 Agent 先查询' : issue ? '未分工 · 专家无法补查' : '专家按需查询');
         const marketForMode = currentExpert().id === 'general' ? marketContextId :
           currentExpert().market ? marketId : null;
         if (item.id === marketForMode && item.installed && item.available && !marketTicker()) {
@@ -9214,8 +9245,8 @@ window.ComposerControls = (() => {
       if (query && !list.childElementCount && !loading) text(list, 'p',
         target ? '此工具已不在安装列表中。请打开工具中心核对。' : '没有匹配的工具。', 'hint');
       list.scrollTop = offset;
-      if (focusKey) ([...list.querySelectorAll('[data-analysis-tool]:not(:disabled),[data-remove-analysis-tool],[data-edit-ticker]')].find(node =>
-        (node.dataset.analysisTool || node.dataset.removeAnalysisTool || node.dataset.editTicker) === focusKey) || search).focus({preventScroll:true});
+      if (focusKey) ([...list.querySelectorAll(':enabled')].find(node =>
+        node.dataset[focusKey] === focused.dataset[focusKey]) || search).focus({preventScroll:true});
     }
     cancelToolPreview = () => { clearTimeout(timer); controller?.abort(); };
     refreshToolPreview = (force = false) => {
@@ -9504,7 +9535,7 @@ window.ComposerControls = (() => {
   message.addEventListener('input', () => refreshExpertPreparation?.());
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
-    RoleTools.prune(selectedTools, currentExpert().id);
+    RoleTools.prune(selectedTools);
     if (marketSelection && (!marketSelected() || !expertRuntime().model)) marketSelection = null;
     if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
@@ -9559,7 +9590,7 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    toolReason, previewPayload,
+    toolReason, previewPayload, expertRuntime,
     assignmentIssue: () => RoleTools.assignmentIssue(effective()),
     consentIssue(item) {
       const consent = item.id === marketId ? marketSelection : item.id === marketContextId ? marketContextSelection : undefined;
@@ -9609,7 +9640,7 @@ window.ComposerControls = (() => {
       }
       if (selectedTools.includes(marketId)) request.market_revision = marketSelection.revision;
       if (selectedTools.includes(marketContextId)) request.market_revision = marketContextSelection.revision;
-      RoleTools.apply(request, selectedTools, currentExpert().id, effective());
+      RoleTools.apply(request, selectedTools, effective());
       request.tools = [...selectedTools];
       request.tool_selection = 'installed';
     },
@@ -9719,11 +9750,14 @@ window.AnalysisCheck = (() => {
     catch (_) { return add('unknown','目录读取失败，请重新检查安装和授权。'); }
     if (!active(s)) return;
     const pending = [];
+    const expert = $('task-expert').value;
+    const unavailable = expert && expert !== 'general' && ComposerControls.expertRuntime().reason;
     for (const id of ids) {
       const item = catalog.find(row => row.id===id);
       const reason = ComposerControls.toolReason(item) || ComposerControls.consentIssue(item);
       if (reason) add('blocked',reason,item?.name || id);
       else if (item.kind==='mcp-tool') pending.push(item);
+      else if (unavailable) add('unknown',unavailable,item.name);
       else add('ok',item.market_revision?'本轮标的及行情来源授权有效。':'已安装，可用于本轮分析。',item.name);
     }
     if (!pending.length) return;
@@ -9736,7 +9770,12 @@ window.AnalysisCheck = (() => {
       const check = checks.find(row => row.binding===item.id);
       if (!check) add('unknown','未返回此工具的预检结果，请重新核对授权。',item.name);
       else if (check.reason) add('blocked',check.reason,item.name);
-      else add('ok','本轮参数符合已授权的工具要求。',item.name);
+      else if (unavailable && !RoleTools.assignedRole(item.id)) add('unknown',unavailable,item.name);
+      else {
+        const role = RoleTools.assignedRole(item.id);
+        const action = role ? roles[role] + '补查' : expert && expert !== 'general' ? '专家按需查询' : '主 Agent 先查询';
+        add('ok', action + ' · 本轮参数符合已授权的工具要求。', item.name);
+      }
     }
   }
   async function run() {
@@ -23249,10 +23288,13 @@ window.DesktopReport = (() => {
         const status = {returned:'取得证据', empty:'无结果', failed:'失败', not_called:'未调用'}[item.status];
         const reason = {EXPERT_TOOL_NOT_NEEDED:'专家使用已有资料', EXPERT_TOOL_LIMIT:'已达本轮补查上限或调用预算',
           EXPERT_TOOL_UNAVAILABLE:'模型未启用工具调用', PERMISSION_DENIED:'工具权限已变更', MARKET_DISABLED:'工作区行情已停用'}[item.code];
-        const citation = item.status === 'returned' && item.id && review && (cited.has(item.id) ? '已被专家研判引用' : '专家研判未引用');
+        const refs = item.id ? [item.id] : item.evidence_ids || [];
+        const citation = item.status === 'returned' && refs.length > 0 && review &&
+          (refs.some(id => cited.has(id)) ? '已被专家研判引用' : '专家研判未引用');
         const input = item.input_evidence_id && data.expert_tools?.find(receipt => receipt.id === item.input_evidence_id);
         const receipt = text(receiptList, 'div', '', 'source-excerpt');
-        text(receipt, 'p', [item.name, RoleTools.assignment(taskValue, item.binding), status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
+        const handler = item.role ? roles[item.role] + '补查' : item.id ? '专家补查' : RoleTools.assignment(taskValue, item.binding);
+        text(receipt, 'p', [item.name, handler, status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
           item.synthetic === undefined ? '' : item.synthetic === null ? '来源未声明合成状态' :
             item.synthetic ? '合成数据' : '来源声明数据'].filter(Boolean).join(' · '));
         text(receipt, 'small', item.binding, 'hint');
@@ -23729,6 +23771,8 @@ window.DesktopSettings = (() => {
   for(const [type,ids]of mailFields)for(const id of ids)label(id).dataset.desktopConditional=type;
   function edited(event){
     event.target.removeAttribute('aria-invalid');
+    if (event.target.closest('.role-row') && !$('settings-receipt').classList.contains('error-text'))
+      $('settings-receipt').textContent = '';
     event.target.closest('label')?.querySelector('.settings-field-error')?.remove();preview();
   }
   $('settings-form').addEventListener('input',edited); $('settings-form').addEventListener('change',edited);
@@ -23746,18 +23790,29 @@ window.DesktopSettings = (() => {
   function preview() {
     if(!settings)return;
     status('desktop-settings-edits',settingsDirty?`未保存修改 · ${settingsEdits.size} 项字段`:'当前协作设置已保存。');
+    draft.toggleAttribute('data-shared-edits', [...settingsEdits.keys()].some(id => !id.startsWith('role-')));
     const defaultId=$('default-model').value, model=profiles.find(p=>p.id===defaultId);
     $('desktop-settings-draft-values').textContent=`默认模型：${model?.name||'未选择'}；最多 ${$('limit-max_calls').value} 次调用 / ${$('limit-timeout_seconds').value} 秒 / $${$('limit-budget_usd').value} 费用预算；邮件：${{file:'本地文件模拟',smtp:'SMTP',mcp:'MCP 工具'}[$('mail-transport').value]}。`;
+    const limit = key => $('limit-' + key).value || '—';
+    const seconds = Math.min(limit('timeout_seconds'), limit('child_timeout_seconds'));
+    $('role-default-model').textContent = model ? model.name + (!model.enabled ? '（已停用）' : model.provider==='mock' ? '（离线模拟）' : '') : '未选择';
+    $('role-task-limits').textContent = `${limit('max_calls')} 次调用 · ${limit('timeout_seconds')} 秒 · $${limit('budget_usd')}`;
     for(const row of $('role-settings').querySelectorAll('.role-row')) {
-      row.querySelector('.desktop-role-effective')?.remove();
-      const select=row.querySelector('select'), role=select.id.replace(/^role-/,'').replace(/-model_id$/,'');
+      const role=row.dataset.role, select=$(`role-${role}-model_id`);
       const chosen=profiles.find(p=>p.id===(select.value||defaultId)), temp=$(`role-${role}-temperature`), endpoint=$(`role-${role}-endpoint_id`);
       temp.disabled=Boolean(chosen&&!chosen.supported_parameters.includes('temperature'));
+      temp.placeholder=temp.disabled?'不支持':'继承';
       temp.title=temp.disabled?'当前表单所选模型不支持温度；保存时不提交角色温度覆盖。':'留空继承模型或全局温度';
       if(chosen){temp.min=chosen.temperature_min;temp.max=chosen.temperature_max;}
       const temperature=chosen&&!chosen.supported_parameters.includes('temperature')?'模型不支持温度':temp.value!==''?'角色温度 '+temp.value:chosen?.parameters.temperature!=null?'模型温度 '+chosen.parameters.temperature:'全局温度 '+$('global-temperature').value;
       const remote=endpoints.find(item=>item.id===endpoint.value);
-      row.append(make('p',`${select.value?'角色指定':'继承默认'} · ${chosen?.name||'未选择模型'}${chosen&&!chosen.enabled?'（已停用）':''} · ${temperature} · ${remote?remote.name+(remote.enabled?'':'（已停用）'):'本机运行'}`,'hint desktop-role-effective'));
+      row.querySelector('.desktop-role-effective').textContent = `${remote?remote.name+(remote.enabled?'':'（已停用）'):'本机运行'} · ${chosen?.name||'未选择模型'}${chosen&&!chosen.enabled?'（已停用）':''} · ${temperature}`;
+      if(role!=='main') {
+        for(const key of ['max_calls','timeout_seconds','budget_usd']) {
+          const inherited = key==='timeout_seconds' ? seconds || '—' : limit(key);
+          $(`role-${role}-${key}`).placeholder = '继承 ' + inherited;
+        }
+      }
     }
     for(const[type,ids]of mailFields)for(const id of ids) {
       const inactive=$('mail-transport').value!==type;

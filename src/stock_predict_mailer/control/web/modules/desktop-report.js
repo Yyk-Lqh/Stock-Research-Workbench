@@ -322,10 +322,13 @@ window.DesktopReport = (() => {
         const status = {returned:'取得证据', empty:'无结果', failed:'失败', not_called:'未调用'}[item.status];
         const reason = {EXPERT_TOOL_NOT_NEEDED:'专家使用已有资料', EXPERT_TOOL_LIMIT:'已达本轮补查上限或调用预算',
           EXPERT_TOOL_UNAVAILABLE:'模型未启用工具调用', PERMISSION_DENIED:'工具权限已变更', MARKET_DISABLED:'工作区行情已停用'}[item.code];
-        const citation = item.status === 'returned' && item.id && review && (cited.has(item.id) ? '已被专家研判引用' : '专家研判未引用');
+        const refs = item.id ? [item.id] : item.evidence_ids || [];
+        const citation = item.status === 'returned' && refs.length > 0 && review &&
+          (refs.some(id => cited.has(id)) ? '已被专家研判引用' : '专家研判未引用');
         const input = item.input_evidence_id && data.expert_tools?.find(receipt => receipt.id === item.input_evidence_id);
         const receipt = text(receiptList, 'div', '', 'source-excerpt');
-        text(receipt, 'p', [item.name, RoleTools.assignment(taskValue, item.binding), status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
+        const handler = item.role ? roles[item.role] + '补查' : item.id ? '专家补查' : RoleTools.assignment(taskValue, item.binding);
+        text(receipt, 'p', [item.name, handler, status, item.source, item.as_of, reason || item.code, citation, input && `使用本轮日线 · ${input.id}`,
           item.synthetic === undefined ? '' : item.synthetic === null ? '来源未声明合成状态' :
             item.synthetic ? '合成数据' : '来源声明数据'].filter(Boolean).join(' · '));
         text(receipt, 'small', item.binding, 'hint');

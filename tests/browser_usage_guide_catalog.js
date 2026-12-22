@@ -71,6 +71,11 @@
       ['预测归档节点','node-prediction/forecast'], ['主分析节点','node-prediction/prediction-analysis'],
       ['风险复核','node-prediction/review-risk'], ['GitHub 集成事件','triggers/integration'],
       ['本轮分工','roles'], ['OpenAPI','extensions'], ['魔法日历','profile'], ['模型已删除','help'],
+      ['角色专家工具联用','collaboration','预测角色查行情'], ['没有分工选项','collaboration','配置角色授权'],
+      ['专家按需查询','collaboration','预测分析补查事实'], ['专家没有调用工具','collaboration','tool_calls'],
+      ['EXPERT_TOOL_LIMIT','collaboration','汇总'], ['EXPERT_TOOL_UNAVAILABLE','collaboration','模型服务'],
+      ['角色没有参与','collaboration','最大委派深度'], ['分工不见了','collaboration','一次提交'],
+      ['谁调用了工具','collaboration','返回专家研判'], ['CHILD_TIMEOUT','collaboration','迟到的事实'],
       ['预测复盘','forecasts','个人预测复盘'], ['导入预测','materials','导入上游预测 JSON'],
       ['下载报告','reports','查看报告'], ['配置模型','settings','模型服务'], ['模型密钥','settings','API 密钥'],
       ['模型连接失败','help','基础地址'], ['个人资料','profile','头像'], ['测试连接','settings','计费'],
@@ -91,7 +96,8 @@
       if (excerpt) assert(result.querySelector('p').textContent.includes(excerpt), 'Wrong preview for ' + query);
     }
     for (const [query, destination, phrase] of [
-      ['参数不生效','model-controls','保存节点'], ['收不到邮件','mail-receipts','垃圾邮件']
+      ['参数不生效','model-controls','保存节点'], ['收不到邮件','mail-receipts','垃圾邮件'],
+      ['找不到本轮分工','collaboration','配置角色授权'], ['选了工具没调用','collaboration','调用次数']
     ]) {
       search(query);
       $('guide-search').requestSubmit();
@@ -207,7 +213,7 @@
       }
       checkLinks(section);
       state.chapters.push(key);
-      if (['start','observations','node-logic','extensions','model-controls','mail','mail-receipts'].includes(key))
+      if (['start','collaboration','observations','node-logic','extensions','model-controls','mail','mail-receipts'].includes(key))
         await capture('guide-' + key);
 
       // The 320px case checks all text, touch targets and the dropdown. Desktop follows each shortcut.

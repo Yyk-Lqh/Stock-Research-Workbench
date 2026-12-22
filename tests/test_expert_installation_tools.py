@@ -272,6 +272,47 @@ class ExpertNativeToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("EXPERT_TOOL_UNAVAILABLE" in note for note in model["limitations"]))
         self.assertTrue(all(not request.get("tools") for request in self.provider.requests))
 
+    async def test_explicit_role_and_merge_take_priority_over_optional_calls(self):
+        await self.install_context()
+        installations(self.f.store, self.owner, "research-notes", install=True)
+        analysis_tools.install(self.f.store, self.owner, finance_tools.PERFORMANCE, True)
+        self.settings["agents"]["risk"].update(tools=[self.binding], model_id=self.f.model["id"])
+        self.settings["agents"]["advice"]["model_id"] = self.f.model["id"]
+        self.action = "price_performance"
+
+        def suggest_advice(payload):
+            reply = self.reply(payload)
+            if payload.get("tools"):
+                return reply
+            return json.dumps({**json.loads(reply), "delegate_roles": ["advice"]})
+
+        self.provider.reply = suggest_advice
+        raw = {"prediction": self.prediction, "complexity": "complex", "expert_id": "research-notes",
+               "tools": [self.binding, finance_tools.PERFORMANCE], "tool_selection": "installed",
+               "role_tools": {"risk": self.binding}}
+        for limit in (4, 6, 7):
+            with self.subTest(limit=limit):
+                self.settings["limits"]["max_calls"] = limit
+                self.f.store.save_settings(self.settings)
+                with patch.object(self.engine, "_launch") as launch:
+                    self.engine.submit(raw, self.owner)
+                tid, request, _, settings = launch.call_args.args
+                task = await self.engine.execute(tid, request, frozen_settings=settings)
+                self.assertEqual(task["status"]["state"], "completed", task.get("metadata"))
+                result = task["artifacts"][0]["parts"][0]["data"]
+                analysis = result["analysis"]
+                role, optional = analysis["tool_receipts"]
+                self.assertEqual((role["role"], role["status"]), ("risk", "returned"))
+                self.assertEqual(optional["status"], "not_called" if limit == 4 else "empty")
+                if limit == 4:
+                    self.assertEqual(optional["code"], "EXPERT_TOOL_LIMIT")
+                self.assertEqual(result["usage"]["calls"], limit)
+                self.assertEqual([child["role"] for child in result["children"]],
+                                 ["risk", "advice"] if limit == 7 else ["risk"])
+                merge = analysis["agent_review"]["entries"][-1]
+                self.assertEqual((merge["step"], merge["status"]), ("merge", "completed"))
+                self.assertIn(role["evidence_ids"][0], merge["evidence_ids"])
+
     async def test_two_calls_from_one_model_reply_recheck_each_tool_and_ignore_duplicates(self):
         await self.install_context()
         analysis_tools.install(self.f.store, self.owner, finance_tools.PERFORMANCE, True)

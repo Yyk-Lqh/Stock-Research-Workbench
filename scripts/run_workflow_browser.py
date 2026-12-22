@@ -115,6 +115,12 @@ GROUPS = {
                  options=("--mock-delay", "2.4"), query="#analysis", viewport="390x844"),
         Scenario("model-services", "browser_model_services.js", 19871, "modelServicesQA", query="#settings",
                  options=("--model-service-port", "19872")),
+        Scenario("role-settings", "browser_role_settings.js", 19937, "roleSettingsQA",
+                 query="#settings/roles", viewport="1366x768"),
+        Scenario("role-settings-compact", "browser_role_settings.js", 19937, "roleSettingsQA",
+                 query="#settings/roles", viewport="320x740"),
+        Scenario("role-collaboration", "browser_role_collaboration.js", 19938, "roleCollaborationQA",
+                 query="#settings/roles", viewport="1366x768"),
         Scenario("usage-guide", "browser_usage_guide.js", 8965, "usageGuideQA", options=("--mock-delay", "1")),
         Scenario("usage-guide-narrow", "browser_usage_guide_narrow.js", 19922, "usageGuideNarrowQA",
                  query="#overview", viewport="390x844"),
@@ -443,6 +449,40 @@ def verify_tool_observations(result, trace):
     return {"model": models[0]["model"], "rounds": observations}
 
 
+def verify_role_observations(task, calls):
+    """Compare the actual model inputs with the round's delegated and expert reads."""
+    assigned = task["role_tools"]
+    expert = task["expert"] != "general"
+    remaining = [key for key in task["chosen"] if key not in assigned.values()] if expert else []
+    facts = {row["binding"]: row["evidence_ids"] for row in task["receipts"]
+             if row.get("role") and row["status"] == "returned"}
+    expected = {role: facts[key] for role, key in assigned.items() if key in facts}
+    expected.update(main=[], merge=[item["id"] for item in task["facts"]])
+    declarations = []
+    observed = {}
+    for call in calls:
+        row = json.loads(call["messages"][-1]["content"])
+        data = row["data"]
+        if data["prediction"]["generated_at"] != task["cutoff"]:
+            continue
+        role = "merge" if "peer_results" in data else row["role"]
+        if ("question" in data) != (expert and row["role"] == "main"):
+            raise RuntimeError("Expert instructions reached the wrong role")
+        if call.get("tools"):
+            if role != "main" or data["facts"] or data.get("tool_evidence"):
+                raise RuntimeError("Unexpected tool decision in a role or review request")
+            declarations.append([item["function"]["description"].split()[-1] for item in call["tools"]])
+            continue
+        if role in observed:
+            raise RuntimeError(f"Duplicate model request for {role}")
+        observed[role] = [item["id"] for item in data["facts"]]
+        tools = [item["binding"] for item in data.get("tool_evidence", [])]
+        if tools != (remaining if row["role"] == "main" else []):
+            raise RuntimeError("Expert evidence missing or exposed to a child")
+    if observed != expected or declarations != ([[key.split(":")[1] for key in remaining]] if remaining else []):
+        raise RuntimeError("Unexpected evidence scope or tool declarations in the local model requests")
+
+
 def check_console_not_found(browser, origin: str, folder: Path) -> dict:
     def wait_for_page(selector):
         deadline = time.monotonic() + 10
@@ -751,7 +791,8 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                     browser("screenshot", "--viewport", str(folder / "ticker-corrected-375x812.png"))
                     browser("viewport", "1600x1000")
                 elif stage in ("check-light", "check-dark", "common-light", "common-dark", "sources-light", "sources-dark", "home-empty", "home-ready", "home-dark", "comparison-light", "comparison-dark", "lookup-empty", "lookup-found", "lookup-dark", "reports-page", "reports-filtered", "recent-list", "recent-history", "recent-report", "personal-list", "personal-filled", "find-node", "local-get", "call-chain", "debug-run", "close-alert", "watchlist", "industry-input", "industry-report", "daily-input", "daily-report", "ticker-entry",
-                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout", "role-evidence"):
+                               "role-grants", "role-assignment", "role-report", "role-limits", "role-usage", "role-timeout", "role-evidence",
+                               "role-expert-assignment", "role-expert-report"):
                     sizes = ("1600x1000", "1366x768", "390x844", "375x812")
                     if stage in ("role-limits", "role-evidence"):
                         sizes += ("1920x1080", "1440x900", "1280x720", "1024x768", "768x1024", "430x932", "320x740")
@@ -844,7 +885,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                                 return r.width>0 && r.left>=0 && r.right<=innerWidth+1 &&
                                     info.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
                             }
-                            const stage = window.financeContextQA?.stage;
+                            const stage = window.financeContextQA?.stage?.replace('role-expert-', 'role-');
                             if (stage?.startsWith('role-')) {
                                 if (stage==='role-evidence'){
                                     const host=document.getElementById('sec-agent-review');
@@ -1320,16 +1361,7 @@ def run_scenario(scenario: Scenario, folder: Path, browse: Path, env: dict) -> d
             actual = trace["mcp_calls"][offset:end]
             expected = result["expected_calls"][offset:end]
             if task.get("role_tools"):  # Only parallel role calls may finish out of selection order.
-                inputs = [json.loads(call["messages"][-1]["content"])
-                          for call in trace["model_requests"] if call["messages"][-1]["role"] == "user"]
-                inputs = [row for row in inputs if row["data"]["prediction"]["generated_at"] == task["cutoff"]]
-                facts = {row["binding"]: row["evidence_ids"] for row in task["receipts"] if row["status"] == "returned"}
-                isolated = {role: facts[binding] for role, binding in task["role_tools"].items() if binding in facts}
-                isolated.update(main=[], merge=[item["id"] for item in task["facts"]])
-                observed = {("merge" if "peer_results" in row["data"] else row["role"]):
-                            [item["id"] for item in row["data"]["facts"]] for row in inputs}
-                if len(inputs) != len(isolated) or observed != isolated:
-                    raise RuntimeError("Unexpected evidence scope in the local model requests")
+                verify_role_observations(task, trace["model_requests"])
                 actual.sort(key=lambda call: call["tool"])
                 expected.sort(key=lambda call: call["tool"])
             if actual != expected:

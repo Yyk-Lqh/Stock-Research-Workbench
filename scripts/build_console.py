@@ -15,12 +15,13 @@ MODULES = (*MODULES[:records], "records-activity", *MODULES[records:], "personal
 # The analysis inspector adapts prediction and fact fields to the panel width.
 # Knowledge recall includes cited answers, index readiness and external Embedding setup.
 # Includes the workflow template picker and linked task and document views.
+# tools.css includes the role grids, responsive limits and shared tool grants.
 BUDGETS = {"modules/mcp-review.js": 2_000, "modules/research-draft.js": 13_000, "research-draft.css": 3_800, "forecast-review.css": 4_000, "modules/forecast-review.js": 12_000, "analysis-check.css": 3_500, "common-tools.css": 4_800, "market-settings.css": 3_800, "research-home.css": 6_500, "report-comparison.css": 3_500, "stock-lookup.css": 2_500, "report-center.css": 4_500, "workflow-revisions.css": 2_600, "prediction-basis.css": 2_200, "openapi-mock.js": 6_000, "tool-activity.js": 6_000, "workflow-templates.js": 9_000, "workflow-templates.css": 2_000, "tool-recovery.js": 7_000, "tool-trace.js": 11_000, "tool-trace.css": 2_800, "tool-paths.js": 6_000, "tool-mapping.js": 13_000, "tool-mapping.css": 2_800, "workflow-links.js": 12_000, "plugin-details.js": 14_000, "plugin-details.css": 4_500, "workflow-diagnostics.js": 10_000, "tool-history.js": 6_000, "tool-history.css": 4_000, "prediction-review.js": 5_000, "modules/tool-directory.js": 12_000, "workflow-tool-fields.js": 32_000, "workflow-tools.css": 3_000,
            "knowledge.css": 3_600, "modules/knowledge-time.js": 5_000, "workflow-nodes.css": 8_000,
            "workflow-fields.css": 6_500,
            "workflow-model-controls.js": 23_000, "workflow-model-controls.css": 4_500,
            "memory.js": 3_265_000, "app.js": 109_500, "style.css": 332_000,
-           "experts.css": 3_600, "models.css": 7_000, "modules/model-directory.js": 14_500, "modules/tools-center.js": 49_500, "tools.css": 3_200, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
+           "experts.css": 3_600, "models.css": 7_000, "modules/model-directory.js": 14_500, "modules/tools-center.js": 49_500, "tools.css": 9_500, "modules/knowledge-import.js": 45_000, "knowledge-company-preview.mjs": 6_000}
 
 
 def build():

@@ -325,7 +325,7 @@ name 必填；transport=streamable_http（默认）或 stdio；前者 url 必填
 
 `POST /api/mcp/presets/local-finance` 接受 `{"source":"demo"}` 或 `{"source":"file","path":"本机 JSON 文件绝对路径"}`，创建一个未授予工具权限的本地金融 stdio 配置。保存前会校验文件结构。响应包含 `profile` 和 `created`。同一来源已存在时返回原配置，各项授权和启用状态随该配置保留。工具发现仍使用 `POST /api/mcp/{id}/test`。
 
-enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effects 是工具名到 read/email/deny 的映射，未声明等价 deny。工具白名单和效果类型必须同时匹配；角色工具权限必须是服务授权的子集。主 Agent tools 使用 `<server_id>:<tool_name>`。普通分析的上下文工具接收 `{"subject":预测对象}` 并返回 v1 上下文契约。其他结构需要薄适配器。子 Agent 仅收到预测和已校验事实，无服务密钥，不能再委派。普通模式的通用分析可由主任务代本机角色补查事实。
+enabled 默认 true；allowed_tools 和 allowed_resources 默认空数组。effects 是工具名到 read/email/deny 的映射，未声明等价 deny。工具白名单和效果类型必须同时匹配；角色工具权限必须是服务授权的子集。主 Agent tools 使用 `<server_id>:<tool_name>`。普通分析的上下文工具接收 `{"subject":预测对象}` 并返回 v1 上下文契约。其他结构需要薄适配器。子 Agent 仅收到预测和已校验事实，无服务密钥，不能再委派。普通模式下，选择通用分析或已安装的专家时，主任务均可代本机角色补查事实。
 
 兼容请求与专业流程省略 `tools` 时，继承启用服务中仍具只读授权的主 Agent 工具。显式传入 `tools: []` 表示此次不调用继承工具。兼容请求显式引用已停用、未授权或用途变更的工具会返回 `PERMISSION_DENIED`。工作流工具目录由 `GET /api/workflows/tools/mcp` 提供。
 
@@ -364,7 +364,7 @@ limits 默认 `{max_subagents:3,max_depth:1,max_calls:8,timeout_seconds:90,child
 
 在角色启动时将其限制与父任务有效限制取小。工具、模型尝试、对端请求与轮询共同消耗角色和父任务额度。主任务的 `usage.calls` 已含子任务消耗，统计时不要再相加。子任务从启动到结束的步骤事件带 `role_usage`，报告的 `children[].usage` 返回 `calls`、`max_calls`、`timeout_seconds`。这里的时限是上限，父任务剩余时间可能更短。`ROLE_CALL_LIMIT` 表示子角色用完次数，`CHILD_TIMEOUT` 表示子角色超时。运行期间的权限变更仍需复核，修改限额从下一次提交生效。
 
-#### 通用分析的单轮角色分工
+#### 普通模式的单轮角色分工
 
 在 `POST /api/tasks` 的普通模式请求里，保留原有 prediction 等必填参数，按需添加以下字段。工具标识使用本工作区实际服务 ID 和工具名。
 
@@ -381,7 +381,8 @@ limits 默认 `{max_subagents:3,max_depth:1,max_calls:8,timeout_seconds:90,child
 - `role_tools` 仅限 prediction、risk、advice。每个角色最多一项，绑定不重复。分工显式启动这些角色，占用现有委派额度。需要 auto 或 complex，强度为 extreme 或 ultra，且工作区限额允许委派。
 - 工具必须属于本轮 tools，且已在当前身份安装并通过契约复核。服务须允许 read，设置中 agents.main.tools 和对应本机角色的 tools 均须包含该绑定。撤销主 Agent 绑定会一并移除该绑定已有的角色授权。
 - 未分派的工具仍按原路径处理。分派工具由主任务代查，仅给对应角色增加通过校验的事实。发现、发出请求、接收响应和汇总时会复核。可重试的 MCP 连接异常或超时最多补试一次，受共享预算限制。单角色失败时可降级，同编号内容冲突阻断成文。
-- `metadata.request.role_tools` 表示用户的分工意图。实际调用次数看 `metadata.tool_activity`，事实编号见 `analysis.tool_receipts[].evidence_ids`，实际采用的角色引用见 `children[].result.evidence_ids`。不提供分工时沿用原流程。专业模式、专用专家及外部 A2A 对端均不接收此项授权。
+- 可同时提交已安装的 `expert_id`。例如选用 `research-notes` 并只分派 `prediction` 的行情工具，专家按需补查剩余的财报工具。分派的绑定不进入专家的工具声明，角色也不会收到专家独立补查的回执。专家补查会为明确分工和汇总保留调用次数。角色事实和专家回执可在最终汇总时一同引用。
+- `metadata.request.role_tools` 表示用户的分工意图。实际调用次数看 `metadata.tool_activity`，角色事实编号见 `analysis.tool_receipts[].evidence_ids`，角色引用见 `children[].result.evidence_ids`，专家引用见 `analysis.expert_review.findings[].evidence_ids`。专业模式与外部 A2A 对端不接收此项授权。
 
 - POST `/api/tasks`：必填 prediction（v1）；可选 context=null、complexity=auto/simple/complex、notify=false、recipient=null、depth=0。返回202 A2A Task；状态持久化。
 - GET `/api/tasks`：分页列出任务，默认升序（旧到新），`?after=<rowid>&limit=≤100`，响应为 `{items,next_after}`。传 `order=desc` 时改为从新到旧，游标改用 `before`，响应为 `{items,next_before}`；两个参数可跨页续取，不要同时理解成同一种语义。查询串只接受 after / before / limit / order，其他键或重复键返回 `INVALID_INPUT`。请求不带 `X-Memory-Key` 时只返回未绑定会话的任务。

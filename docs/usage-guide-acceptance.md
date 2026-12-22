@@ -1,6 +1,6 @@
 # 使用指引审计与验收
 
-最新章节入口见[工作台使用指引](console-workbench.md#使用指引)。本页按时间保留各轮验证记录，最近一轮见[模型参数与邮件回执](#2026-12-21-模型参数与邮件回执)。
+最新章节入口见[工作台使用指引](console-workbench.md#使用指引)。本页按时间保留各轮验证记录，最近一轮见[角色与专家联用](#2026-12-21-角色与专家联用)。
 
 基线为 `codex/account-pages-full-width` 的 HEAD `3f62fdb` 加当时已有的工作区改动。通过左侧头像菜单打开使用指引。用独立临时工作区、合成资料、Mock 模型及 gstack 浏览器。没有修改实际工作区的资料、流程、账户或配置。
 
@@ -159,4 +159,21 @@ python scripts/run_workflow_browser.py --case node-help --case node-help-compact
 python -m unittest discover -s tests -p "test_usage_guide.py" -v
 python scripts/run_workflow_browser.py --case usage-guide --case usage-guide-narrow --case usage-guide-catalog --case usage-guide-compact
 python scripts/run_workflow_browser.py --case node-help --case node-help-compact --case model-controls --case model-controls-compact --case model-controls-320
+```
+
+## 2026-12-21 角色与专家联用
+
+普通模式新增「角色、专家与工具联用」一章。在 `#overview/collaboration` 可以按步骤把行情交给预测角色，把财报留给专家按需查询，再从报告核对各自引用的资料。
+
+- 使用隔离工作区、合成预测、测试模型和本机只读工具验证分工与回执，不需要真实账户、模型密钥或邮件授权。
+- 桌面和 320 像素深色页面均可遍历 36 章、44 页节点手册和 32 个节点标识。桌面逐项核对 69 个快捷入口及返回位置。
+- 搜索「没有分工选项」「专家没有调用工具」或工具错误码可定位对应说明。按回车可直接到达匹配段落。
+- 通过「配置角色授权」「核对模型能力」「打开 MCP 服务」「选择分析专家」分别进入对应面板，通过「回普通模式分析」返回普通模式。
+
+复验命令
+
+```bash
+python -m unittest discover -s tests -p "test_usage_guide.py" -v
+python scripts/run_workflow_browser.py --case usage-guide --case usage-guide-narrow --case usage-guide-catalog --case usage-guide-compact
+python scripts/run_workflow_browser.py --case role-settings --case role-settings-compact --case role-collaboration --case finance-context-mcp
 ```

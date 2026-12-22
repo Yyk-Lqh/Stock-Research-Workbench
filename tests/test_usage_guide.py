@@ -55,6 +55,19 @@ class TestUsageGuide(unittest.TestCase):
                 self.assertIn(key, chapters)
                 self.assertEqual(element["href"], "#overview" if key == "start" else f"#overview/{key}")
 
+    def test_collaboration_chapter_links_to_all_steps_in_standard_mode(self):
+        chapter = None
+        shortcuts = []
+        for element in self.page.elements:
+            chapter = element.get("data-guide-chapter", chapter)
+            if chapter == "collaboration" and "data-guide-route" in element:
+                shortcuts.append((element["data-guide-route"], element.get("data-guide-panel"),
+                                  element.get("data-guide-mode")))
+        self.assertCountEqual(shortcuts, [
+            ("analysis", None, "standard"), ("settings", "roles", None), ("settings", "models", None),
+            ("tools", "mcp", None), ("settings", "experts", None),
+        ])
+
     def test_each_executable_node_has_a_single_searchable_entry(self):
         nodes = self.page.values("data-guide-node")
         self.assertCountEqual(nodes, list(catalog()["nodes"]))

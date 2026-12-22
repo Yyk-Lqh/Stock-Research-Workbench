@@ -136,10 +136,10 @@ window.ComposerControls = (() => {
     if (!model) return {reason:'当前没有可用模型，请先选择模型。'};
     if (model.provider === 'mock') return {reason:'Mock 模型仅模拟分析，无法按需调用工具。'};
     if (model.provider === 'openai_compatible' && model.has_secret === false) return {reason:'当前模型缺少 API 密钥，请到模型服务检查配置。'};
-    if (!(model.provider === 'ollama' ? window.ModelDirectory?.entry(model.id)?.capabilities : model.workflow_capabilities)?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力，将使用已有资料。'};
+    if (!(model.provider === 'ollama' ? window.ModelDirectory?.entry(model.id)?.capabilities : model.workflow_capabilities)?.includes('tool_calls')) return {reason:'当前模型未声明工具调用能力。专家无法按需补查，可分给已授权的本机角色。'};
     const catalog = window.ToolsCenter?.installedCatalog() || [];
     return {model, toolCount: catalog.filter(item => item.id !== marketId && !item.general_only &&
-      item.available && selectedTools.includes(item.id)).length};
+      item.available && selectedTools.includes(item.id) && !RoleTools.assignedRole(item.id)).length};
   }
   function selectExpert(id) {
     const expert = experts.find(item => item.id === id);
@@ -204,7 +204,9 @@ window.ComposerControls = (() => {
         fill.title = message.value.trim() ? '当前已有问题，可在专家目录用示例新建分析' : '填入后可编辑';
       }
       const state = expertRuntime();
-      const label = state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`;
+      const assigned = selectedTools.filter(RoleTools.assignedRole).length;
+      const label = (state.reason || `${state.model.name} 声明支持工具调用 · ${state.toolCount ? `${Math.min(state.toolCount, 12)} 项只读上下文工具可供补查` : '本轮无可用只读上下文工具'}`) +
+        (assigned ? ` · ${assigned} 项已分给角色，专家汇总时复核` : '');
       if (runtime.textContent !== label) runtime.textContent = label;
       const query = $('task-knowledge-query').value.trim();
       knowledge.textContent = !query ? '本轮未设置知识检索。' : $('task-knowledge-consent').checked
@@ -348,8 +350,10 @@ window.ComposerControls = (() => {
     search.setAttribute('aria-label', search.placeholder);
     const status = text(host, 'p', '正在读取已安装工具…', 'hint');
     status.role = 'status';
-    if (currentExpert().id !== 'general') text(host, 'p', expertRuntime().reason ||
-      `${currentExpert().name}会在需要证据时补查，每轮最多调用两项。`, 'hint');
+    const specialist = currentExpert().id !== 'general';
+    const issue = specialist && expertRuntime().reason;
+    if (specialist) text(host, 'p', issue ||
+      `${currentExpert().name}可按需补查最多两项未分派的工具。已分派的工具由角色补查，专家汇总时复核。`, 'hint');
     const list = text(host, 'div', '', 'composer-connector-list composer-tool-choices');
     const previewLine = text(host, 'p', '', 'hint');
     previewLine.dataset.toolPreview = '';
@@ -358,6 +362,7 @@ window.ComposerControls = (() => {
     const retryPreview = row('重试参数预检', () => { search.focus(); refreshToolPreview(true); }, false, host);
     retryPreview.hidden = true;
     const clear = row('清空本轮选择', () => {writeTools([]); paint();}, false, host);
+    row('配置角色授权', () => settingsPage('roles'), false, host);
     row('打开工具中心', () => {close(); ConsoleNavigation.navigate('tools');}, false, host);
     let error = '';
     let loading = true;
@@ -374,7 +379,8 @@ window.ComposerControls = (() => {
         available.some(item => !reasonFor(item)) ? `已选 ${selectedTools.length} 项，最多 12 项。` : '当前没有可用于本轮的已安装工具。');
       clear.disabled = !selectedTools.length && !inheritedTools;
       const focused = document.activeElement;
-      const focusKey = list.contains(focused) && (focused.dataset.analysisTool || focused.dataset.removeAnalysisTool || focused.dataset.editTicker);
+      const focusKey = list.contains(focused) &&
+        ['analysisTool','removeAnalysisTool','editTicker','assignTool'].find(key => focused.dataset[key]);
       const offset = list.scrollTop;
       list.replaceChildren();
       if (error) { row('重试读取', read, false, list); return; }
@@ -397,8 +403,8 @@ window.ComposerControls = (() => {
         else if (item.id === marketId) text(caption, 'small', `允许本轮按需查询 ${marketTicker()} 的沪深日线`);
         else if (item.id === marketContextId) text(caption, 'small', `允许本轮在价格不足时查询 ${marketTicker()} 的历史收盘价`);
         else if (item.kind === 'builtin') text(caption, 'small', item.requirements);
-        if (field.checked && item.kind === 'mcp-tool' && currentExpert().id === 'general')
-          RoleTools.choice(list, item, scope, cid, paint);
+        if (field.checked && item.kind === 'mcp-tool')
+          RoleTools.choice(list, item, scope, cid, paint, !specialist ? '主 Agent 先查询' : issue ? '未分工 · 专家无法补查' : '专家按需查询');
         const marketForMode = currentExpert().id === 'general' ? marketContextId :
           currentExpert().market ? marketId : null;
         if (item.id === marketForMode && item.installed && item.available && !marketTicker()) {
@@ -429,8 +435,8 @@ window.ComposerControls = (() => {
       if (query && !list.childElementCount && !loading) text(list, 'p',
         target ? '此工具已不在安装列表中。请打开工具中心核对。' : '没有匹配的工具。', 'hint');
       list.scrollTop = offset;
-      if (focusKey) ([...list.querySelectorAll('[data-analysis-tool]:not(:disabled),[data-remove-analysis-tool],[data-edit-ticker]')].find(node =>
-        (node.dataset.analysisTool || node.dataset.removeAnalysisTool || node.dataset.editTicker) === focusKey) || search).focus({preventScroll:true});
+      if (focusKey) ([...list.querySelectorAll(':enabled')].find(node =>
+        node.dataset[focusKey] === focused.dataset[focusKey]) || search).focus({preventScroll:true});
     }
     cancelToolPreview = () => { clearTimeout(timer); controller?.abort(); };
     refreshToolPreview = (force = false) => {
@@ -719,7 +725,7 @@ window.ComposerControls = (() => {
   message.addEventListener('input', () => refreshExpertPreparation?.());
   $('task-form').addEventListener('submit',stopSpeech,true);
   function update(){
-    RoleTools.prune(selectedTools, currentExpert().id);
+    RoleTools.prune(selectedTools);
     if (marketSelection && (!marketSelected() || !expertRuntime().model)) marketSelection = null;
     if (marketContextSelection && !marketContextSelected()) marketContextSelection = null;
     refreshExpertPreparation?.();
@@ -774,7 +780,7 @@ window.ComposerControls = (() => {
       request.expert_id=id;
       if(currentExpert().market&&selectedTools.includes(marketId)&&marketSelected()&&expertRuntime().model)request.expert_market=true;
     },
-    toolReason, previewPayload,
+    toolReason, previewPayload, expertRuntime,
     assignmentIssue: () => RoleTools.assignmentIssue(effective()),
     consentIssue(item) {
       const consent = item.id === marketId ? marketSelection : item.id === marketContextId ? marketContextSelection : undefined;
@@ -824,7 +830,7 @@ window.ComposerControls = (() => {
       }
       if (selectedTools.includes(marketId)) request.market_revision = marketSelection.revision;
       if (selectedTools.includes(marketContextId)) request.market_revision = marketContextSelection.revision;
-      RoleTools.apply(request, selectedTools, currentExpert().id, effective());
+      RoleTools.apply(request, selectedTools, effective());
       request.tools = [...selectedTools];
       request.tool_selection = 'installed';
     },
