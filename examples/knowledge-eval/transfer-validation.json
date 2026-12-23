@@ -1,0 +1,42 @@
+{
+  "note": "独立核验集。2026-12-22 在关键词与重排规则确定后新增。仅用合成资料，按版本核验。固定后保留误召与漏召，不依据本次结果修改检索实现。",
+  "as_of": "2026-09-30",
+  "documents": {
+    "rail_power": {"text":"南港轨道地下车站的配电柜装有防潮加热器。相对湿度超过 75% 时自动投入运行，降至 60% 后关闭。","metadata":{"companies":["南港轨道"]}},
+    "rail_people": {"text":"南港轨道发布 2025 年社会责任报告。新增运营里程 18.6 公里，一线员工全年人均培训 36 小时。","metadata":{"companies":["南港轨道"]}},
+    "bridge": {"text":"青冈检测承担桥梁例行巡查工作。伸缩缝每三个月检查一次，暴雨后额外巡查，异常情况当天拍照留档。","metadata":{"companies":["青冈检测"]}},
+    "support": {"text":"青冈检测的软件支持服务从验收单签字之日起提供 18 个月，包含故障排查和版本升级。","metadata":{"companies":["青冈检测"]}},
+    "ticket": {"text":"自助终端换票时须出示原购票凭证和本人身份证。已验票的乘客只能在人工窗口办理。"},
+    "scanner": {"text":"To reconnect a handheld barcode scanner, hold the pairing button for six seconds and choose the scanner in the register settings."},
+    "kiosk": {"text":"The self-service kiosk prints a paper receipt on request. To change the display language, tap the globe on the welcome screen."},
+    "alloy": {"text":"黄铜由铜和锌组成。铸件分批存入西侧货架，按炉号复验成分。"},
+    "shipping": {"text":"文枫海运 2026 年上半年营业收入为 14.9 亿元，较上年同期增加 6.3%。燃油成本有所下降。","metadata":{"companies":["文枫海运"],"stock_codes":["601837.SH"]}},
+    "cargo": {"text":"文枫物流 2026 年中报披露归属于上市公司股东的净利润为 8200 万元。新建冷藏仓由自有资金支付。","metadata":{"companies":["文枫物流"],"stock_codes":["603279.SH"]}},
+    "fall": {"text":"文枫海运 2026 年三季报披露第三季度营业收入为 7.2 亿元。","metadata":{"companies":["文枫海运"],"stock_codes":["601837.SH"],"available_date":"2026-10-28"}},
+    "theater": {"text":"北区剧厅维修公告。看台最后三排更换坐垫，演出期间请从东侧楼梯进入二层。"}
+  },
+  "cases": [
+    {"id":"cabinet","query":"配电柜防潮加热器在湿度达到多少时启动？","preset":"general","gold":["rail_power"],"contains":"75%"},
+    {"id":"training","query":"南港轨道一线员工人均培训多长时间？","preset":"general","gold":["rail_people"],"contains":"36 小时"},
+    {"id":"inspection","query":"桥梁伸缩缝每隔几个月查一次？","preset":"general","gold":["bridge"],"contains":"每三个月"},
+    {"id":"contract","query":"青冈检测的软件支持服务能持续几年？","preset":"general","gold":["support"],"contains":"18 个月"},
+    {"id":"voucher","query":"乘客换票时应出示哪些证件？","preset":"general","gold":["ticket"],"contains":"身份证"},
+    {"id":"pairing","query":"How do I reconnect the handheld barcode scanner?","preset":"general","gold":["scanner"],"contains":"six seconds"},
+    {"id":"translation","query":"要在自助机上改显示语言，应该点哪里？","preset":"general","gold":["kiosk"],"contains":"globe"},
+    {"id":"metal","query":"锌","preset":"general","gold":["alloy"],"contains":"黄铜"},
+    {"id":"entry","query":"去北区剧厅二层应该走哪个方向？","preset":"general","gold":["theater"],"contains":"东侧"},
+    {"id":"ticker","query":"601837 2026H1 营收","preset":"stock","gold":["shipping"],"contains":"14.9"},
+    {"id":"issuer","query":"文枫物流上半年的归母净利","preset":"stock","gold":["cargo"],"contains":"8200"},
+    {"id":"released","query":"文枫海运第三季度营业收入","preset":"stock","kwargs":{"as_of":"2026-10-28"},"gold":["fall"],"contains":"7.2"},
+    {"id":"melting","query":"铝合金的熔化温度是多少？","preset":"general","gold":[]},
+    {"id":"orchard","query":"梨树什么时候开花？","preset":"general","gold":[]},
+    {"id":"staff","query":"南港轨道离职补偿标准是什么？","preset":"general","gold":[]},
+    {"id":"warranty","query":"青冈检测的设备保修期为几年？","preset":"general","gold":[]},
+    {"id":"fare","query":"坐公交车买儿童票有折扣吗？","preset":"general","gold":[]},
+    {"id":"schedule","query":"When will the next passenger ferry depart?","preset":"general","gold":[]},
+    {"id":"opening","query":"北区剧厅本周末最早一场几点开演？","preset":"general","gold":[]},
+    {"id":"missing","query":"文枫物流上半年的基本每股收益是多少？","preset":"stock","gold":[]},
+    {"id":"embargo","query":"文枫海运第三季度营业收入","preset":"stock","gold":[]},
+    {"id":"collision","query":"文枫海运的归母净利润是多少？","preset":"stock","gold":[]}
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "note": "合成资料。标注针对文档版本和原始数值，不用于投资。short code、国际缩写、时间、标签歧义按真实查询方式混排。gold 为空即没有答案。",
+  "as_of": "2026-06-01",
+  "documents": {
+    "coast24": {
+      "text": "远汀材料 2024 年年度报告显示，营业收入为 38.6 亿元，归属于母公司股东的净利润为 2.4 亿元。",
+      "metadata": {"companies": ["远汀材料股份有限公司"], "stock_codes": ["603987.SH"], "document_date": "2025-04-18", "available_date": "2025-04-18"}
+    },
+    "coast25": {
+      "text": "远汀材料 2025 年年度报告。营业收入 43.2 亿元，同比增长 11.9%。净利润 3.6 亿元，毛利率 24.3%。",
+      "metadata": {"companies": ["远汀材料股份有限公司"], "stock_codes": ["603987.SH"], "industries": ["材料"], "topics": ["年度业绩"], "published_at": "2026-04-20T15:29:00+08:00", "available_at": "2026-04-20T15:30:00+08:00"}
+    },
+    "coast-capex": {
+      "text": "远汀材料扩产公告。老厂现有两条涂布产线，扩建项目计划投入 6900 万元，预计十月试生产。",
+      "metadata": {"companies": ["远汀材料股份有限公司"], "stock_codes": ["603987.SH"], "topics": ["扩产"]}
+    },
+    "coast-cash": {
+      "text": "经营活动产生的现金流量净额为人民币 4200 万元。主要原因是客户回款加快。",
+      "metadata": {"companies": ["远汀材料股份有限公司"], "stock_codes": ["603987.SH"], "topics": ["现金流"]}
+    },
+    "coast-tech": {
+      "text": "远汀科技于三月发布利润分配预案，每十股派发现金红利 1.2 元，尚待股东大会批准。",
+      "metadata": {"companies": ["远汀科技股份有限公司"], "stock_codes": ["003876.SZ"], "topics": ["分红"]}
+    },
+    "pine25": {
+      "text": "澜松制药 2025 年年度报告。营业收入 55.5 亿元，净利润 6.1 亿元，毛利率 38.7%。",
+      "metadata": {"companies": ["澜松制药有限公司"], "stock_codes": ["003654.SZ"], "document_date": "2026-04-10", "available_date": "2026-04-11"}
+    },
+    "pine-quarter": {
+      "text": "澜松制药第三季度报告公布研发费用 1.36 亿元，新增三个在研项目。",
+      "metadata": {"companies": ["澜松制药有限公司"], "stock_codes": ["003654.SZ"]}
+    },
+    "supply": {
+      "filename": "supply.json",
+      "text": "[{\"subject\":\"竹浪电器\",\"predicate\":\"供应商\",\"object\":\"烁云电机\",\"valid_from\":\"2025-01-01\",\"valid_to\":\"2027-01-01\"}]"
+    },
+    "supply-event": {
+      "text": "烁云电机因产区洪涝停产三天，交货延后。",
+      "metadata": {"available_date": "2026-05-07", "document_date": "2026-05-07"}
+    },
+    "audit-a": {
+      "logical": "公告/青蓑安防/合同",
+      "text": "青蓑安防签订设备维护合同，初步披露的合同金额为 317 万元。",
+      "metadata": {"companies": ["青蓑安防"], "published_at": "2025-12-30T21:00:00Z", "available_at": "2025-12-30T21:01:00Z"}
+    },
+    "audit-b": {
+      "logical": "公告/青蓑安防/合同",
+      "text": "青蓑安防更正公告，设备维护合同金额调整为 371 万元。",
+      "metadata": {"companies": ["青蓑安防"], "published_at": "2026-01-01T00:00:00+08:00", "available_at": "2026-01-01T00:00:01+08:00"}
+    },
+    "vacancy": {"text": "平堤通信董事会批准设立新加坡办事处，负责境外设备售后服务。"},
+    "untagged": {"text": "苍雾机电启动旧仓改造，改造完成后库容预计增加 8700 立方米。"},
+    "ambiguity": {
+      "text": "浦湾航运更新散货船舶两艘。\n浦湾港口新增集装箱泊位四个。",
+      "metadata": {"companies": ["浦湾航运", "浦湾港口"]}
+    },
+    "pricing": {"text": "燃油成本上升挤压长途运输业务的利润，企业采用动态运价附加费降低影响。"},
+    "en": {"text": "Unplanned factory outages reduced semiconductor deliveries by eighteen percent in February."},
+    "control": {"text": "实验室使用双层隔音玻璃减少外界噪声。"},
+    "cold": {"text": "物流仓库改用液氨制冷系统，冷冻区耗电量下降一成。"},
+    "foreign-research": {
+      "library": "industry",
+      "text": "新能源电池行业跟踪。供货方上调锂盐报价，隔膜厂暂未调价。"
+    },
+    "company-research": {
+      "text": "关于新能源电池行业的公司走访。正极材料出货增加，电芯库存下降。"
+    },
+    "industry-copy": {
+      "library": "industry",
+      "text": "关于新能源电池行业的公司走访。正极材料出货增加，电芯库存下降。"
+    },
+    "future": {
+      "text": "明栎机床业绩预告预计全年亏损 890 万元。",
+      "metadata": {"companies": ["明栎机床"], "document_date": "2025-12-31", "available_date": "2026-08-01"}
+    }
+  },
+  "cases": [
+    {"id": "cn-keywords", "query": "隔音玻璃", "preset": "general", "gold": ["control"]},
+    {"id": "cn-paraphrase", "query": "油价上涨时货运企业怎么应对利润被压缩？", "preset": "general", "gold": ["pricing"]},
+    {"id": "english", "query": "Why did semiconductor deliveries fall?", "preset": "general", "gold": ["en"]},
+    {"id": "cross-language", "query": "How can a frozen food warehouse save electricity?", "preset": "general", "gold": ["cold"]},
+    {"id": "cross-to-en", "query": "芯片出货下滑的原因是什么？", "preset": "general", "gold": ["en"]},
+    {"id": "security-code", "query": "603987.SH 2025 年报营业收入", "gold": ["coast25"]},
+    {"id": "bare-code", "query": "003654 三季报研发费用", "gold": ["pine-quarter"]},
+    {"id": "company-full", "query": "远汀材料股份有限公司的 2024 年营业收入", "gold": ["coast24"]},
+    {"id": "company-short", "query": "澜松制药的研发费用", "gold": ["pine-quarter"]},
+    {"id": "company-param", "query": "每十股现金红利", "kwargs": {"entity": "远汀科技"}, "gold": ["coast-tech"]},
+    {"id": "company-ambiguous", "query": "现金红利", "kwargs": {"entity": "远汀"}, "gold": []},
+    {"id": "same-name", "query": "远汀材料每十股现金红利多少？", "gold": []},
+    {"id": "topic-mismatch", "query": "澜松制药商誉减值金额有多少？", "gold": []},
+    {"id": "wrong-topic", "query": "远汀材料拟更换哪家会计师事务所？", "gold": []},
+    {"id": "ticker-filter", "query": "2025 年毛利率", "kwargs": {"stock_code": "003654.SZ"}, "gold": ["pine25"]},
+    {"id": "topic-filter", "query": "项目计划投入金额", "kwargs": {"topic": "扩产"}, "gold": ["coast-capex"]},
+    {"id": "financial-paraphrase", "query": "远汀材料经营现金流净额", "gold": ["coast-cash"]},
+    {"id": "two-companies", "query": "比较远汀材料和澜松制药 2025 年的毛利率", "gold": ["coast25", "pine25"]},
+    {"id": "two-reports", "query": "对比远汀材料 2024 和 2025 年营收", "gold": ["coast24", "coast25"]},
+    {"id": "relation", "query": "竹浪电器的供应商", "gold": ["supply"], "relation": true},
+    {"id": "relation-expanded", "query": "竹浪电器供应链的停产风险", "gold": ["supply", "supply-event"], "relation": true},
+    {"id": "relation-prior", "query": "竹浪电器供应链的停产风险", "kwargs": {"as_of": "2026-05-06"}, "gold": ["supply"], "relation": true},
+    {"id": "pre-release", "query": "远汀材料 2025 年毛利率", "kwargs": {"as_of": "2026-04-19", "entity": "远汀材料"}, "gold": []},
+    {"id": "one-second-earlier", "query": "远汀材料 2025 年毛利率", "kwargs": {"as_of": "2026-04-20", "cutoff_at": "2026-04-20T07:29:59Z", "stock_code": "603987.SH"}, "gold": []},
+    {"id": "at-release", "query": "远汀材料 2025 年毛利率", "kwargs": {"as_of": "2026-04-20", "cutoff_at": "2026-04-20T07:30:00Z", "stock_code": "603987.SH"}, "gold": ["coast25"]},
+    {"id": "unknown-release", "query": "澜松制药毛利率", "kwargs": {"as_of": "2026-04-11", "cutoff_at": "2026-04-11T23:59:59+08:00", "prior_day_only": true, "entity": "澜松制药"}, "gold": []},
+    {"id": "future-only", "query": "明栎机床业绩预告亏损多少万元", "gold": []},
+    {"id": "history-before", "query": "青蓑安防合同金额", "kwargs": {"as_of": "2025-12-31", "cutoff_at": "2025-12-31T16:00:00Z"}, "gold": ["audit-a"]},
+    {"id": "history-exact", "query": "青蓑安防合同金额", "kwargs": {"as_of": "2025-12-31", "cutoff_at": "2025-12-31T16:00:01Z"}, "gold": ["audit-b"]},
+    {"id": "history-latest", "query": "青蓑安防合同金额", "gold": ["audit-b"]},
+    {"id": "missing-label", "query": "苍雾机电旧仓改造增加的库容", "preset": "general", "gold": ["untagged"]},
+    {"id": "missing-label-wrong-topic", "query": "苍雾机电董事会换届时间", "preset": "general", "gold": []},
+    {"id": "overlap-tags", "query": "浦湾航运更新了几艘散货船舶？", "preset": "general", "gold": ["ambiguity"], "contains": "两艘"},
+    {"id": "overlap-wrong", "query": "浦湾航运的集装箱泊位", "preset": "general", "gold": []},
+    {"id": "combined", "query": "新能源电池行业", "preset": "general", "libraries": ["default", "industry"], "gold": ["company-research", "foreign-research"]},
+    {"id": "restricted", "query": "锂盐报价", "preset": "general", "gold": []},
+    {"id": "unrelated-cn", "query": "天文台如何校正望远镜？", "gold": []},
+    {"id": "unrelated-en", "query": "When was paper invented?", "preset": "general", "gold": []},
+    {"id": "single-han", "query": "氨", "preset": "general", "gold": ["cold"]},
+    {"id": "bigram-noise", "query": "台风预警", "gold": []},
+    {"id": "metadata-keys", "query": "source companies topics", "preset": "general", "gold": []},
+    {"id": "no-answer", "query": "澜松制药 2023 年净利润", "gold": []}
+  ]
+}

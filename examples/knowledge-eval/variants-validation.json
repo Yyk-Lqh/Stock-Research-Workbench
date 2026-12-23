@@ -1,0 +1,76 @@
+{
+  "note": "首轮实现后追加的独立变形回归。公司、代码、金额和事件均为合成标注。与原财务基准分开统计。",
+  "as_of": "2026-11-30",
+  "documents": {
+    "ceramic-q1": {
+      "text": "2025 年第一季度报告。营业收入为 452 万元，归属于上市公司股东的净利润 8 万元。",
+      "metadata": {"companies": ["雨台陶瓷股份有限公司"], "stock_codes": ["603057.SH"]}
+    },
+    "ceramic-q3": {
+      "text": "2025 年第三季度报告。营业收入 520 万元，净利润 22 万元，基本每股收益 0.36 元。",
+      "metadata": {"companies": ["雨台陶瓷股份有限公司"], "stock_codes": ["603057.SH"]}
+    },
+    "ceramic-half": {
+      "text": "2025 年半年度报告。营业收入 961 万元，投资活动产生的现金流量净额为 -40 万元。",
+      "metadata": {"companies": ["雨台陶瓷股份有限公司"], "stock_codes": ["603057.SH"]}
+    },
+    "ceramic-year": {
+      "text": "2025 年年度报告。营业收入 2015 万元，资产负债率 37%，资产总额 876 万元。",
+      "metadata": {"companies": ["雨台陶瓷股份有限公司"], "stock_codes": ["603057.SH"],
+                   "published_at": "2026-03-31T23:58:00+08:00", "available_at": "2026-04-01T00:02:00+08:00"}
+    },
+    "tools": {
+      "text": "雨台仪器 2025 年年度报告。营业收入 1970 万元，经营活动产生的现金流量净额为 66 万元。",
+      "metadata": {"companies": ["雨台仪器有限公司"], "stock_codes": ["003575.SZ"]}
+    },
+    "steering": {
+      "text": "澈河风机的增发股数为 100 万股，净资产收益率为 3.8%。",
+      "metadata": {"companies": ["澈河风机股份有限公司"], "stock_codes": ["603188.SH"]}
+    },
+    "steering-related": {
+      "text": "澈河风机集团本月开始替换叶片模具，安排了两班检修。",
+      "metadata": {"companies": ["澈河风机集团"]}
+    },
+    "bond": {"text": "金盏能源发行的首期公司债券票面利率确定为 2.5%，付息方式为按年支付。"},
+    "bond-other": {"text": "荷桑能源将本期公司债券的票面利率确定为 3.1%，期限为五年。"},
+    "overlap": {
+      "filename": "plants.csv",
+      "text": "单位,业务,机组\n原涧港口,机械检修,4 套吊装设备\n海峙港口,仓储改造,6 组管道\n",
+      "metadata": {"companies": ["原涧港口", "海峙港口"]}
+    },
+    "text-steps": {"text": "The first steps for setting up a lab visit are to choose a date and confirm access."},
+    "text-ledger": {"text": "Freight charges rose because loading crews had to work overtime at night."},
+    "upstream": {
+      "filename": "materials.json",
+      "text": "[{\"subject\":\"雨台仪器\",\"predicate\":\"供应商\",\"object\":\"鹿砂合金\",\"valid_from\":\"2025-01-01\"}]",
+      "metadata": {"companies": ["雨台仪器有限公司"]}
+    },
+    "supplier": {"text": "鹿砂合金遭遇火灾，预计合金供货延期三日。"}
+  },
+  "cases": [
+    {"id": "q1-attr", "query": "雨台陶瓷 2025 一季报的归母净利", "gold": ["ceramic-q1"]},
+    {"id": "q3-wide", "query": "６０３０５７．ＳＨ ２０２５Ｑ３ 每股收益", "gold": ["ceramic-q3"]},
+    {"id": "half-net", "query": "雨台陶瓷 2025H1 投资活动现金流量净额", "gold": ["ceramic-half"]},
+    {"id": "quarter-compare", "query": "比较雨台陶瓷 2025 Q1 和 Q3 营收", "gold": ["ceramic-q1", "ceramic-q3"]},
+    {"id": "year-compare", "query": "雨台陶瓷与雨台仪器 2025 年报的营业收入对比", "gold": ["ceramic-year", "tools"]},
+    {"id": "issuer-code", "query": "2025 营收", "kwargs": {"stock_code": "003575.SZ"}, "gold": ["tools"]},
+    {"id": "ambiguous", "query": "营业收入", "kwargs": {"entity": "雨台"}, "gold": []},
+    {"id": "short-stem", "query": "澈河风机增发股数", "gold": []},
+    {"id": "legal-exact", "query": "澈河风机股份有限公司 roe", "gold": ["steering"]},
+    {"id": "legal-name-attr", "query": "澈河风机集团的检修如何安排", "gold": ["steering-related"]},
+    {"id": "q3-attr-absent", "query": "雨台陶瓷 2025 三季报归母净利润", "gold": []},
+    {"id": "source-cash-flow", "query": "雨台陶瓷 2025 经营现金流净额", "gold": []},
+    {"id": "monetary-false-year", "query": "雨台陶瓷 2015 万元的营业收入", "gold": ["ceramic-year"]},
+    {"id": "not-published", "query": "年度报告资产负债率", "kwargs": {"as_of":"2026-03-31","cutoff_at":"2026-03-31T16:01:59Z"}, "gold": []},
+    {"id": "is-published", "query": "年度报告资产负债率", "kwargs": {"as_of":"2026-03-31","cutoff_at":"2026-03-31T16:02:00Z"}, "gold": ["ceramic-year"]},
+    {"id": "untagged-bond", "query": "金盏能源的债券票面利率是多少", "preset":"general", "gold": ["bond"]},
+    {"id": "untagged-tenor", "query": "金盏能源的债券期限为几年", "preset":"general", "gold": []},
+    {"id": "mixed-right", "query": "海峙港口仓储改造", "preset": "general", "gold": ["overlap"], "contains": "管道"},
+    {"id": "mixed-wrong", "query": "原涧港口仓储改造", "preset": "general", "gold": []},
+    {"id": "unrelated", "query": "菌菇的最佳生长湿度", "gold": []},
+    {"id": "english-word", "query": "What steps should visitors take to schedule a lab visit?", "gold": ["text-steps"]},
+    {"id": "cross-language", "query": "物流运输成本为何增加？", "preset": "general", "gold": ["text-ledger"]},
+    {"id": "relation-risk", "query": "雨台仪器供应链火灾风险", "gold": ["upstream", "supplier"], "relation": true},
+    {"id": "relation-distraction", "query": "新设子公司注册资本是多少", "kwargs": {"entity":"雨台仪器"}, "gold": []}
+  ]
+}

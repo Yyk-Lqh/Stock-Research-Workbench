@@ -1,0 +1,36 @@
+{
+  "note": "合成排序验证集。每组都包含内容相似的竞争文档。有些只列出问题或提到相近概念，有些给出了数值或步骤。按版本和正文依据计分，专门观察 Top 1。",
+  "as_of": "2026-06-01",
+  "documents": {
+    "a": {"text": "投资者提问汇总：年度研发费用占销售额的比例是多少？详见后续书面答复。"},
+    "b": {"text": "年度研发费用占销售额的比例为 7.3%，主要投入传感器工艺优化。"},
+    "c": {"text": "硬件密钥遗失后，先在安全中心冻结旧密钥，再由两名管理员核验身份并登记新密钥。"},
+    "d": {"text": "常见问题目录：硬件密钥遗失后如何处理？新员工如何申请硬件密钥？"},
+    "e": {"text": "调研提纲中提到若干矿产品价格。四季度铜精矿的平均采购单价是多少？"},
+    "f": {"text": "铜精矿四季度平均采购单价为每吨 12400 元，按到厂价统计。"},
+    "g": {"text": "Winding temperature must remain below 82 degrees Celsius. Shut the drive down if this limit is exceeded."},
+    "h": {"text": "Table of contents: What is the winding temperature limit? How should a winding be tested?"},
+    "i": {"text": "项目基本情况表列出光伏玻璃、汽车玻璃的下游客户及产品规格，产线另有内部编号。"},
+    "j": {"text": "光伏玻璃产线改造完成，新窑炉已点火，产品通过第三方认证。"},
+    "k": {"text": "冷却泵的巡检周期为每两周一次，记录入口压力和电机电流。"},
+    "l": {"text": "冷却泵巡检周期多长？会议建议将巡检周期及巡检人员单独列表，具体要求待确认。"},
+    "m": {"text": "资产负债率和利息保障倍数列入本次专项核查目录。"},
+    "n": {"text": "经审计，资产负债率为 62.8%，较上年末下降 1.1 个百分点。"},
+    "o": {"text": "上半年门店数增加至 28 家，新增三家直营店和两家加盟店。"},
+    "p": {"text": "投资者交流会议关注上半年门店数增加至多少家，以及上半年续租情况。"},
+    "q": {"text": "二号仓库本月启动屋顶维护，施工期间实行访客预约制度。"},
+    "r": {"text": "屋顶维护验收标准由工程部门下发，归档编号为 ZX-180。"}
+  },
+  "cases": [
+    {"id": "ratio", "query": "年度研发费用占销售额的比例是多少？", "gold": ["b"], "contains": "7.3%"},
+    {"id": "credential", "query": "硬件密钥遗失后如何处理？", "preset": "general", "gold": ["c"], "contains": "冻结"},
+    {"id": "purchase", "query": "四季度铜精矿的平均采购单价是多少？", "gold": ["f"], "contains": "12400"},
+    {"id": "drive-temperature", "query": "What is the winding temperature limit?", "preset": "general", "gold": ["g"], "contains": "82 degrees"},
+    {"id": "factory", "query": "光伏玻璃产线改造", "gold": ["j"]},
+    {"id": "inspection", "query": "冷却泵巡检周期多长？", "preset": "general", "gold": ["k"], "contains": "每两周"},
+    {"id": "debt", "query": "资产负债率", "gold": ["n"], "contains": "62.8%"},
+    {"id": "store-count", "query": "上半年门店数增加至多少家", "gold": ["o"], "contains": "28 家"},
+    {"id": "reference", "query": "屋顶维护验收标准的归档编号", "preset": "general", "gold": ["r"], "contains": "ZX-180"},
+    {"id": "visitor", "query": "二号仓库施工期间如何管理访客", "preset": "general", "gold": ["q"], "contains": "预约"}
+  ]
+}
