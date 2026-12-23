@@ -116,7 +116,9 @@ def build():
     groups["control.receipts"] = {"source": "historical control/orchestrator", "ddl": ["CREATE TABLE IF NOT EXISTS mcp_mail (id TEXT PRIMARY KEY,status TEXT);"],
                                   "additions": [], "initialize_when_absent": False, "target_revision": "1"}
     group("control.knowledge_owners", "stock_predict_mailer/knowledge_api.py")
-    group("knowledge.core", "stock_predict_mailer/private_knowledge/service.py",
+    knowledge_module = "stock_predict_mailer/private_knowledge/service.py"
+    knowledge_sql = {object_name(sql): sql for sql in ddl(knowledge_module)}
+    group("knowledge.core", knowledge_module,
           objects={"owners", "documents", "doc_owner", "chunks", "chunk_fts", "relations", "generations", "vectors", "review_audit"}, additions=[
         addition("knowledge.cleaner_config", "owners", "cleaner_config", "BLOB"),
         addition("knowledge.extraction", "documents", "extraction", "TEXT"),
@@ -125,12 +127,16 @@ def build():
         addition("knowledge.origin", "relations", "origin", "TEXT NOT NULL DEFAULT 'structured'"),
         addition("knowledge.claim_id", "relations", "claim_id", "TEXT"),
         addition("knowledge.profile", "owners", "profile", "BLOB"),
+        *({"id": "knowledge." + name, "object": "index:" + name, "sql": knowledge_sql[name],
+           "data_sql": [], "data_effect": "creates_index", "registered_upgrade": True}
+          for name in ("generation_scope", "document_queue")),
     ])
-    groups["knowledge.core"]["target_revision"] = "4"
+    groups["knowledge.core"]["target_revision"] = "5"
     group("knowledge.workers", "stock_predict_mailer/private_knowledge/service.py", objects={"workers"}, initialize=True)
     group("knowledge.recall", "stock_predict_mailer/private_knowledge/service.py", objects={"recall_history", "recall_owner"}, initialize=True)
     groups["knowledge.recall"]["initialize_data_effect"] = "creates_empty_recall_history"
     group("knowledge.libraries", "stock_predict_mailer/private_knowledge/service.py", objects={"libraries"})
+    group("knowledge.management", "stock_predict_mailer/private_knowledge/management.py")
     group("knowledge.sources", "stock_predict_mailer/private_knowledge/sources.py")
     group("crawler.jobs", "mcp_server/jobs.py")
     group("legacy.runs", "stock_predict_mailer/core.py")
@@ -158,7 +164,8 @@ def build():
                     "control.base", "control.memory", "control.workflow_conversations", *workflow_groups,
                     "control.workflow_pauses", "control.receipts", "control.knowledge_owners"]},
                 "knowledge": {"required": ["knowledge.core"], "groups": [
-                    "knowledge.core", "knowledge.workers", "knowledge.recall", "knowledge.libraries", "knowledge.sources"]},
+                    "knowledge.core", "knowledge.workers", "knowledge.recall", "knowledge.libraries", "knowledge.sources",
+                    "knowledge.management"]},
                 "crawler": {"required": ["crawler.jobs"], "groups": ["crawler.jobs"]},
                 "legacy": {"required": ["legacy.runs"], "groups": [name for name in groups if name.startswith("legacy.")]}}}
 

@@ -4,35 +4,40 @@ import ipaddress
 import json
 import re
 import uuid
-import zipfile
 from datetime import timedelta
 from time import monotonic
 from urllib.parse import urlsplit
-from xml.etree.ElementTree import ParseError
 
 import httpx
 
 from ..agent_service.contracts import ServiceError, utcnow
-from .parsing import clean, parse, segment_options
+from .parsing import clean, estimated_tokens, parse, segment_options
 
 PROVIDERS = {"notion": "Notion", "jina": "Jina Reader", "firecrawl": "Firecrawl", "watercrawl": "WaterCrawl"}
 AVAILABLE = ("notion", "jina")
 IDENT = re.compile(r"[0-9a-f]{32}")
 MAX_CONTENT = 512 * 1024
 MAX_BATCH = 5
+IMPORT_FIELDS = {"topics", "companies", "industries", "stock_codes", "report_type", "report_period"}
+_PRIVATE_QUERY = {"accesstoken", "apikey", "auth", "authorization", "password", "secret", "sig", "signature",
+                  "token", "xamzcredential", "xamzsignature", "xamzsecuritytoken"}
 
 
 def segment_preview(filename, content, size, segmentation=None, *, detailed=False):
     options = segment_options(size, segmentation)
-    try:
-        draft = clean(parse(filename, content), size, options)
-    except (ValueError, KeyError, zipfile.BadZipFile, ParseError) as error:
-        raise ServiceError("PARSE_INVALID", "无法解析文件，请核对文件格式、内容和编码") from error
+    draft = clean(parse(filename, content), size, options)
     items = draft["chunks"][:12 if detailed else 3]
     result = {"chunks": [item["text"] for item in items], "count": len(draft["chunks"])}
     if detailed:
-        result.update(items=[{key: item[key] for key in ("text", "location", "parent_context") if key in item}
-                             for item in items], warnings=draft["warnings"])
+        keys = ["text", "location", "heading", "parent_context", "financial_hints", "source_timing", "qa", "question_only"]
+        if not (options and options["remove_contacts"]):
+            keys.append("original")
+        result.update(items=[{**{key: item[key] for key in keys if key in item},
+                              "field_names": list(item["fields"]), "characters": len(item["text"]),
+                              "estimated_tokens": estimated_tokens(item["text"])} for item in items],
+                      characters=sum(len(item["text"]) for item in draft["chunks"]),
+                      estimated_tokens=sum(estimated_tokens(item["text"]) for item in draft["chunks"]),
+                      warnings=draft["warnings"])
     return result
 
 
@@ -47,12 +52,14 @@ def web_url(value):
         parsed = httpx.URL(value)
         host = parsed.host.rstrip(".").lower()
         if (parsed.scheme not in ("https", "http") or parsed.userinfo or not host
-                or parsed.port is not None or "\\" in value):
+                or parsed.port is not None or "\\" in value
+                or any(re.sub(r"[-_]", "", name.casefold()) in _PRIVATE_QUERY for name in parsed.params)):
             raise ValueError()
         try:
             public = ipaddress.ip_address(host).is_global
         except ValueError:
-            public = "." in host and not host.endswith((".local", ".localhost", ".internal", ".test", ".invalid"))
+            public = ("." in host and not host.rpartition(".")[2].isdigit()
+                      and not host.endswith((".local", ".localhost", ".internal", ".test", ".invalid")))
         if not public:
             raise ValueError()
         return str(parsed.copy_with(fragment=None))
@@ -141,11 +148,11 @@ class SourceAdapter:
         lines, visits, total = [], 0, 0
         started = monotonic()
 
-        def read(block, depth):
+        def read(block, depth, *, table_header=None):
             nonlocal visits, total
             if depth > 4:
                 raise ServiceError("FILE_LIMIT", "页面嵌套超过 4 层，请拆分后导入")
-            cursor = None
+            cursor, table = None, []
             while True:
                 if monotonic() - started > 20:
                     raise ServiceError("SOURCE_TIMEOUT", "读取页面子块超时，可重试", True)
@@ -158,19 +165,34 @@ class SourceAdapter:
                     kind = item.get("type")
                     value = item.get(kind, {})
                     if kind == "table_row":
-                        line = " | ".join(rich_text(cell) for cell in value.get("cells", []))
+                        cells = [" ".join(rich_text(cell).splitlines()).replace("|", "\\|") for cell in value.get("cells", [])]
+                        if not cells:
+                            continue
+                        line = "| " + " | ".join(cells) + " |"
+                        if not table and table_header is not None:
+                            title = line if table_header else "| " + " | ".join(f"列{n + 1}" for n in range(len(cells))) + " |"
+                            table.extend((title, "|" + "---|" * len(cells)))
+                            total += sum(len(part.encode()) + 1 for part in table)
+                            if table_header:
+                                continue
                     else:
                         line = rich_text(value.get("rich_text", []))
                     if line.strip():
                         total += len(line.encode()) + 6
                         if total > MAX_CONTENT:
                             raise ServiceError("FILE_LIMIT", "单页正文超过 512 KiB")
-                        lines.append(("#" * int(kind[-1]) + " " if kind in ("heading_1", "heading_2", "heading_3") else "") + line)
+                        if kind == "table_row" and table_header is not None:
+                            table.append(line)
+                        else:
+                            lines.append(("#" * int(kind[-1]) + " " if kind in ("heading_1", "heading_2", "heading_3") else "") + line)
                     if item.get("has_children") and kind not in ("child_page", "child_database"):
-                        read(uuid.UUID(item["id"]).hex, depth + 1)
+                        read(uuid.UUID(item["id"]).hex, depth + 1,
+                             table_header=value.get("has_column_header", False) if kind == "table" else None)
                 cursor = data.get("next_cursor")
                 if not cursor or not data.get("has_more"):
                     break
+            if table:
+                lines.append("\n".join(table))
 
         read(key, 0)
         return self.snapshot("notion", key, title, web_url(page.get("url")), "\n\n".join(lines))
@@ -327,7 +349,7 @@ class KnowledgeSources:
 
     def import_preview(self, owner, library, raw, *, segments=False):
         key, size = raw.get("id"), raw.get("chunk_size", 1600)
-        allowed = {"id", "chunk_size", "segmentation"} | ({"detailed"} if segments else {"topics", "companies"})
+        allowed = {"id", "chunk_size", "segmentation"} | ({"detailed"} if segments else IMPORT_FIELDS)
         if set(raw) - allowed or type(raw.get("detailed", False)) is not bool:
             raise ServiceError("INVALID_INPUT", "导入选项无效")
         options = segment_options(size, raw.get("segmentation"))
@@ -341,5 +363,5 @@ class KnowledgeSources:
         filename = re.sub(r'[/\\<>:"|?*\x00-\x1f]', "_", snapshot["title"])[:180].rstrip(". ") + ".md"
         return self.kb.upload(scope, filename, content,
                               {"source": PROVIDERS[snapshot["provider"]], "available_date": snapshot["fetched_at"][:10],
-                               "topics": raw.get("topics", []), "companies": raw.get("companies", [])},
+                               **{k: raw[k] for k in IMPORT_FIELDS if k in raw}},
                               identity, chunk_size=size, origin=origin, segmentation=options)
