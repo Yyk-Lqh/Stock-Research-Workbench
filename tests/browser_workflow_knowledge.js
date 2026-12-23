@@ -53,8 +53,103 @@
   };
   const save=()=>click(config(),'保存节点');
   const retrieval=multi?'auto':'lexical';
+  const instant='2026-01-05T09:30:00+08:00';
+  const field=key=>config().querySelector('[data-config-key="'+key+'"]');
+  const mode=async (label,capture=true)=>{
+    const picker=config().querySelector('[aria-label="元数据过滤"]');
+    picker.scrollIntoView({block:'center',behavior:'instant'});
+    hit(picker);
+    if(capture)await stage(label==='自动'?'metadata':'manual-options');
+    hit([...document.querySelectorAll('.workflow-knowledge-popup:popover-open button')].find(item=>item.firstChild.textContent===label));
+  };
+  async function advanced(knowledge){
+    await mode('手动');
+    set(field('topic'),'净利润');
+    set(field('document_format'),'txt');
+    set(field('industry'),'合成行业');
+    set(field('report_period'),'2025Q4');
+    set(field('available_from'),'2026-01-04');
+    set(field('available_to'),'2026-01-03');
+    save();
+    assert(document.activeElement===field('available_to')&&field('available_to').closest('details').open,
+      'Invalid date range did not reveal the exact field');
+    set(field('available_to'),'2026-01-05');
+    set(field('version'),'not-a-version');
+    save();
+    assert(document.activeElement===field('version'),'Invalid document version was accepted');
+    set(field('version'),'');
+    save();
+    const manual=node(kind).data.config;
+    assert(manual.document_format==='txt'&&manual.topic==='净利润'&&manual.metadata_filters.industry==='合成行业'&&
+      manual.metadata_filters.report_period==='2025Q4'&&manual.metadata_filters.available_to==='2026-01-05','Manual filters lost');
+    select(knowledge);
+    assert(field('available_from').value==='2026-01-04'&&field('industry').value==='合成行业','Saved filters not restored');
+    set(field('report_period'),'未保存的草稿');
+    const help=$('desktop-node-help'), heading=$('guide-node-'+kind+'-title');
+    help.focus();help.click();
+    await wait(()=>document.activeElement===heading&&location.hash.endsWith('/'+kind),'Wrong node guide');
+    const page=heading.closest('article');
+    assert(page.textContent.includes('本地重排')&&page.textContent.includes('截止时刻'),'Updated controls missing in the guide');
+    page.querySelector('[data-guide-canvas]').click();
+    await wait(()=>location.hash==='#workflow-canvas'&&document.activeElement===help,'Guide lost editor focus');
+    assert($('desktop-workflow-inspector').dataset.node===knowledge.id&&field('report_period').value==='未保存的草稿',
+      'Guide lost the selected node or unsaved filter');
+  }
+  async function debug(knowledge,message,status){
+    select(knowledge);
+    $('desktop-node-test').click();
+    const form=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug dialog missing');
+    const dialog=form.closest('dialog'), previous=runtime().querySelector('[data-knowledge-trace]');
+    set(form.elements.request,JSON.stringify({message,parameters:{}}));form.requestSubmit();
+    // Consecutive tests can have the same status. The hidden inspector still holds the previous receipt.
+    await wait(()=>{
+      const trace=runtime().querySelector('[data-knowledge-trace="'+status+'"]');
+      return !dialog.open && document.querySelector('[data-workflow-surface=run][aria-pressed=true]') &&
+        trace && trace!==previous && trace.checkVisibility() && runtime().textContent.includes('SUCCESS');
+    },'Unexpected retrieval trace '+status);
+  }
+  async function boundaries(knowledge){
+    const edit=()=>{
+      document.querySelector('[data-workflow-surface=edit]').click();
+      select(knowledge);
+    };
+    const configure=(method,time,similarity='')=>{
+      click(config(),'☷ 召回设置');
+      const recall=config().querySelector('.knowledge-recall:popover-open');
+      set(field('retrieval'),method);
+      set(field('cutoff_at'),time);
+      set(field('min_similarity'),similarity);
+      click(recall,'完成');
+      assert(!recall.matches(':popover-open'),'Unable to apply recall options');
+    };
+    configure('auto','09:29:59');save();
+    await debug(knowledge,'market inventory','no_hits');
+    assert(!runtime().querySelector('[data-knowledge-citation]')&&runtime().textContent.includes('09:29:59+08:00'),
+      'Evidence was returned one second before availability');
+    edit();
+    configure('vector',instant,'0.2');save();
+    await debug(knowledge,'market inventory','unavailable');
+    assert(!runtime().querySelector('[data-knowledge-citation]')&&runtime().textContent.includes('索引不可用')&&
+      runtime().textContent.includes('相似度 ≥ 0.2'),'Pure vector search hid an unavailable index or used lexical evidence');
+    await stage('vector-unavailable');
+    edit();
+    configure('auto',instant);
+    await mode('手动',false);
+    set(field('document_format'),'txt');set(field('filename'),'runtime-guide');
+    set(field('published_from'),'2026-01-01');set(field('published_to'),'2026-01-05');save();
+    await debug(knowledge,'market inventory','matched');
+    assert(runtime().textContent.includes('runtime-guide.txt')&&!runtime().textContent.includes('research-notes.txt')&&
+      runtime().textContent.includes('文件名包含 runtime-guide'),'Source metadata filter was not applied');
+    await stage('manual-result');
+    edit();
+    await mode('自动',false);save();
+    assert(!node(kind).data.config.metadata_filters,'Stale manual filters after re-enabling automatic mode');
+  }
   const receipt=()=>{
     assert(/"source_version":\s*"[^"]+"/.test(runtime().textContent),'Knowledge receipt lost the source version');
+    const trace=runtime().querySelector('.workflow-retrieval-trace');
+    assert(trace?.querySelector('[data-knowledge-trace="matched"]')&&trace.querySelectorAll('.workflow-retrieval-entry').length===2&&
+      ['毫秒',instant,'本地重排','每库候选 7 段'].every(value=>trace.textContent.includes(value)),'Retrieval timing, rank or cutoff missing');
     if(multi)assert(runtime().textContent.includes('未启用语义向量索引'),'Lexical downgrade warning not shown');
   };
   async function openCitation(filename, visit = false) {
@@ -106,6 +201,7 @@
       select(knowledge);
       await wait(()=>config().textContent.includes(first),'Saved library names did not reload');
       assert(knowledge.data.config.libraries.length===2 && knowledge.data.config.limit===3 &&
+        knowledge.data.config.candidate_limit===7&&knowledge.data.config.rerank==='local'&&knowledge.data.config.cutoff_at===instant&&
         knowledge.data.config.metadata_mode==='automatic','Node controls did not persist');
       $('workflow-node-runtime-tab').click();
       await wait(()=>runtime().textContent.includes('SUCCESS') && runtime().textContent.includes('research-notes.txt'),'Saved run did not replay');
@@ -114,9 +210,11 @@
       await stage('replay');
       sessionStorage.removeItem(marker);
       window.workflowKnowledgeQA={stage:'completed',checks:['query picker','library dialog','Top K and threshold',
-        'automatic metadata','result port','debug','workflow run','saved revision','history replay','source version',
+        'automatic metadata','manual filters','precise cutoff','local rerank','guide return with draft','retrieval trace',
+        'result port','debug','workflow run','saved revision','history replay','source version',
         ...(multi?['branch bypass and skipped nodes','runtime citation passed to LLM','lexical downgrade warning',
-          'workspace and private scope isolation', 'clickable historical citations']:[])]};
+          'workspace and private scope isolation', 'clickable historical citations', 'one second before availability',
+          'unavailable vector index','manual filename filter']:[])]};
       return;
     }
     applyTheme('light',false);
@@ -155,7 +253,13 @@
     hit(config().querySelector('[aria-label="添加知识库"]'));
     const chooser=await wait(()=>document.querySelector('.workflow-knowledge-dialog[open]'),'Library picker did not open');
     const library=await wait(()=>chooser.querySelector('[aria-label="'+first+'"]'),'Seeded knowledge library missing');
-    hit(library);hit(chooser.querySelector('[aria-label="'+second+'"]'));
+    const lookup=chooser.querySelector('input[type=search]');
+    hit(library);
+    set(lookup,second);
+    assert(!library.checkVisibility()&&library.getAttribute('aria-pressed')==='true','Filtering lost the selected library');
+    hit(chooser.querySelector('[aria-label="'+second+'"]'));
+    set(lookup,'');
+    assert(library.checkVisibility()&&chooser.textContent.includes('已选 2 / 10'),'Library selection count mismatch');
     await stage('chooser');
     click(chooser,'添加');
     assert(config().textContent.includes(first) && config().textContent.includes(second),'Selected library rows missing');
@@ -169,19 +273,38 @@
     }
     hit(button(config(),'☷ 召回设置'));
     const recall=await wait(()=>document.querySelector('.knowledge-recall:popover-open'),'Recall settings did not open');
-    set(recall.querySelector('select'),retrieval);
+    set(field('retrieval'),'vector');
+    assert(!field('min_similarity').disabled,'Vector threshold unavailable');
+    set(field('min_similarity'),'0.63');
+    set(field('retrieval'),'lexical');
+    assert(field('min_similarity').disabled,'Lexical retrieval still uses vector threshold');
+    set(field('retrieval'),retrieval);
+    if(multi)set(field('min_similarity'),'');
     set(recall.querySelector('[data-config-key=limit]'),'3');
-    recall.querySelector('input[type=checkbox]').click();
+    const toggle=recall.querySelector('input[type=checkbox]');
+    assert(toggle.offsetWidth>=16&&toggle.offsetHeight>=12,'Score switch collapsed');
+    hit(toggle);
     set(recall.querySelector('[data-config-key=score_threshold]'),'0');
+    set(field('candidate_limit'),'2');
+    click(recall,'完成');
+    assert(document.activeElement===field('candidate_limit')&&recall.matches(':popover-open'),'Candidate limit below Top K accepted');
+    set(field('candidate_limit'),'7');
+    set(field('rerank'),'local');
+    set(field('as_of'),'2026-01-05');
+    set(field('cutoff_at'),'2026-01-06T10:00:00+08:00');
+    click(recall,'完成');
+    assert(document.activeElement===field('cutoff_at'),'Mismatched cutoff accepted');
+    set(field('cutoff_at'),'09:30:00');
     await stage('recall');
     click(recall,'完成');
-    hit(config().querySelector('[aria-label="元数据过滤"]'));
-    await stage('metadata');
-    hit([...document.querySelectorAll('.workflow-knowledge-popup:popover-open button')].find(item=>item.firstChild.textContent==='自动'));
+    await advanced(knowledge);
+    await mode('自动');
     save();
     const chosen=node(kind).data.config;
     assert(chosen.source===start.id+'.message' && chosen.limit===3 && chosen.score_threshold===0 &&
-      chosen.metadata_mode==='automatic' && chosen.retrieval===retrieval && chosen.libraries.length===2,'Configured values were not saved');
+      chosen.metadata_mode==='automatic' && chosen.retrieval===retrieval && chosen.libraries.length===2&&
+      chosen.candidate_limit===7&&chosen.rerank==='local'&&chosen.cutoff_at===instant&&
+      !['metadata_filters','topic','document_format','min_similarity'].some(key=>key in chosen),'Configured values were not saved');
     let modelNode, resultNode;
     if(multi){
       const model=await api('models','POST',{name:'引用验收 Mock',provider:'mock',model:'mock'});
@@ -202,11 +325,11 @@
     assert(config().querySelector('.workflow-knowledge-next').textContent.includes(multi?'LLM':'输出'),'Downstream connection not shown');
     config().querySelector('.workflow-knowledge-output summary').click();
     await stage('configured');
-    $('desktop-node-test').click();
-    const debug=await wait(()=>document.querySelector('dialog.workflow-run-dialog[open] form'),'Debug dialog missing');
-    set(debug.elements.request,JSON.stringify({message:'market inventory 000001.SZ',parameters:{}}));debug.requestSubmit();
+    if(multi)await boundaries(knowledge);
+    await debug(knowledge,'market inventory 000001.SZ','matched');
     await wait(()=>runtime().textContent.includes('runtime-guide.txt') && runtime().textContent.includes('SUCCESS'),'Debug did not retrieve the first seeded document');
-    assert(!runtime().textContent.includes('research-notes.txt'),'Automatic metadata filter did not limit the result');
+    assert(!runtime().textContent.includes('research-notes.txt')&&!runtime().textContent.includes('文件名包含 runtime-guide')&&
+      runtime().textContent.includes('股票代码 000001.SZ'),'Automatic metadata filter did not replace manual filters or limit results');
     receipt();
     await stage('debug');
     document.querySelector('[data-workflow-surface=edit]').click();

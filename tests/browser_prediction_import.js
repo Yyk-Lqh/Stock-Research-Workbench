@@ -25,7 +25,9 @@
     document.querySelector('#rail-modes [data-desktop-mode="hall"]').click();
     const prior = byId('conversation-id').value;
     byId('new-analysis').click();
-    await wait(() => byId('conversation-id').value && byId('conversation-id').value !== prior, '独立会话');
+    // select() assigns the new ID before it finishes restoring the conversation draft.
+    await wait(() => byId('conversation-id').value && byId('conversation-id').value !== prior &&
+      !byId('new-analysis').disabled && !byId('task-form').inert, '独立会话草稿就绪');
     AnalysisInput.open('input');
     byId('conversation-message').value = '核对交付模型的预测值、单位和证据。';
     byId('conversation-message').dispatchEvent(new Event('input', {bubbles:true}));
@@ -49,12 +51,14 @@
       select(contents);
       await wait(() => !byId('notice').hidden && !upload.value, '预测导入回执');
     }
-    const draft = byId('task-data').value;
+    const draft = JSON.stringify({context:{subject:prediction.subject, facts:[]}, note:'保留未提交草稿'});
+    byId('task-data').value = draft;
     const invalid = {...prediction};
     delete invalid.value_unit;
     await choose(JSON.stringify(invalid));
     checks.invalidNotice = noticeText();
     checks.invalidPreservedDraft = byId('task-data').value === draft;
+    assertion(checks.invalidPreservedDraft && checks.invalidNotice.includes('value_unit'), '缺少单位时未保留草稿或未解释原因');
     const duplicate = '{"prediction_id":"duplicate",' + JSON.stringify(prediction).slice(1);
     await choose(duplicate);
     assertion(noticeText().includes('重复') && byId('task-data').value === draft, '重复字段覆盖了草稿');

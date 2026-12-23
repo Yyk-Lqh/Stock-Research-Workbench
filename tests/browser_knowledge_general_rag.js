@@ -68,16 +68,61 @@
     await wait(() => [...model.options].some(option => option.value === mock.id), 'Answer model unavailable');
     model.value = mock.id;
     window.confirm = () => true;
+    // A second client can replace a connection while this page still shows the old profile.
+    const replaced = await api('models/'+mock.id, 'PUT', {...mock});
+    if (replaced.config_revision === mock.config_revision) throw Error('Fixture did not rotate the model revision');
     $('knowledge-rag-answer').click();
     const answer = $('knowledge-answer-result');
+    await wait(() => answer.textContent.includes('回答模型配置已变化'), 'Stale model was granted knowledge');
+    if (!host.querySelector('.kb-hit')?.textContent.includes('RollbackSafety') || answer.querySelector('button'))
+      throw Error('Model mismatch discarded the retrieved evidence or claimed an answer');
+    await refresh();
+    model.value = mock.id;
+    const clockQuery = 'RollbackSafety 每天几点执行离线快照恢复？';
+    const originalFetch = window.fetch;
+    let sent, receipt;
+    try {
+      window.fetch = async (path, options) => {
+        const response = await originalFetch(path, options);
+        if (String(path).endsWith('/api/knowledge/rag') && options?.method === 'POST') {
+          sent = JSON.parse(options.body);
+          receipt = await response.clone().json();
+        }
+        return response;
+      };
+      fill($('knowledge-query'), clockQuery);
+      $('knowledge-rag-answer').click();
+      await wait(() => receipt?.rag && answer.textContent.includes('未调用回答模型'), 'No visible explanation for missing time evidence');
+      if (sent.query !== clockQuery || !sent.send_to_model || sent.model_revision !== replaced.config_revision ||
+          receipt.rag.status !== 'insufficient' || receipt.rag.reason !== 'time_evidence_missing' || receipt.rag.sections.length ||
+          !receipt.results.some(hit => hit.text.includes('离线快照')) || !host.querySelector('.kb-hit')?.textContent.includes('操作手册.html') ||
+          !answer.textContent.includes('钟点') || answer.querySelector('button'))
+        throw Error('Missing clock evidence discarded recall, lost consent, or claimed a generated answer');
+    } finally {
+      window.fetch = originalFetch;
+    }
+    fill($('knowledge-query'), 'RollbackSafety');
+    $('knowledge-rag-answer').click();
     const cite = await wait(() => [...answer.querySelectorAll('button')].find(node => node.textContent.includes('操作手册.html')),
       'Generated answer missing citation');
     cite.click();
     await wait(() => cite.getAttribute('aria-expanded') === 'true' && answer.textContent.includes('离线快照'),
       'Answer citation did not reveal original text');
+    const version = answer.textContent.match(/版本 ([0-9a-f]{32})/)?.[1];
+    if (!version) throw Error('Answer citation did not identify its original version');
+    cite.click();
+    await wait(() => cite.getAttribute('aria-expanded') === 'false', 'Answer citation did not collapse');
+    if (answer.textContent.includes('离线快照')) throw Error('Closed citation retained a cached source');
+    await api('knowledge/documents/'+version+'/retire','POST',{});
+    cite.click();
+    await wait(() => !cite.disabled && answer.textContent.includes('来源已下架'), 'Reopen did not check withdrawal');
+    if (answer.textContent.includes('离线快照') || button(answer, '打开引用版本'))
+      throw Error('Reopened citation restored a withdrawn source');
     window.knowledgeGeneralQA = {state: 'passed', checks: [
       'tagged HTML and TSV import', 'general and stock scene selection', 'type and topic scope',
-      'unrelated query returns no excerpts', 'keyword ranking, HTML location and cited mock answer'
+      'unrelated query returns no excerpts', 'model replacement requires confirmation',
+      'missing clock evidence keeps recall but skips generation', 'keyword ranking, HTML location and cited mock answer',
+      'closing releases excerpts and reopening checks source withdrawal'
     ]};
   })().catch(error => { window.knowledgeGeneralQA = {state: 'failed', error: error.message}; })
     .finally(() => { window.confirm = realConfirm; });

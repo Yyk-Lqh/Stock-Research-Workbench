@@ -155,7 +155,8 @@
       $('workflow-chat-send').click();
       const messages = $('workflow-chat-messages');
       const completed = await wait(() => [...messages.querySelectorAll('[data-run]')].find(run =>
-        run.querySelector('.wfchat-run-head strong')?.textContent === '已完成' && run.textContent.includes('1490.0')),
+        run.querySelector('.wfchat-run-head strong')?.textContent === '已完成' &&
+        !run.querySelector('pre[data-typing]') && run.textContent.includes('1490.0')),
         'Template conversation did not complete with market evidence');
       assert(requests.length === 1 && requests[0].parameters.symbol === '600519.SH' &&
         requests[0].parameters.window === '5' && requests[0].parameters.benchmark === '000001.SZ',
@@ -207,8 +208,10 @@
     inputValue($('workflow-chat-message'), '比较两期经营现金流');
     await wait(() => !$('workflow-chat-send').disabled, 'Filing conversation is not ready');
     $('workflow-chat-send').click();
+    // The task can finish before the final characters have appeared in the reply.
     const filingRun = await wait(() => [...$('workflow-chat-messages').querySelectorAll('[data-run]')].find(run =>
-      ['已完成', '失败'].includes(run.querySelector('.wfchat-run-head strong')?.textContent)), 'Filing did not reach a terminal state');
+      ['已完成', '失败'].includes(run.querySelector('.wfchat-run-head strong')?.textContent) &&
+      !run.querySelector('pre[data-typing]')), 'Filing did not reach a terminal state and finish rendering');
     if (!filingRun.textContent.includes('样例公告对照研读') || !filingRun.textContent.includes('[B] prior-filing.txt')) {
       const task = await api('tasks/' + filingRun.dataset.run);
       const trace = await api('tasks/' + filingRun.dataset.run + '/events');
@@ -216,6 +219,14 @@
         error:task.metadata?.error,
         failures:trace.events.filter(event => event.status === 'failed').map(({step, code, reason}) => ({step, code, reason}))
       }));
+    }
+    assert(filingRun.querySelector('.wfchat-run-head strong').textContent === '已完成' &&
+      filingRun.textContent.includes('[A] current-filing.txt'), 'Filing review lacks the current source');
+    const versions = JSON.parse(filingRun.querySelector('.wfchat-output pre:not(.wfchat-answer)').textContent);
+    for (const [index, role] of ['primary', 'comparison'].entries()) {
+      const version = await api('knowledge/documents/' + files[index].id, 'GET', undefined, undefined, scope);
+      assert(versions[role].id === version.id && versions[role].filename === version.filename &&
+        version.hash && versions[role].hash === version.hash, 'Filing review used the wrong source version: ' + role);
     }
     window.workflowTemplateQA = {stage:'filing-comparison'};
     await wait(() => window.workflowTemplateContinue === 'filing-comparison', 'Filing comparison screenshot timed out');
