@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 from ..core import digest, timestamp
 from ..private_knowledge.availability import visible_version
@@ -124,6 +125,12 @@ def _review_section_ids(sections):
     return EXPERT_SECTION_IDS
 
 
+def citation_tokens(text):
+    """Recognize both current and migrated document citations, including full-width punctuation."""
+    normalized = unicodedata.normalize("NFKC", text)
+    return set(re.findall(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{64}):[0-9]+", normalized))
+
+
 def validate_expert_review(review, allowed, *, section_ids=(), saved=False):
     keys(review, ("findings", "missing_inputs", "verification"), ("sections",) if saved else ())
     if saved and "sections" in review:
@@ -143,12 +150,16 @@ def validate_expert_review(review, allowed, *, section_ids=(), saved=False):
         if (not isinstance(refs, list) or len(refs) > 5 or (kind in ("fact", "inference") and not refs)
                 or any(not isinstance(ref, str) or ref not in allowed for ref in refs)):
             fail("专家研判引用不在本轮授权证据内")
+        if not saved and citation_tokens(item["text"]).difference(refs):
+            fail("专家研判正文中的引用与该条依据不一致")
     for key in ("missing_inputs", "verification"):
         items = review[key]
         if not isinstance(items, list) or len(items) > 5 or any(
             not isinstance(item, str) or not item.strip() or len(item) > 160 for item in items
         ):
             fail("专家研判的缺失资料或验证条件无效")
+        if not saved and any(citation_tokens(item).difference(allowed) for item in items):
+            fail("专家复核建议引用不在本轮授权证据内")
 
 
 def validate_analysis(value, settings=None):
@@ -161,12 +172,19 @@ def validate_analysis(value, settings=None):
         _validate_renderer(value["report_renderer"], "report")
     if "knowledge_evidence" in value:
         evidence = value["knowledge_evidence"]
-        keys(evidence, ("as_of", "results", "used_ids"), ("cutoff_at", "prior_day_only"))
+        keys(evidence, ("as_of", "results", "used_ids"), ("cutoff_at", "prior_day_only", "prediction_cutoff_at", "role_libraries"))
         cutoff = None
-        if "cutoff_at" in evidence or "prior_day_only" in evidence:
+        if "cutoff_at" in evidence or "prior_day_only" in evidence or "prediction_cutoff_at" in evidence:
             try:
                 cutoff = timestamp(evidence["cutoff_at"])
-                if (cutoff != timestamp(value["generated_at"]) or cutoff.date().isoformat() != evidence["as_of"]
+                issued = timestamp(value["generated_at"])
+                if "prediction_cutoff_at" in evidence:
+                    if (timestamp(evidence["prediction_cutoff_at"]) != issued or issued != timestamp(value["prediction"]["generated_at"])
+                            or cutoff > issued or "prediction_run" in value and cutoff > timestamp(value["prediction_run"]["cutoff"])):
+                        fail("知识检索不得晚于原始预测时刻")
+                elif cutoff != issued:
+                    fail("知识证据截止时间不一致")
+                if (cutoff.date().isoformat() != evidence["as_of"]
                         or type(evidence["prior_day_only"]) is not bool):
                     fail("知识证据截止时间不一致")
             except (KeyError, TypeError, ValueError, OverflowError):
@@ -176,19 +194,35 @@ def validate_analysis(value, settings=None):
         ids = []
         for item in evidence["results"]:
             keys(item, ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust"),
-                 ("library_id",))
+                 ("library_id", "source_version", "heading"))
             library = item.get("library_id", "default")
             if not isinstance(library, str) or not re.fullmatch(r"default|[a-f0-9]{32}", library):
                 fail("知识证据所属知识库无效")
-            if item["trust"] != "untrusted_source_material" or not all(isinstance(item[k], str) for k in ("citation_id", "document_id", "source_hash", "filename", "text")):
+            if (item["trust"] != "untrusted_source_material" or not isinstance(item.get("heading", ""), str)
+                    or not all(isinstance(item[k], str) for k in ("citation_id", "document_id", "source_hash", "filename", "text"))):
                 fail("知识证据来源无效")
             if not isinstance(item["location"], dict) or not isinstance(item["metadata"], dict) or not isinstance(item["warnings"], list):
                 fail("知识证据定位无效")
+            doc, _, ordinal = item["citation_id"].partition(":")
+            legacy = item["metadata"].get("legacy")
+            if (not re.fullmatch(r"[0-9]{1,8}", ordinal) or not re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{64}", doc)
+                    or item.get("source_version", item["document_id"]) != item["document_id"]
+                    or doc != item["document_id"] and not (isinstance(legacy, dict) and doc == legacy.get("id"))):
+                fail("引用编号与知识版本不一致")
             if visible_version(item["metadata"], evidence["as_of"], cutoff, evidence.get("prior_day_only", False)) is None:
                 fail("知识证据超出截止时间")
             ids.append(item["citation_id"])
-        if not isinstance(evidence["used_ids"], list) or any(eid not in ids for eid in evidence["used_ids"]):
+        if (len(ids) != len(set(ids)) or not isinstance(evidence["used_ids"], list)
+                or any(eid not in ids for eid in evidence["used_ids"])):
             fail("知识引用无效")
+        if "role_libraries" in evidence:
+            grants = evidence["role_libraries"]
+            if (not isinstance(grants, dict) or not grants or "agent_review" not in value
+                    or grants.keys() - {"prediction", "risk", "advice"}
+                    or any(not isinstance(scope, list) or not 1 <= len(scope) <= 4
+                           or any(not isinstance(library, str) or not re.fullmatch(r"default|[a-f0-9]{32}", library) for library in scope)
+                           or len(scope) != len(set(scope)) for scope in grants.values())):
+                fail("角色知识库范围无效")
     if "expert" in value:
         keys(value["expert"], ("id", "name", "version"))
         if any(not isinstance(part, str) or not 1 <= len(part) <= 64 for part in value["expert"].values()):

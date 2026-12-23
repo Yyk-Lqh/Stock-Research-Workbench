@@ -1,5 +1,6 @@
 """Loopback Ollama discovery and opt-in model profile imports."""
 
+import re
 from urllib.parse import urlsplit
 
 import httpx
@@ -113,11 +114,11 @@ async def test_connection(adapter, profile, settings, budget, prediction):
 
     async def check(capability, probe):
         try:
-            await probe()
+            details = await probe()
         except ServiceError as exc:
             checks[capability] = {"status": "failed", "code": exc.code, "message": exc.message}
         else:
-            checks[capability] = {"status": "ok"}
+            checks[capability] = {"status": "ok", **(details or {})}
             verified.append(capability)
 
     async def stream_probe():
@@ -134,6 +135,30 @@ async def test_connection(adapter, profile, settings, budget, prediction):
         result = await generate('Return {"ready":true}.', "json", schema=schema)
         if decode(result["text"].encode()) != {"ready": True}:
             raise ServiceError("INVALID_RESPONSE", "结果未通过结构化 Schema 探测")
+
+    async def knowledge_answer():
+        # Never use a workspace query, passage or document ID in diagnostics.
+        from .knowledge_rag import SYSTEM, answer_schema, validate_answer
+
+        sample = {"S1": {"filename": "连接测试.txt", "text": "合成仓库本次盘点共有 317 件样品。"}}
+        async def ask(schema):
+            return await generate("合成仓库本次盘点有多少件样品？请用阿拉伯数字。", "json",
+                                  context=sample, system=SYSTEM, schema=schema, knowledge_answer=True)
+
+        native = "json_schema" not in declared or "json_schema" in verified
+        try:
+            result = await ask(answer_schema(sample) if native else None)
+        except ServiceError as exc:
+            # Retry only a rejected parameter, only on synthetic data and within
+            # this connection test's shared budget. Never retry an invalid answer.
+            if not native or exc.code != "PARAMETER_UNSUPPORTED":
+                raise
+            native = False
+            result = await ask(None)
+        sections = validate_answer(decode(result["text"].encode()), {"S1": "sample:0"})
+        if not any(re.search(r"(?<![\d.+−-])(?<!\d,)317(?!\d|[.,]\d)", part["text"]) for part in sections):
+            raise ServiceError("INVALID_RAG_RESPONSE", "模型未能按测试资料回答并返回引用")
+        return {"format": "json_schema" if native else "json"}
 
     async def tool_probe():
         definition = {"type": "function", "function": {"name": "connection_probe", "description": "Test function",
@@ -175,6 +200,10 @@ async def test_connection(adapter, profile, settings, budget, prediction):
             await check(capability, probe)
     if "stream_usage" in declared and "stream_usage" not in checks:
         checks["stream_usage"] = {"status": "failed", "code": "INVALID_RESPONSE", "message": "未验证流式 Token 用量"}
+    await check("knowledge_answer", knowledge_answer)
     partial = any(item["status"] == "failed" for item in checks.values())
-    return {"status": "partial" if partial else "ok", "message": "Ollama 已通过连接测试，部分能力未验证" if partial
-            else "Ollama 连接及声明能力测试通过", "verified_capabilities": verified, "checks": checks, "usage": budget.snapshot()}
+    summary = "连接已验证 · 部分能力未通过验证" if partial else "Ollama 连接及声明能力测试通过"
+    for purpose, label in (("knowledge_answer", "知识问答"), ("analysis", "普通分析")):
+        summary += " · " + label + ("可用" if purpose in verified else "未通过")
+    return {"status": "partial" if partial else "ok", "message": summary, "verified_capabilities": verified,
+            "checks": checks, "usage": budget.snapshot()}

@@ -50,6 +50,16 @@ def issue(profile, test=None, *, purpose="chat"):
             return "MODEL_UNVERIFIED", "请先测试本机模型的连接与能力"
         if test["status"] == "failed":
             return test["code"], test["message"]
+        if purpose == "knowledge_answer":
+            # Receipts from before the dedicated probe allowed an analysis model
+            # to answer. A fresh result, including a failure, replaces that grant.
+            capabilities = test["capabilities"]
+            checks = test.get("checks", {})
+            if "knowledge_answer" not in checks and {"analysis", "chat"}.issubset(capabilities):
+                return None
+            if (checks.get("knowledge_answer", {}).get("status") != "ok"
+                    or not {"knowledge_answer", "chat"}.issubset(capabilities)):
+                return "PARAMETER_UNSUPPORTED", "该模型尚未通过带引用的知识库问答测试，请在模型服务中测试连接"
         if purpose not in test["capabilities"]:
             return "PARAMETER_UNSUPPORTED", "该模型尚未通过普通分析的结构化输出测试"
     return None
@@ -62,6 +72,13 @@ def effective(store, profile, *, purpose="chat", testing=False):
         raise ServiceError(*unavailable)
     if "workflow_capabilities" not in profile:
         profile = {**profile, "workflow_capabilities": []}
+    if purpose == "knowledge_answer" and profile["provider"] == "ollama":
+        # The answer format is scoped to this adapter and revision. It never
+        # enables native schema generation on a workflow or ordinary chat.
+        answer = (test or {}).get("checks", {}).get("knowledge_answer", {})
+        if testing or "format" in answer:
+            use_schema = testing or answer["format"] == "json_schema"
+            return {**profile, "workflow_capabilities": ["json_schema"] if use_schema else []}
     if test and profile["provider"] == "ollama":
         return {**profile, "workflow_capabilities": [
             cap for cap in profile["workflow_capabilities"] if cap in test["capabilities"]
@@ -87,13 +104,14 @@ async def analysis_entries(store):
         test = receipt(store, profile)
         chat = issue(profile, test)
         analysis = issue(profile, test, purpose="analysis")
+        answer = issue(profile, test, purpose="knowledge_answer")
         if profile["provider"] == "ollama" and profile["enabled"]:
             live = health[profile["base_url"]]
             name = profile["model"]
             if isinstance(live, str):
-                chat = analysis = ("OLLAMA_UNAVAILABLE", live)
+                chat = analysis = answer = ("OLLAMA_UNAVAILABLE", live)
             elif name not in live and name + ":latest" not in live:
-                chat = analysis = ("MODEL_NOT_FOUND", "本机 Ollama 未提供该模型，请重新发现")
+                chat = analysis = answer = ("MODEL_NOT_FOUND", "本机 Ollama 未提供该模型，请重新发现")
         capabilities = profile.get("workflow_capabilities", [])
         rules = workflow_deepseek.rules(profile)
         if profile["provider"] == "ollama":
@@ -103,6 +121,7 @@ async def analysis_entries(store):
             "purpose": "chat", "enabled": profile["enabled"], "available": chat is None,
             "reason": chat[1] if chat else None, "analysis_available": analysis is None,
             "analysis_reason": analysis[1] if analysis else None, "capabilities": capabilities,
+            "knowledge_answer_available": answer is None, "knowledge_answer_reason": answer[1] if answer else None,
             **({"workflow_rules": rules} if rules else {}),
             "config_revision": profile.get("config_revision"), "test": test,
         })
