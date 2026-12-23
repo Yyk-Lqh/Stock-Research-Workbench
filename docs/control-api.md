@@ -89,6 +89,62 @@ POST `/api/predictions/validate` 接收原始 v1 预测对象，大小上限为 
 
 这是现有 [预测/事实/分析契约](interfaces.md) 的扩展。所有接口仅在本机服务开放；JSON UTF-8，请求/业务响应最大 1 MiB；未知配置字段拒绝。时间沿用 UTC offset/Z 约定。错误为 `{"error":{"code":"…","message":"已脱敏说明","retryable":false}}`。HTTP 400 表示输入/配置/服务调用失败，403 越权，404 不存在；任务失败使用其 status/metadata，不把 failed 当成 HTTP 成功分析。
 
+## 知识库管理与检索
+
+以下相对路径均以 `/api/knowledge` 开头。复用同源控制台会话与写入防护。`X-Knowledge-Scope` 选 `local` 或 `private`，后者还需相符的 `X-Memory-Key`。`X-Knowledge-Library` 选当前库，省略为 `default`。库 ID 只在所属身份内解析。不同访问范围不能混查，调用方也不能指定数据库中的 owner。
+
+| 操作 | 方法与路径 | 请求与结果 |
+|---|---|---|
+| 库目录 | `GET /libraries?include_archived=1` | `items` 提供活动文档和分段数、处理状态、索引状态与更新时间。省略参数时隐藏归档库 |
+| 新建或修改 | `POST /libraries`，`GET/PUT /profile` | 新建至少传 `name`。在目标库头下读写名称、说明、`retrieval`、`top_k` 等。更新时先读回完整配置 |
+| 生命周期 | `POST /libraries/{id}/archive`、`POST /libraries/{id}/restore`、`DELETE /libraries/{id}` | 默认库受保护。须先完成或取消进行中的任务。删除只接受没有任何文档版本的库 |
+| 预览与复用 | `GET /import/options`、`POST /import/segments`、`PUT /import/rules` | `GET` 返回当前库的 `library_name`、默认规则与索引状态。预览传 `filename`、`data`（Base64）或相应来源的预览 ID，另传 `chunk_size`、`segmentation`、`detailed=true`。保存规则仅提交长度与选项。可选 `general`、`parent_child`、`heading`、`financial`、`qa` |
+| 文件与任务 | `POST /documents`、`GET /documents`、`GET /queue` | 提交参数见[文档接口](private-knowledge.md#http-接口)。服务器先筛选再分页。`q` 支持名称、来源和研究标签。`status` 支持处理状态和 `enabled`、`disabled`、`history`、`retired`。队列的 `jobs` 提供处理进度 |
+| 批量操作 | `POST /documents/batch` | 例如 `{"action":"disable","ids":["版本ID"]}`。操作可为 `enable`、`disable`、`cancel` 或 `retry`。每次限当前库的 1–50 个不同版本，先检查整批操作条件 |
+| 不可变修订 | `POST /documents/{id}/revisions` | `edit` 传 `index,text`，`split` 传 `index,offset`，`merge`、`disable`、`enable` 传 `index`。`metadata` 传 `metadata` 对象，`reparse` 传 `chunk_size,segmentation`。通过 `action` 选择其一，成功返回新版本或已有重复任务 |
+| 配置与连通 | `GET/PUT /config`、`POST /test` | 提供方、地址、模型及版本界定向量兼容性。密钥只返回 `has_secret`，同一服务下留空保留，显式提交 `clear_api_key=true` 清除。`timeout_seconds` 为 1–120 的整数。远程使用还需 `allow_external=true` |
+| 索引 | `POST /rebuild`、`GET /indexes`、`POST /indexes/{id}/cancel`、`POST /indexes/verify` | 重建请求同步等待完成，可并行另查 `completed,total` 或取消。校验只读本地数据，核对 `compatible,ok,chunks,fts,vectors,dimension`。失败、取消或版本改变时保留原活动索引 |
+| 检索及历史 | `POST /search`、`GET /recall-history?page=1` | 可传 `record=true` 保存条件、计数和耗时到主库的加密历史。重放仍按当前权限和资料重新检索 |
+| 分析预览 | `POST /analysis-preview` | 使用与普通任务一致的 `prediction`、`evaluation_definition`、`knowledge_query` 和可选的 `knowledge_library,knowledge_libraries,knowledge_options`。不创建任务也不调用对话模型。自动或向量模式仍可能调用已授权的向量服务 |
+| 汇总与生成 | `POST /answer`、`POST /rag` | 前者按规则汇总。后者另需 `model_id` 和本轮 `send_to_model=true`。建议一并发送从 `GET /api/models` 核对的 `config_revision`，字段名 `model_revision`，32 位小写十六进制。版本过期时 `rag.code` 为 `MODEL_PROFILE_CHANGED`，不向变更后的服务发送证据。无可用证据不生成 |
+| 引用 | `GET /citations/{document_id}:{ordinal}` | 使用命中的资料范围和库请求原版本。分隔符可以用 `:` 或 URL 编码 `%3A`，只解码一次。下架、归档、删除或撤权后不再提供对应引用。纯提问分段不能在带时点的分析中作为证据 |
+
+直接问答的 `rag.status=insufficient` 返回空 `sections`。无命中时不请求生成服务。`rag.reason` 为可选说明，界面显示 `rag.message`，检索结果仍可核对。
+
+| `rag.reason` | 已请求生成 | 处理 |
+|---|---|---|
+| `time_evidence_missing` | 否 | 所问钟点或时长在可发送片段中缺少相应证据 |
+| `citation_time_missing` | 是 | 所用的引文子集不足以确认所问钟点或时长 |
+| `model_abstained` | 是 | 返回空段落或明确表示证据不足。请先核对召回原文，再补充具体问题 |
+| `unverified_date` | 是 | 不能根据该段原文和时间字段证实回答标出的披露或可用时间 |
+| `unverified_figure` | 是 | 该段金额或比例在所引原文中无法核实，或可识别的年份、财务指标与该数值冲突。单个数值的短答会参考提问中的明确标注。整份回答不展示 |
+
+无命中或未能把证据放入预算时也返回 `insufficient`，调用方需兼容没有 `reason` 的情况。模型协议、调用或引用编号校验失败则返回 `failed` 与 `code`。回显模型输入的包装标志或成组字段时返回 `INVALID_RAG_RESPONSE`，不会将其当作回答正文。这些检查限于 `POST /rag`，不会改写 `search` 的候选与排序。具体数值范围见[知识库与模型](knowledge-modes.md)。
+
+修订的 `index` 为文档中从零起算的原序号，含停用段。详情的 `disabled_chunks` 提供停用段与原序号。`offset` 按 Unicode 字符计，不按 UTF-16 码元。旧版 `citation_id` 使用各自版本的已发布序号，不能直接把旧序号用于修订新版本。普通文本可改写，表格行和配对问答请更新原件。重复修订请求以源版本和参数去重。遇到 `REVISION_CHANGED` 需重新读取当前版本。`BUSY` 可稍后重试，`INDEX_CHANGED` 需核对最新配置和资料。
+
+以下请求可在已导入示例资料的默认库试用。将 `libraries` 增加到最多 4 个不同的库时，首个 ID 必须与请求头一致。后端先解析所有库权限，然后在各库内按截止时间、可用版本、资料域、文件与行条件筛选，最后合并结果。版本过滤只能进一步缩小范围。
+
+```json
+{
+  "query": "星瀚科技 2024 年营业收入",
+  "libraries": ["default"],
+  "preset": "general",
+  "retrieval": "auto",
+  "limit": 3,
+  "candidate_limit": 12,
+  "rerank": "local",
+  "as_of": "2025-03-18",
+  "metadata_filters": {"company": "星瀚科技", "report_period": "2024FY"},
+  "record": true
+}
+```
+
+- `preset` 支持 `general` 和 `stock`，股票场景另可传 `stock_code`。`retrieval` 支持 `lexical`、`vector` 和 `auto`。`limit` 为 1–20，`candidate_limit` 从返回上限到 200。`rerank` 默认为 `off`，`local` 只使用本机规则。`min_similarity` 和 `score_threshold` 范围均为 0–1，前者只限制向量候选，关键词模式不得设置。后者限制归一化融合分，两个值都不是置信概率。
+- 顶层可组合 `document_format`、`topic`、`entity`、`start_date`、`as_of` 和含时区的 `cutoff_at`。`metadata_filters` 接受 `filename`、`source`、`company`、`industry`、`report_type`、`report_period`、`version`，以及 `document_date`、`published`、`available`、`uploaded` 分别加 `_from` 或 `_to` 的日期区间。遗漏已知日期的文档不能满足相应的区间。精确检索还要核对实际可用时刻。
+- 结果中的 `ranking` 解释关键词、向量和主体信号。`fused_rank`、`rerank_rank`、`display_rank` 分别反映融合、本机重排和分组展示位置。单库 `diagnostics` 提供候选、降级和未命中信息。单库和多库结果均应核对 `library_id`、`document_id` 和 `citation_id`。跨模型的原始分数不能直接比较。汇总证据中的 `conflicts` 列出可比字段的不同取值和来源，只反映本次命中。
+- 普通任务在 `POST /api/tasks` 中另设 `knowledge_to_model`。用 `role_knowledge` 缩小本机各角色的授权子集。可选的 `knowledge_model_targets` 将本轮授权绑定至具体接收模型。浏览器发送该字段，服务端逐一核对主模型及获授权的角色配置。配置改变时须刷新并重新确认，详见[多模式示例](knowledge-modes.md)。只有在两份报告的专家证据仍可访问时，报告对比才附带 `expert_comparison`。
+
 ## 配置 API 与会话
 
 `GET /api/session` 返回稳定的 `workspace_id`。请求携带有效记忆密钥时也返回 `owner`，用于浏览器按工作区与身份保存本地状态。浏览器恢复接口 `POST /api/memory/browser-access` 返回 `key`、`owner` 和表示身份是否由已有密钥恢复的 `restored`。浏览器对会话、任务及记忆请求发送 `X-Analysis-Mode: standard` 或 `professional`。任务响应在 `metadata.mode` 返回归属，会话和记忆条目使用 `mode`。带模式的读取会校验归属，列表按模式过滤。省略请求头可汇总可访问的历史。新会话和维护操作默认使用普通模式，旧的任务提交仍可通过有无 `workflow` 推断模式。未能归类的记录可通过 `legacy` 读取和导出。
@@ -312,7 +368,11 @@ input_usd_per_million/output_usd_per_million 仅真实服务必需（每百万 t
 
 ### 统一模型目录
 
-`GET /api/model-directory` 返回共享分析档案摘要 `analysis` 和当前身份可见的训练版本 `predictions`。分析摘要包括档案 ID、来源、用途、启用状态、聊天与普通分析的可用性、有效能力和与配置版本绑定的测试回执。调用方继续通过原 `/api/models` 管理分析档案。Ollama 档案使用本机服务根地址和可选的本机报价，分析调用不发送 Bearer 密钥。
+`GET /api/model-directory` 返回共享分析档案摘要 `analysis` 和当前身份可见的训练版本 `predictions`。分析摘要包括档案 ID、来源、用途、启用状态、聊天、普通分析与知识问答的可用性、有效能力和与配置版本绑定的测试回执。调用方继续通过原 `/api/models` 管理分析档案。Ollama 档案使用本机服务根地址和可选的本机报价，分析调用不发送 Bearer 密钥。
+
+本机 Ollama 的 `POST /api/models/{id}/test` 在连接与声明能力检查后，以合成片段测试引用回答，沿用同一次测试的调用上限和超时预算，不从工作区取文档。`checks.knowledge_answer` 通过时，`verified_capabilities` 增加 `knowledge_answer`，并在 `checks.knowledge_answer.format` 记录这次问答实际通过的格式 `json_schema` 或 `json`。默认导入也会单独尝试约束问答格式。若服务拒绝这类参数，预算允许时仅以合成数据改试普通 JSON。错误数字、错误编号或无效回答不触发这类重试。实际问题和片段只发一次，独立格式判断不增加工作流能力。
+
+问答选择器读取 `knowledge_answer_available` 和 `knowledge_answer_reason`。普通分析使用 `analysis_available` 与 `analysis_reason`，两者独立生效。配置变更后回执失效。升级前没有该项检查的旧回执，仍沿用此前已验证的聊天和分析能力，重新测试后以新结果为准。模型消失或服务不可用时，目录会标明原因。
 
 - `POST /api/model-directory/ollama/discover` 接收 `base_url`。 `POST /api/model-directory/ollama/import` 另外接收 `models` 数组，每项包含 `model` 及可选的 `name` 和 `workflow_capabilities`。同地址同模型重复导入沿用原档案。
 - `PUT /api/model-directory/predictions/{version}` 接收布尔 `enabled`，归当前控制台身份。 `GET /api/model-directory/predictions/snapshots` 列出该身份已登记的输入快照。
@@ -396,7 +456,9 @@ Task 为 `{kind:"task",id,contextId,status:{state,timestamp},artifacts:[]}`。st
 
 支持 `message/send`、`tasks/get`、`tasks/cancel`、`knowledge/search`；TaskIdParams `{id}`。message/send.params.message 为 `{kind:"message",role:"user",messageId,contextId?,parts:[{kind:"data",data:…}]}`。main data 为 TaskRequest；子角色 data 为 `{role,prediction,facts,depth:1,tools:[],cost_ceiling_usd?}`，返回 completed Task，其 artifact DataPart 是模型输出结构，经主 Agent再次校验。主任务非阻塞返回 submitted/working，调用 tasks/get 查询。子任务是同步非流式执行，有明确超时和结构化失败，不开放任意主机上的 Agent 创建。
 
-`knowledge/search` 是只读证据检索（`effect=read`），params 为 `{query, as_of?, start_date?, stock_code?, entity?, limit?}`，与 `/api/knowledge/search` 同名同义；额外要求请求头 `X-Memory-Key`（知识库按 owner 隔离，Bearer 令牌只证明能调用服务，不携带资料身份），并按角色白名单收窄可读的一级域（`logical` 第一段，如 `研报/中金/跟踪` → `研报`）。白名单由 `knowledge-acl --role <role> --domains 研报,产业` 设置，默认为空即拒绝，未知角色、越权域参数、缺密钥分别返回 PERMISSION_DENIED / INVALID_PARAMS / FORBIDDEN（JSON-RPC 码 -32003、-32602、-32003），不返回空结果——空结果会让对端误以为「库里没有」。返回体中 `role`、`effect`、`domains` 回显生效范围。`aliases` 回显查询侧的同义扩展（`[{"alias":"营收","canonical":["营业收入"]}]`），扩展只作用于查询、不改变索引，因此调用方可以据此解释「用口语问、按全称命中」。`anchors` 回显本次锚定的主体（`[{"kind":"entity","value":"…","source":"query"|"param","slots":[…]}]`）：锚定按元数据把片段挂回主体并优先排序，`source=query` 表示从查询里的股票代码或公司全称认出，`source=param` 表示由 `entity`/`stock_code` 传入；查询含「该公司」一类指代而无锚点时 `warnings` 会明确写出「只按关键词排序」，解析不出主体同样给警告而不是空结果。领域白名单为空时的拒绝优先于密钥校验，因此未授权角色无法用错密钥试探域是否存在。
+`knowledge/search` 仅返回证据，`effect=read`。`params` 要求 `query`，可选 `library_id`、`as_of`、`cutoff_at`、`start_date`、`stock_code`、`entity` 以及[检索参数和 A2A 示例](knowledge-modes.md#5-外部-a2a-检索)中的过滤和排序条件。每次限一个库。需另带 `X-Memory-Key`。Bearer 令牌只证明能调用服务。通过 `knowledge-acl --role <role> --domains 研报,产业` 限定可读的一级域，如 `研报/行业/跟踪` 的 `研报`。默认无授权。检索前和返回前都检查角色、身份、授权域和来源。未授权、越权参数、缺少密钥分别返回 `PERMISSION_DENIED`、`INVALID_PARAMS`、`FORBIDDEN`。这些错误与检索成功但无命中分开处理。
+
+响应的 `role`、`effect`、`domains` 用于核对实际权限。`aliases` 给出查询同义扩展，例如 `[{"alias":"营收","canonical":["营业收入"]}]`。`anchors` 标明主体，`source=query` 表示从问题识别，`source=param` 表示来自 `entity` 或 `stock_code`。遇到“该公司”等无明确主体的提问，应同时检查 `warnings`。读、取消或恢复历史任务沿用任务归属和资料权限检查。
 
 JSON-RPC 错误 -32600 请求不合法、-32601 未支持方法、-32602 参数错误、-32001 找不到任务、-32002 不可取消、-32003 拒绝访问；不包含内部异常正文。浏览器使用会话/CSRF；外部 A2A 客户端使用服务端环境 STOCK_PREDICT_MAILER_A2A_TOKEN 对应的 Bearer token（未设置则不开放 Bearer 通道）。A2A 凭据是单独配置，不复用模型 Key。当前监听本机，外部远程部署需要另行实现 HTTPS、身份与网络隔离。
 
@@ -532,7 +594,7 @@ HTTP联调覆盖205条记录、多页去重与完整性、删除后续读、新�
 
 `POST /api/knowledge/documents` 支持在 `metadata` 中成对提交 `published_at` 和 `available_at`，时间须含时区偏移。可用时间须大于等于发布时间。字段不完整或与对应日期矛盾返回 400。
 
-`POST /api/knowledge/search`、`/api/knowledge/answer` 和 `/api/knowledge/rag` 增加可选的 `cutoff_at`。传入时按绝对时刻检索，响应带 `cutoff_at` 及 `prior_day_only=true`。仅有日期的资料和表格行须早于截止日。`as_of` 可省略，填写时须等于截止时间在所给偏移下的日期。只传 `as_of` 仍按日查询，包含当天。RAG 保留原有显式发送授权。预测分析以预测生成时刻为准，评价定义决定所用时区。含知识证据的新报告记录截止时刻与仅日期资料的处理方式。
+`POST /api/knowledge/search`、`/api/knowledge/answer` 和 `/api/knowledge/rag` 增加可选的 `cutoff_at`。传入时按绝对时刻检索，响应带 `cutoff_at` 及 `prior_day_only=true`。仅有日期的资料和表格行须早于截止日。`as_of` 可省略，填写时须等于截止时间在所给偏移下的日期。仅传 `as_of` 或省略两项时，实时检索按北京时间（UTC+08:00）解释日期，过往日期截到当日最后一微秒，今天截到请求时刻。未来日期返回 `INVALID_INPUT`。这种上限在响应中标记为 `prior_day_only=false`，可包含只有日期的同日资料。召回历史以 `effective_cutoff_at` 单独记录自动上限，`filters` 保留用户选的日期，载入时不把隐含上限变成手填时刻。兼容旧记录中附带 `prior_day_only=false` 的自动上限。RAG 保留原有显式发送授权。预测分析以预测生成时刻为准，评价定义决定所用时区。含知识证据的新报告记录截止时刻与仅日期资料的处理方式。
 
 精确截止时刻会考虑同日表格行的可用时刻。没有时区或存在矛盾的行级时间不能作为历史证据。正常换版保留可验证的历史引用，撤销或删除资料会阻断再次使用。检索重排后与模型返回后复查原始版本、所有者和引用。长期记忆的历史筛选还检查实际录入、更正、停用与删除状态。
 
