@@ -1,0 +1,1627 @@
+{
+  "date": "2026-12-22",
+  "baseline": "ff71b8ea3cd1dbfb39c6a7cf6cbb393bd53b6554",
+  "worktree": "codex/knowledge-upgrade-20261222",
+  "data": "synthetic fixtures only",
+  "environment": {
+    "system": "Windows-10-10.0.26300-SP0",
+    "python": "3.11.15",
+    "sqlite": "3.53.1"
+  },
+  "same_script": {
+    "source": "scripts/benchmark_knowledge_quality.py",
+    "settings": {
+      "suite": "all",
+      "ollama": true,
+      "limit": 3,
+      "repeat": 3,
+      "retrieval": "auto",
+      "rerank": "off"
+    },
+    "notes": "Both passes ran alongside full regression suites. Each pass used new isolated stores. Elapsed time includes search and multi-library merge, excluding citation checks.",
+    "suites": {
+      "financial": {
+        "documents": 22,
+        "libraries": 2,
+        "model": "embeddinggemma:latest",
+        "dimension": 768,
+        "config_version": "1",
+        "suite_sha256": "f77eb80e00e837944e7f4cedd51028009536b15a5ba6769815b0836a027330ce",
+        "before": {
+          "metrics": {
+            "positive": 26,
+            "negative": 16,
+            "passed": 29,
+            "false_positives": 13,
+            "false_positive_rate": 0.8125,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3846,
+            "mrr": 0.9615,
+            "ndcg_at_k": 0.9716,
+            "citations": 93,
+            "verified_citations": 93,
+            "relevant_citations": 30,
+            "citation_integrity": 1,
+            "citation_relevance": 0.3226,
+            "future_leaks": 0,
+            "queries": 126,
+            "mean_ms": 193.66,
+            "p95_ms": 246.31,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": [
+            {
+              "id": "company-ambiguous",
+              "shown": [
+                "coast-tech",
+                "coast24",
+                "coast25"
+              ],
+              "gold": []
+            },
+            {
+              "id": "same-name",
+              "shown": [
+                "coast24",
+                "coast-cash",
+                "coast-capex"
+              ],
+              "gold": []
+            },
+            {
+              "id": "topic-mismatch",
+              "shown": [
+                "pine25",
+                "pine-quarter",
+                "audit-b"
+              ],
+              "gold": []
+            },
+            {
+              "id": "wrong-topic",
+              "shown": [
+                "coast24",
+                "coast-capex",
+                "coast25"
+              ],
+              "gold": []
+            },
+            {
+              "id": "pre-release",
+              "shown": [
+                "coast24",
+                "coast-capex",
+                "coast-cash"
+              ],
+              "gold": []
+            },
+            {
+              "id": "one-second-earlier",
+              "shown": [
+                "coast24",
+                "coast-capex",
+                "coast-cash"
+              ],
+              "gold": []
+            },
+            {
+              "id": "unknown-release",
+              "shown": [
+                "pine-quarter"
+              ],
+              "gold": []
+            },
+            {
+              "id": "future-only",
+              "shown": [
+                "coast25",
+                "coast24",
+                "coast-cash"
+              ],
+              "gold": []
+            },
+            {
+              "id": "missing-label-wrong-topic",
+              "shown": [
+                "untagged",
+                "vacancy"
+              ],
+              "gold": []
+            },
+            {
+              "id": "unrelated-cn",
+              "shown": [
+                "audit-b",
+                "coast-tech",
+                "supply-event"
+              ],
+              "gold": []
+            },
+            {
+              "id": "bigram-noise",
+              "shown": [
+                "untagged",
+                "coast-capex",
+                "coast-tech"
+              ],
+              "gold": []
+            },
+            {
+              "id": "metadata-keys",
+              "shown": [
+                "coast24",
+                "coast25",
+                "coast-capex"
+              ],
+              "gold": []
+            },
+            {
+              "id": "no-answer",
+              "shown": [
+                "pine25",
+                "pine-quarter",
+                "coast24"
+              ],
+              "gold": []
+            }
+          ]
+        },
+        "after": {
+          "metrics": {
+            "positive": 26,
+            "negative": 16,
+            "passed": 42,
+            "false_positives": 0,
+            "false_positive_rate": 0,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3846,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 32,
+            "verified_citations": 32,
+            "relevant_citations": 30,
+            "citation_integrity": 1,
+            "citation_relevance": 0.9375,
+            "future_leaks": 0,
+            "queries": 126,
+            "mean_ms": 154.86,
+            "p95_ms": 260.16,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid",
+              "lexical"
+            ]
+          },
+          "failures": []
+        }
+      },
+      "general": {
+        "documents": 6,
+        "libraries": 1,
+        "model": "embeddinggemma:latest",
+        "dimension": 768,
+        "config_version": "1",
+        "suite_sha256": "c6804bf84d2551b6e1a4cd18e78a12891da8529469825933f741506477803f01",
+        "before": {
+          "metrics": {
+            "positive": 6,
+            "negative": 5,
+            "passed": 9,
+            "false_positives": 2,
+            "false_positive_rate": 0.4,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 10,
+            "verified_citations": 10,
+            "relevant_citations": 6,
+            "citation_integrity": 1,
+            "citation_relevance": 0.6,
+            "future_leaks": 0,
+            "queries": 33,
+            "mean_ms": 184.61,
+            "p95_ms": 232.72,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": [
+            {
+              "id": "missing-board-election",
+              "shown": [
+                "业绩"
+              ],
+              "gold": []
+            },
+            {
+              "id": "missing-dividend-plan",
+              "shown": [
+                "半导体"
+              ],
+              "gold": []
+            }
+          ]
+        },
+        "after": {
+          "metrics": {
+            "positive": 6,
+            "negative": 5,
+            "passed": 11,
+            "false_positives": 0,
+            "false_positive_rate": 0,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 6,
+            "verified_citations": 6,
+            "relevant_citations": 6,
+            "citation_integrity": 1,
+            "citation_relevance": 1,
+            "future_leaks": 0,
+            "queries": 33,
+            "mean_ms": 178.09,
+            "p95_ms": 213.34,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": []
+        }
+      },
+      "holdout": {
+        "documents": 9,
+        "libraries": 1,
+        "model": "embeddinggemma:latest",
+        "dimension": 768,
+        "config_version": "1",
+        "suite_sha256": "549ef884c14d8e441be52f3fa581ef4993d4cf4d3bf641e054a97fd6f87f5002",
+        "before": {
+          "metrics": {
+            "positive": 9,
+            "negative": 8,
+            "passed": 17,
+            "false_positives": 0,
+            "false_positive_rate": 0,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 11,
+            "verified_citations": 11,
+            "relevant_citations": 9,
+            "citation_integrity": 1,
+            "citation_relevance": 0.8182,
+            "future_leaks": 0,
+            "queries": 51,
+            "mean_ms": 183.01,
+            "p95_ms": 226.33,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": []
+        },
+        "after": {
+          "metrics": {
+            "positive": 9,
+            "negative": 8,
+            "passed": 17,
+            "false_positives": 0,
+            "false_positive_rate": 0,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 10,
+            "verified_citations": 10,
+            "relevant_citations": 9,
+            "citation_integrity": 1,
+            "citation_relevance": 0.9,
+            "future_leaks": 0,
+            "queries": 51,
+            "mean_ms": 184.46,
+            "p95_ms": 203.7,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": []
+        }
+      },
+      "ranking": {
+        "documents": 18,
+        "libraries": 1,
+        "model": "embeddinggemma:latest",
+        "dimension": 768,
+        "config_version": "1",
+        "suite_sha256": "7d9c8a3f27438ff2d14ee83f20536685da7c6da854a643dc73169b785345eebe",
+        "before": {
+          "metrics": {
+            "positive": 10,
+            "negative": 0,
+            "passed": 10,
+            "false_positives": 0,
+            "false_positive_rate": null,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 0.8,
+            "ndcg_at_k": 0.8524,
+            "citations": 24,
+            "verified_citations": 24,
+            "relevant_citations": 10,
+            "citation_integrity": 1,
+            "citation_relevance": 0.4167,
+            "future_leaks": 0,
+            "queries": 30,
+            "mean_ms": 208.39,
+            "p95_ms": 291.29,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": []
+        },
+        "after": {
+          "metrics": {
+            "positive": 10,
+            "negative": 0,
+            "passed": 10,
+            "false_positives": 0,
+            "false_positive_rate": null,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 0.9,
+            "ndcg_at_k": 0.9262,
+            "citations": 19,
+            "verified_citations": 19,
+            "relevant_citations": 10,
+            "citation_integrity": 1,
+            "citation_relevance": 0.5263,
+            "future_leaks": 0,
+            "queries": 30,
+            "mean_ms": 178.47,
+            "p95_ms": 198.87,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": []
+        }
+      },
+      "variants": {
+        "documents": 14,
+        "libraries": 1,
+        "model": "embeddinggemma:latest",
+        "dimension": 768,
+        "config_version": "1",
+        "suite_sha256": "8ee1e7cd32bdcf795d95f715350147dcb303c821dbbe58af0c9ae17f021d341f",
+        "before": {
+          "metrics": {
+            "positive": 15,
+            "negative": 9,
+            "passed": 16,
+            "false_positives": 8,
+            "false_positive_rate": 0.8889,
+            "recall_at_k": 1,
+            "precision_at_k": 0.4,
+            "mrr": 0.9667,
+            "ndcg_at_k": 0.9647,
+            "citations": 60,
+            "verified_citations": 60,
+            "relevant_citations": 18,
+            "citation_integrity": 1,
+            "citation_relevance": 0.3,
+            "future_leaks": 0,
+            "queries": 72,
+            "mean_ms": 193.47,
+            "p95_ms": 224.13,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": [
+            {
+              "id": "ambiguous",
+              "shown": [
+                "tools",
+                "upstream"
+              ],
+              "gold": []
+            },
+            {
+              "id": "short-stem",
+              "shown": [
+                "steering",
+                "steering-related",
+                "ceramic-q3"
+              ],
+              "gold": []
+            },
+            {
+              "id": "q3-attr-absent",
+              "shown": [
+                "ceramic-q1",
+                "ceramic-q3",
+                "ceramic-half"
+              ],
+              "gold": []
+            },
+            {
+              "id": "source-cash-flow",
+              "shown": [
+                "ceramic-half",
+                "ceramic-year",
+                "ceramic-q1"
+              ],
+              "gold": []
+            },
+            {
+              "id": "not-published",
+              "shown": [
+                "ceramic-half",
+                "tools",
+                "ceramic-q1"
+              ],
+              "gold": []
+            },
+            {
+              "id": "untagged-tenor",
+              "shown": [
+                "bond",
+                "bond-other"
+              ],
+              "gold": []
+            },
+            {
+              "id": "unrelated",
+              "shown": [
+                "steering",
+                "tools",
+                "ceramic-half"
+              ],
+              "gold": []
+            },
+            {
+              "id": "relation-distraction",
+              "shown": [
+                "tools",
+                "upstream"
+              ],
+              "gold": []
+            }
+          ]
+        },
+        "after": {
+          "metrics": {
+            "positive": 15,
+            "negative": 9,
+            "passed": 24,
+            "false_positives": 0,
+            "false_positive_rate": 0,
+            "recall_at_k": 1,
+            "precision_at_k": 0.4,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 21,
+            "verified_citations": 21,
+            "relevant_citations": 18,
+            "citation_integrity": 1,
+            "citation_relevance": 0.8571,
+            "future_leaks": 0,
+            "queries": 72,
+            "mean_ms": 149.08,
+            "p95_ms": 217.15,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid",
+              "lexical"
+            ]
+          },
+          "failures": []
+        }
+      },
+      "transfer": {
+        "documents": 12,
+        "libraries": 1,
+        "model": "embeddinggemma:latest",
+        "dimension": 768,
+        "config_version": "1",
+        "suite_sha256": "4465d086f38204a8c6e6e62a71975b851196d872a33b1a4d7e976de34a678c31",
+        "before": {
+          "metrics": {
+            "positive": 12,
+            "negative": 10,
+            "passed": 17,
+            "false_positives": 5,
+            "false_positive_rate": 0.5,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 30,
+            "verified_citations": 30,
+            "relevant_citations": 12,
+            "citation_integrity": 1,
+            "citation_relevance": 0.4,
+            "future_leaks": 0,
+            "queries": 66,
+            "mean_ms": 198.12,
+            "p95_ms": 255.4,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid"
+            ]
+          },
+          "failures": [
+            {
+              "id": "warranty",
+              "shown": [
+                "support"
+              ],
+              "gold": []
+            },
+            {
+              "id": "opening",
+              "shown": [
+                "theater"
+              ],
+              "gold": []
+            },
+            {
+              "id": "missing",
+              "shown": [
+                "cargo",
+                "shipping",
+                "support"
+              ],
+              "gold": []
+            },
+            {
+              "id": "embargo",
+              "shown": [
+                "shipping",
+                "cargo",
+                "rail_power"
+              ],
+              "gold": []
+            },
+            {
+              "id": "collision",
+              "shown": [
+                "shipping",
+                "cargo",
+                "rail_power"
+              ],
+              "gold": []
+            }
+          ]
+        },
+        "after": {
+          "metrics": {
+            "positive": 12,
+            "negative": 10,
+            "passed": 20,
+            "false_positives": 2,
+            "false_positive_rate": 0.2,
+            "recall_at_k": 1,
+            "precision_at_k": 0.3333,
+            "mrr": 1,
+            "ndcg_at_k": 1,
+            "citations": 15,
+            "verified_citations": 15,
+            "relevant_citations": 12,
+            "citation_integrity": 1,
+            "citation_relevance": 0.8,
+            "future_leaks": 0,
+            "queries": 66,
+            "mean_ms": 158.48,
+            "p95_ms": 195.68,
+            "vector_error_cases": 0,
+            "effective_modes": [
+              "hybrid",
+              "lexical"
+            ]
+          },
+          "failures": [
+            {
+              "id": "warranty",
+              "shown": [
+                "support"
+              ],
+              "gold": []
+            },
+            {
+              "id": "opening",
+              "shown": [
+                "theater"
+              ],
+              "gold": []
+            }
+          ]
+        }
+      }
+    }
+  },
+  "republication": {
+    "run_order": [
+      "A1",
+      "B1",
+      "B2",
+      "A2"
+    ],
+    "notes": "A=original commit, B=working tree. Same settings as same_script, separate fresh stores, no simultaneous full test suite. Non-timing differences are against the corresponding same_script run. Keep runs separate.",
+    "measurements": {
+      "A1": {
+        "passed": 98,
+        "false_positives": 28,
+        "vector_error_cases": 0,
+        "future_leaks": 0,
+        "verified_citations": 228,
+        "relevant_citations": 85,
+        "different_questions": 6,
+        "all_mean_ms": 187.38,
+        "all_p95_ms": 230.57,
+        "financial": {
+          "passed": 29,
+          "mean_ms": 194.94,
+          "p95_ms": 241.31,
+          "mrr": 0.9423,
+          "ndcg_at_k": 0.9574
+        },
+        "ranking_mrr": 0.75,
+        "differences": [
+          {
+            "suite": "financial",
+            "question": "cross-to-en",
+            "original_hits": [
+              "en",
+              "coast-cash"
+            ],
+            "observed_hits": [
+              "coast-cash",
+              "en"
+            ]
+          },
+          {
+            "suite": "financial",
+            "question": "two-companies",
+            "original_hits": [
+              "coast25",
+              "pine25",
+              "coast24"
+            ],
+            "observed_hits": [
+              "pine25",
+              "coast25",
+              "coast24"
+            ]
+          },
+          {
+            "suite": "financial",
+            "question": "two-reports",
+            "original_hits": [
+              "coast25",
+              "coast24",
+              "coast-capex"
+            ],
+            "observed_hits": [
+              "coast24",
+              "coast25",
+              "coast-capex"
+            ]
+          },
+          {
+            "suite": "ranking",
+            "question": "purchase",
+            "original_hits": [
+              "f",
+              "e",
+              "a"
+            ],
+            "observed_hits": [
+              "e",
+              "f",
+              "a"
+            ]
+          },
+          {
+            "suite": "variants",
+            "question": "source-cash-flow",
+            "original_hits": [
+              "ceramic-half",
+              "ceramic-year",
+              "ceramic-q1"
+            ],
+            "observed_hits": [
+              "ceramic-half",
+              "ceramic-q1",
+              "ceramic-year"
+            ]
+          },
+          {
+            "suite": "transfer",
+            "question": "ticker",
+            "original_hits": [
+              "shipping",
+              "cargo",
+              "rail_people"
+            ],
+            "observed_hits": [
+              "shipping",
+              "rail_people",
+              "cargo"
+            ]
+          }
+        ]
+      },
+      "B1": {
+        "passed": 124,
+        "false_positives": 2,
+        "vector_error_cases": 0,
+        "future_leaks": 0,
+        "verified_citations": 103,
+        "relevant_citations": 85,
+        "different_questions": 0,
+        "all_mean_ms": 166.32,
+        "all_p95_ms": 231.29,
+        "financial": {
+          "passed": 42,
+          "mean_ms": 161.81,
+          "p95_ms": 243.42,
+          "mrr": 1,
+          "ndcg_at_k": 1
+        },
+        "ranking_mrr": 0.9,
+        "differences": []
+      },
+      "B2": {
+        "passed": 124,
+        "false_positives": 2,
+        "vector_error_cases": 0,
+        "future_leaks": 0,
+        "verified_citations": 103,
+        "relevant_citations": 85,
+        "different_questions": 0,
+        "all_mean_ms": 163.19,
+        "all_p95_ms": 224.96,
+        "financial": {
+          "passed": 42,
+          "mean_ms": 148.72,
+          "p95_ms": 221.54,
+          "mrr": 1,
+          "ndcg_at_k": 1
+        },
+        "ranking_mrr": 0.9,
+        "differences": []
+      },
+      "A2": {
+        "passed": 98,
+        "false_positives": 28,
+        "vector_error_cases": 0,
+        "future_leaks": 0,
+        "verified_citations": 228,
+        "relevant_citations": 85,
+        "different_questions": 8,
+        "all_mean_ms": 198.64,
+        "all_p95_ms": 259.56,
+        "financial": {
+          "passed": 29,
+          "mean_ms": 206.05,
+          "p95_ms": 276.12,
+          "mrr": 0.9423,
+          "ndcg_at_k": 0.9574
+        },
+        "ranking_mrr": 0.85,
+        "differences": [
+          {
+            "suite": "financial",
+            "question": "cross-to-en",
+            "original_hits": [
+              "en",
+              "coast-cash"
+            ],
+            "observed_hits": [
+              "coast-cash",
+              "en"
+            ]
+          },
+          {
+            "suite": "financial",
+            "question": "two-companies",
+            "original_hits": [
+              "coast25",
+              "pine25",
+              "coast24"
+            ],
+            "observed_hits": [
+              "pine25",
+              "coast25",
+              "coast24"
+            ]
+          },
+          {
+            "suite": "financial",
+            "question": "two-reports",
+            "original_hits": [
+              "coast25",
+              "coast24",
+              "coast-capex"
+            ],
+            "observed_hits": [
+              "coast24",
+              "coast25",
+              "coast-capex"
+            ]
+          },
+          {
+            "suite": "ranking",
+            "question": "credential",
+            "original_hits": [
+              "d",
+              "c"
+            ],
+            "observed_hits": [
+              "c",
+              "d"
+            ]
+          },
+          {
+            "suite": "ranking",
+            "question": "inspection",
+            "original_hits": [
+              "l",
+              "k"
+            ],
+            "observed_hits": [
+              "k",
+              "l"
+            ]
+          },
+          {
+            "suite": "ranking",
+            "question": "store-count",
+            "original_hits": [
+              "o",
+              "p",
+              "a"
+            ],
+            "observed_hits": [
+              "p",
+              "o",
+              "a"
+            ]
+          },
+          {
+            "suite": "variants",
+            "question": "source-cash-flow",
+            "original_hits": [
+              "ceramic-half",
+              "ceramic-year",
+              "ceramic-q1"
+            ],
+            "observed_hits": [
+              "ceramic-half",
+              "ceramic-q1",
+              "ceramic-year"
+            ]
+          },
+          {
+            "suite": "transfer",
+            "question": "collision",
+            "original_hits": [
+              "shipping",
+              "cargo",
+              "rail_power"
+            ],
+            "observed_hits": [
+              "shipping",
+              "cargo",
+              "rail_people"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "ranking_top_1": {
+    "repeat": 3,
+    "ollama": true,
+    "retrieval": "auto",
+    "off": {
+      "metrics": {
+        "positive": 10,
+        "negative": 0,
+        "passed": 8,
+        "false_positives": 0,
+        "false_positive_rate": null,
+        "recall_at_k": 0.8,
+        "precision_at_k": 0.8,
+        "mrr": 0.8,
+        "ndcg_at_k": 0.8,
+        "citations": 10,
+        "verified_citations": 10,
+        "relevant_citations": 8,
+        "citation_integrity": 1,
+        "citation_relevance": 0.8,
+        "future_leaks": 0,
+        "queries": 30,
+        "mean_ms": 172.21,
+        "p95_ms": 193.02,
+        "vector_error_cases": 0,
+        "effective_modes": [
+          "hybrid"
+        ]
+      },
+      "failures": [
+        {
+          "id": "ratio",
+          "shown": [
+            "a"
+          ],
+          "gold": [
+            "b"
+          ]
+        },
+        {
+          "id": "drive-temperature",
+          "shown": [
+            "h"
+          ],
+          "gold": [
+            "g"
+          ]
+        }
+      ]
+    },
+    "local": {
+      "metrics": {
+        "positive": 10,
+        "negative": 0,
+        "passed": 10,
+        "false_positives": 0,
+        "false_positive_rate": null,
+        "recall_at_k": 1,
+        "precision_at_k": 1,
+        "mrr": 1,
+        "ndcg_at_k": 1,
+        "citations": 10,
+        "verified_citations": 10,
+        "relevant_citations": 10,
+        "citation_integrity": 1,
+        "citation_relevance": 1,
+        "future_leaks": 0,
+        "queries": 30,
+        "mean_ms": 194.14,
+        "p95_ms": 249.58,
+        "vector_error_cases": 0,
+        "effective_modes": [
+          "hybrid"
+        ]
+      },
+      "failures": []
+    }
+  },
+  "integration": {
+    "notes": "Separate run between full test suites, same settings and suite hashes. Response times vary with load.",
+    "suites": {
+      "financial": {
+        "mean_ms": 75.57,
+        "p95_ms": 105.49
+      },
+      "general": {
+        "mean_ms": 88.47,
+        "p95_ms": 101.27
+      },
+      "holdout": {
+        "mean_ms": 89.67,
+        "p95_ms": 102.19
+      },
+      "ranking": {
+        "mean_ms": 87.57,
+        "p95_ms": 99.74
+      },
+      "variants": {
+        "mean_ms": 73.14,
+        "p95_ms": 103.13
+      },
+      "transfer": {
+        "mean_ms": 80.94,
+        "p95_ms": 99.77
+      }
+    }
+  },
+  "prior_benchmark": {
+    "source": "scripts/benchmark_knowledge_recall.py",
+    "auto": {
+      "cases": 17,
+      "evaluated": 17,
+      "passed": 17,
+      "failed": 0,
+      "blocked": 0,
+      "pass_rate": 1
+    },
+    "lexical": {
+      "cases": 17,
+      "evaluated": 17,
+      "passed": 12,
+      "failed": 5,
+      "blocked": 0,
+      "pass_rate": 0.706
+    }
+  },
+  "scale_12288": {
+    "source": "scripts/benchmark_knowledge_scale.py",
+    "before": {
+      "source": "ff71b8ea3cd1dbfb39c6a7cf6cbb393bd53b6554",
+      "corpus_sha256": "55a38face154099da4242034b9e21db30d44d23bd57c5ffdbc39dbe087cbdf1c",
+      "python": "3.11.15",
+      "system": "Windows",
+      "configuration": {
+        "baseline": true,
+        "documents": 128,
+        "rows": 96,
+        "dimension": 768,
+        "rounds": 10
+      },
+      "chunks": 12288,
+      "adapter": "synthetic unit vectors, no model",
+      "publish_ms": 17497.75,
+      "rebuild_ms": 2986.6,
+      "index_calls": 768,
+      "largest_batch": 16,
+      "first_page": {
+        "mean_ms": 56.05,
+        "p95_ms": 64.83
+      },
+      "lexical": {
+        "mean_ms": 452.42,
+        "p95_ms": 480.86
+      },
+      "hybrid": {
+        "mean_ms": 3010.82,
+        "p95_ms": 3116.08
+      },
+      "hybrid_topic_filter": {
+        "mean_ms": 525.76,
+        "p95_ms": 606.84
+      },
+      "hybrid_python_peak_mib": 385.28
+    },
+    "after": {
+      "source": "working-tree",
+      "corpus_sha256": "55a38face154099da4242034b9e21db30d44d23bd57c5ffdbc39dbe087cbdf1c",
+      "python": "3.11.15",
+      "system": "Windows",
+      "configuration": {
+        "baseline": false,
+        "documents": 128,
+        "rows": 96,
+        "dimension": 768,
+        "rounds": 10
+      },
+      "chunks": 12288,
+      "adapter": "synthetic unit vectors, no model",
+      "publish_ms": 17317.3,
+      "rebuild_ms": 4528.5,
+      "index_calls": 768,
+      "largest_batch": 16,
+      "first_page": {
+        "mean_ms": 16.44,
+        "p95_ms": 21.81
+      },
+      "lexical": {
+        "mean_ms": 404.45,
+        "p95_ms": 434.24
+      },
+      "hybrid": {
+        "mean_ms": 2031.33,
+        "p95_ms": 2154.95
+      },
+      "hybrid_topic_filter": {
+        "mean_ms": 265.29,
+        "p95_ms": 296.37
+      },
+      "hybrid_python_peak_mib": 129.25
+    }
+  },
+  "scale": {
+    "source": "scripts/benchmark_knowledge_scale.py",
+    "before": {
+      "source": "ff71b8ea3cd1dbfb39c6a7cf6cbb393bd53b6554",
+      "corpus_sha256": "6d4868ad5ef811d0db4e4cdc33f8370ac493fedb239a92bdb497c9cf4ee9f0d9",
+      "python": "3.11.15",
+      "system": "Windows",
+      "configuration": {
+        "baseline": true,
+        "documents": 32,
+        "rows": 96,
+        "dimension": 768,
+        "rounds": 10
+      },
+      "chunks": 3072,
+      "adapter": "synthetic unit vectors, no model",
+      "publish_ms": 2244.7,
+      "rebuild_ms": 296.27,
+      "index_calls": 192,
+      "largest_batch": 16,
+      "first_page": {
+        "mean_ms": 14.71,
+        "p95_ms": 15.76
+      },
+      "lexical": {
+        "mean_ms": 47.28,
+        "p95_ms": 53.6
+      },
+      "hybrid": {
+        "mean_ms": 369.06,
+        "p95_ms": 388.73
+      },
+      "hybrid_topic_filter": {
+        "mean_ms": 65.24,
+        "p95_ms": 78.96
+      },
+      "hybrid_python_peak_mib": 96.42
+    },
+    "after": {
+      "source": "working-tree",
+      "corpus_sha256": "6d4868ad5ef811d0db4e4cdc33f8370ac493fedb239a92bdb497c9cf4ee9f0d9",
+      "python": "3.11.15",
+      "system": "Windows",
+      "configuration": {
+        "baseline": false,
+        "documents": 32,
+        "rows": 96,
+        "dimension": 768,
+        "rounds": 10
+      },
+      "chunks": 3072,
+      "adapter": "synthetic unit vectors, no model",
+      "publish_ms": 2201.52,
+      "rebuild_ms": 562.38,
+      "index_calls": 192,
+      "largest_batch": 16,
+      "first_page": {
+        "mean_ms": 6.43,
+        "p95_ms": 6.86
+      },
+      "lexical": {
+        "mean_ms": 44.22,
+        "p95_ms": 53.9
+      },
+      "hybrid": {
+        "mean_ms": 210.02,
+        "p95_ms": 220.93
+      },
+      "hybrid_topic_filter": {
+        "mean_ms": 31.65,
+        "p95_ms": 34.38
+      },
+      "hybrid_python_peak_mib": 32.38
+    }
+  },
+  "generation_replay": {
+    "date": "2026-12-23",
+    "source": "scripts/benchmark_knowledge_answers.py",
+    "suite": "transfer",
+    "evaluation": "Post-retrieval answer replay. Citation mapping and evidence checks only. No automatic claim of semantic correctness.",
+    "settings": {
+      "retrieval": "auto",
+      "limit": 3,
+      "rerank": "off"
+    },
+    "independent_browser_comparison": {
+      "matched_results": 22,
+      "fields": [
+        "retrieved",
+        "status",
+        "answer_text",
+        "cited_document_keys"
+      ],
+      "embedding_requests": 20,
+      "generation_requests": 12
+    },
+    "suite_sha256": "4465d086f38204a8c6e6e62a71975b851196d872a33b1a4d7e976de34a678c31",
+    "model": "qwen2.5:1.5b",
+    "embedding": "embeddinggemma:latest",
+    "timeout_seconds": 45,
+    "temperature": 0,
+    "dimension": 768,
+    "counts": {
+      "answered": 11,
+      "insufficient": 11
+    },
+    "no_hits": 8,
+    "evidence_checks": {
+      "model_abstained": 1,
+      "time_evidence_missing": 2
+    },
+    "answered_without_gold": [],
+    "citations_checked": 11,
+    "results": [
+      {
+        "id": "cabinet",
+        "question": "配电柜防潮加热器在湿度达到多少时启动？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "rail_power"
+        ],
+        "retrieved": [
+          "rail_power"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "相对湿度超过 75% 时自动投入运行",
+            "sources": [
+              "rail_power"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "training",
+        "question": "南港轨道一线员工人均培训多长时间？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "rail_people"
+        ],
+        "retrieved": [
+          "rail_people"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "一线员工全年人均培训 36 小时。",
+            "sources": [
+              "rail_people"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "inspection",
+        "question": "桥梁伸缩缝每隔几个月查一次？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "bridge"
+        ],
+        "retrieved": [
+          "bridge"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "每三个月检查一次",
+            "sources": [
+              "bridge"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "contract",
+        "question": "青冈检测的软件支持服务能持续几年？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "support"
+        ],
+        "retrieved": [
+          "support"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "青冈检测的软件支持服务从验收单签字之日起提供 18 个月。",
+            "sources": [
+              "support"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "voucher",
+        "question": "乘客换票时应出示哪些证件？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "ticket"
+        ],
+        "retrieved": [
+          "ticket"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "原购票凭证和本人身份证。",
+            "sources": [
+              "ticket"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pairing",
+        "question": "How do I reconnect the handheld barcode scanner?",
+        "as_of": "2026-09-30",
+        "gold": [
+          "scanner"
+        ],
+        "retrieved": [
+          "scanner"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "Hold the pairing button for six seconds and choose the scanner in the register settings.",
+            "sources": [
+              "scanner"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "translation",
+        "question": "要在自助机上改显示语言，应该点哪里？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "kiosk"
+        ],
+        "retrieved": [
+          "kiosk",
+          "ticket"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "在欢迎屏幕上点击地球图标。",
+            "sources": [
+              "kiosk"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "metal",
+        "question": "锌",
+        "as_of": "2026-09-30",
+        "gold": [
+          "alloy"
+        ],
+        "retrieved": [
+          "alloy"
+        ],
+        "status": "insufficient",
+        "code": null,
+        "reason": "model_abstained",
+        "sections": []
+      },
+      {
+        "id": "entry",
+        "question": "去北区剧厅二层应该走哪个方向？",
+        "as_of": "2026-09-30",
+        "gold": [
+          "theater"
+        ],
+        "retrieved": [
+          "theater"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "从东侧楼梯进入二层。",
+            "sources": [
+              "theater"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "ticker",
+        "question": "601837 2026H1 营收",
+        "as_of": "2026-09-30",
+        "gold": [
+          "shipping"
+        ],
+        "retrieved": [
+          "shipping"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "文枫海运 2026 年上半年营业收入为 14.9 亿元，较上年同期增加 6.3%。燃油成本有所下降。",
+            "sources": [
+              "shipping"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "issuer",
+        "question": "文枫物流上半年的归母净利",
+        "as_of": "2026-09-30",
+        "gold": [
+          "cargo"
+        ],
+        "retrieved": [
+          "cargo"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "8200 万元",
+            "sources": [
+              "cargo"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "released",
+        "question": "文枫海运第三季度营业收入",
+        "as_of": "2026-10-28",
+        "gold": [
+          "fall"
+        ],
+        "retrieved": [
+          "fall"
+        ],
+        "status": "answered",
+        "code": null,
+        "reason": null,
+        "sections": [
+          {
+            "text": "7.2 亿元",
+            "sources": [
+              "fall"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "melting",
+        "question": "铝合金的熔化温度是多少？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "orchard",
+        "question": "梨树什么时候开花？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "staff",
+        "question": "南港轨道离职补偿标准是什么？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "warranty",
+        "question": "青冈检测的设备保修期为几年？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [
+          "support"
+        ],
+        "status": "insufficient",
+        "code": null,
+        "reason": "time_evidence_missing",
+        "sections": []
+      },
+      {
+        "id": "fare",
+        "question": "坐公交车买儿童票有折扣吗？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "schedule",
+        "question": "When will the next passenger ferry depart?",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "opening",
+        "question": "北区剧厅本周末最早一场几点开演？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [
+          "theater"
+        ],
+        "status": "insufficient",
+        "code": null,
+        "reason": "time_evidence_missing",
+        "sections": []
+      },
+      {
+        "id": "missing",
+        "question": "文枫物流上半年的基本每股收益是多少？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "embargo",
+        "question": "文枫海运第三季度营业收入",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      },
+      {
+        "id": "collision",
+        "question": "文枫海运的归母净利润是多少？",
+        "as_of": "2026-09-30",
+        "gold": [],
+        "retrieved": [],
+        "status": "insufficient",
+        "code": null,
+        "reason": null,
+        "sections": []
+      }
+    ]
+  }
+}
