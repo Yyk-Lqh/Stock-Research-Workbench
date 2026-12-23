@@ -96,9 +96,21 @@ class _Previews:
     session: Turn | None
     files: set = field(default_factory=set)
     file_sources: set = field(default_factory=set)
+    private: set = field(default_factory=set)
 
     def mask(self, values, node=None):
         preview = self.session.mask(values, node) if self.session else values
+        if self.private:
+            from .workflow_knowledge import receipt_preview
+            from .workflow_values import KNOWLEDGE_KINDS
+
+            preview = dict(preview)
+            for field, value in preview.items():
+                ref = node + "." + field if node else field
+                if ref in self.private:
+                    origin = self.nodes[ref.partition(".")[0]]
+                    preview[field] = (receipt_preview(value) if origin["type"] in KNOWLEDGE_KINDS
+                                      else "（知识资料内容已隐藏，请在授权结果中查看）")
         return mask_files(preview, self.files)
 
     def _track(self, key, active, scope, output):
@@ -119,9 +131,23 @@ class _Previews:
             self.files.update(output.get("files", ()))
             if output.get("file"):
                 self.files.add(output["file"])
-        if not self.session or kind == "branch":
+            self.private.update((key + ".text", key + ".value"))
+        if kind in values.KNOWLEDGE_KINDS:
+            self.private.update((key + ".hits", key + ".result"))
+        if kind == "branch":
             return
-        protected = self.session.protected
+        # Validated answers have their own replay contract. Mask raw inputs and
+        # transformations, retaining the verified reply and its named outputs.
+        if self.private and not values.uses_model(kind, config):
+            self._derive(key, active, scope, output, self.private)
+        if self.session:
+            self._derive(key, active, scope, output, self.session.protected)
+
+    def _derive(self, key, active, scope, output, protected):
+        from . import workflow_values as values
+
+        node = self.nodes[key]
+        kind, config = node["type"], node["config"]
         sensitive = protected.intersection(scope)
         if not sensitive:
             return

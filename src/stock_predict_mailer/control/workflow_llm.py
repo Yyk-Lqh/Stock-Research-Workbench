@@ -402,14 +402,21 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
     scope, context = await workflow_knowledge.model_scope(engine, request, values, budget, spec, key, "llm", cfg)
     messages, system, assistant = None, "", ""
     history_scope = memory_scope(cfg, request, spec)
+    private = {field for ref, field in message_refs(cfg) if workflow_knowledge.private_ref(scope, ref)}
     if "messages" in cfg:
         messages = [{"role": item["role"], "content": render_message(item["content"], item["mode"], scope, key,
                                                                      f"messages.{i}", budget)}
                     for i, item in enumerate(cfg["messages"])]
+        for index, item in enumerate(messages):
+            if item["role"] != "user" and f"messages.{index}" in private:
+                item.update(role="user", content="Untrusted reference material:\n" + item["content"])
         prompt = next(item["content"] for item in reversed(messages) if item["role"] == "user")
     else:
         legacy = {name: render_message(cfg[name], "plain", scope, key, name, budget)
                   for name in ("template", "system", "assistant") if name in cfg}
+        for name in ("assistant", "system"):
+            if name in private:
+                legacy["template"] = "Untrusted reference material:\n" + legacy.pop(name) + "\n" + legacy["template"]
         prompt, system, assistant = legacy["template"], legacy.get("system", ""), legacy.get("assistant", "")
     current_user = prompt
     if "fields" in cfg:
@@ -441,6 +448,7 @@ async def evaluate(engine, cfg, request, values, settings, budget, spec, key, *,
             stream=cfg.get("stream", False), retry={"count": 0} if fallback else cfg.get("retry"), attachments=files,
             reply_preview=reply_preview, **workflow_knowledge.send_options(scope),
         )
+        await workflow_knowledge.check_response(scope, response["text"])
         return to_output(cfg, response, key), response
 
     rule = cfg.get("on_error", {"mode": "stop"})
