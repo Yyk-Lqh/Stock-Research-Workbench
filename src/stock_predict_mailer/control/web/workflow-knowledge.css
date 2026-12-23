@@ -1,0 +1,43 @@
+.workflow-knowledge-dialog .workflow-library-search {
+  display: block; width: 100%; margin: 4px 0 8px;
+}
+.workflow-knowledge-dialog .workflow-knowledge-library[hidden] { display: none; }
+.workflow-knowledge-dialog .workflow-knowledge-rows { margin-top: 8px; }
+.workflow-knowledge-dialog .workflow-knowledge-library-choice:disabled { cursor: not-allowed; }
+.workflow-knowledge-section .workflow-knowledge-popup.knowledge-recall {
+  width: min(352px, calc(100vw - 24px));
+  max-height: min(680px, 82dvh);
+  padding: 12px;
+  outline: 1px solid var(--rule-strong);
+}
+.knowledge-recall:popover-open, .workflow-retrieval-entry,
+.workflow-retrieval-trace, .workflow-retrieval-group[open] { display: grid; gap: 8px; }
+.knowledge-recall .warn:empty, .knowledge-recall label[hidden],
+.workflow-knowledge-filters label[hidden] { display: none !important; }
+.knowledge-recall > small, .workflow-retrieval-summary {
+  display: block; line-height: 1.5; overflow-wrap: anywhere;
+}
+#desktop-focus .knowledge-recall .desktop-flow-check input[type="checkbox"] { width: 25px; }
+#desktop-focus .knowledge-recall > button { text-align: center; }
+#desktop-focus .workflow-retrieval-pair:not([hidden]) {
+  display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.workflow-retrieval-pair label, .workflow-knowledge-filters label,
+.workflow-retrieval-pair input, .workflow-knowledge-filters input { min-width: 0; max-width: 100%; }
+.workflow-retrieval-group, .workflow-retrieval-entry {
+  padding: 8px; outline: 1px solid var(--rule); border-radius: 8px;
+}
+.workflow-retrieval-group summary { cursor: pointer; font-size: 13px; color: var(--ink); }
+.workflow-retrieval-trace { overflow-wrap: anywhere; line-height: 1.45; }
+.workflow-retrieval-trace p { margin: 0; }
+.workflow-retrieval-entry { gap: 3px; background: var(--surface-2); font-size: 13px; }
+.wfchat-output .wfchat-kb-answer { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8; font-size: 15px; }
+.wfchat-output .wfchat-kb-source {
+  display: grid; gap: 6px; margin: 8px 0 12px; padding: 12px 14px;
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; overflow-wrap: anywhere;
+}
+.wfchat-kb-source > div, .wfchat-kb-source > div > div { min-width: 0; }
+.wfchat-kb-source > div > button { margin: 0; }
+@media(max-width: 345px) {
+  #desktop-focus .workflow-retrieval-pair:not([hidden]) { grid-template-columns: minmax(0,1fr); }
+}

@@ -1,0 +1,182 @@
+/* The three screens share a six-step navigator. Keep the form and source in view together. */
+.knowledge-create-main {
+  container-type: inline-size;
+  container-name: kb-import;
+}
+.knowledge-create-main .knowledge-step-head {
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 12px 20px;
+  margin-bottom: 20px;
+}
+.knowledge-create-main .knowledge-steps {
+  display: grid;
+  grid-template-columns: repeat(6,minmax(0,1fr));
+  align-items: center;
+  gap: 4px;
+}
+.knowledge-create-main .knowledge-steps button {
+  width: 100%;
+  padding: 7px 4px;
+  gap: 6px;
+  justify-content: center;
+  border-radius: 8px;
+  min-height: 38px;
+  font-size: 13px;
+  white-space: normal;
+}
+.knowledge-create-main .knowledge-steps button[aria-current=step] {
+  color: var(--accent);
+  font-weight: 650;
+  background: var(--accent-soft);
+}
+.knowledge-create-main .knowledge-steps button[aria-current=step] .knowledge-step-number {
+  color: var(--accent-on);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.knowledge-create-main .knowledge-step-number { flex-shrink: 0; }
+.knowledge-create-main .knowledge-create-body,
+.knowledge-create-main .knowledge-create-body > *,
+.knowledge-create-main .knowledge-steps li { min-width: 0; }
+.knowledge-create-main :is(h1,h2,h3,h4,legend,small,summary,p,code,.field > span) {
+  overflow-wrap: anywhere;
+}
+.knowledge-create-main :is(.actions,.knowledge-import-list) { min-width: 0; }
+.knowledge-create-main :is(.actions,.knowledge-web-tools) { flex-wrap: wrap; gap: 8px; }
+.knowledge-create-main :is(button,select,input,textarea) { max-width: 100%; }
+.knowledge-create-main [data-import-phase] { scroll-margin-block: 16px; }
+.knowledge-create-main :is(button,select,[data-import-phase]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.knowledge-create-main :is(.knowledge-segment-fields,.kb-import-file)[hidden] { display: none; }
+.knowledge-create-main .knowledge-segment-form > h2 { margin: 0; }
+.knowledge-create-main .knowledge-segment-mode :is(span,input) { min-width: 0; }
+.knowledge-create-main .knowledge-segment-mode input { flex-shrink: 0; margin-top: 4px; }
+.knowledge-create-main .knowledge-segment-mode small { font-weight: 400; line-height: 1.55; }
+.knowledge-create-main .kb-import-review {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 3px;
+}
+.knowledge-create-main .knowledge-segment-preview {
+  position: static;
+  grid-area: auto;
+  gap: 10px;
+}
+.knowledge-create-main .knowledge-segment-results { max-height: clamp(220px,35dvh,560px); }
+.knowledge-create-main .knowledge-segment-results:empty { display: none; }
+.knowledge-create-main .knowledge-segment-result {
+  background: var(--surface);
+  line-height: 1.65;
+}
+.knowledge-create-main .knowledge-segment-result .source-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.knowledge-create-main .knowledge-segment-result details {
+  padding-top: 7px;
+  border-top: 1px solid var(--rule);
+}
+.knowledge-create-main .kb-import-suggestions .actions { margin-top: 8px; display: flex; }
+.knowledge-create-main .kb-import-suggestions button {
+  font-size: 12px;
+  padding: 5px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.knowledge-create-main .kb-import-suggestions [aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.kb-import-file,.kb-import-confirm {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  padding: 13px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.kb-import-file :is(p,h4),.kb-import-confirm :is(p,h2,h3) { margin: 0; }
+.kb-import-file h4 { font-size: 14px; font-weight: 650; }
+.kb-import-file .kb-publication,
+.kb-import-finance { min-width: 0; }
+.kb-import-finance[open] summary { margin-bottom: 10px; }
+.kb-import-finance summary,.knowledge-segment-result summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.kb-import-file :is(input,textarea) { width: 100%; box-sizing: border-box; }
+.kb-import-confirm {
+  grid-column: 1/-1;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface-2);
+}
+.kb-import-checks { display: grid; min-width: 0; gap: 6px; }
+.kb-import-checks > div {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.3fr);
+  gap: 4px 12px;
+  border-bottom: 1px solid var(--rule);
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.knowledge-create-main .knowledge-segment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.knowledge-create-main .knowledge-segment-actions > :first-child { margin-right: auto; }
+.knowledge-batch-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.knowledge-batch-summary span { color: var(--ink-2); font-size: 13px; }
+.knowledge-import-row > progress {
+  grid-column: 1/-1;
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent);
+}
+@container kb-import (max-width: 930px) {
+  .knowledge-create-main .knowledge-step-head { grid-template-columns: 1fr; }
+  .knowledge-create-main .knowledge-steps { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .knowledge-create-main .knowledge-segment-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .knowledge-create-main :is(.knowledge-segment-form,.knowledge-segment-preview,.kb-import-review,.kb-import-confirm) {
+    position: static;
+    width: 100%;
+    box-sizing: border-box;
+  }
+  .knowledge-create-main .kb-import-review { max-height: none; overflow: visible; padding: 0; }
+  .knowledge-create-main .knowledge-segment-results { max-height: 45dvh; }
+}
+.knowledge-create-main .knowledge-segment-mode:last-child:nth-child(odd) { grid-column: 1 / -1; }
+@container kb-import (max-width: 540px) {
+  .knowledge-create-main .knowledge-steps button { font-size: 12px; padding: 6px 2px; gap: 4px; }
+  .knowledge-create-main :is(.knowledge-segment-modes,.knowledge-segment-fields,.kb-import-checks > div) {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .knowledge-create-main .knowledge-segment-group { padding: 10px; }
+  .knowledge-create-main .knowledge-segment-actions > button { flex: 1 1 120px; }
+  .kb-import-file,.kb-import-confirm { padding: 10px; }
+}
