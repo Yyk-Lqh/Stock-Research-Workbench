@@ -35,6 +35,12 @@
 #comparison-table .btn { margin-top: 6px; color: var(--accent); background: var(--surface); }
 #comparison-table .different { background: var(--accent-wash); }
 #comparison-table .different th { color: var(--accent); border-left: 3px solid var(--accent); }
+#comparison-table .expert-comparison { border-block: 1px solid var(--rule); }
+#comparison-table .expert-comparison :is(strong,span) { display: inline-block; margin-right: 1em; }
+#comparison-table .expert-comparison span { font-weight: 450; }
+#comparison-table .expert-comparison .warn { color: var(--warn); font-weight: 650; }
+#comparison-table .expert-value td { white-space: pre-line; }
+#comparison-table .expert-note { font-size: 13px; color: var(--ink-2); padding-bottom: 14px; }
 @media (max-width:560px) {
   #comparison-dialog { padding-inline: 10px; }
   #comparison-title { font-size: 16px; }
@@ -42,6 +48,8 @@
   #comparison-table :is(th,td) { padding: 8px 4px; }
   #comparison-table th:first-child { width: 24%; }
   #comparison-table thead span { font-size: 11px; }
+  #comparison-table .expert-comparison span:last-child { display: block; margin-top: 3px; }
+  #comparison-table .expert-value td { word-break: keep-all; text-wrap: balance; }
   #comparison-dialog .btn { min-height: 38px; padding-inline: 7px; }
   #comparison-status { padding: 8px; }
 }

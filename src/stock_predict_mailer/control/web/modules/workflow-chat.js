@@ -293,7 +293,7 @@ window.WorkflowChat = (() => {
     if (!changed && show === !root.hidden && showDirectory === !directoryRoot.hidden) return;
     if (!show) {
       stopSpeech();
-      typedInputs?.resetConsent();
+      resetConsent();
       cancelAnimationFrame(replyFrame); replyFrame=0;
       for (const dialog of root.querySelectorAll('.workflow-mail-dialog[open]')) dialog.close();
       articles.clear();
@@ -648,6 +648,8 @@ window.WorkflowChat = (() => {
     host.replaceChildren();
     typedInputs=null;
     const custom = Array.isArray(item?.fields), parameters = inputFields(item);
+    // A historical draft or imported example can prefill a query, never a grant.
+    if (!custom) delete data.draft.values.knowledge_to_model;
     const knowledge = custom ? WorkflowNodeUI.needsLibrary(item.graph) : true;
     el('inputs').hidden = !parameters.length && !knowledge;
     el('knowledge').closest('label').hidden = !knowledge;
@@ -674,6 +676,7 @@ window.WorkflowChat = (() => {
       input.name = name; input.id = 'workflow-chat-input-' + name;
       if (checkbox) {
         input.type = 'checkbox'; input.checked = Boolean(data.draft.values[name]);
+        if (name === 'knowledge_to_model') input.autocomplete = 'off';
       } else {
         if (field.type === 'choice') input.append(new Option('请选择', ''), ...Object.entries(field.options).map(([key, value]) => new Option(value, key)));
         if (field.type === 'object' || field.type==='list') { input.rows = 3; input.placeholder = '粘贴 '+field.label+' JSON'; input.spellcheck = false; }
@@ -686,11 +689,18 @@ window.WorkflowChat = (() => {
       if (required) input.setAttribute('aria-required', 'true');
       input.oninput = () => {
         if (!ownsForm()) return;
-        data.draft.values[name] = checkbox ? input.checked : input.value;
+        if (name === 'knowledge_to_model') {
+          if (input.checked) grants.set(input, grantScope());
+          else grants.delete(input);
+        } else {
+          data.draft.values[name] = checkbox ? input.checked : input.value;
+          if (['prediction', 'evaluation_definition'].includes(name) || name.startsWith('knowledge_')) resetConsent();
+        }
         if (!data.pending) data.error = '';
         input.removeAttribute('aria-invalid'); persist(item.id,context);
         renderFeedback();
       };
+      if (name === 'knowledge_to_model') input.onchange = input.oninput;
       label.append(input); host.append(label);
     }
     el('inputs').open = Boolean(data.draft.inputsOpen);
@@ -708,13 +718,93 @@ window.WorkflowChat = (() => {
     if (!item) return;
     const data = state();
     for (const name of Object.keys(item.inputs)) {
-      if (params[name] == null) continue;
+      if (params[name] == null || name === 'knowledge_to_model') continue;
       const type = fields[name].type;
       data.draft.values[name] = type === 'object' ? JSON.stringify(params[name], null, 2)
         : type === 'lines' ? params[name].join('\n') : params[name];
     }
     persist();
     renderForm();
+  }
+  // Keep the checkbox in this form only. Pending bodies retain the original
+  // decision and submission ID so recovery cannot accidentally create a new run.
+  const grants = new WeakMap();
+  function grantScope() {
+    const model = AnalysisMode.read('model', mode) || settings?.agents?.main?.model_id || settings?.default_model_id;
+    return JSON.stringify([current, flow()?.revision, model, el('knowledge').value]);
+  }
+  function resetConsent() {
+    typedInputs?.resetConsent();
+    if (Array.isArray(flow()?.fields)) return;
+    const input = el('input-knowledge_to_model');
+    if (input) { input.checked = false; grants.delete(input); }
+  }
+  function needsGrant(entry) {
+    const params = entry?.input?.parameters;
+    return params?.share === true || (params?.knowledge_to_model === true && !entry.task?.metadata?.workflow?.variables);
+  }
+  function validateKnowledge(params, focus) {
+    const fail = (message, field = 'knowledge_options') => {
+      const input = focus && el('input-' + field);
+      if (input) { el('inputs').open = true; input.setAttribute('aria-invalid', 'true'); input.focus(); }
+      throw Error(message);
+    };
+    const {knowledge_library:primary, knowledge_libraries:ids, knowledge_options:options} = params;
+    const validId = id => typeof id === 'string' && /^(default|[a-f0-9]{32})$/.test(id);
+    if (primary !== undefined && !validId(primary)) fail('主知识库请填写 default 或 32 位小写十六进制 ID。', 'knowledge_library');
+    if (ids !== undefined) {
+      if (!Array.isArray(ids) || !ids.length || ids.length > 4 || !ids.every(validId) || new Set(ids).size !== ids.length) {
+        fail('请逐行填写 1 至 4 个不同的知识库 ID，默认库使用 default。', 'knowledge_libraries');
+      }
+      if (primary && primary !== ids[0]) fail('主知识库须与知识库列表的第一项相同。', 'knowledge_library');
+    }
+    if ((ids || primary || options || params.knowledge_to_model) && !params.knowledge_query?.trim()) {
+      fail('请填写知识库检索问题，或清除本轮知识设置。', 'knowledge_query');
+    }
+    if (options === undefined) return;
+    const validDate = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) && !value.startsWith('0000')
+      && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+    const allowed = ['limit','preset','retrieval','as_of','cutoff_at','start_date','stock_code','entity','topic',
+      'document_format','metadata_filters','score_threshold','min_similarity','candidate_limit','rerank'];
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        Object.entries(options).some(([key, value]) => !allowed.includes(key) || value === null)) fail('检索参数包含未知字段或空值。');
+    const {limit = 1, retrieval = 'auto', preset = 'stock', rerank = 'off', candidate_limit:count,
+      cutoff_at:cutoff, as_of:end, start_date:start, metadata_filters:filters = {}} = options;
+    if (!['auto','lexical','vector'].includes(retrieval) || !['general','stock'].includes(preset) || !['off','local'].includes(rerank)) {
+      fail('请检查检索场景 preset、检索方式 retrieval 和重排方式 rerank。');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) fail('检索数量 limit 须为 1 至 20 的整数。');
+    if (count !== undefined && (!Number.isInteger(count) || count < limit || count > 200)) fail('候选数 candidate_limit 必须为整数，不小于返回条数且不超过 200。');
+    for (const key of ['min_similarity','score_threshold']) {
+      const value = options[key];
+      if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1)) fail(key + ' 须为 0 到 1 的数值。');
+    }
+    if (retrieval === 'lexical' && 'min_similarity' in options) fail('关键词检索请移除 min_similarity。');
+    if ('document_format' in options && !['txt','md','csv','tsv','json','docx','xlsx','pptx','pdf','html','htm'].includes(options.document_format)) {
+      fail('请填写受支持的 document_format，例如 pdf。');
+    }
+    for (const [key, cap] of Object.entries({entity:200, topic:100, stock_code:80})) {
+      if (key in options && (typeof options[key] !== 'string' || !options[key].trim() || [...options[key].trim()].length > cap)) fail(key + ' 须为 1 至 ' + cap + ' 字。');
+    }
+    if ('stock_code' in options && preset !== 'stock') fail('仅股票研究支持 stock_code。');
+    if ([start, end].some(value => value !== undefined && !validDate(value))) fail('检索日期须为 YYYY-MM-DD。');
+    if (cutoff !== undefined && (typeof cutoff !== 'string' || !validDate(cutoff.slice(0, 10)) ||
+        !/(Z|[+-]\d\d:?[0-5]\d)$/.test(cutoff) || !Number.isFinite(Date.parse(cutoff)))) fail('cutoff_at 请填写带时区的有效时间。');
+    if (end && cutoff && cutoff.slice(0, 10) !== end) fail('as_of 须与 cutoff_at 的日期一致。');
+    if (start && start > (end || cutoff?.slice(0, 10) || '9999-12-31')) fail('检索起始日期不能晚于截止日期。');
+    if (cutoff && Date.parse(cutoff) > Date.parse(params.prediction?.generated_at)) fail('资料截止时间不能晚于预测生成时间。');
+    if (typeof filters !== 'object' || Array.isArray(filters)) fail('metadata_filters 须为 JSON 对象。');
+    const caps = {filename:200, source:1000, company:100, industry:100, report_type:100, report_period:100, version:32};
+    for (const key of ['document_date','available','published','uploaded']) {
+      caps[key + '_from'] = caps[key + '_to'] = 10;
+      if (filters[key + '_from'] > filters[key + '_to']) fail(key + ' 筛选起始日期不能晚于结束日期。');
+    }
+    for (const [key, value] of Object.entries(filters)) {
+      if (!Object.hasOwn(caps, key) || typeof value !== 'string' || !value.trim() || [...value].length > caps[key] ||
+          /[\x00-\x1f]/.test(value) || (caps[key] === 10 && !validDate(value)) || (key === 'version' && !/^[a-f0-9]{32}$/.test(value))) {
+        fail('请检查元数据筛选项 ' + key + '。日期格式为 YYYY-MM-DD，版本使用 32 位文档 ID。');
+      }
+    }
   }
   function readParameters(item) {
     if(Array.isArray(item.fields))return typedInputs.read();
@@ -723,6 +813,10 @@ window.WorkflowChat = (() => {
       const {name, required}=field, input = el('input-' + name);
       const value = input.type === 'checkbox' ? input.checked : input.value.trim();
       try {
+        if (name === 'knowledge_to_model' && value && grants.get(input) !== grantScope()) {
+          resetConsent();
+          throw Error('模型、资料范围或版本已变更，请重新核对本轮知识授权。');
+        }
         if (value === '') {
           if (required && field.default===undefined) throw Error('请填写'+field.label);
           continue;
@@ -811,15 +905,21 @@ window.WorkflowChat = (() => {
       const feedback = text(body, 'p', '', 'hint');
       feedback.role = 'status';
       let consent;
-      if(entry.input.parameters?.share===true) {
+      if (needsGrant(entry)) {
+        const knowledge = entry.input.parameters.knowledge_to_model === true && !entry.task?.metadata?.workflow?.variables;
         const packet=mk('details','wfchat-output');
         text(packet,'summary','核对将再次共享的原始参数');
         text(packet,'pre',JSON.stringify(entry.input.parameters,null,2));
+        if (knowledge) {
+          const target = receipt.choices?.knowledge_scope || el('knowledge').value;
+          const model = receipt.choices?.model_id || '流程默认模型';
+          text(body, 'p', '将重新检索' + (target === 'private' ? '旧版私有资料' : '本机资料') + '，并提供本次命中的证据。模型为 ' + model + '。');
+        }
         const label=mk('label');
         consent=mk('input');
         consent.type='checkbox';
         consent.autocomplete='off';
-        label.append(consent,' 同意本次重试再次将原材料交给模型');
+        label.append(consent, knowledge ? ' 同意本次重试将检索证据交给模型' : ' 同意本次重试再次将原材料交给模型');
         const row=mk('p');
         row.append(label);
         body.append(packet,row);
@@ -842,7 +942,7 @@ window.WorkflowChat = (() => {
   }
   async function send(retryEntry = null, shared = false) {
     if (retryEntry && (retryEntry.flowId !== current || state().pending || !retryEntry.receipt?.version)) return;
-    if(retryEntry?.input?.parameters?.share===true && !shared)return reviewRun(retryEntry,true);
+    if (needsGrant(retryEntry) && !shared) return reviewRun(retryEntry, true);
     const id = current, item = flow(), data = state();
     if (!matches(id) || !canChat(item) || data.waiting || data.viewing || catalogRequest ||
         (!data.pending && (!item.runnable || !data.historyChecked || hasActiveRun(data)))) return;
@@ -856,11 +956,14 @@ window.WorkflowChat = (() => {
           delete parameters.notify;
           delete parameters.recipients;
         }
+        if (retryEntry ? !retryEntry.task?.metadata?.workflow?.variables : !Array.isArray(item.fields)) {
+          validateKnowledge(parameters, !retryEntry);
+        }
         const picked = retryEntry?.receipt?.choices || {...choices(), reasoning_effort:effort()};
         const {knowledge_scope, ...runChoices} = picked;
         data.pending = {knowledgeScope:knowledge_scope || el('knowledge').value, fromDraft:!retryEntry, body:{revision:retryEntry?.receipt?.version || item.revision,
           key:crypto.randomUUID(), message, parameters, ...runChoices}};
-        typedInputs?.resetConsent();
+        resetConsent();
         persist(id);
       } catch (error) { data.error = error.message; renderFeedback(); return; }
     }
@@ -1028,8 +1131,8 @@ window.WorkflowChat = (() => {
       const type = specs.get(event.step)?.type;
       const hits=event.summary?.hits || event.summary?.citations;
       if (event.kind === 'knowledge_search') {
-        item.note = event.failure ? '资料检索失败' : event.citations?.length
-          ? '已检索到 '+event.citations.length+' 段知识库资料' : '本轮未命中知识资料';
+        item.note = event.citations?.length
+          ? '已检索到 '+event.citations.length+' 段知识库资料' : window.WorkflowKnowledge.status(event);
       } else if (event.kind === 'node_result' && WorkflowNodeUI.knowledgeKinds.includes(type) && hits?.length) {
         item.note = '已检索到 '+hits.length+' 段知识库资料';
       } else if (event.kind === 'node_result' && event.summary?.selected && event.summary?.label && WorkflowNodeUI.branched(type)) {
@@ -1069,6 +1172,16 @@ window.WorkflowChat = (() => {
         }
       }
       for (const event of node.events) {
+        if(event.kind==='knowledge_search')window.WorkflowKnowledge.trace(details,event);
+        if(event.kind==='knowledge_search' || event.kind==='model_context'){
+          if(event.kind==='model_context')text(details,'span','模型引用 '+(event.citations?.length || 0)+' 段'+
+            (event.discarded?' · 已排除 '+event.discarded+' 段不可访问来源':''),'wfchat-detail-label');
+          for(const hit of event.citations || []){
+            const source=text(details,'div','','source-excerpt');
+            text(source,'small',hit.filename,'hint');
+            window.KnowledgeUI.renderCitation(source,hit,window.KnowledgeUI.taskReference(task,context));
+          }
+        }
         const sections = [['输入摘要', event.input_summary], ['输出摘要', event.summary], ['来源', event.source],
           ['字段提取',event.kind==='extraction'?{'已提取':event.extracted,'待补齐':event.missing,'校验失败':event.invalid}:null],
           [event.kind?.startsWith('agent_')?'Agent 回执':'工具回执', WorkflowToolFields.receipt(event)],
@@ -1176,9 +1289,11 @@ window.WorkflowChat = (() => {
     if (!body.firstChild) body.append(document.createTextNode(''));
     replyTargets.set(body, value);
     body.toggleAttribute('data-typing', animate && body.textContent !== value);
-    if (!isText && breadthSummary(result,reply.value?.breadth)) {
+    const cited = !isText && entry.events && window.WorkflowKnowledge.answer(
+      result, reply.value, entry.task, [...entry.events.values()], scope());
+    if (cited || (!isText && breadthSummary(result,reply.value?.breadth))) {
       const details=mk('details');
-      text(details,'summary','查看完整数据与排除记录');
+      text(details,'summary',cited?'查看完整输出 JSON':'查看完整数据与排除记录');
       details.append(body);
       result.append(details);
     } else result.append(body);
@@ -1373,7 +1488,7 @@ window.WorkflowChat = (() => {
   function viewRun(id) {
     const data = state();
     stopSpeech();
-    typedInputs?.resetConsent();
+    resetConsent();
     if (!data.viewing) data.scroll = el('thread').scrollTop;
     data.viewing = id; persist(); renderThread({restore:true}); renderFeedback(); renderHistory();
     loadRun(id, current); schedule();
@@ -1636,12 +1751,12 @@ window.WorkflowChat = (() => {
     el('resume').onclick = () => send();
     el('more').onclick = () => loadHistory(current, Boolean(state().cursor));
     el('live').onclick = () => { state().viewing = ''; persist(); renderThread({restore:true}); renderFeedback(); renderHistory(); schedule(0); };
-    el('message').oninput = () => { typedInputs?.resetConsent(); state().draft.message = el('message').value; persist(); };
+    el('message').oninput = () => { resetConsent(); state().draft.message = el('message').value; persist(); };
     el('form').onsubmit = event => { event.preventDefault(); if(!state().pending)send(); };
     el('inputs').ontoggle = () => {
       if (active() && current) { state().draft.inputsOpen = el('inputs').open; persist(); }
     };
-    el('knowledge').onchange = () => { typedInputs?.resetConsent();state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
+    el('knowledge').onchange = () => { resetConsent();state().draft.knowledge = el('knowledge').value; persist();typedInputs?.loadFiles(true); };
     el('fill').onclick = () => {
       try { applyParameters(JSON.parse($('task-data').value)); }
       catch (_) { state().error = '请先在分析资料中准备可用的预测数据。'; renderFeedback(); }

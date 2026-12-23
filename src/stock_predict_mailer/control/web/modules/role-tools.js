@@ -56,9 +56,50 @@ window.RoleTools = (() => {
         reasons[child.error] || child.error,reservation(child.usage)].filter(Boolean).join(' · '));
     }
   }
-  function review(host,analysis) {
+  function reviewLabels() {
+    return {...roles,main:'主分析',merge:'最终汇总'};
+  }
+  function degradation(analysis) {
+    // A completed role can report insufficient evidence. Only a failed receipt
+    // can establish that a step did not finish.
+    const {entries,checks} = analysis.agent_review || {};
+    const labels = reviewLabels(), notes = [];
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (entry.status !== 'degraded') continue;
+      const cause = reasons[entry.error] || '未提供可用结论';
+      notes.push(`${labels[entry.step] || '协作步骤'}未完成（${cause}）。`);
+    }
+    const flagged = code => Array.isArray(analysis.limitations) && analysis.limitations.some(line=>
+      typeof line==='string' && line.startsWith(code+'：'));
+    if ((Array.isArray(checks) && checks.some(row=>row.status==='limited')) || flagged('AGENT_INSUFFICIENT')) {
+      notes.push('有角色认为证据不足，请核对引用原文和资料时点。');
+    }
+    if (flagged('KNOWLEDGE_UNAVAILABLE')) notes.push('本轮选择的知识库已不可访问。');
+    if (flagged('KNOWLEDGE_BUDGET')) notes.push('部分检索资料未发送给模型，请在知识检索中查看完整来源。');
+    if (flagged('RESULT_CONFLICT')) notes.push('已排除与原预测不符或缺少预测依据的结论。');
+    return notes.join('');
+  }
+  // Resolve only versioned, used hits covered by both the submission and the report.
+  // The citation API checks current access on every click. Never embed the stored excerpt.
+  function reviewCitation(evidence,request,entry,id) {
+    const includes = (list,value) => Array.isArray(list) && list.includes(value);
+    if (!['local','private'].includes(request?.knowledge_scope) || entry?.status !== 'completed' ||
+        !includes(entry.evidence_ids,id) || !includes(evidence?.used_ids,id) || !Array.isArray(evidence.results)) return null;
+    const matches = evidence.results.filter(hit => hit?.citation_id === id);
+    if (matches.length !== 1 || typeof id !== 'string' || !/^(?:[a-f0-9]{32}|[a-f0-9]{64}):[0-9]{1,8}$/.test(id)) return null;
+    const hit = matches[0], library = hit.library_id;
+    const selected = request.knowledge_libraries ?? [request.knowledge_library ?? 'default'];
+    if (hit.trust !== 'untrusted_source_material' || typeof hit.filename !== 'string' ||
+        hit.source_version !== hit.document_id || hit.document_id !== id.split(':')[0] ||
+        typeof library !== 'string' || !/^(?:default|[a-f0-9]{32})$/.test(library) || !includes(selected,library)) return null;
+    const step = entry.step;
+    if (!['main','merge'].includes(step) && (!children.includes(step) ||
+        !includes(request.role_knowledge?.[step],library) || !includes(evidence.role_libraries?.[step],library))) return null;
+    return {citation_id:id,library_id:library,filename:hit.filename};
+  }
+  function review(host,analysis,task) {
     const {entries,checks} = analysis.agent_review;
-    const labels = {...roles,main:'主分析',merge:'最终汇总'};
+    const labels = reviewLabels();
     const names = {MODEL_UP:'预测上行',MODEL_FLAT:'预测持平',MODEL_DOWN:'预测下行',INSUFFICIENT:'证据不足',
       MARKET_RISK:'市场风险',DATA_LIMITED:'资料受限',NO_CONFIDENCE:'未提供置信度',NO_CONTEXT:'缺少可核对资料',MODEL_UNVERIFIED:'模型尚未独立验证'};
     const label = code => names[code] || code;
@@ -66,8 +107,20 @@ window.RoleTools = (() => {
     const rationale = {direction_conflict:'与上游方向不一致',missing_prediction:'没有引用原预测',prediction_match:'方向和原预测一致',
       insufficient_evidence:'现有证据不足',reviewed:'已核对角色返回的依据'};
     const facts = new Map((analysis.facts || []).map(f=>[f.id,f]));
-    const refs = (node,ids) => {
+    const knowledge = window.KnowledgeUI;
+    const context = task && knowledge?.taskReference?.(task);
+    const refs = (node,ids,entry) => {
       for (const id of ids || []) {
+        const item = context && reviewCitation(analysis.knowledge_evidence,task.metadata?.request,entry,id);
+        if (item && knowledge.renderCitation) {
+          text(node,'p',id+' · 知识资料 · '+item.filename,'hint');
+          const box = text(node,'div','');
+          node.addEventListener('toggle', () => {
+            box.replaceChildren();
+            if (node.open) knowledge.renderCitation(box,item,context);
+          });
+          continue;
+        }
         const fact = facts.get(id);
         const source = fact ? [fact.name,fact.source,fact.available_at?'可用 '+fmt(fact.available_at):''].filter(Boolean).join(' · ') :
           id==='prediction:'+analysis.prediction.prediction_id ? '本次上游预测' : '请在原报告的资料引用中核对';
@@ -93,7 +146,7 @@ window.RoleTools = (() => {
       if (entry.error) text(row,'p','该步骤未提供可采用的结论。原因代码 '+entry.error);
       if (entry.conclusions?.length) text(row,'p',entry.conclusions.map(label).join('、'));
       if (entry.uncertainty?.length) text(row,'p',entry.uncertainty.map(label).join('、'),'hint');
-      refs(row,entry.evidence_ids);
+      refs(row,entry.evidence_ids,entry);
     }
   }
   function setup() {
@@ -226,7 +279,7 @@ window.RoleTools = (() => {
     if (issue) throw Error(issue);
     request.role_tools = Object.fromEntries([...plan].map(([id,row])=>[row.role,id]));
   }
-  return {setup, limits, readLimits, usage, review, reservation, assignment, prune, choice, assignmentIssue, apply,
+  return {setup, limits, readLimits, usage, review, reviewCitation, degradation, reservation, assignment, prune, choice, assignmentIssue, apply,
     assignedRole:id=>plan.get(id)?.role, clear:()=>plan.clear()};
 })();
 if ($('role-main-tools')) RoleTools.setup();

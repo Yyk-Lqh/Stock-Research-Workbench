@@ -3000,11 +3000,14 @@ window.DesktopWorkbench = (() => {
       } else if(knowledgeRun) {
         if(search) {
           const citations=search.citations || [];
-          showSources(citations,search.failure?'资料检索失败':citations.length?`命中 ${citations.length} 段`:'本轮未命中知识资料。');
+          showSources(citations,window.WorkflowKnowledge.status(search));
+          window.WorkflowKnowledge.trace(host,search);
         }
         agentRunData(host,'输入',input ?? {},true);
         agentRunData(host,'数据处理',search?{libraries:search.libraries,preset:search.preset,filters:search.filters,as_of:search.as_of,
-          top_k:search.limit,score_threshold:search.score_threshold,citations:search.citations,failure:search.failure}:{},true);
+          cutoff_at:search.cutoff_at,elapsed_ms:search.elapsed_ms,status:search.status,top_k:search.limit,
+          score_threshold:search.score_threshold,min_similarity:search.min_similarity,candidate_limit:search.candidate_limit,
+          rerank:search.rerank,citations:search.citations,failure:search.failure}:{},true);
       } else if(logicRun) {
         const evaluation=events.findLast(event=>event.kind==='branch_evaluation');
         const previous=events.findLast(event=>event.kind==='branch');

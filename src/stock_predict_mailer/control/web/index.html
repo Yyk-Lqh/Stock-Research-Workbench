@@ -15,6 +15,8 @@
 <link rel="stylesheet" href="/analysis-check.css">
 <link rel="stylesheet" href="/research-draft.css">
 <link rel="stylesheet" href="/knowledge.css">
+<link rel="stylesheet" href="/knowledge-workbench.css">
+<link rel="stylesheet" href="/knowledge-import-flow.css">
 <link rel="stylesheet" href="/common-tools.css">
 <link rel="stylesheet" href="/report-center.css">
 <link rel="stylesheet" href="/report-comparison.css">
@@ -25,6 +27,7 @@
 <link rel="stylesheet" href="/plugin-details.css">
 <link rel="stylesheet" href="/workflow-revisions.css">
 <link rel="stylesheet" href="/workflow-nodes.css">
+<link rel="stylesheet" href="/workflow-knowledge.css">
 <link rel="stylesheet" href="/workflow-fields.css">
 <link rel="stylesheet" href="/workflow-model-controls.css">
 <link rel="stylesheet" href="/tool-trace.css">
@@ -306,6 +309,10 @@
           <p>知识与工具</p>
           <a href="#overview/knowledge" data-guide-topic="knowledge">知识库</a>
           <a href="#overview/imports" data-guide-topic="imports">资料导入与发布</a>
+          <a href="#overview/knowledge-index" data-guide-topic="knowledge-index">向量模型与入库任务</a>
+          <a href="#overview/knowledge-documents" data-guide-topic="knowledge-documents">文档、分段与版本</a>
+          <a href="#overview/knowledge-search" data-guide-topic="knowledge-search">召回调试与引用</a>
+          <a href="#overview/knowledge-analysis" data-guide-topic="knowledge-analysis">分析中使用资料</a>
           <a href="#overview/tools" data-guide-topic="tools">工具中心</a>
           <a href="#overview/mcp" data-guide-topic="mcp">MCP 服务与授权</a>
           <a href="#overview/extensions" data-guide-topic="extensions">插件与 OpenAPI</a>
@@ -643,7 +650,7 @@
           <h2 id="guide-node-models-title" tabindex="-1">模型、检索与回答节点</h2>
           <p>做一个有出处的问答流程，可以从「用户输入」接「知识检索」，把命中片段传给 LLM，最后接「直接回复」或「输出」。先用自己有权限的一小段资料验证引用。</p>
           <dl class="guide-troubleshooting">
-            <dt data-guide-node="knowledge">知识检索</dt><dd>指定一个可访问的库，绑定上游问题，核对元数据、时间范围和命中数。先在<a href="#overview/knowledge" data-guide-topic="knowledge">召回测试</a>验证相同问题。预测流程中还要核对预测时点的资料可用性。</dd>
+            <dt data-guide-node="knowledge">知识检索</dt><dd>选择可访问的库，绑定上游问题，核对元数据、时间范围和命中数。先在<a href="#overview/knowledge-search" data-guide-topic="knowledge-search">召回测试</a>验证相同问题。预测流程中还要核对预测时点的资料可用性。</dd>
             <dt data-guide-node="knowledge-retrieval-v2">多库知识检索</dt><dd>逐一选取同一访问范围的库，设置阈值和返回条数。检查合并去重后的来源。把检索结果列表接到模型上下文，空结果要给出缺资料的处理路径。</dd>
             <dt data-guide-node="llm">LLM（大语言模型）</dt><dd>选可用模型，写清指令和用户消息，分别插入问题变量和检索上下文。普通回答读 <code>text</code>，声明结构化输出后再按字段引用。校验失败时查模型能力、字段名与类型。</dd>
             <dt data-guide-node="analysis">Agent</dt><dd>先设指令和获准工具。顺序策略按列表补查再回答。ReAct 或函数调用需核对模型能力和轮数，最后回答也占一轮。预测流程中的主分析还需核对实际参与的复核角色。</dd>
@@ -786,39 +793,151 @@
             <a href="#overview/triggers" data-guide-topic="triggers">核对触发版本</a>
           </div>
         </article>
-        <article class="card guide-article" data-guide-chapter="knowledge" data-guide-keywords="召回测试 汇总证据 生成带引用的回答 向量索引 关键词检索 Top K RAG 原文定位" aria-labelledby="guide-knowledge-title" hidden>
+        <article class="card guide-article" data-guide-chapter="knowledge" data-guide-keywords="召回测试 汇总证据 生成带引用的回答 向量索引 关键词检索 Top K RAG 原文定位 新建知识库" aria-labelledby="guide-knowledge-title" hidden>
           <h2 id="guide-knowledge-title" tabindex="-1">知识库</h2>
-          <p>左栏打开「知识库」。从「创建知识库」开始，或打开现有库「添加资料」。先确认本机工作区或当前私有空间，再<a href="#overview/imports" data-guide-topic="imports">导入并发布文档</a>。用一段原文中的词句试查，核对命中来源。</p>
+          <p>知识库把一组有来源的资料整理为可以检索和引用的片段。你可以按公司核对财报、按披露时间追查公告、比对多份研报，也能查找制度条款和研究笔记。模型是否可以读到资料，由使用这批资料的操作决定。</p>
+          <h3>第一次使用，从一份小样本开始</h3>
           <ol>
-            <li><strong>设置条件。</strong>进入「召回测试」，输入问题。Top K 控制最多返回的条数。按需要选择通用资料或股票研究，缩小文档日期、代码、名称、格式或主题范围。</li>
-            <li><strong>还原当时能看到的资料。</strong>只选截止日期时按整日检索。要查盘中某一时点，先填日期，再填「截止时刻」并核对时区。同日资料需要能证明当时已经可用。</li>
-            <li><strong>先读原文。</strong>点「运行测试」查看命中片段、所在文档和来源。「汇总证据」在本机整理本次命中内容。点原文定位核对上下文、时间及版本。</li>
-            <li><strong>需要回答时再用模型。</strong>展开「基于资料回答」，选择已启用模型，确认这次发送的问题和片段范围，再点「生成带引用的回答」。外部模型可能收到资料并产生费用，逐条检查引用。</li>
+            <li>进入「知识库」，核对「本机工作区」或「当前私有空间」。同一工作区的本机库可能供其他本机使用者访问。只想自己可见时先确认私有身份。不同范围不能联查。</li>
+            <li>点「创建知识库」，名称填“年报演练”，描述填“只存合成样本”，点「创建空知识库」。也可使用现有库。先<a href="#overview/knowledge-index" data-guide-topic="knowledge-index">配置向量模型并启动入库进程</a>。</li>
+            <li>把下列示例另存为 UTF-8 文件 <code>年度报告.md</code>。打开库，点「添加资料」，按<a href="#overview/imports" data-guide-topic="imports">导入步骤</a>核对预览。把资料可用日期填为 2025-03-18，确认后点「开始导入」。</li>
           </ol>
-          <p><strong>用在分析中。</strong>普通模式在本轮选择资料范围、库和查询，按需允许模型读取命中片段。专业模式在<a href="#overview/node-models" data-guide-topic="node-models">知识检索节点</a>绑定问题与资料库。回看报告时仍需具备原文访问权限。</p>
-          <p>无命中时先取消多余条件，改用原文关键词。仍无结果时检查库、权限、发布状态和可用时间。「自动选择」在向量索引可用时使用混合检索。到「知识库设置」核对索引版本与重建结果。</p>
+          <pre><code># 星瀚科技 2024 年年度报告
+## 主要经营指标
+星瀚科技 2024 年营业收入为 28.65 亿元，同比增长 12.2%。
+经营活动现金流量净额为 4.10 亿元。</code></pre>
+          <ol start="4">
+            <li>等到版本可检索，进入「召回测试」，输入“星瀚科技 2024 年营业收入”，截止日期填 2025-03-18，截止时刻留空。点「运行测试」，应能在年度报告中找到 28.65 亿元。再把日期改成 2025-03-17，这份报告应不再出现。</li>
+            <li>用「汇总证据」在本机整理命中片段。需要文字回答时再选择模型并确认发送范围。详见<a href="#overview/knowledge-search" data-guide-topic="knowledge-search">召回调试与引用</a>。</li>
+          </ol>
+          <h3>维护多个库</h3>
+          <p>首页支持按名称、描述或模型搜索。筛选「待处理」排查失败、待审阅和索引问题。卡片显示启用文档、分段、历史版本、索引与更新时间。点卡片右上角「•••」可快速进入任务或设置。归档会暂停库的检索和引用访问，在「已归档」中可恢复。只有非默认的空库可以删除。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="knowledge">打开知识库</button>
-            <a href="#overview/imports" data-guide-topic="imports">导入与发布资料</a>
-            <a href="#overview/experts" data-guide-topic="experts">在专家分析中引用</a>
+            <a href="#overview/knowledge-documents" data-guide-topic="knowledge-documents">文档与历史版本</a>
+            <a href="#overview/knowledge-analysis" data-guide-topic="knowledge-analysis">在分析中引用</a>
           </div>
         </article>
         <article class="card guide-article" data-guide-chapter="imports" data-guide-keywords="添加资料 创建知识库 上传文件 Notion Web 站点 分段 待审阅 原文发布时间 实际可用时间 公司标签 Embedding" aria-labelledby="guide-imports-title" hidden>
           <h2 id="guide-imports-title" tabindex="-1">资料导入与发布</h2>
-          <p>要让报告能追溯到原文，先用一份来源已知的短文档走完导入、发布和召回。若目标是用行情表生成预测，请看<a href="#overview/trained" data-guide-topic="trained">数据接入与训练预测</a>。</p>
+          <p>打开知识库，点「添加资料」。新库也可以在「创建知识库」中直接选择数据源。先用<a href="#overview/knowledge" data-guide-topic="knowledge">合成年报</a>演练。若要根据行情表训练预测，请看<a href="#overview/trained" data-guide-topic="trained">数据接入与训练预测</a>。</p>
           <ol>
-            <li><strong>选范围。</strong>在知识库确认工作区或私有空间。创建库时填名称和说明。进入目标库，点「添加资料」。</li>
-            <li><strong>选来源。</strong>本地文档用「导入已有文本」选择或拖放文件。Notion 需先绑定并共享目标页面。同步 Web 站点时按提示配置可用的读取工具，先预览抓取范围。</li>
-            <li><strong>核对分段和标签。</strong>逐份检查日期、来源、分段预览、公司全称和股票代码。精确到时刻时同时填「原文发布时间」和「实际可用时间」，不要用上传时间推算历史可见性。点「开始导入」才会提交。</li>
-            <li><strong>查看处理结果。</strong>回「文档」查看排队、解析、切分、建索引和发布情况。遇到「待审阅」先看详情。旧文档可用「旧资料公司标签预检」对照原文，再决定是否发布补标版本。</li>
+            <li><strong>选择数据源。</strong>本地文件选「导入已有文本」。通过 Notion 导入时，先在 Notion 将页面共享给内部集成，在此绑定凭据。Web 站点需要配置并测试 Reader。只提交有权访问和处理的公开网址。外部来源会访问对应服务，核对费用和权限。</li>
+            <li><strong>选择资料。</strong>拖放或选择文件。网页点击「读取网页预览」，核对最终链接和抓取正文。来源、授权或内容改变后重新获取预览。不要把密钥写在链接或说明里。</li>
+            <li><strong>分段与标签。</strong>年报选「财报与公告」，先试每段 600 字、重叠 60 字。公司填“星瀚科技”，报告类型填“年度报告”，财报所属期间填“2024FY”。文档日期是报告期末 2024-12-31，可用日期是披露后实际可用的 2025-03-18。代码要先核对交易所后缀，多个主体不要强行合成一个。</li>
+            <li><strong>预览核对。</strong>逐个切换文件，查看清洗后的正文和位置。检查指标是否带有年度、币种、单位和表头。资料精确到时刻时，同时填写「原文发布时间」和「实际可用时间」。可用时间应不早于发布，网页还受真实抓取时刻约束。展开「财报原文提示」，点披露日期核对原句。报告期末和预计披露日都不能代替实际可用时间。</li>
+            <li><strong>确认导入。</strong>检查文件清单、每个来源的可用日期和向量外发提示。点「修改分段规则」可回退修改，更新后重新预览。点「开始导入」提交。预览受体积限制，较大文件可拆分后分别核对。</li>
+            <li><strong>处理结果。</strong>按文件查看已发布、重复、排队和失败回执。只重试失败项。刷新后从「文档」和「导入与索引」继续跟踪已接收版本。浏览器不会替你恢复未提交的本地文件内容。</li>
           </ol>
-          <p>只有已发布且可访问的内容才能参与相应检索。失败时先看停在哪一阶段，检查文件正文、格式、来源权限和索引配置。使用外部向量模型前核对发送范围与费用。启用新版本后重新验证问题和原文位置。</p>
+          <h3>选择分段方式</h3>
+          <dl class="guide-troubleshooting">
+            <dt>通用分段</dt><dd>短笔记和普通段落从这里开始。分隔符控制优先断点，重叠保留段落边缘上下文。预览中如出现大面积重复，可减小重叠。</dd>
+            <dt>标题层级</dt><dd>适合章节清楚的 Markdown、手册或长报告。检查标题路径，防止不同公司的章节混在一起。</dd>
+            <dt>父子分段</dt><dd>用较短的子段查找事实，展开父段核对背景。父段长度至少覆盖子段。问答资料可先按每组问答的固定分隔符切开，再核对问题与答案是否在一起。</dd>
+            <dt>财报与公告</dt><dd>核对报告期、指标、数字、单位和日期。结构化工作表按行和字段处理。自动提示只是原文线索，仍需人工确认。扫描 PDF 没有文字层时先在可信环境完成 OCR，再导入可复制文字的版本。</dd>
+            <dt>问答对</dt><dd>适用于按行记录的投资者交流。把“问1：采购账期？”和“答1：四十天。”放在连续两行，预览时核对提问和回答的位置。空行、换章节或不匹配的编号会阻止合并。单独提问只供查阅，修正配对请更新原件。</dd>
+          </dl>
+          <p>已有库可点「保存为本库默认」复用分段规则。点「重置分段规则」恢复已保存值。改动只影响以后导入的资料。已有资料如需采用新规则，到详情中重新解析。</p>
           <div class="actions">
             <button type="button" class="btn primary" data-guide-route="knowledge">打开知识库</button>
-            <a href="#overview/knowledge" data-guide-topic="knowledge">验证召回与引用</a>
+            <a href="#overview/knowledge-index" data-guide-topic="knowledge-index">排查处理进度</a>
             <a href="#overview/node-data" data-guide-topic="node-data">把文件接入工作流</a>
           </div>
         </article>
+        <article class="card guide-article" data-guide-chapter="knowledge-index" data-guide-keywords="Embedding Ollama OpenAI 向量维度 Worker 心跳 离线 重建索引 索引校验 失败 重试 取消任务" aria-labelledby="guide-knowledge-index-title" hidden>
+          <h2 id="guide-knowledge-index-title" tabindex="-1">向量模型与入库任务</h2>
+          <p>索引让系统可以按原词、相近含义或两者组合查找分段。向量模型用于把文本转成向量。生成答案的模型需另行配置。</p>
+          <h3>配置模型并验证连接</h3>
+          <ol>
+            <li>打开目标库的「设置」，展开「模型配置与索引版本」。先看当前服务、模型和激活索引。默认本地示例使用 Ollama，地址为 <code>http://127.0.0.1:11434</code>，模型为 <code>embeddinggemma:latest</code>。确认本机已有模型并已启动服务，缺少时可自行运行 <code>ollama pull embeddinggemma:latest</code> 下载。</li>
+            <li>模型名称应与服务提供的标识一致。模型版本用来区分同名模型的不同权重，替换权重时请同步更新。单次超时可设 1 至 120 秒，初次加载较慢可先试 60 秒。向量维度由模型返回。</li>
+            <li>使用 OpenAI 兼容服务时，核对服务商的 API 基地址、模型和密钥。先评估外发范围。外部向量服务可能接收导入的正文、重建的分段及检索问题，并可能计费。只在确认后授权。切勿把密钥写进文档。</li>
+            <li>保存向量配置，点「测试连接」。测试使用已保存配置和固定文本。失败时核对服务是否启动、地址是否可达、模型是否存在、授权和超时是否正确。仅改库名称、图标或检索默认值时使用上方「保存设置」。</li>
+          </ol>
+          <h3>启动后台入库进程</h3>
+          <p>在项目根目录另开一个终端，沿用控制台的配置文件、工作区和密钥。若控制台使用示例配置，可运行以下命令。</p>
+          <pre><code>uv run --locked --extra knowledge stock-research-workbench --config config/agent-example.toml knowledge-worker --poll 2</code></pre>
+          <p>「导入与索引」里的心跳应变为在线。点「刷新任务」核对排队、解析、分段、向量化及发布结果。进程停下时已接收资料仍在队列中。恢复同一工作区的进程后继续处理。若已运行仍显示离线，检查工作区和最近心跳，避免重复启动。</p>
+          <p>即使默认检索方式选了「关键词」，正式入库进程也要完成向量化才会发布新资料。向量服务中断时，已发布资料仍可用关键词查询。先恢复服务并测试连接，再重试失败的版本。</p>
+          <h3>何时需要重建</h3>
+          <p>普通文档更新由入库进程增量处理。更换模型、版本、服务地址或发现向量缺失时，先「测试连接」，再点「重建索引」。核对构建进度、配置指纹、维度和激活版本，完成后点「校验索引」，再做一次<a href="#overview/knowledge-search" data-guide-topic="knowledge-search">召回测试</a>。校验只检查索引一致性，相关性仍需用实际问题验证。</p>
+          <dl class="guide-troubleshooting">
+            <dt>个别文件失败</dt><dd>点「查看版本」，按错误提示修复损坏、编码、格式或连接问题。可恢复的任务点「重试」。内容有误则修复原文件再上传。遇到旧版「待审阅」资料，先核对详情再决定是否按 RAG 重新入队。</dd>
+            <dt>任务中断或卡住</dt><dd>检查进程心跳与已完成分段数。需要中止的待处理任务可在列表取消，运行中的模型请求可能要等到本批返回。失败、取消的版本不会替换现有已发布资料。</dd>
+            <dt>重启控制台后会话无效</dt><dd>先保留未提交的内容，按浏览器的刷新键重新载入整个控制台。回到原访问范围和知识库，在「导入与索引」核对已接收的任务。原任务仍在队列时无需再次上传。</dd>
+            <dt>重建失败</dt><dd>查看最近构建记录，排查模型和维度。可取消尚未发布的重建。旧索引保留，配置不兼容时不能混用。先用关键词核对原文，修正配置后再重建。</dd>
+          </dl>
+          <div class="actions"><button type="button" class="btn primary" data-guide-route="knowledge">打开知识库</button><a href="#overview/imports" data-guide-topic="imports">导入资料</a></div>
+        </article>
+        <article class="card guide-article" data-guide-chapter="knowledge-documents" data-guide-keywords="版本历史 下载原件 文档详情 分段编辑 拆分 合并 停用 重新解析 补标 归档 下架 删除 备份 迁移 恢复" aria-labelledby="guide-knowledge-documents-title" hidden>
+          <h2 id="guide-knowledge-documents-title" tabindex="-1">文档、分段与版本</h2>
+          <p>打开「文档」，按文件名、标签或来源查找，按状态筛选，点「上传时间」切换排序。勾选操作相同的版本可以批量启停、取消或重试。版本数包含历史资料，启用文档数只计算当前可用的版本。</p>
+          <ol>
+            <li>点文件名查看处理阶段、来源、披露和可用时间、公司、报告期、分段规则及向量覆盖。打开「切换资料版本」或「版本历史」切换到指定版本。原始文件可用时点「下载原件」。历史报告需要核对的是报告当时引用的版本。</li>
+            <li>在分段区搜索“经营活动现金流量净额”。对照所在章节、行、表格或页码，展开父段查看上下文。Token 数是估算值。点「财报线索」下的指标或数字，可回到对应原文。</li>
+            <li>要修正文字，点「编辑」，核准后点「提交新版本」。拆分时在两句之间放置光标。只有来源位置和结构兼容的相邻段才显示「与下一段合并」。停用分段可让它退出新版本检索，在新版本里还能再次启用。结构化表格请修正原文件后重新上传。</li>
+            <li>展开「核对标签与重新解析」，调整公司、主题或报告期，点「保存标签为新版本」。若要换一套分段方式，从原件「重新解析并建索引」。这会重新读取原件，手工编辑及分段停用状态不会沿用。</li>
+            <li>上传同名更新稿后，先检查新版本能否成功发布，再用相同问题验证差异。旧版本的正文与引用保留，人工改动会记录修订时间，不会把后来修正的内容提前放入旧时点。</li>
+          </ol>
+          <h3>选对移除方式</h3>
+          <dl class="guide-troubleshooting">
+            <dt>暂时不用</dt><dd>停用文档后，所有时点的检索与新任务都不使用它，原件和可访问的旧引用保留。准备好后启用。暂停整个库可用首页的「归档知识库」。</dd>
+            <dt>撤回来源</dt><dd>下架将撤回该文档所有版本的检索和引用访问。管理页仍可查对原件。永久删除则清除所选版本及相关索引，不能撤销。已导出的报告或副本要另行管理。</dd>
+          </dl>
+          <h3>备份与隔离恢复</h3>
+          <p>升级和迁移前，停止向工作区写入的服务，保管好独立备份密钥和正式库主密钥。在命令行用 <code>backup plan</code> 核对范围与计划编号，再用 <code>backup create --expected-plan</code> 指定该编号并在工作区外创建加密包。用 <code>backup verify</code> 校验，最后用 <code>backup restore</code> 恢复到此前不存在的目录。通过恢复配置先检查身份、版本、附件和引用，再接入本地模型，按需重建索引。不要只复制单个数据库或覆盖运行中的工作区。</p>
+          <div class="actions"><button type="button" class="btn primary" data-guide-route="knowledge">打开知识库</button><a href="#overview/knowledge-index" data-guide-topic="knowledge-index">排查索引任务</a></div>
+        </article>
+        <article class="card guide-article" data-guide-chapter="knowledge-search" data-guide-keywords="混合检索 自动选择 多库联查 重排序 相关性 最低融合分 最低向量相似度 候选数 元数据过滤 无命中 误召回 查询记录" aria-labelledby="guide-knowledge-search-title" hidden>
+          <h2 id="guide-knowledge-search-title" tabindex="-1">召回调试与引用</h2>
+          <p>打开已发布资料的库，选「召回测试」。用同一个问题逐次改变一个条件。先看命中原文和检索方式，再决定是否生成回答。</p>
+          <h3>跨库核对年报</h3>
+          <ol>
+            <li>按<a href="#overview/knowledge" data-guide-topic="knowledge">入门示例</a>准备一份年报。另建“经营数据”库，放入同一年度的经营简报并准确标注公司和期间。输入“星瀚科技 2024 年营业收入”，展开「检索条件」，选「股票研究」和 Top K 3。</li>
+            <li>先只查主库，再勾选“经营数据”。同一访问范围合计最多 4 个库。指定报告期 <code>2024FY</code>、公司“星瀚科技”和可用日期范围。只有同时满足条件的分段才进入候选集。没有标签的文档可能被筛掉。</li>
+            <li>点「运行测试」。单列界面会在提交后带你到结果，点「返回查询条件」可保留筛选，再点「查看召回结果」可来回核对。修改条件后请重新运行。查阅各库命中、耗时、实际检索信号和降级警告。核对每个文件对应的库名、版本、命中段、单位与数字。点「汇总证据」时，若出现「来源取值有差异」，逐条打开原始表格行，复核公司、报告期、币种、单位与统计范围。仅比较可识别的同口径字段，不会自动判定哪份正确。</li>
+            <li>点「打开文档」查看该库的原始版本。「查询记录」可按公司、财报期和截止日区分同一个问题。点击问题恢复条件，再运行时按当前可访问的版本重新检索。</li>
+          </ol>
+          <h3>调节检索条件</h3>
+          <dl class="guide-troubleshooting">
+            <dt>关键词、向量、自动选择</dt><dd>精确代码、专有词和原句适合关键词检索，查询在本机执行。相近说法可试向量检索，它需要兼容的活动向量索引。「自动选择」可融合两路排名，向量不可用时检查降级提示。向量检索可能把问题发给已授权的外部服务。</dd>
+            <dt>Top K 与候选数</dt><dd>Top K 是最终最多展示多少条，范围 1 至 20。候选数控制每个库参与排序的数量，不小于 Top K，最多 200。可从 3 条结果、12 条候选开始。返回数量会受过滤和去重影响，不足时允许少于上限。</dd>
+            <dt>多库合并与排名</dt><dd>各库先独立检索、融合和按需重排，再按所选库顺序轮流取片段并去重。两库的首条都可能是各自的「库内重排第 1」，查看「合并 #1」「合并 #2」区分最终顺序。库内融合分是重排前的值，跨库不直接比较。</dd>
+            <dt>最低向量相似度与最低融合分</dt><dd>两个阈值均为 0 至 1，留空先看默认效果。前者只影响向量通道，后者按归一化融合分过滤。排序分、相似度和排名用来比较候选，不能当作结论正确的概率。逐步提高阈值并复测已知答案，检查是否误删。</dd>
+            <dt>本机规则重排</dt><dd>展开「阈值、候选集与重排」，选「本机规则重排」。比较重排前后的排名和匹配依据。此步骤在本机进行，无须重排服务。重排无法找回已经过滤的文档。</dd>
+            <dt>文档日期、资料可用日期、截止时刻</dt><dd>文档日期描述资料所属时间，可用日期限制何时可用。召回测试按北京时间（UTC+08:00）解释日期。过去的日期按整日核对，今天只查到当前时刻。盘中复现先选日期，再填如 <code>14:30+08:00</code>。只填时分默认北京时间。精确截止时，同日只知道日期的材料无法证明已可使用。</dd>
+          </dl>
+          <h3>从命中到回答</h3>
+          <p>用本机 Ollama 生成时，先到「模型服务」选择已下载的对话模型并点「测试连接」。回执会分别显示「知识问答」和「普通分析」。知识问答用合成片段检查数字和引用，不读取你的文档。仅通过聊天的模型还不能回答知识库问题。初次加载超时，可先在本机载入模型，再重测。更改服务或模型配置后要重新验证。</p>
+          <p>召回卡片会显示资料库、文件、版本和片段号。遇到表格，请核对标题中的单位和不同年份的列。点「打开文档」可直接翻到命中段，带有「当前引用」标记。可继续搜索正文或点击财报线索查看原文位置。</p>
+          <p>「运行测试」检索并记录查询。「汇总证据」用本机规则整理来源。两者都可能调用向量服务，均不调用回答模型。需要模型撰写时展开「基于资料回答」，选择可用的回答模型，点「生成带引用的回答」。阅读本轮提示，核实接收方和发送范围后再确认，取消则不发送。外部服务可能产生费用。若提示回答模型配置已变化，刷新页面，核对服务和资料范围，重新授权。逐条打开引用，检查库、文件、版本和原文位置。</p>
+          <p><strong>有命中却没有回答。</strong>如果明确问几点或多久，片段里只有同名主体、没有相应钟点或事项时长，系统可能跳过生成。若模型引用的片段不足，或某段金额、比例与所引原文无法核实，系统会隐藏回答。请核对提示和召回原文。例如表中 −3,750 万元等于 −0.375 亿元，不能漏掉负号。系统还会比对金额附近明确写出的年份和常用财务指标。若回答仅为一个数值，会参考提问中的明确标注。仍请逐项复查主体、期间与表头。</p>
+          <p><strong>没有命中。</strong>先核对库和可见身份，再确认发布状态。移除非必要过滤和阈值，用原文短语测试。不要为了得到答案放宽历史截止时间。<strong>误召回。</strong>补充公司和报告期，检查同名主体或单位混淆，对照关键词与自动检索，尝试本机重排。没有原文支持时应保留“证据不足”。</p>
+          <div class="actions"><button type="button" class="btn primary" data-guide-route="knowledge">打开知识库</button><a href="#overview/knowledge-analysis" data-guide-topic="knowledge-analysis">把证据用于分析</a></div>
+        </article>
+        <article class="card guide-article" data-guide-chapter="knowledge-analysis" data-guide-keywords="证据预览 分配资料 分析授权 角色协作 专家 MCP 专业模式 知识检索节点 未来资料 历史报告" aria-labelledby="guide-knowledge-analysis-title" hidden>
+          <h2 id="guide-knowledge-analysis-title" tabindex="-1">分析中使用资料</h2>
+          <h3>普通模式，用本轮预测时间查资料</h3>
+          <ol>
+            <li>在普通模式新建分析，载入有明确生成时间的预测。打开分析资料中的「知识资料」，选择访问范围和主库，输入“星瀚科技 2024 年营业收入”。展开「多库联查与检索条件」可增加同一范围的库，并设置本轮返回上限、元数据与最晚可用日期。</li>
+            <li>点「预览本轮证据」，核对来源、时间和分段。预览不会提交分析，不会授予回答模型访问权。执行时会重新检索。预测生成时刻和已登记行情快照形成时间上限，更早的手动条件可进一步收窄范围。</li>
+            <li>示例年报到 2025-03-18 才可用。如果预测发生在 3 月 17 日，它应被排除。遇到同日公告，核对公告的真实发布时间、可用时间与预测时区。归档或历史评估时，只有日期的同日材料不能充当当时已知的事实。</li>
+            <li>确需模型使用时，核对主分析、汇总和各协作角色将使用的模型并勾选本轮授权。模型名称相同也可能已更换服务地址。遇到配置变化提示，刷新并重新确认各接收方。提交后打开报告中的「查看知识证据」，点「查看来源定位」核对原始版本。回到历史任务时，已撤回来源不能通过旧引用重新读取。恢复草稿后需要重新授权。</li>
+          </ol>
+          <h3>专家、角色和只读工具</h3>
+          <p>选择一位适合财务复核的<a href="#overview/experts" data-guide-topic="experts">专家</a>，核对其数据要求。到<a href="#overview/collaboration" data-guide-topic="collaboration">角色协作</a>配置本机角色模型和调用额度，允许主分析使用资料后展开「为协作角色分配资料」。例如预测角色只用年报库，风险角色只用公告库，建议角色不分配资料。按协作设置选择自动或复杂任务及相应推理强度。</p>
+          <p>如需补查，在<a href="#overview/tools" data-guide-topic="tools">工具中心</a>核对只读权限，在本轮单独勾选工具和角色范围。资料授权不会自动启用工具，也不会授权外部 Agent 读取私有原文。提交后分开检查各角色引用与工具回执。查到资料、模型收到片段、报告实际引用是三个不同的结果。</p>
+          <p>在「报告与证据 → 角色结论核对 → 分工与引用」展开角色，点「查看来源定位」核对该角色实际引用的版本，再点「查看文档与版本」查历史。收起角色会清除已展开的原文，重新查看时会复核权限。若报告提示证据不足，先核对原文和可用时间。若提示角色超时，检查该角色的执行记录和预算。</p>
+          <h3>专业模式，建立可回放的证据链</h3>
+          <ol>
+            <li>进入专业模式画布，添加「用户输入」和<a href="#overview/node-models/knowledge" data-guide-topic="node-models/knowledge">知识检索节点</a>。把入口的 <code>message</code> 绑定为检索问题，选择库。跨库也可使用<a href="#overview/node-models/knowledge-retrieval-v2" data-guide-topic="node-models/knowledge-retrieval-v2">多库知识检索</a>。</li>
+            <li>设 Top K 3，按需指定检索方式、候选数和本机重排。用「手动」元数据筛选限定报告期。单节点测试已知问题及无答案问题。检查命中列表、时间和库范围。把有结果的分支接到 LLM 的知识上下文，用户消息保留原问题，空结果分支提示补充资料。</li>
+            <li>接「输出」，保存并重新打开流程。核对变量与模型授权后运行。在运行记录里核对检索来源、模型输入和引用。预测流程请查<a href="#overview/node-prediction/prediction-knowledge" data-guide-topic="node-prediction/prediction-knowledge">预测资料检索节点</a>，涉及行情快照的评分应位于检索上游。</li>
+          </ol>
+          <p>可用仓库的 <code>examples/workflows/knowledge-rag-sample.txt</code> 和同目录 <code>knowledge-rag.json</code> 演练。先把资料发布到默认库，再导入示例流程并绑定模型。提问「光锥仓位复核」，在回答下点「查看来源定位」，核对两人复核、记录留存七天的原文。点「查看完整输出 JSON」可核对编号与结构化来源。改问「ZephyrMuonTelescope」，示例库无命中时会跳过回答模型，显示证据不足。编号表示模型收到过的资料，仍要逐项核实回答。</p>
+          <div class="actions"><button type="button" class="btn primary" data-guide-route="analysis" data-guide-mode="standard">打开普通分析</button><a href="#overview/workflows" data-guide-topic="workflows">专业模式入门</a></div>
+        </article>
+
         <article class="card guide-article" data-guide-chapter="tools" data-guide-keywords="调用记录 目录筛选 工具安装 卸载 已安装 分析补查 金融股票 专业工作流 调用次数 加载失败" aria-labelledby="guide-tools-title" hidden>
           <h2 id="guide-tools-title" tabindex="-1">工具中心</h2>
           <p>左栏「工具中心」汇总当前身份能查看和安装的工具。先确定用途，再区分个人安装状态、工作区授权和本轮选择。</p>
@@ -874,7 +993,7 @@
           <p data-guide-terms="配置模型 模型配置 模型设置">左侧头像 →「设置」。可以搜索配置名称或字段。先在「模型服务」准备分析模型，再在「默认参数」选择默认值。改名称、头像或生日请到<a href="#overview/profile" data-guide-topic="profile">个人资料</a>。</p>
           <dl class="guide-troubleshooting">
             <dt>Mock 离线模型</dt><dd>只想走通操作时用<a href="#overview" data-guide-topic="start">快速上手</a>。Mock 可离线模拟回答和报告，不验证真实模型的分析能力和外部工具调用。</dd>
-            <dt>本机 Ollama</dt><dd>先启动本机模型服务。在「添加模型」中选「本机 Ollama」，展开「从 Ollama 发现并添加模型」，点「检测服务并发现模型」，勾选后「添加选中模型」。逐项测试，核对普通分析与所需能力是否通过。</dd>
+            <dt>本机 Ollama</dt><dd>先启动本机模型服务。在「添加模型」中选「本机 Ollama」，展开「从 Ollama 发现并添加模型」，点「检测服务并发现模型」，勾选后「添加选中模型」。逐项点「测试连接」，核对普通分析与所需能力是否通过。<a href="#overview/knowledge-search" data-guide-topic="knowledge-search">知识问答</a>会用一份合成样本单独检查引用能力。</dd>
             <dt data-guide-terms="模型密钥 API密钥 模型价格">外部 API</dt><dd>选择「OpenAI 兼容 API」，填写配置名称、服务模型 ID、含 <code>/v1</code> 的基础地址、API 密钥和每百万 token 的输入与输出单价。地址不加 <code>/chat/completions</code>。使用优先处理时需补齐两项优先报价。</dd>
             <dt>已训练模型</dt><dd>用于按版本对快照评分。它和负责解读证据的聊天模型分开选择。<a href="#overview/trained" data-guide-topic="trained">查看版本、准备快照并填入预测</a>。</dd>
           </dl>
@@ -1003,7 +1122,7 @@
           <p data-guide-terms="常见问题 程序报错 排查错误">先找最接近的现象。排查时保留原草稿、任务 ID 和错误码。涉及提交、保存评估或投递时，先核对已有记录，再决定是否重试。</p>
           <dl class="guide-troubleshooting">
             <dt data-guide-terms="模型已停用 模型已删除">本轮所选模型已删除或已停用</dt><dd>回普通工作台选已启用的模型，或选「使用工作区配置」。原草稿可继续编辑。若沿用的是不可用配置，去<a href="#overview/settings" data-guide-topic="settings">模型服务和默认参数</a>核对绑定。</dd>
-            <dt data-guide-terms="模型连接失败 测试失败 无法连接 连接失败">连接失败，或就绪状态读取失败</dt><dd>本机 Ollama 先检查服务和本机模型的分析测试。外部 API 核对基础地址、模型 ID、密钥和报价。仅指引读取失败时回<a href="#overview" data-guide-topic="start">快速上手</a>点「重新读取状态」。</dd>
+            <dt data-guide-terms="模型连接失败 测试失败 无法连接 连接失败">连接失败，或就绪状态读取失败</dt><dd>本机 Ollama 先检查服务、模型是否已下载，再核对「知识问答」或「普通分析」对应的测试回执。外部 API 核对基础地址、模型 ID、密钥和报价。仅指引读取失败时回<a href="#overview" data-guide-topic="start">快速上手</a>点「重新读取状态」。</dd>
             <dt>导入预测后提示单位或时间错误</dt><dd>回原文件检查数值单位、重复字段和时区。预测过期或生成超过 24 小时时换新预测。<a href="#overview/materials" data-guide-topic="materials">核对预测和事实</a>。</dd>
             <dt>发送按钮不可用，或没收到提交回执</dt><dd>在<a href="#overview/analysis" data-guide-topic="analysis">分析前检查</a>处理需修正项。若已发送，先查<a href="#overview/records" data-guide-topic="records">任务记录</a>和原会话。不要另开会话重复发送同一请求。</dd>
             <dt>看不到个人预测或到期数字不完整</dt><dd>核对身份、普通模式、事前评价定义和归档状态。进入<a href="#overview/forecasts" data-guide-topic="forecasts">个人预测复盘</a>完成同步，重置筛选。单有报告不能证明已归档。</dd>
@@ -2320,7 +2439,11 @@
 <script src="/plugin-details.js" defer></script>
 <script src="/tools-center.js" defer></script>
 <script src="/openapi-mock.js" defer></script>
-<script src="/memory.js?v=company-labels" defer></script>
+<script src="/knowledge-controls.js" defer></script>
+<script src="/knowledge-documents.js" defer></script>
+<script src="/knowledge-workbench.js" defer></script>
+<script src="/workflow-knowledge.js" defer></script>
+<script src="/memory.js?v=knowledge-workbench" defer></script>
 <script src="/model-directory.js" defer></script>
 </body>
 </html>

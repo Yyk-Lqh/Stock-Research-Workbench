@@ -1,5 +1,6 @@
 /* 每份本地文件单独声明原文时刻，远程快照继续由服务记录抓取时刻。 */
 window.KnowledgeTime = (() => {
+  const today = () => new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10);
   function fields(host, item, label, persist) {
     const group = document.createElement('details');
     group.className = 'kb-publication';
@@ -54,11 +55,17 @@ window.KnowledgeTime = (() => {
       time && !match ? '请填写有效的时刻，例如 15:00 或 15:00:30+08:00。' : '');
     if (time && match && day) return day + 'T' + match[1] + (match[2] || '+08:00');
   }
+  function boundary({cutoff_at, as_of, prior_day_only}) {
+    // Only an implicit close of day can be abbreviated. Explicit cutoffs also control same-day visibility.
+    if (prior_day_only === false && cutoff_at?.endsWith('T23:59:59.999999+08:00'))
+      return cutoff_at.slice(0,10) + '（北京时间当日结束）';
+    return cutoff_at || as_of || '今天';
+  }
   function describe(meta) {
     const source = meta?.legacy || meta;
     if (source?.available_at) return '声明可用 ' + source.available_at;
     if (meta?.origin?.fetched_at) return '抓取于 ' + meta.origin.fetched_at;
     return '可用日期 ' + (meta?.available_date || '未知');
   }
-  return {fields, metadata, cutoff, describe};
+  return {fields, metadata, cutoff, describe, today, boundary};
 })();

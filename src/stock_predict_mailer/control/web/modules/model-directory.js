@@ -25,7 +25,7 @@ window.ModelDirectory = (() => {
   function readiness(profile, use = 'chat') {
     const item = current(profile);
     if (!profile.enabled) return '模型已停用';
-    if (item) return use === 'analysis' ? item.analysis_reason : item.reason;
+    if (item) return use === 'chat' ? item.reason : item[use + '_reason'];
     if (profile.provider === 'ollama') return '请先测试本机模型';
     if (profile.provider === 'openai_compatible') {
       if (!profile.has_secret) return '缺少 API Key';
@@ -86,11 +86,12 @@ window.ModelDirectory = (() => {
     for (const card of host.querySelectorAll('[data-model-id]')) {
       const item = entry(card.dataset.modelId);
       const receipt = card.querySelector('.model-directory-state') || text(card, 'p', '', 'hint model-directory-state');
-      receipt.textContent = item?.reason || (item?.test?.status === 'partial' ? '连接已验证 · 部分能力未通过验证'
-        : item?.available ? '可选用 · ' + (item.test?.status === 'ok' ? '连接已验证' : '尚无通过的连接测试') : '');
+      receipt.textContent = item?.reason || (item?.available && item.source !== 'ollama'
+        ? '可选用 · ' + (item.test?.status === 'ok' ? '连接已验证' : '尚无通过的连接测试') : '');
       receipt.hidden = !receipt.textContent;
     }
     DesktopSettings.refreshModels();
+    window.KnowledgeUI?.modelsChanged();
   }
 
   async function refresh() {
