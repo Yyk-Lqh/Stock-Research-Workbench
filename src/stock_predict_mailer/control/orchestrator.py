@@ -23,7 +23,7 @@ from ..agent_service.reporting import save_report
 from ..delivery import address
 from ..mail_core.transports import MCPTransport
 from ..private_knowledge.service import Knowledge
-from . import analysis_tools, finance_tools, market_context, prediction_review, role_tools, workflow_delivery
+from . import analysis_tools, finance_tools, knowledge_scope, market_context, prediction_review, role_tools, workflow_delivery
 from .a2a import A2AClient
 from .analysis_experts import installations as expert_installations
 from .analysis_experts import resolve as resolve_expert
@@ -69,6 +69,9 @@ class TaskRequest(Closed):
     fresh_context: bool = False
     knowledge_query: str = Field(default="", max_length=4000)
     knowledge_library: str = Field(default="default", pattern=r"^(default|[a-f0-9]{32})$")
+    knowledge_libraries: list[str] | None = Field(default=None, min_length=1, max_length=knowledge_scope.MAX_LIBRARIES)
+    knowledge_options: dict = Field(default_factory=dict)
+    role_knowledge: dict[Literal["prediction", "risk", "advice"], list[str]] = Field(default_factory=dict)
     knowledge_to_model: bool = False
 
 
@@ -148,6 +151,8 @@ def task_brief(request):
                           for key, item in request["_installed_tools"].items()],
                 "tool_dispatch_tracking": True} if "_installed_tools" in request else {}),
             **({"role_tools": request["role_tools"]} if request.get("role_tools") else {}),
+            **({"role_knowledge": request["role_knowledge"]} if request.get("role_knowledge") else {}),
+            **({"knowledge_libraries": request["knowledge_libraries"]} if request.get("knowledge_libraries") else {}),
             **({"submission": request["_submission"]} if "_submission" in request else {}),
             **({"knowledge_scope": "local" if knowledge_owner == LOCAL_KNOWLEDGE_OWNER else "private",
                 "knowledge_library": request.get("knowledge_library", "default")}
@@ -220,7 +225,7 @@ class Orchestrator:
             if not cid and knowledge_owner != LOCAL_KNOWLEDGE_OWNER:
                 raise ServiceError("FORBIDDEN", "引用私有资料需要所属会话")
             request["_knowledge_owner"] = knowledge_owner or owner
-            self.knowledge.library_owner(request["_knowledge_owner"], request["knowledge_library"])
+        knowledge_scope.prepare(self.knowledge, request, raw)
         if request["prediction"] is None:
             raise FieldError("prediction", "请先提供该会话的预测结果")
         from .prediction_catalog import prepare_basis
@@ -229,6 +234,8 @@ class Orchestrator:
             self.store, owner, request["prediction"], request["evaluation_definition"])
         if receipt:
             request["_prediction_run"] = receipt
+        if request.get("knowledge_options"):
+            knowledge_window(request)
         if any(not item or len(item) > 240 for item in request["constraints"]):
             raise ServiceError("INVALID_INPUT", "每条约束须为 1 至 240 字符")
         request["context"] = context(request["context"], request["prediction"]["subject"])
@@ -308,7 +315,8 @@ class Orchestrator:
         mode = mode or (PROFESSIONAL if graph is not None else STANDARD)
         if mode not in MODES or (graph is not None) != (mode == PROFESSIONAL):
             raise ServiceError("INVALID_INPUT", "任务模式与工作流输入不匹配")
-        if mode != STANDARD and ({"expert_id", "expert_market", "tool_selection", "role_tools"} & raw.keys()):
+        if mode != STANDARD and ({"expert_id", "expert_market", "tool_selection", "role_tools", "role_knowledge",
+                                  "knowledge_model_targets"} & raw.keys()):
             raise ServiceError("INVALID_INPUT", "专家选择仅用于普通分析")
         if mode != STANDARD and {"market_subject", "market_revision"} & raw.keys():
             raise ServiceError("INVALID_INPUT", "本轮行情授权仅用于通用分析")
@@ -327,6 +335,10 @@ class Orchestrator:
             if not owner:
                 raise ServiceError("FORBIDDEN", "使用提交标识需要会话所有者身份")
             submission = {"scope": identity([owner, cid, key]), "fingerprint": identity([raw, knowledge_owner])}
+        # Keep the consent snapshot in the submission fingerprint. It must
+        # never be inherited through conversation state or retained as a draft.
+        check_targets = "knowledge_model_targets" in raw
+        targets = raw.pop("knowledge_model_targets", None)
         workflow = None
         with self.lock:
             if isinstance(raw.get("conversation_id"), str) and owner:
@@ -402,12 +414,14 @@ class Orchestrator:
             if installed_selection:
                 selection = request["_installed_tools"] = analysis_tools.freeze(self.store, owner, raw.get("tools"), request)
                 settings["agents"]["main"]["tools"] = [key for key in selection if key not in analysis_tools.BUILTINS]
-            if request.get("role_tools"):
+            if request.get("role_tools") or request.get("role_knowledge"):
                 role_tools.freeze(self, settings, request)
             if request.get("market_subject") is not None and market_context.TOOL not in request.get("_installed_tools", {}):
                 raise ServiceError("INVALID_INPUT", "行情授权需要选择本轮沪深收盘行情工具")
             if admission := settings.get("_model_admission"):
                 request["_model_admission"] = admission
+            if check_targets:
+                knowledge_scope.check_model_targets(request, targets)
             if submission:
                 request["_submission"] = submission
             brief = task_brief(request)
@@ -683,6 +697,7 @@ class Orchestrator:
 
     async def role(self, role, data, settings, budget, *, local_only=False, workflow_step=None, expert_context=None):
         budget.check()
+        await knowledge_scope.check_bound(budget)
         conf = settings["agents"][role]
         binding = None
         if conf["endpoint_id"] and not local_only:
@@ -714,12 +729,14 @@ class Orchestrator:
                 raw = await analyze_expert(self, profile, request, data, settings, budget, notes, receipts)
             else:
                 raw = await self.models.generate(mid, role, data, settings, budget)
+        await knowledge_scope.check_bound(budget)
         budget.check()
         # An A2A peer only receives the prediction and facts. Never validate a
         # guessed citation against material withheld from that transport.
         knowledge_ids = []
-        if role == "main" and (local_only or not conf["endpoint_id"]):
+        if local_only or not conf["endpoint_id"]:
             knowledge_ids.extend(r["citation_id"] for r in data.get("source_material", {}).get("results", []))
+        if role == "main" and (local_only or not conf["endpoint_id"]):
             knowledge_ids.extend(item["id"] for item in data.get("tool_evidence", []) if item["status"] == "returned")
         specialist = role == "main" and bool(settings.get("expert_instruction"))
         sections = settings.get("expert_sections", ()) if specialist else ()
@@ -763,7 +780,11 @@ class Orchestrator:
         try:
             persist(a2a_task(tid, "working"))
             async with asyncio.timeout(max(0, budget.deadline - time.monotonic())):
-                result = await self.role(role, {"prediction": p, "facts": c["facts"]}, settings, budget, local_only=True)
+                peer_data = {"prediction": p, "facts": c["facts"]}
+                # Only this process can attach excerpts. They are never accepted on the RPC wire.
+                if inline and len(inline) > 3 and inline[3]:
+                    peer_data["source_material"] = inline[3]
+                result = await self.role(role, peer_data, settings, budget, local_only=True)
             raw = {"conclusion_codes": result["conclusions"], "evidence_ids": result["evidence_ids"],
                    "uncertainty_codes": result["uncertainty"], "delegate_roles": []}
             task = a2a_task(tid, "completed", result=raw)
@@ -895,26 +916,20 @@ class Orchestrator:
             notes.append("KNOWLEDGE_UNAVAILABLE：本轮所选知识库已不可访问。")
         if (knowledge_result or {}).get("results"):
             try:
-                owner = self.analysis_knowledge_owner(request)
+                knowledge_scope.verify_hits(self.knowledge, request["_knowledge_owner"], knowledge_result,
+                                            libraries=knowledge_scope.selected(request))
             except ServiceError as exc:
                 if exc.code not in ("FORBIDDEN", "NOT_FOUND"):
                     raise
+                knowledge_scope.withhold(knowledge_result)
                 notes.append("KNOWLEDGE_UNAVAILABLE：本轮所选知识库已不可访问。")
                 return evidence
             # Keep whole excerpts: never silently truncate financial statements.
             for item in knowledge_result["results"]:
-                try:
-                    self.knowledge.check_hit(owner, item, as_of=knowledge_result["as_of"],
-                                             cutoff_at=knowledge_result.get("cutoff_at"),
-                                             prior_day_only=knowledge_result.get("prior_day_only", False))
-                except ServiceError as exc:
-                    if exc.code not in ("FORBIDDEN", "NOT_FOUND"):
-                        raise
-                    notes.append("KNOWLEDGE_UNAVAILABLE：引用已停用、版本变化或授权失效。")
-                    continue
                 entry = {k: item[k] for k in ("citation_id", "document_id", "source_hash", "filename", "location", "text", "metadata", "warnings", "trust")}
-                if "library_id" in item:
-                    entry["library_id"] = item["library_id"]
+                entry.update({k: item[k] for k in ("library_id", "source_version") if k in item})
+                if item.get("heading"):
+                    entry["heading"] = item["heading"]
                 if len(json.dumps(evidence + [entry], ensure_ascii=False).encode()) <= min(4000, max(0, 8000 - len(json.dumps(main_data, ensure_ascii=False).encode()))):
                     evidence.append(entry)
         if knowledge_result and len(evidence) < len(knowledge_result["results"]):
@@ -926,19 +941,28 @@ class Orchestrator:
 
     async def analysis_knowledge(self, request, as_of, *, cutoff_at=None, prior_day_only=False):
         library = request.get("knowledge_library", "default")
+        libraries = knowledge_scope.selected(request)
+        data = {**request.get("knowledge_options", {}), "as_of": as_of, "cutoff_at": cutoff_at, "prior_day_only": prior_day_only}
         try:
-            owner = self.analysis_knowledge_owner(request)
-            response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], as_of=as_of,
-                                               cutoff_at=cutoff_at, prior_day_only=prior_day_only)
+            if len(libraries) > 1:
+                response = await asyncio.to_thread(knowledge_scope.search_libraries, self.knowledge, request["_knowledge_owner"],
+                                                   libraries, {**data, "query": request["knowledge_query"]}, answer=True)
+            else:
+                owner = self.analysis_knowledge_owner(request)
+                response = await asyncio.to_thread(self.knowledge.answer, owner, request["knowledge_query"], **data)
         except ServiceError as exc:
             if exc.code not in ("NOT_FOUND", "FORBIDDEN"):
                 raise
             return {"library_id": library, "as_of": as_of, "results": [], "status": "unavailable",
                     "warnings": ["本轮所选知识库已不可访问，请核对访问范围和库权限。"]}
         response["library_id"] = library
-        response["status"] = "matched" if response["results"] else "no_hits"
+        response["status"] = ("unavailable" if response.get("retrieval_mode") == "unavailable"
+                              else "matched" if response["results"] else "no_hits")
+        if cutoff_at and (request.get("knowledge_options") or request.get("_prediction_run")) and request.get("prediction"):
+            response["prediction_cutoff_at"] = request["prediction"]["generated_at"]
         for hit in response["results"]:
-            hit.update(library_id=library, source_version=hit["document_id"])
+            hit.setdefault("library_id", library)
+            hit["source_version"] = hit["document_id"]
         return response
 
     @staticmethod
@@ -977,6 +1001,8 @@ class Orchestrator:
         expert = request.get("_expert")
         specialist = expert and expert["id"] != "general"
         assignments = request.get("role_tools", {})
+        grants = request.get("role_knowledge", {})
+        assigned_roles = list(dict.fromkeys([*assignments, *grants]))
         tools = [] if specialist else [key for key in settings["agents"]["main"]["tools"] if key not in assignments.values()]
         contributions = {}
         selected = request.get("_installed_tools")
@@ -1028,7 +1054,7 @@ class Orchestrator:
             with progress.step("knowledge", "检索已授权的知识资料", count=False):
                 window = knowledge_window(request)
                 knowledge_result = await self.analysis_knowledge(request, **window)
-                if forecast:
+                if forecast or request.get("_prediction_run") or request.get("knowledge_options"):
                     cutoff_note = knowledge_note(window)
             progress.emit("node_result", step="knowledge", label="知识检索来源", status="completed",
                           summary=summary({"request": request, "facts": facts, "series": series, "knowledge": knowledge_result}))
@@ -1072,6 +1098,8 @@ class Orchestrator:
                     for kind, item in series["series"].items()
                 }}
         evidence = self.workflow_evidence(request, knowledge_result, main_data, notes)
+        if (knowledge_result or {}).get("results"):
+            budget.knowledge_guard = knowledge_scope.EvidenceGuard(self.knowledge, request, knowledge_result)
         if evidence and request.get("knowledge_to_model"):
             main_data["source_material"] = {"trust": "untrusted_source_material", **knowledge_context(knowledge_result, evidence)}
         try:
@@ -1081,14 +1109,16 @@ class Orchestrator:
                                        expert_context=(request, notes, receipts) if specialist else None)
             results.append(main)
         except ServiceError as exc:
+            if exc.code == "KNOWLEDGE_CHANGED":
+                raise
             main = {"delegate_roles": [], "error": exc.code}
             notes.append(f"{exc.code} ：主 Agent 降级为确定性分析。({exc.message})")
             progress.emit("adjustment", label=notes[-1], step="main")
         complexity = request["complexity"]
         complex_task = complexity == "complex" or (complexity == "auto" and (len(facts) > 1 or bool(p["metrics"])))
         planned = main["delegate_roles"] if complex_task and budget.limits["max_subagents"] else []
-        if assignments:
-            planned = list(dict.fromkeys([*assignments, *planned]))
+        if assigned_roles:
+            planned = list(dict.fromkeys([*assigned_roles, *planned]))
         limit = settings["limits"]
         if request["depth"] >= limit["max_depth"]:
             if planned:
@@ -1099,10 +1129,10 @@ class Orchestrator:
         planned_roles = planned[:limit["max_subagents"]]
         # A model may suggest extra roles. If all explicit work fits, leave space
         # to review it. Otherwise keep the existing per-role partial results.
-        spare = budget.limits["max_calls"] - budget.calls - role_tools.required_calls(assignments)
-        hold_review = bool(assignments) and spare >= 0
-        if hold_review and len(planned_roles) > len(assignments) + spare:
-            planned_roles = planned_roles[:len(assignments) + spare]
+        spare = budget.limits["max_calls"] - budget.calls - role_tools.required_calls(assignments, grants)
+        hold_review = bool(assigned_roles) and spare >= 0
+        if hold_review and len(planned_roles) > len(assigned_roles) + spare:
+            planned_roles = planned_roles[:len(assigned_roles) + spare]
             progress.emit("adjustment", step="main", label="已为本轮指定的角色与最终汇总保留额度，减少额外委派。")
         if planned_roles:
             progress.emit("adjustment", label="复杂任务需要分工，加入 A2A 子步骤。",
@@ -1140,23 +1170,40 @@ class Orchestrator:
                     # Lifecycle belongs here; local child uses the same structured A2A contract.
                     from .a2a import A2AService, message
                     child_data, child_settings = data, settings
+                    material, citations = None, []
                     if role in assignments:
                         extra, receipt = await role_tools.fetch(self, request, role, facts, leaf)
                         child_data = {**data, "facts": [*facts, *extra]}
+                    if role in assigned_roles:
                         child_settings = {**settings, "_model_admission": request["_role_models"][role]}
                         role_tools.check(self, request, role, leaf)
+                    if role in grants:
+                        subset = [item for item in evidence if item["library_id"] in grants[role]]
+                        citations = [item["citation_id"] for item in subset]
+                        child["knowledge"] = {"libraries": grants[role], "citation_ids": citations}
+                        if subset:
+                            material = {"trust": "untrusted_source_material", **knowledge_context(knowledge_result, subset)}
+                            child["data_fields"].append("source_material")
+                            leaf.knowledge_guard = knowledge_scope.EvidenceGuard(
+                                self.knowledge, request, material, role=role,
+                                authorize=lambda: role_tools.check(self, request, role, leaf),
+                            )
+                            await leaf.knowledge_guard()
+                        progress.emit("role_knowledge", step=role, role=role, **child["knowledge"],
+                                      status="matched" if subset else "no_hits")
                     if settings["agents"][role]["endpoint_id"]:
                         result = await self.role(role, data, settings, leaf)
                     else:
                         reply = await A2AService(self).dispatch({"jsonrpc": "2.0", "id": child_id, "method": "message/send",
                                                                 "params": {"message": message({**child_data, "depth": 1, "tools": []}, tid)}}, role,
-                                                               inline=(child_settings, leaf, child_id))
+                                                               inline=(child_settings, leaf, child_id, material))
                         if "error" in reply:
                             raise ServiceError(reply["error"]["data"]["code"], "子 Agent 失败")
                         raw = reply["result"]["artifacts"][0]["parts"][0]["data"]
-                        result = validate_result(raw, role, p, child_data["facts"])
-                        if role in assignments:
+                        result = validate_result(raw, role, p, child_data["facts"], citations)
+                        if role in assigned_roles:
                             role_tools.check(self, request, role, leaf)
+                        if role in assignments:
                             contributions[role] = extra, receipt
                 leaf.check()
                 child.update(status="completed", result=result)
@@ -1222,9 +1269,12 @@ class Orchestrator:
                                              workflow_step="merge" if request.get("_mode") == PROFESSIONAL else None)
                 results.append(merged)
             except ServiceError as exc:
+                if exc.code == "KNOWLEDGE_CHANGED":
+                    raise
                 merged = {"error": exc.code}
                 notes.append(exc.code + "：汇总调用失败，采用经过校验的已有结论。")
-        for role in contributions:
+        for role in dict.fromkeys([*contributions, *(item["role"] for item in children
+                                                     if item["role"] in grants and item["status"] == "completed")]):
             role_tools.check(self, request, role, budget)
         review = agent_review.build(p, main, children, merged) if children else None
         analysis, conflicts = self.integrate_analysis(p, c, forecast, results, notes, progress, review=review,
@@ -1276,10 +1326,13 @@ class Orchestrator:
             cited.update(eid for item in analysis.get("expert_review", {}).get("findings", []) for eid in item["evidence_ids"])
             analysis["knowledge_evidence"] = {**knowledge_context(knowledge_result, evidence),
                                               "used_ids": sorted(cited & {e["citation_id"] for e in evidence})}
+            if grants:
+                analysis["knowledge_evidence"]["role_libraries"] = grants
         analysis["status"] = "degraded" if notes else "ok"
         analysis["mode"] = "orchestrated_bounded"
         analysis["analysis_id"] = identity({k: v for k, v in analysis.items() if k != "analysis_id"})
         with progress.step("report", "校验并保存分析报告"):
+            await knowledge_scope.check_bound(budget)
             validate_analysis(analysis)
             report_receipt = {}
             save_report(self.store.root, analysis, receipt=report_receipt)
@@ -1334,6 +1387,7 @@ class Orchestrator:
 
     async def _notify(self, recipient, synthetic, budget, progress, enqueue, *, analysis=None, step="mail", expected=None):
         # Always reload authorization immediately before the external effect.
+        await knowledge_scope.check_bound(budget)
         policy = self.store.settings()["mail"]
         def check_recipient(current):
             if recipient not in current["recipient_allowlist"] or (synthetic and not current["allow_synthetic"]):
@@ -1348,6 +1402,8 @@ class Orchestrator:
 
             def authorize():
                 budget.check()
+                if guard := getattr(budget, "knowledge_guard", None):
+                    guard.check()
                 current = self.store.settings()["mail"]
                 check_recipient(current)
                 if current["sender"] != policy["sender"] or profile(current) != profile(policy):
@@ -1371,6 +1427,8 @@ class Orchestrator:
 
         def authorize():
             budget.check()
+            if guard := getattr(budget, "knowledge_guard", None):
+                guard.check()
             current = self.store.settings()["mail"]
             check_recipient(current)
             if current["transport"] != "mcp" or current["sender"] != policy["sender"]:

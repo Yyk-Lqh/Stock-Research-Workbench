@@ -7,7 +7,7 @@ from ..agent_service.mail import MailService
 from ..agent_service.reporting import saved_report
 from ..mail_core.bindings import mcp_profile, profile
 from ..mail_core.service import report_changed
-from . import workflow_delivery
+from . import knowledge_scope, workflow_delivery
 from .modes import PROFESSIONAL, require_mode, task_mode
 
 DIALOG = "prediction_review"
@@ -115,6 +115,9 @@ async def resume(engine, spec, state, budget, progress):
     if action == "send":
         with progress.step(key, data["label"], count=False, source="复核后的邮件交付"):
             check_authorization(engine.store, request, runner)
+            if (result.get("knowledge") or {}).get("results"):
+                budget.knowledge_guard = knowledge_scope.EvidenceGuard(engine.knowledge, request, result["knowledge"])
+                await knowledge_scope.check_bound(budget)
             reviewed = None
             if "report_sha256" in result or "mail_sha256" in runner:
                 reviewed = _reviewed_mail(engine.store, result, engine.store.settings()["mail"])

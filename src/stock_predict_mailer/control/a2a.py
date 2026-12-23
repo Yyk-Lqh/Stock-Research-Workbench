@@ -5,13 +5,14 @@ import asyncio
 import time
 import uuid
 
-from ..agent_service.contracts import ServiceError
+from ..agent_service.contracts import ServiceError, utcnow
 from ..naming import PROJECT_NAME
+from .knowledge_scope import SEARCH_FIELDS, bindings, validate_search, verify_hits, window
 from .models import request_json
 from .workflow_knowledge import public_task
 
 SESSION_COOKIE = "stock_predict_mailer_session"
-KNOWLEDGE_FIELDS = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "library_id"}
+KNOWLEDGE_FIELDS = SEARCH_FIELDS | {"query", "library_id"}
 
 
 def card(base_url, role="main"):
@@ -135,17 +136,42 @@ class A2AService:
 
     async def evidence(self, role, owner_key, params):
         if not isinstance(params, dict) or set(params) - KNOWLEDGE_FIELDS or not isinstance(params.get("query"), str):
-            raise ServiceError("INVALID_PARAMS", "knowledge/search 需要 query，可选 library_id/as_of/start_date/stock_code/entity/limit")
+            raise ServiceError("INVALID_PARAMS", "knowledge/search 需要 query，仅支持单库、时间、元数据和排序筛选")
         domains = self.knowledge_scope(role)
         if not owner_key:
             # bearer 令牌只证明「能调这个服务」，不携带资料身份；知识库按 owner 隔离。
             raise ServiceError("FORBIDDEN", "知识检索需要 X-Memory-Key；A2A bearer 令牌不含资料身份")
         owner = self.engine.memory.owner(owner_key)
         library = params.get("library_id", "default")
-        namespace = self.engine.knowledge.library_owner(owner, library)
+        namespace = bindings(self.engine.knowledge, owner, [library])[library]
         filters = {key: value for key, value in params.items() if key not in ("query", "library_id")}
+        validate_search(filters)
+        filters.update(window(filters, utcnow()))
         found = await asyncio.to_thread(self.engine.knowledge.search, namespace, params["query"], domains=domains, **filters)
-        return {**found, "library_id": library or "default", "role": role, "effect": "read"}
+        await asyncio.to_thread(verify_hits, self.engine.knowledge, namespace, found)
+        if (self.knowledge_scope(role) != domains or self.engine.memory.owner(owner_key) != owner
+                or self.engine.knowledge.library_owner(owner, library) != namespace):
+            raise ServiceError("PERMISSION_DENIED", "角色或资料授权已变化，请重新发起检索")
+        for hit in found["results"]:
+            hit.update(library_id=library, source_version=hit["document_id"])
+        return {**found, "library_id": library, "role": role, "effect": "read"}
+
+    def public_target(self, tid):
+        """An A2A bearer cannot read or mutate a local or conversation-bound knowledge task."""
+        if not isinstance(tid, str) or not tid:
+            raise ServiceError("INVALID_PARAMS", "需要任务 ID")
+        target = task = self.engine.store.task(tid)
+        for _ in range(2):
+            request = task.get("metadata", {}).get("request", {})
+            if (self.engine.memory.task_owner(task["id"]) or request.get("knowledge_scope")
+                    or any(isinstance(part.get("data"), dict) and part["data"].get("knowledge")
+                           for artifact in task.get("artifacts", []) for part in artifact.get("parts", []))):
+                raise ServiceError("NOT_FOUND", "任务不存在")
+            parent = task.get("contextId")
+            if not parent or parent == task["id"]:
+                break
+            task = self.engine.store.task(parent)
+        return target
 
     async def dispatch(self, rpc, role="main", inline=None, owner_key=""):
         rid = rpc.get("id") if isinstance(rpc, dict) else None
@@ -156,8 +182,6 @@ class A2AService:
             if not isinstance(params, dict):
                 raise ServiceError("INVALID_PARAMS", "params 必须为对象")
             method = rpc.get("method")
-            if method in ("tasks/get", "tasks/cancel") and self.engine.memory.task_owner(params.get("id")):
-                raise ServiceError("NOT_FOUND", "任务不存在")
             if method == "message/send":
                 data = data_part(params.get("message"))
                 if role == "main":
@@ -167,8 +191,9 @@ class A2AService:
             elif method == "knowledge/search":
                 result = await self.evidence(role, owner_key, params)
             elif method == "tasks/get":
-                result = self.engine.store.task(params.get("id"))
+                result = self.public_target(params.get("id"))
             elif method == "tasks/cancel":
+                self.public_target(params.get("id"))
                 result = self.engine.cancel(params.get("id"))
             else:
                 raise ServiceError("METHOD_NOT_FOUND", "不支持的 A2A 方法（不提供流式或推送）")
