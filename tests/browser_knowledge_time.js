@@ -65,7 +65,12 @@
     picker.dispatchEvent(new Event('change', {bubbles:true}));
     await wait(() => document.querySelectorAll('.kb-publication').length === 3, '逐份资料时刻');
     const fields = [...document.querySelectorAll('.kb-publication')];
-    const day = localInput(new Date()).slice(0, 10);
+    // Use a completed day for the 09:30 boundary, including runs before 09:30 Beijing time.
+    const day = '2025-12-31';
+    const today = () => new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    const dayOnly = fields[2].closest('.kb-import-file').querySelector('input[type=date][required]');
+    assert(dayOnly.value === today(), '上传的默认可用日与北京时间不符');
+    type(dayOnly, day);
     const set = (i, name, time) => type(fields[i].querySelector('[data-publication-field=' + name + ']'), day + 'T' + time);
     fields[0].open = true;
     set(0, 'published', '09:00');
@@ -93,6 +98,7 @@
     tab.click();
     await wait(() => $('knowledge-query').checkVisibility() && !$('knowledge-profile').querySelector('[type="submit"]').disabled, '召回测试');
     $('knowledge-search-filters').open = true;
+    assert($('knowledge-asof').value === today(), '召回的默认截止日与北京时间不符');
     type($('knowledge-query'), 'RiverClock');
     type($('knowledge-query-mode'), 'lexical');
     type($('knowledge-asof'), day);
@@ -114,8 +120,12 @@
     assert(result.textContent.includes('晨报') && !result.textContent.includes('修订') && !result.textContent.includes('日刊') &&
       result.textContent.includes('09:30:00+08:00'), '等时窗口包含未知或更晚资料');
     await frame('asof-evidence');
+    await search('23:59:59.999999+08:00', 2);
+    assert($('knowledge-results-summary').textContent.includes('23:59:59.999999+08:00'), '精确截止不应视为整日');
     await search('01:30:01Z', 2);
     await search('', 3);
+    assert($('knowledge-results-summary').textContent.includes(day+'（北京时间当日结束）') &&
+      buttons()[0].closest('td').textContent.includes(day+'（北京时间当日结束）'), '整日查询与历史记录显示不一致');
     assert(buttons()[1].closest('td').textContent.includes('01:30:01Z'), '重复查询缺少时点区分');
     buttons()[1].click();
     assert(cutoff.value === '01:30:01Z' && !result.childElementCount, '历史时区没有保留或错误恢复旧结果');
@@ -123,6 +133,21 @@
     await wait(() => $('knowledge-answer-result').textContent.includes('01:30:01Z'), '汇总时点');
     assert(!$('knowledge-answer-result').textContent.includes('日刊'), '汇总看见了不确定的同日证据');
     qa.checks.push('微秒边界、等时可见、跨时区、日精度、重载条件和规则汇总');
+    type($('knowledge-asof'), today());
+    await search('', 3);
+    const live = (await api('knowledge/recall-history')).items[0];
+    assert(live.filters.as_of===today() && !live.filters.cutoff_at &&
+      live.effective_cutoff_at.startsWith(today()+'T') && live.effective_cutoff_at.endsWith('+08:00') &&
+      Date.parse(live.effective_cutoff_at)<=Date.now(), '默认检索未按实际时刻截断或混入自填时间');
+    type($('knowledge-asof'), '2099-01-01');
+    type(cutoff, '00:01');
+    const beforeFuture = qa.calls;
+    form.requestSubmit();
+    await wait(() => qa.calls > beforeFuture && !form.querySelector('[type=submit]').disabled &&
+      $('knowledge-search-status').textContent.includes('不能晚于'), '明确拒绝未来时刻');
+    assert(!result.childElementCount && !$('knowledge-answer-result').childElementCount, '未来截止时刻保留了先前结果');
+    type($('knowledge-asof'), day);
+    qa.checks.push('北京时间的实时截止和未来时间拒绝');
     blocking = true;
     type(cutoff, '10:00');
     form.requestSubmit();

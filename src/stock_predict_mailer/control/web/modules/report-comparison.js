@@ -29,6 +29,17 @@ window.ReportComparison = (() => {
     ['分析状态', r => ({ok:'正常', degraded:'降级'})[r.analysis_status]],
     ['报告更新', r => time(r.updated)]
   ];
+  const expertFields = [
+    ['分析专家', r => r.name + ' · v' + r.version],
+    ['研判专题', r => r.sections?.join('\n') || null],
+    ['研判构成', r => [
+      ['来源陈述', r.findings.fact], ['推断', r.findings.inference],
+      ['情景', r.findings.scenario], ['风险', r.findings.risk]
+    ].filter(([, n]) => n).map(([label, n]) => label + '\u00a0' + n).join('\u3000')],
+    ['专家引用', r => '引用 ' + r.cited + ' 段，共提供 ' + r.available + ' 段'],
+    ['待核对', r => '验证条件 ' + r.verification + ' 项，缺失资料 ' + r.missing_inputs + ' 项'],
+    ['资料截止', r => time(r.cutoff_at)]
+  ];
   let session;
   const current = s => s && s === session && dialog.open && s.active() && AnalysisMode.current(s.scope);
   function clear() {
@@ -44,13 +55,37 @@ window.ReportComparison = (() => {
     clear();
     dialog.close();
   }
+  function rows(body, columns, [left, right]) {
+    for (const [label, read] of columns) {
+      const a = read(left), b = read(right);
+      if (a == null && b == null && ['预测数值', '研判专题'].includes(label)) continue;
+      const row = body.insertRow();
+      row.classList.toggle('different', a !== b);
+      row.classList.toggle('expert-value', columns === expertFields);
+      text(row,'th',label).scope = 'row';
+      for (const value of [a,b]) text(row,'td',value ?? '未记录');
+    }
+  }
+  function expertRows(body, comparison) {
+    const {same_question:same, shared_citations:shared, experts} = comparison;
+    const intro = text(body.insertRow(), 'th', '');
+    intro.colSpan = 3;
+    intro.className = 'expert-comparison';
+    text(intro, 'strong', '专家研判');
+    const message = same == null ? '原问题缺失或无法核对' : same ? '提问、目标和约束一致' : '提问、目标或约束不同';
+    text(intro, 'span', message).classList.toggle('warn', !same);
+    text(intro, 'span', '两份研判共同引用 ' + shared + ' 个分段');
+    rows(body, expertFields, experts);
+    const note = text(body.insertRow(), 'td', '按研判条目统计。引用相同不代表判断一致，具体依据请查看原报告。');
+    note.colSpan = 3;
+    note.className = 'expert-note';
+  }
   function render(s) {
-    const {symbol, items, issues:flags} = s.pair;
+    const {symbol, items, issues:flags, expert_comparison:comparison} = s.pair;
     $('comparison-title').textContent = symbol + ' · 报告对比';
     status.classList.toggle('warn', Boolean(flags.length));
     status.textContent = flags.length ? '不宜直接比较 · ' + flags.map(key => issues[key]).join('、') :
       '未发现周期、时间、来源标记或单位差异。';
-    const [left, right] = items;
     const head = document.createElement('tr');
     text(head, 'th', '对比项').scope = 'col';
     for (const item of items) {
@@ -66,14 +101,8 @@ window.ReportComparison = (() => {
     table.tHead.replaceChildren(head);
     const body = table.tBodies[0];
     body.replaceChildren();
-    for (const [label, read] of fields) {
-      const a = read(left), b = read(right);
-      if (label === '预测数值' && a == null && b == null) continue;
-      const row = body.insertRow();
-      row.classList.toggle('different', a !== b);
-      text(row,'th',label).scope = 'row';
-      for (const value of [a,b]) text(row,'td',value ?? '未记录');
-    }
+    if (comparison) expertRows(body, comparison);
+    rows(body, fields, items);
     data.hidden = false;
   }
   async function load(s) {
@@ -108,6 +137,7 @@ window.ReportComparison = (() => {
   $('comparison-swap').onclick = () => {
     if (!current(session) || !session.pair) return;
     session.pair.items.reverse();
+    session.pair.expert_comparison?.experts.reverse();
     render(session);
   };
   return {open, close, supports};

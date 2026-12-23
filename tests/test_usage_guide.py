@@ -47,12 +47,22 @@ class TestUsageGuide(unittest.TestCase):
                     "mail", "settings", "memory", "personalization", "help"}
         self.assertTrue(original.issubset(chapters))
         ids = Counter(self.page.values("id"))
+        manual_paths = set()
+        for element in self.page.elements:
+            if "data-guide-chapter" in element:
+                chapter = element["data-guide-chapter"]
+            node = element.get("data-guide-node") or element.get("data-guide-variant")
+            if node:
+                manual_paths.add(f"{chapter}/{node}")
         for element in self.page.elements:
             if "data-guide-chapter" in element:
                 self.assertEqual(ids[element["aria-labelledby"]], 1)
             if "data-guide-topic" in element:
                 key = element["data-guide-topic"]
-                self.assertIn(key, chapters)
+                if "/" in key:
+                    self.assertIn(key, manual_paths)
+                else:
+                    self.assertIn(key, chapters)
                 self.assertEqual(element["href"], "#overview" if key == "start" else f"#overview/{key}")
 
     def test_collaboration_chapter_links_to_all_steps_in_standard_mode(self):

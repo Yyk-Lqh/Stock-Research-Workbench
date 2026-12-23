@@ -6,7 +6,7 @@ import unicodedata
 
 from ..agent_service.contracts import ServiceError
 
-ACTIVE_DOCUMENTS = "owner=? AND status='ready' AND active=1 AND step!='attachment'"
+ACTIVE_DOCUMENTS = "owner=? AND status='ready' AND active=1 AND step='indexed'"
 UNTAGGED = ACTIVE_DOCUMENTS + " AND coalesce(json_array_length(metadata, '$.companies'), 0)=0"
 MAX_CANDIDATES = 80
 CHUNKS_PER_DOCUMENT = 64

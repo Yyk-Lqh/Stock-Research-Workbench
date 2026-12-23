@@ -22,7 +22,53 @@
     await wait(() => window.financeContextContinue === stage, 'screenshot ' + stage);
   }
 
-  async function run(ids, {split=false, subject='DEMO.SZ', expert='general', question='只检查本轮标的可用的行情和财报资料'} = {}) {
+  async function seedResearch() {
+    const call=(library,route,body)=>api('knowledge/'+route,body?'POST':'GET',body,undefined,
+      {...AnalysisMode.capture(),knowledgeScope:'local',knowledgeLibrary:library});
+    const risk=(await call('default','libraries',{name:'风险审阅 · 合成资料'})).id;
+    const upload=async(lib,filename,source,available_date)=>{
+      const data=btoa(String.fromCharCode(...new TextEncoder().encode(source)));
+      const queued=await call(lib,'documents',{filename,data,metadata:{available_date,companies:['合成甲股份有限公司']}});
+      await wait(async()=>{
+        const receipt=await call(lib,'documents/'+queued.id);
+        if(receipt.status==='failed')throw Error(receipt.error_message);
+        return receipt.enabled;
+      },'published '+filename);
+      return queued.id;
+    };
+    const primary=await upload('default','年度现金流.txt','LedgerScope 核对经营现金流，金额单位为万元。','2025-01-01');
+    const secondary=await upload(risk,'应收风险.txt','LedgerScope 风险提示，回款天数延长。','2025-01-02');
+    await upload(risk,'未到披露日.txt','LedgerScope FutureEvidenceExcluded','2099-01-01');
+    return {risk,primary,secondary};
+  }
+  async function chooseResearch(materials) {
+    AnalysisInput.open('input');
+    $('task-knowledge').open=$('task-knowledge-advanced').open=true;
+    function input(id,value) {
+      $(id).value=value;
+      for(const name of ['input','change'])$(id).dispatchEvent(new Event(name,{bubbles:true}));
+    }
+    input('task-knowledge-scope','local');
+    input('task-knowledge-query','LedgerScope');
+    input('task-knowledge-retrieval','lexical');
+    input('task-knowledge-limit','2');
+    const additional=await wait(()=>document.querySelector(`#task-knowledge-libraries input[value="${materials.risk}"]`),'risk library');
+    additional.click();
+    $('task-knowledge-preview').click();
+    await wait(()=>$('task-knowledge-hits').textContent.includes('回款天数延长'),'two-source preview');
+    assert(!$('task-knowledge-hits').textContent.includes('FutureEvidenceExcluded'),'future evidence in preview');
+    $('task-knowledge-consent').click();
+    $('task-knowledge-roles').open=true;
+    for(const [role,library] of [['prediction','default'],['risk',materials.risk]]) {
+      const choice=await wait(()=>document.querySelector(`#task-knowledge-grants input[data-role="${role}"][value="${library}"]`),'grant '+role);
+      assert(choice.checkVisibility()&&!choice.checked,'missing or stale role grant');
+      choice.click();
+    }
+    $('task-knowledge-roles').scrollIntoView({block:'center',behavior:'instant'});
+    await screenshot('knowledge-role-grants');
+  }
+
+  async function run(ids, {split=false, subject='DEMO.SZ', expert='general', question='只检查本轮标的可用的行情和财报资料', materials=null} = {}) {
     await Workbench.newAnalysis();
     assert(ComposerControls.selectExpert(expert), 'Cannot select ' + expert);
     $('load-mock').click();
@@ -30,7 +76,7 @@
     const slow = subject === 'SLOW.SZ';
     const mixed = split === 'mixed';
     const assigned = mixed ? ['prediction'] : ['prediction','risk'];
-    const age = slow ? 30 : mixed ? 24 : split && expert !== 'general' ? 26 : split ? 20 : 10;
+    const age = materials ? 47 : slow ? 30 : mixed ? 24 : split && expert !== 'general' ? 26 : split ? 20 : 10;
     const cutoff = new Date(Date.now() - age * 60000).toISOString().slice(0,19) + '+00:00';
     draft.prediction = {...draft.prediction, subject, generated_at:cutoff};
     delete draft.context;
@@ -83,6 +129,7 @@
     ComposerControls.close();
     $('conversation-message').value = question;
     $('conversation-message').dispatchEvent(new Event('input', {bubbles:true}));
+    if(materials)await chooseResearch(materials);
     if (mixed) {
       $('analysis-check-open').click();
       await wait(() => $('check-dialog').open && !$('check-again').disabled, 'role preflight');
@@ -161,7 +208,28 @@
             : !result.expert_tools, 'Expert used an assigned tool or omitted its own evidence');
         }
       } else assert(!submitted.role_tools, 'Assignments leaked into another task');
+      if(materials) {
+        const {risk,primary,secondary}=materials, evidence=result.knowledge_evidence;
+        const targets=submitted.knowledge_model_targets;
+        assert(Object.keys(targets).sort().join()==='main,prediction,risk' && Object.values(targets).every(t=>
+          t?.config_revision && profiles.some(p=>p.id===t.id&&p.config_revision===t.config_revision)),
+          'missing or stale model configuration at the knowledge grant');
+        assert(submitted.knowledge_libraries.join()===['default',risk].join() && submitted.knowledge_to_model &&
+          submitted.role_knowledge.prediction.join()==='default' && submitted.role_knowledge.risk.join()===risk,
+          'ordinary form did not submit the role-specific library grants');
+        assert(evidence.results.length===2 && !JSON.stringify(task).includes('FutureEvidenceExcluded') &&
+          evidence.role_libraries.prediction.join()==='default'&&evidence.role_libraries.risk.join()===risk,
+          'mismatched role grants or future evidence');
+        const refs=[primary,secondary].map(version=>evidence.results.find(hit=>hit.source_version===version)?.citation_id);
+        for(const [index,role] of ['prediction','risk'].entries()) {
+          const used=children.find(child=>child.role===role).result.evidence_ids;
+          assert(refs[index] && used.includes(refs[index]) && !used.includes(refs[1-index]),'cross-role citation: '+role);
+        }
+        assert(refs.every(ref=>evidence.used_ids.includes(ref))&&!$('task-knowledge-consent').checked,
+          'knowledge receipt or end-of-round reset failed');
+      }
       state.tasks.push({id:task.id, subject, cutoff, expert, chosen:submitted.tools, role_tools:submitted.role_tools, children:split ? children : undefined, receipts:result.tool_receipts,
+        knowledge_scopes:materials?{main:['default',materials.risk],merge:['default',materials.risk],prediction:['default'],risk:[materials.risk]}:undefined,
         activity:task.metadata.tool_activity, facts:result.facts, model_references:result.expert_review?.findings.map(finding => finding.evidence_ids)});
       state.expected_calls.push(...ids.map(id => ({tool:id.split(':')[1], arguments:{subject, as_of:cutoff}})));
       await wait(() => !pendingSubmissions.has('standard'), 'finished submission');
@@ -315,6 +383,8 @@
       $('sec-usage').textContent.includes('已调用 2 / 3 次 · 时限 9 秒'), 'degraded report usage');
     await screenshot('role-timeout');
     const timedOut=$('sec-agent-review').querySelector('[data-review-step="prediction"]');
+    assert($('report').querySelector('.note.warn[data-degraded]')?.textContent.includes('预测分析未完成（角色超时）'),
+      '降级提示没有指出超时的步骤');
     assert(timedOut.textContent.includes('角色超时') && !timedOut.textContent.includes('已完成'),'超时角色被当作已完成');
     state.checks.push('The slow quote timed out. Only the filing reached the successful role and final report.');
 
@@ -329,6 +399,7 @@
     AnalysisInput.open('report');
     const combined = await wait(() => [...$('report').querySelectorAll('summary')].find(node => node.textContent.includes('本轮选择的工具') &&
       node.parentElement.textContent.split('已被专家研判引用').length === 3), 'citations for expert and role tools');
+    assert(mixed.status==='ok' && !$('report').querySelector('[data-degraded]'),'正常分析残留上次的降级提示');
     combined.parentElement.open = true;
     assert(combined.parentElement.textContent.includes('预测分析补查') && combined.parentElement.textContent.includes('专家补查'),
       'Tool receipts do not identify both callers');
@@ -372,6 +443,87 @@
     const empty = await run([ids[0]], {subject:'AAPL'});
     assert(!empty.facts.length && empty.tool_receipts[0].status === 'empty', 'An unrelated symbol should produce an empty receipt');
     state.checks.push('An unlisted symbol returned no observations and produced an empty receipt');
+    const materials=await seedResearch();
+    const scopedReport=await run(ids,{expert:'research-notes',split:true,materials,question:'核查现金流、回款风险和两份只读工具回执'});
+    $('report-open').click();
+    AnalysisInput.open('report');
+    const evidence=await wait(()=>$('sec-agent-review')?.querySelector('[data-review-step=risk]'),'research role receipt');
+    evidence.open=true;
+    assert(evidence.textContent.includes(ids[1]) && evidence.textContent.includes(materials.secondary) &&
+      !evidence.textContent.includes(materials.primary),'risk review did not isolate the assigned tool and citation');
+    evidence.scrollIntoView({block:'center',behavior:'instant'});
+    await screenshot('knowledge-role-review');
+    const warning=[...$('report').querySelectorAll('.note.warn')].find(item=>item.textContent.includes('降级结果'));
+    assert(scopedReport.agent_review.entries.every(item=>item.status==='completed') &&
+      scopedReport.agent_review.checks.some(item=>item.status==='limited'),'测试未覆盖完整执行但证据不足的回执');
+    assert(warning?.textContent.includes('证据不足') && !warning.textContent.includes('未正常完成') &&
+      !warning.textContent.includes('没有正常完成') && !warning.textContent.includes('补写'),
+      '证据不足被误报为协作角色执行失败');
+    state.checks.push('Expert, two libraries, prediction and risk reviewers and two read-only tools used the requested independent scopes.');
+    const prediction=$('sec-agent-review').querySelector('[data-review-step=prediction]');
+    const citation='[data-knowledge-citation]';
+    const local={...AnalysisMode.capture(),knowledgeScope:'local',knowledgeLibrary:materials.risk};
+    const read=window.fetch, requests=[];
+    window.fetch=async (...args)=>{
+      const response=await read(...args);
+      if(response.url.includes('/knowledge/citations/')) {
+        const headers=new Headers(args[1]?.headers);
+        requests.push({library:headers.get('X-Knowledge-Library'),scope:headers.get('X-Knowledge-Scope'),status:response.status});
+      }
+      return response;
+    };
+    try {
+      const locate=async (row,version,name)=>{
+        row.open=true;
+        const link=await wait(()=>row.querySelector(citation),'citation control '+name);
+        assert(row.querySelectorAll(citation).length===1 && link.dataset.knowledgeCitation.startsWith(version+':') &&
+          link.getAttribute('aria-label').includes(name) && !row.textContent.includes('LedgerScope'),'wrong role or cached source '+name);
+        link.click();
+      };
+      const collapse=async row=>{
+        row.open=false;
+        await wait(()=>!row.querySelector(citation) && !row.textContent.includes('LedgerScope'),'clear role citation');
+      };
+      await locate(evidence,materials.secondary,'应收风险.txt');
+      const source=await wait(()=>evidence.textContent.includes('回款天数延长') && button(evidence,'查看文档与版本'),'risk library original');
+      assert(!evidence.textContent.includes('经营现金流') && !evidence.textContent.includes('FutureEvidenceExcluded'),'risk role source crossed grants');
+      source.scrollIntoView({block:'center',behavior:'instant'});
+      await screenshot('knowledge-role-source');
+      await collapse(evidence);
+      await locate(prediction,materials.primary,'年度现金流.txt');
+      await wait(()=>prediction.textContent.includes('经营现金流') && button(prediction,'查看文档与版本'),'prediction library original');
+      assert(!prediction.textContent.includes('回款天数延长'),'risk role source leaked into prediction review');
+      await collapse(prediction);
+      const toggle=action=>api('knowledge/documents/batch','POST',{ids:[materials.secondary],action},undefined,local);
+      await toggle('disable');
+      await locate(evidence,materials.secondary,'应收风险.txt');
+      await wait(()=>evidence.textContent.includes('资料已停用，仅供核对历史引用') && evidence.textContent.includes('回款天数延长'),'historical risk citation');
+      await collapse(evidence);
+      await toggle('enable');
+      const libraryAction=action=>api('knowledge/libraries/'+materials.risk+'/'+action,'POST',{},undefined,
+        {...local,knowledgeLibrary:'default'});
+      const denied=async label=>{
+        await locate(evidence,materials.secondary,'应收风险.txt');
+        await wait(()=>evidence.textContent.includes('来源已删除或当前无权访问'),label+' risk citation denied');
+        assert(!evidence.textContent.includes('回款天数延长') && !button(evidence,'查看文档与版本'),label+' source retained in reopened role');
+        await collapse(evidence);
+      };
+      await libraryAction('archive');
+      await denied('archived');
+      await libraryAction('restore');
+      await locate(evidence,materials.secondary,'应收风险.txt');
+      await wait(()=>evidence.textContent.includes('回款天数延长'),'access after library restore');
+      assert(!evidence.textContent.includes('资料已停用'),'disabled notice retained after reactivation');
+      await collapse(evidence);
+      await api('knowledge/documents/'+materials.secondary+'/retire','POST',{},undefined,local);
+      await denied('retired');
+      const sequence=[materials.risk,'default',materials.risk,materials.risk,materials.risk,materials.risk];
+      assert(requests.length===sequence.length && requests.every((call,i)=>call.scope==='local' && call.library===sequence[i] &&
+        ([3,5].includes(i)?[403,404].includes(call.status):call.status===200)),'wrong role citation request scope or response '+JSON.stringify(requests));
+      state.checks.push('Both role links read only the assigned version, showed a historical notice on disable and denied access after retirement and archive.');
+    } finally {
+      window.fetch=read;
+    }
     state.stage = 'passed';
   })().catch(error => Object.assign(state, {stage:'failed', error:error.stack}));
 })();

@@ -143,8 +143,11 @@ class SchemaTests(unittest.TestCase):
             con.execute("INSERT INTO chunk_fts(terms) VALUES ('CONFIDENTIAL-TEXT')")
         before = self.files()
         value = self.plan("knowledge")
-        self.assertEqual(value["changes"], 9, value)
+        self.assertEqual(value["changes"], 11, value)
         operations = {item["id"]: item for item in value["databases"][0]["operations"]}
+        self.assertEqual(operations["knowledge.generation_scope"]["data_effect"], "creates_index")
+        self.assertEqual(operations["knowledge.document_queue"]["data_effect"], "creates_index")
+        self.assertEqual(sum(op["data_effect"] != "creates_index" for op in operations.values()), 9)
         self.assertIn("knowledge.profile", operations)
         self.assertIn("knowledge.claim", operations)
         self.assertEqual(operations["knowledge.recall.initialize"]["data_effect"], "creates_empty_recall_history")
@@ -157,7 +160,12 @@ class SchemaTests(unittest.TestCase):
 
     def test_supported_partial_knowledge_additions(self):
         self.create("knowledge", "knowledge.core", additions=["knowledge.extraction"])
-        self.assertEqual(self.plan("knowledge")["changes"], 8)
+        proposal = self.plan("knowledge")
+        self.assertEqual(proposal["changes"], 10)
+        operations = proposal["databases"][0]["operations"]
+        self.assertEqual({change["id"] for change in operations if change["data_effect"] == "creates_index"},
+                         {"knowledge.generation_scope", "knowledge.document_queue"})
+        self.assertEqual(sum(op["data_effect"] != "creates_index" for op in operations), 8)
         self.assertTrue(self.rehearse("knowledge")["rehearsal"][0]["target_verified"])
 
     def test_registered_knowledge_can_add_the_worker_claim_column(self):

@@ -196,7 +196,7 @@
     },
     "control.workflow_definitions": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
+      "source_id": "666a7ecd167aab0ac872c8f955760a3c71b420b8e1f2e6dce8602b33bc89f1b6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_definitions (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, graph_version TEXT NOT NULL,\n                    body TEXT NOT NULL, PRIMARY KEY(owner,id,revision));",
         "CREATE INDEX IF NOT EXISTS workflow_definition_graph ON workflow_definitions(owner,graph_version,id);"
@@ -207,7 +207,7 @@
     },
     "control.workflow_deleted": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
+      "source_id": "666a7ecd167aab0ac872c8f955760a3c71b420b8e1f2e6dce8602b33bc89f1b6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_deleted (\n                    owner TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(owner,id));"
       ],
@@ -220,7 +220,7 @@
     },
     "control.workflow_schedules": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
+      "source_id": "666a7ecd167aab0ac872c8f955760a3c71b420b8e1f2e6dce8602b33bc89f1b6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_schedules (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, revision TEXT NOT NULL,\n                    next_at REAL, last_at REAL, last_status TEXT, last_task TEXT, last_error TEXT,\n                    PRIMARY KEY(owner, flow));",
         "CREATE INDEX IF NOT EXISTS workflow_schedules_due ON workflow_schedules(next_at)\n                    WHERE next_at IS NOT NULL;"
@@ -234,7 +234,7 @@
     },
     "control.workflow_webhooks": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
+      "source_id": "666a7ecd167aab0ac872c8f955760a3c71b420b8e1f2e6dce8602b33bc89f1b6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_webhooks (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL,\n                    PRIMARY KEY(owner, flow));",
         "CREATE TABLE IF NOT EXISTS workflow_webhook_events (\n                    endpoint TEXT NOT NULL, event TEXT NOT NULL, digest TEXT NOT NULL,\n                    revision TEXT NOT NULL, task TEXT, PRIMARY KEY(endpoint, event));",
@@ -249,7 +249,7 @@
     },
     "control.workflow_integrations": {
       "source": "stock_predict_mailer/control/workflow_chat.py",
-      "source_id": "7cc346852f0b4da8123cea0040b7140aab6ab8ee2114c2c76293c2bf21b10024",
+      "source_id": "666a7ecd167aab0ac872c8f955760a3c71b420b8e1f2e6dce8602b33bc89f1b6",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workflow_integrations (\n                    owner TEXT NOT NULL, flow TEXT NOT NULL, endpoint TEXT UNIQUE NOT NULL,\n                    revision TEXT NOT NULL, enabled INTEGER NOT NULL, secret BLOB NOT NULL, verified_at TEXT,\n                    PRIMARY KEY(owner, flow));"
       ],
@@ -292,7 +292,7 @@
     },
     "knowledge.core": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
+      "source_id": "5e3bc373561cd54b912e8fc7718ba1878717d32611b034d78b80adb9536224d3",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS owners (owner TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, config BLOB);",
         "CREATE TABLE IF NOT EXISTS documents (\n                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, logical TEXT NOT NULL, filename TEXT NOT NULL,\n                    hash TEXT NOT NULL, metadata TEXT NOT NULL, uploaded TEXT NOT NULL,\n                    status TEXT NOT NULL, step TEXT NOT NULL, error TEXT, parsed TEXT, draft TEXT,\n                    active INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,logical,hash,metadata));",
@@ -361,14 +361,30 @@
           "sql": "ALTER TABLE owners ADD COLUMN profile BLOB",
           "data_sql": [],
           "data_effect": "adds_defaulted_or_nullable_column"
+        },
+        {
+          "id": "knowledge.generation_scope",
+          "object": "index:generation_scope",
+          "sql": "CREATE INDEX IF NOT EXISTS generation_scope ON generations(owner,status);",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
+        },
+        {
+          "id": "knowledge.document_queue",
+          "object": "index:document_queue",
+          "sql": "CREATE INDEX IF NOT EXISTS document_queue ON documents(status,uploaded,id);",
+          "data_sql": [],
+          "data_effect": "creates_index",
+          "registered_upgrade": true
         }
       ],
       "initialize_when_absent": false,
-      "target_revision": "4"
+      "target_revision": "5"
     },
     "knowledge.workers": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
+      "source_id": "5e3bc373561cd54b912e8fc7718ba1878717d32611b034d78b80adb9536224d3",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, host TEXT NOT NULL, pid INTEGER NOT NULL,\n                    started TEXT NOT NULL, beat TEXT NOT NULL, state TEXT NOT NULL, current TEXT,\n                    processed INTEGER NOT NULL DEFAULT 0);"
       ],
@@ -378,7 +394,7 @@
     },
     "knowledge.recall": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
+      "source_id": "5e3bc373561cd54b912e8fc7718ba1878717d32611b034d78b80adb9536224d3",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS recall_history (id INTEGER PRIMARY KEY, owner TEXT NOT NULL,\n                    at TEXT NOT NULL, body BLOB NOT NULL);",
         "CREATE INDEX IF NOT EXISTS recall_owner ON recall_history(owner,id DESC);"
@@ -390,7 +406,7 @@
     },
     "knowledge.libraries": {
       "source": "stock_predict_mailer/private_knowledge/service.py",
-      "source_id": "e216d3168bf753a729e49cf3278bc529b922bb8e0f86fb8c3391676e31f2d3e6",
+      "source_id": "5e3bc373561cd54b912e8fc7718ba1878717d32611b034d78b80adb9536224d3",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS libraries (\n                    id TEXT NOT NULL, parent TEXT NOT NULL, namespace TEXT NOT NULL UNIQUE,\n                    PRIMARY KEY(parent,id));"
       ],
@@ -398,9 +414,21 @@
       "initialize_when_absent": false,
       "target_revision": "1"
     },
+    "knowledge.management": {
+      "source": "stock_predict_mailer/private_knowledge/management.py",
+      "source_id": "91fdb927fbb9f2a009e495905e40aa4ba4a80204ab1c2dfd2866f1dc8ec83470",
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS library_options (\n            owner TEXT PRIMARY KEY, archived INTEGER NOT NULL DEFAULT 0, rules BLOB, updated TEXT);",
+        "CREATE TABLE IF NOT EXISTS document_state (\n            document TEXT PRIMARY KEY, byte_size INTEGER, updated TEXT, published TEXT,\n            completed INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL DEFAULT 0);",
+        "CREATE TABLE IF NOT EXISTS generation_jobs (\n            generation TEXT PRIMARY KEY, started TEXT NOT NULL, updated TEXT NOT NULL,\n            completed INTEGER NOT NULL DEFAULT 0, total INTEGER NOT NULL);"
+      ],
+      "additions": [],
+      "initialize_when_absent": false,
+      "target_revision": "1"
+    },
     "knowledge.sources": {
       "source": "stock_predict_mailer/private_knowledge/sources.py",
-      "source_id": "41a9cc006ea6a0e07819347edd65d115d905fc0c31e703a93e51928203befc84",
+      "source_id": "f6078d7d318cb8a64227e3ac73baeafcd67fe7c0a5734787cc3576f53071dee8",
       "ddl": [
         "CREATE TABLE IF NOT EXISTS source_connections (\n                    owner TEXT NOT NULL, provider TEXT NOT NULL, revision TEXT NOT NULL,\n                    body BLOB NOT NULL, failed TEXT, PRIMARY KEY(owner,provider));",
         "CREATE TABLE IF NOT EXISTS source_previews (\n                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, library TEXT NOT NULL,\n                    provider TEXT NOT NULL, revision TEXT NOT NULL, expires TEXT NOT NULL, body BLOB NOT NULL);",
@@ -618,7 +646,8 @@
         "knowledge.workers",
         "knowledge.recall",
         "knowledge.libraries",
-        "knowledge.sources"
+        "knowledge.sources",
+        "knowledge.management"
       ]
     },
     "crawler": {

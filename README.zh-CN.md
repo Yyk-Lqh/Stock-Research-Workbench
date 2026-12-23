@@ -97,6 +97,12 @@ stock-research-workbench --config workbench.toml console --port 8767
 
 两种模式都能检索已发布的资料，并从引用打开当时使用的文档版本。普通模式每轮都需要明确授权，才会把原文片段发给分析模型。新版本建好索引后才会发布。更新失败时，仍可检索之前发布的版本。
 
+在「文档」里预览[财报、表格与其他分段方式](docs/knowledge-parsing.md)，核对公司、期间、披露和实际可用时刻。在「导入与索引」查看进度、取消或重试。「召回测试」支持联查同一范围内最多四个库、组合过滤、三种检索方式和可选的本机规则重排。普通模式可先预览再逐轮授权，并进一步限定各协作角色可用的库。
+
+用本机 Ollama 生成带引用的回答时，先到「模型服务」测试对话模型。系统用合成片段单独检查知识问答，普通分析另行检查。逐次核对资料接收方并确认授权，生成后打开原引用版本核对事实。
+
+[检索评测与误召样例](docs/knowledge-retrieval-quality.md) · [专家、角色与只读工具](docs/knowledge-modes.md) · [预测时点与风险复核示例](examples/workflows/knowledge-prediction-review.json) · [本轮交付与验收](docs/knowledge-enhancement-delivery.md)
+
 <details>
 <summary>用示例文档和流程验证检索与引用</summary>
 
@@ -109,7 +115,7 @@ uv run --locked --extra knowledge stock-research-workbench --config config/agent
 
 1. 打开 **知识库**，将[合成示例文档](examples/workflows/knowledge-rag-sample.txt)添加到默认库，等待处理进程完成索引并发布。
 2. 在流程画布导入[示例流程](examples/workflows/knowledge-rag.json)，为 LLM 节点选择 Mock 模型。
-3. 输入 `光锥仓位复核`，打开回答中的引用，核对命中的原文和来源版本。
+3. 输入 `光锥仓位复核`，点击「查看来源定位」核对原文和版本。展开「查看完整输出 JSON」，对照「可核对来源」和 `sources` 的编号。库里只有示例资料时，问 `ZephyrMuonTelescope` 会跳过生成模型，返回空来源列表。
 
 [检索与索引](docs/private-knowledge.md) · [索引迁移](docs/knowledge-cutover-runbook.md) · [示例验收记录](docs/professional-workflow-acceptance.md)
 

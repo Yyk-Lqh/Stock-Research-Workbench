@@ -7,28 +7,34 @@ from .models import completion_reserve
 from .modes import STANDARD
 
 
-def required_calls(assignments):
-    """Each assigned role needs a read and an analysis, followed by one joint review."""
-    return 2 * len(assignments) + 1 if assignments else 0
+def required_calls(assignments, knowledge=()):
+    """Reserve only explicit reads, one call per distinct local role and one final review."""
+    roles = set(assignments) | set(knowledge)
+    return len(assignments) + len(roles) + 1 if roles else 0
 
 
 def freeze(engine, settings, request):
     plan = request["role_tools"]
+    knowledge = request.get("role_knowledge", {})
+    roles = dict.fromkeys([*plan, *knowledge])
     selected = request.get("_installed_tools", {})
     level = request["reasoning_effort"] or settings.get("default_reasoning_effort", DEFAULT_EFFORT)
     limits = envelope(level, settings["limits"])
     if (request["_mode"] != STANDARD or request["complexity"] == "simple" or request["depth"] >= limits["max_depth"]
-            or len(plan) > limits["max_subagents"]):
+            or len(roles) > limits["max_subagents"]):
         raise ServiceError("INVALID_INPUT", "普通模式分工需要自动或复杂任务、极高或 Ultra 推理强度和足够的角色额度")
     if len(set(plan.values())) != len(plan):
         raise ServiceError("INVALID_INPUT", "同一工具本轮只能分配给一个角色")
     models = {}
-    for role, binding in plan.items():
+    for role in roles:
         conf = settings["agents"][role]
-        if (binding not in selected or binding in analysis_tools.BUILTINS or binding not in conf["tools"]
-                or conf["endpoint_id"] or binding not in settings["agents"]["main"]["tools"]):
+        binding = plan.get(role)
+        if role in knowledge and (conf["endpoint_id"] or settings["agents"]["main"]["endpoint_id"]):
+            raise ServiceError("PERMISSION_DENIED", "本轮知识资料仅可分配给使用本机模型配置的主 Agent 和角色")
+        if binding is not None and (binding not in selected or binding in analysis_tools.BUILTINS or binding not in conf["tools"]
+                                    or conf["endpoint_id"] or binding not in settings["agents"]["main"]["tools"]):
             raise ServiceError("PERMISSION_DENIED", "角色分工仅可使用本轮选中并分别授权的本机只读 MCP 工具")
-        if conf.get("max_calls") == 1 or limits["max_calls"] == 1:
+        if binding is not None and (conf.get("max_calls") == 1 or limits["max_calls"] == 1):
             raise ServiceError("INVALID_INPUT", "分派工具的角色至少需要两次调用额度，分别用于补查和分析")
         mid = conf["model_id"] or settings["default_model_id"]
         if not mid:
@@ -40,13 +46,14 @@ def freeze(engine, settings, request):
 
 def check(engine, request, role, budget):
     budget.check()
-    binding = request["role_tools"][role]
+    binding = request["role_tools"].get(role)
     with engine.store.lock:
-        analysis_tools.require_current(engine.store, request, binding)
+        if binding is not None:
+            analysis_tools.require_current(engine.store, request, binding)
         settings = engine.store.settings()
         conf = settings["agents"][role]
-        if conf["endpoint_id"] or binding not in conf["tools"]:
-            raise ServiceError("PERMISSION_DENIED", "当前角色的工具授权已失效")
+        if conf["endpoint_id"] or (binding is not None and binding not in conf["tools"]):
+            raise ServiceError("PERMISSION_DENIED", "当前角色的本机模型或工具授权已失效")
         mid = conf["model_id"] or request.get("model_id") or settings["default_model_id"]
         admission = request["_role_models"][role]
         if mid != admission["id"]:

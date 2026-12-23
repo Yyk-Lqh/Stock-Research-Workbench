@@ -8,7 +8,7 @@ from time import monotonic
 from ..agent_service.charts import chart_data
 from ..agent_service.contracts import ServiceError, decode, instant
 from ..mail_core.bindings import endpoint_snapshot
-from . import analysis_tools, finance_tools, role_tools, workflow_stock
+from . import analysis_tools, finance_tools, knowledge_scope, role_tools, workflow_stock
 from .analysis_experts import MARKET_EXPERTS
 from .market_quality import receipt_source
 from .workflow import check_tool
@@ -178,7 +178,7 @@ def _has_room(budget, request, reserve):
     # Optional expert reads must leave one read and one model call per
     # explicit assignment, plus the final review of the roles' findings.
     assignments = (request or {}).get("role_tools", {})
-    return (budget.calls + reserve + role_tools.required_calls(assignments) < budget.limits["max_calls"]
+    return (budget.calls + reserve + role_tools.required_calls(assignments, (request or {}).get("role_knowledge", {})) < budget.limits["max_calls"]
             and budget.progress.tools + len(assignments) < budget.limits["max_tool_calls"])
 
 
@@ -234,10 +234,17 @@ async def analyze(engine, profile, request, data, settings, budget, notes, recei
             notes.append("EXPERT_TOOL_LIMIT：已保留完成分析所需的调用额度，停止额外补查。")
             break
         try:
-            response = await engine.models.expert_decision(profile, data, settings, budget,
+            # The lookup planner cannot read instructions embedded in private documents.
+            planning = {key: value for key, value in data.items() if key != "source_material"}
+            response = await engine.models.expert_decision(profile, planning, settings, budget,
                                                             function_specs(available, data["prediction"]["subject"]))
+            await knowledge_scope.check_bound(budget)
             final, actions = native_actions(response, "专家补查", maximum=MAX_LOOKUPS)
             if not actions:
+                if data.get("source_material"):
+                    mark_skipped(receipts, available.values(), "EXPERT_TOOL_NOT_NEEDED", budget.progress)
+                    available = {}
+                    break
                 result = decode(final.encode())
                 mark_skipped(receipts, available.values(), "EXPERT_TOOL_NOT_NEEDED", budget.progress)
                 return result
@@ -256,6 +263,7 @@ async def analyze(engine, profile, request, data, settings, budget, notes, recei
             if len(observations) >= MAX_LOOKUPS or not _has_room(budget, request, 1):
                 break
             attempted.add(alias)
+            await knowledge_scope.check_bound(budget)
             receipt = await lookup(engine, alias, arguments, available, data, budget, len(observations) + 1, request)
             observations.append(receipt)
             budget.progress.emit("expert_tool", step="main", label=f"{receipt['tool']} · {receipt['status']}",

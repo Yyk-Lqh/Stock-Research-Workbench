@@ -1092,7 +1092,8 @@ class VariableWorkflowTests(unittest.TestCase):
         flow = self.save("知识库问答验收", graph)
         task = self.run_flow(flow, "光锥仓位复核")
         output = self.result(task)
-        self.assertTrue(output["answer"])
+        self.assertIn("可核对来源", output["answer"])
+        self.assertIn(output["sources"][0]["citation_id"], output["answer"])
         self.assertEqual([item["source_version"] for item in output["sources"]], [doc["id"]])
         events = {item["kind"]: item for item in self.events(task)}
         receipt = events["knowledge_search"]
@@ -1100,7 +1101,8 @@ class VariableWorkflowTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in receipt["libraries"]], [library, "default"])
         self.assertEqual(events["model_context"]["citations"][0]["citation_id"], output["sources"][0]["citation_id"])
         miss = self.run_flow(flow, "ZephyrMuonTelescope")
-        self.assertEqual(self.result(miss)["sources"], [])
+        self.assertEqual(self.result(miss), {"answer": "知识库证据不足。", "sources": []})
+        self.assertFalse(any(item["kind"] in ("model_context", "model_attempt") for item in self.events(miss)))
         receipt = next(item for item in self.events(miss) if item["kind"] == "knowledge_search")
         self.assertEqual(receipt["status"], "no_hits")
 
@@ -1114,8 +1116,28 @@ class VariableWorkflowTests(unittest.TestCase):
 
         with patch.object(kb, "search", side_effect=search_then_withdraw):
             withdrawn = self.run_flow(flow, "光锥仓位复核")
-        contexts = next(item for item in self.events(withdrawn) if item["kind"] == "model_context")
+        self.assertEqual(self.result(withdrawn), {"answer": "知识库证据不足。", "sources": []})
+        self.assertFalse(any(item["kind"] in ("model_context", "model_attempt") for item in self.events(withdrawn)))
+        self.assertTrue(any(item["kind"] == "knowledge_search" and item["status"] == "matched"
+                            for item in self.events(withdrawn)))
+
+        # Recheck the remaining interval after the branch has selected the model.
+        from stock_predict_mailer.control import workflow_knowledge
+
+        late = kb.upload(namespace, "late.txt", "光锥仓位复核应留存七天。".encode(),
+                         {"document_date": "2026-01-02", "available_date": "2026-01-02"})
+        self.assertEqual(kb.process_one()["status"], "ready")
+        original_context = workflow_knowledge.model_context
+
+        async def withdraw_before_context(*args, **kwargs):
+            kb.retire(namespace, late["id"])
+            return await original_context(*args, **kwargs)
+
+        with patch.object(workflow_knowledge, "model_context", side_effect=withdraw_before_context):
+            delayed = self.run_flow(flow, "光锥仓位复核")
+        contexts = next(item for item in self.events(delayed) if item["kind"] == "model_context")
         self.assertEqual((contexts["citations"], contexts["discarded"]), ([], 1))
+        self.assertEqual(self.result(delayed), {"answer": "知识库证据不足。", "sources": []})
 
         graph["nodes"][1]["data"]["config"]["metadata_mode"] = "automatic"
         invalid = self.client.post(BASE, headers=MODE, json={"name": "通用资料自动股票过滤", "graph": graph})

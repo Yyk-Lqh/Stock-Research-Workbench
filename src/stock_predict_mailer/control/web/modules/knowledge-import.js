@@ -5,11 +5,16 @@ window.KnowledgeImport = (() => {
   const names={notion:'Notion',...Object.fromEntries(tools)};
   const availability={connected:'已配置',unconfigured:'未配置',failed:'连接失败',unavailable:'暂未接入'};
   const statuses={pending:'等待处理',processing:'处理中',review:'待审阅',ready:'可检索',failed:'处理失败',
-    rejected:'已拒绝',deleting:'等待删除',unavailable:'文档不可用'};
+    rejected:'已拒绝',cancelled:'已取消',disabled:'已停用',superseded:'历史版本',deleting:'等待删除',unavailable:'文档不可用'};
+  const phases=['选择数据源','选择资料','分段与标签','预览核对','确认导入','处理结果'];
+  const stageNames={received:'已接收',parsed:'已解析',reviewed:'已审阅',chunked:'已分段',indexing:'建立索引',indexed:'已索引'};
   const defaults={formats:['.pdf','.docx','.pptx','.txt','.md','.html','.htm','.csv','.tsv','.xlsx','.json'],
     max_files:5,max_file_bytes:10*1024*1024,chunk_size:1600};
   const drafts=new Map();
-  let active, host, timer;
+  let active, host, timer, poll=0;
+  let fieldTools;
+  const loadFields=()=>import('/knowledge-import-fields.mjs').then(module=>fieldTools=module);
+  loadFields().catch(()=>{}); // A retry and error are shown when the form is opened.
   const mk=(tag,cls)=>Object.assign(document.createElement(tag),{className:cls||''});
   const id=()=>crypto.randomUUID().replaceAll('-','');
   const storage=(context,suffix)=>'knowledge.import.'+context.knowledgeScope+'.'+suffix;
@@ -30,17 +35,18 @@ window.KnowledgeImport = (() => {
   const visible=draft=>active===draft&&!host.hidden&&document.body.dataset.view==='knowledge';
   const current=draft=>job(draft);
   function job(draft, source=draft.source==='web'?draft.tool:draft.source){
-    return draft.jobs[source] ||= {source,step:1,items:[],selected:{},size:draft.rules?.chunk_size||1600};
+    return draft.jobs[source] ||= {source,step:1,items:[],selected:{},size:draft.rules?.chunk_size||1600,
+      segmentation:draft.rules?.segmentation || null};
   }
   function persist(draft){
     const context=draft.bridge.context;
     if(context.workspace!==AnalysisMode.workspaceId())return;
     const {source,tool,jobs,target,library,name,description}=draft;
     const plain=Object.fromEntries(Object.entries(jobs).map(([key,value])=>{
-      const {step,items,selected,size,query,addresses,topicTags,segmentation,previewKey,history=[]}=value;
-      return [key,{source:key,step,selected,size,query,addresses,topicTags,segmentation,previewKey,
-        items:items.map(({file,segments,pollError,...item})=>item),
-        history:history.map(({pollError,...item})=>item)}];
+      const {step,items,selected,size,query,addresses,topicTags,segmentation,edited,previewKey,history=[]}=value;
+      const receipt=({file,segments,excerpt,pollError,changing,...item})=>item;
+      return [key,{source:key,step,selected,size,query,addresses,topicTags,segmentation,edited,previewKey,
+        items:items.map(receipt),history:history.map(receipt)}];
     }));
     const value={source,tool,jobs:plain,target,library,name,description};
     if(drafts.get(draftKey(context,draft.slot))===draft)write(context,draft.slot,value);
@@ -81,12 +87,29 @@ window.KnowledgeImport = (() => {
     return draft.creation;
   }
   function settings(draft){
-    if(draft.reading)return draft.reading;
     const library=draft.target||'default';
-    draft.reading=Promise.allSettled([call(draft,'import/options','GET',undefined,library),call(draft,'sources')])
+    // Creating a library can finish while the initial defaults are still in flight.
+    if(draft.reading&&draft.readingLibrary===library)return draft.reading;
+    draft.readingLibrary=library;
+    const request=Promise.allSettled([call(draft,'import/options','GET',undefined,library),call(draft,'sources')])
       .then(([rules,connections])=>{
-        if(rules.status==='fulfilled'&&(draft.target||'default')===library){
+        if(draft.reading!==request||(draft.target||'default')!==library)return;
+        if(rules.status==='fulfilled'){
           draft.rules=rules.value;
+          if(!draft.target)draft.rules={...draft.rules,chunk_size:defaults.chunk_size,segmentation:null};
+          else if(draft.rules.library_name && draft.name!==draft.rules.library_name){
+            draft.name=draft.rules.library_name;
+            if(visible(draft)){
+              const receipt=host.querySelector('[data-import-target]');
+              if(receipt)receipt.textContent='目标知识库 · '+draft.name;
+            }
+            persist(draft);
+          }
+          for(const entry of Object.values(draft.jobs)){
+            if(entry.edited)continue;
+            entry.size=draft.rules.chunk_size;
+            entry.segmentation=draft.rules.segmentation||null;
+          }
           draft.settingsError='';
         }
         else if(rules.status==='rejected')draft.settingsError=rules.reason.message;
@@ -96,11 +119,14 @@ window.KnowledgeImport = (() => {
         }else draft.connectionError=connections.reason.message;
         if (visible(draft) && !current(draft).configuring) {
           const index = host.querySelector('.knowledge-segment-index');
-          if (current(draft).step === 2 && index) renderIndexStatus(index, draft);
-          else render();
+          if (current(draft).step === 2 && index) {
+            renderIndexStatus(index, draft);
+            index.dispatchEvent(new Event('rulesready'));
+          } else render();
         }
-      }).finally(()=>{draft.reading=null;});
-    return draft.reading;
+      }).finally(()=>{if(draft.reading===request)draft.reading=null;});
+    draft.reading=request;
+    return request;
   }
   function open(container,bridge){
     host=container;
@@ -114,16 +140,24 @@ window.KnowledgeImport = (() => {
       draft={slot, existing:bridge.existing,library:bridge.existing?library:id(),target:bridge.existing?library:'',
         name:bridge.existing?bridge.name:'',description:'',source:'upload',tool:'jina',jobs:{},...saved};
       for(const entry of Object.values(draft.jobs)){
+        entry.edited??=Boolean(entry.segmentation||entry.size!==defaults.chunk_size);
         for(const item of entry.items){
           if(item.status==='sending'||entry.source==='upload'&&item.status==='candidate'){
             item.status='submit_failed';item.error=item.preview?'上次提交尚未确认，可以重试。':'请重新选择原文件以继续。';
           }
         }
         if(entry.step===2&&!entry.items.some(item=>item.status==='candidate'))entry.step=1;
+        if(entry.step===3&&!entry.items.some(item=>item.doc))entry.step=1;
       }
       drafts.set(key,draft);
     }
-    draft.bridge=bridge;active=draft;
+    draft.bridge=bridge;
+    if(bridge.existing){
+      // Keep pending files and settings, but bind the draft to the current library after a rename.
+      draft.existing=true; draft.slot=slot; draft.library=draft.target=library;
+      if(!bridge.resume || !draft.name)draft.name=bridge.name;
+    }
+    active=draft;
     write(bridge.context,'open',{existing:bridge.existing,library,key:scopeKey(bridge.context)});
     persist(draft);render();settings(draft);schedule();
   }
@@ -137,7 +171,7 @@ window.KnowledgeImport = (() => {
       write(context,'open',null);
       persist(active);
     }
-    active=null;clearTimeout(timer);
+    active=null;poll++;clearTimeout(timer);
   }
   function choose(draft,source){
     draft.source=source;persist(draft);render();schedule();
@@ -148,202 +182,35 @@ window.KnowledgeImport = (() => {
     const name = {ready:'关键词与向量', disabled:'关键词', unbuilt:'向量索引待建立',
       config_changed:'向量配置待重建'}[draft.rules?.index_state];
     if (name) {
-      const policy = draft.rules.retrieval === 'lexical' ? '关键词检索'
+      const policy = draft.rules.retrieval === 'lexical' ? '关键词检索' : draft.rules.retrieval === 'vector' ? '纯向量检索'
         : ready || draft.rules.embeddings_required ? '自动混合检索' : '自动使用关键词';
       text(index, 'p', [name, draft.rules.embedding_model, policy, 'Top K ' + draft.rules.top_k].filter(Boolean).join(' · '));
       text(index, 'p', draft.rules.embeddings_required ? '每个分段完成向量化后才发布。索引由知识库设置管理。'
         : '索引和默认召回参数由知识库设置管理。', 'hint');
+      if(draft.rules.embedding_external)text(index,'p',draft.rules.allow_external
+        ? '向量化时会将分段正文发送至已授权的外部模型服务。'
+        : '外部模型尚未获准接收正文。请先核对模型设置。','note warn');
+      if(draft.rules.index_state==='config_changed')
+        text(index,'p','当前模型和已发布索引不兼容。请到知识库设置核对配置并重建索引。','note warn');
     } else text(index, 'p', draft.settingsError || '正在读取知识库设置…', 'hint');
     if (draft.settingsError) index.append(button('重试读取设置', () => settings(draft)));
   }
-  function settingsPanel(draft, entry, main) {
-    const layout = mk('div', 'knowledge-segment-layout'); main.append(layout);
-    const form = mk('form', 'knowledge-segment-form'), side = mk('section', 'knowledge-segment-preview');
-    form.id = 'knowledge-segment-form';
-    side.setAttribute('aria-label', '分段预览'); layout.append(form, side);
-    const defaultsForSize = size => ({mode:'general', separator:'', overlap:Math.min(160, Math.floor(size / 10)),
-      normalize_space:false, remove_contacts:false, parent_size:3200, parent_separator:'\n\n'});
-
-    const group = (legend, hint) => {
-      const box = mk('fieldset', 'knowledge-segment-group'); form.append(box);
-      text(box, 'legend', legend);
-      if (hint) text(box, 'p', hint, 'hint');
-      return box;
-    };
-    const split = group('分段规则', '保留文件的来源定位。结构化表格按原有行和字段处理。');
-    const modes = mk('div', 'knowledge-segment-modes'); split.append(modes);
-    const modeOptions = [['general','通用分段','按结构和长度切分，直接检索分段。'],
-      ['parent_child','父子分段','检索子块，展开父块阅读上下文。']];
-    for (const [value, title, help] of modeOptions) {
-      const card = mk('label', 'knowledge-segment-mode'); modes.append(card);
-      const radio = mk('input'); radio.type = 'radio'; radio.name = 'segment-mode'; radio.value = value;
-      card.append(radio);
-      const caption = text(card, 'span', '');
-      text(caption, 'strong', title); text(caption, 'small', help);
+  async function settingsPanel(draft, entry, main) {
+    const status=text(main,'p','正在打开分段与标签…','hint');
+    status.setAttribute('role','status');
+    const fresh=()=>main.isConnected&&entry.step===2&&same(draft,entry);
+    try {
+      const fields=fieldTools || await loadFields();
+      if (!fresh()) return;
+      status.remove();
+      fields.mount(draft, entry, main, {mk,text,label,button,submit,fileData,topicTags,companyLabels,invalidLabels,
+        call,persist,refreshView,same,renderIndexStatus,listItems,expired,step:phase=>markStep(main,phase)});
+    } catch (error) {
+      if (!fresh()) return;
+      status.remove();
+      text(main,'p','分段设置加载失败。'+error.message,'error-text');
+      main.append(button('重新打开设置',render), button('返回数据源',()=>{entry.step=1;refreshView(draft,entry);}));
     }
-    const parent = mk('div', 'knowledge-segment-fields'); split.append(parent);
-    const children = mk('div', 'knowledge-segment-fields'); split.append(children);
-    const limit = (host, title, min, max) => {
-      const field = mk('input'); field.type = 'number'; field.min = min; field.max = max; field.required = true;
-      return label(host, title, field);
-    };
-    const separatorOptions = mk('datalist'); separatorOptions.id = 'knowledge-separators';
-    form.append(separatorOptions);
-    for (const [value, caption] of [['\\n','换行'],['\\n\\n','空行'],['。','句号'],['；','分号']])
-      separatorOptions.append(new Option(caption, value));
-    const separator = (host, title) => {
-      const field = mk('input'); field.maxLength = 48;
-      field.setAttribute('list', separatorOptions.id);
-      field.placeholder = '留空自动 · \\n 表示换行';
-      return label(host, title, field);
-    };
-    const decodeSeparator = field => field.value.replaceAll('\\n','\n').replaceAll('\\t','\t');
-    const encodeSeparator = value => value.replaceAll('\n','\\n').replaceAll('\t','\\t');
-    const parentSeparator = separator(parent, '父块分隔符');
-    const parentSize = limit(parent, '父块最大长度（字符）', 400, 4000);
-    const childSeparator = separator(children, '分段分隔符');
-    const size = limit(children, '分段最大长度（字符）', 400, 4000);
-    const overlap = limit(children, '相邻分段重叠（字符）', 0, 400);
-    const cleaning = group('文本清洗');
-    const check = title => {
-      const input = mk('input'); input.type = 'checkbox';
-      const field = text(cleaning, 'label', '', 'check');
-      field.append(input, document.createTextNode(title));
-      return input;
-    };
-    const whitespace = check('将连续空白折叠为单个空格');
-    const contacts = check('从检索文本移除网址和电子邮件地址');
-    const tagsBox = group('主题标签', '标签随本批资料保存，可在召回测试中筛选。');
-    const topics = mk('input'); topics.maxLength = 1000; topics.placeholder = '例如：财报、供应链';
-    label(tagsBox, '主题标签（可选，逗号分隔）', topics);
-    const tagList = text(tagsBox, 'p', '', 'knowledge-segment-tags hint');
-    const index = mk('div', 'knowledge-segment-index');
-    group('目标知识库检索').append(index); renderIndexStatus(index, draft);
-    const candidates = entry.items.filter(item => item.status === 'candidate');
-    const companiesBox = group('公司标签', '按资料填写公司全称。一行一个，也可用顿号分隔。');
-    for (const item of candidates) {
-      const field = mk('textarea'); field.rows = 2; field.maxLength = 4100;
-      field.value = item.companyTags || '';
-      field.placeholder = '可选';
-      label(companiesBox, item.name, field);
-      if (entry.source === 'upload') KnowledgeTime.fields(companiesBox, item, label, () => persist(draft));
-      field.oninput = () => {
-        item.companyTags = field.value;
-        field.setCustomValidity(invalidLabels(companyLabels(field.value)) ? '最多 40 个公司，每个不超过 100 个字符。' : '');
-        persist(draft);
-      };
-    }
-
-    text(side, 'h3', '分段预览');
-    const fileSelect = mk('select'); label(side, '预览来源', fileSelect);
-    for (const item of candidates) fileSelect.add(new Option(item.name, item.key));
-    fileSelect.value = candidates.some(item => item.key === entry.previewKey) ? entry.previewKey : candidates[0]?.key || '';
-    fileSelect.disabled = candidates.length < 2;
-    const status = text(side, 'p', '', 'hint'); status.setAttribute('role', 'status');
-    const result = mk('div', 'knowledge-segment-results'); side.append(result);
-    if (entry.items.some(item => item.status !== 'candidate')) {
-      const issues = mk('details'); side.append(issues);
-      text(issues, 'summary', '查看其他资料状态');
-      listItems(draft, entry, issues, entry.items.filter(item => item.status !== 'candidate'));
-    }
-
-    const actions = mk('div','actions knowledge-segment-actions'); layout.append(actions);
-    const back = button('返回数据源', () => { entry.step = 1; refreshView(draft, entry); });
-    const previewButton = button('查看分段预览', renderPreview);
-    const reset = button('重置分段规则', () => {
-      entry.size = draft.rules?.chunk_size || 1600;
-      entry.segmentation = null;
-      loadFields(); invalidate();
-    });
-    const start = mk('button', 'btn primary'); start.type = 'submit'; start.textContent = '开始导入';
-    start.setAttribute('form', form.id);
-    actions.append(back, reset, previewButton, start);
-    start.disabled = candidates.length === 0;
-
-    let revision = 0;
-    const selected = () => candidates.find(item => item.key === fileSelect.value);
-    const available = item => item?.preview || item?.file?.size <= (draft.rules?.preview_max_bytes || 512 * 1024);
-    function loadFields() {
-      const value = {...defaultsForSize(entry.size), ...entry.segmentation};
-      form.elements['segment-mode'].value = value.mode;
-      size.value = entry.size; overlap.value = value.overlap; childSeparator.value = encodeSeparator(value.separator);
-      parentSize.value = value.parent_size; parentSeparator.value = encodeSeparator(value.parent_separator);
-      whitespace.checked = value.normalize_space; contacts.checked = value.remove_contacts;
-      topics.value = entry.topicTags || '';
-      parent.hidden = value.mode !== 'parent_child'; parentSize.disabled = parentSeparator.disabled = parent.hidden;
-      setBounds();
-      updateTags();
-    }
-    function updateTags() { tagList.textContent = topicTags(topics.value).join(' · '); }
-    function setBounds() {
-      overlap.max = Math.min(400, Math.floor(size.valueAsNumber / 2) || 0);
-      parentSize.min = Math.max(400, size.valueAsNumber || 0);
-    }
-    function captureRules() {
-      const mode = form.elements['segment-mode'].value;
-      parent.hidden = mode !== 'parent_child'; parentSize.disabled = parentSeparator.disabled = parent.hidden;
-      setBounds();
-      const boundary = decodeSeparator(childSeparator), parentBoundary = decodeSeparator(parentSeparator);
-      childSeparator.setCustomValidity([...boundary].length > 24 ? '分隔符最多 24 个字符' : '');
-      parentSeparator.setCustomValidity([...parentBoundary].length > 24 ? '分隔符最多 24 个字符' : '');
-      entry.size = size.valueAsNumber || '';
-      entry.segmentation = {mode, separator:boundary, overlap:overlap.valueAsNumber,
-        parent_size:parentSize.valueAsNumber || 3200, parent_separator:parentBoundary,
-        normalize_space:whitespace.checked, remove_contacts:contacts.checked};
-      entry.topicTags = topics.value;
-      updateTags();
-    }
-    function invalidate() {
-      revision++; result.replaceChildren();
-      previewButton.disabled = !available(selected());
-      status.textContent = !selected() ? '暂无可预览的资料。' : previewButton.disabled
-        ? '此文件超过 512 KiB，入库后可查看实际分段。' : '选择「查看分段预览」试跑当前规则。';
-      persist(draft);
-    }
-    form.oninput = event => {
-      if (companiesBox.contains(event.target)) return;
-      captureRules();
-      if (event.target === topics) persist(draft);
-      else invalidate();
-    };
-    fileSelect.onchange = () => { entry.previewKey = fileSelect.value; invalidate(); };
-    form.onsubmit = event => {
-      event.preventDefault();
-      captureRules(); submit(draft, entry);
-    };
-
-    async function renderPreview() {
-      if (!form.reportValidity()) return;
-      const item = selected(), request = ++revision;
-      const options = {chunk_size:entry.size, segmentation:entry.segmentation, detailed:true};
-      previewButton.disabled = true; status.textContent = '正在解析并切分…'; result.replaceChildren();
-      if (matchMedia('(max-width: 900px)').matches) side.scrollIntoView({block:'start'});
-      const currentRequest = () => request === revision && form.isConnected && same(draft, entry) && entry.step === 2;
-      try {
-        const body = item.preview ? {id:item.preview} : {filename:item.name, data:await fileData(item.file)};
-        const library = draft.target || (item.preview ? draft.library : 'default');
-        const data = await call(draft, 'import/segments', 'POST', {...body, ...options}, library);
-        if (!currentRequest()) return;
-        status.textContent = data.count ? '共 ' + data.count + ' 段' + (data.items.length < data.count
-          ? ' · 显示前 ' + data.items.length + ' 段' : '') : '当前规则未生成可索引的分段。';
-        for (const [index, chunk] of data.items.entries()) {
-          const card = mk('article','knowledge-segment-result'); result.append(card);
-          text(card,'strong','分段 ' + (index + 1) + ' · ' + [...chunk.text].length + ' 字符');
-          text(card,'small',KnowledgeUI.sourceLocation(chunk.location),'hint');
-          text(card,'p',chunk.text,'source-text');
-          if (chunk.parent_context) {
-            const detail = text(card,'details','');
-            text(detail,'summary','父块上下文'); text(detail,'p',chunk.parent_context,'source-text');
-          }
-        }
-        for (const warning of data.warnings) text(result,'p',warning,'hint');
-      } catch (error) {
-        if (currentRequest()) status.textContent = error.message + '。可更改规则后重试。';
-      } finally {
-        if (currentRequest()) previewButton.disabled = false;
-      }
-    }
-    loadFields(); invalidate();
   }
   async function fileData(file) {
     let data = '';
@@ -355,12 +222,20 @@ window.KnowledgeImport = (() => {
   const topicTags = value => [...new Set(value.split(/[，,、]/).map(tag => tag.trim()).filter(Boolean))];
   const companyLabels = value => [...new Set(value.split(/[\r\n、，]/).map(tag => tag.trim()).filter(Boolean))];
   const invalidLabels = values => values.length > 40 || values.some(value => [...value].length > 100);
+  function itemLabels(item){
+    const companies=companyLabels(item.companyTags||''), industries=topicTags(item.industryTags||'');
+    const stock_codes=topicTags(item.stockCodes||'').map(value=>value.toUpperCase());
+    const report_type=item.reportType?.trim(), report_period=item.reportPeriod?.trim();
+    if([companies,industries,stock_codes].some(invalidLabels))throw Error('每类最多 40 个标签，每个不超过 100 个字符。');
+    if(stock_codes.length&&!fieldTools?.validateStocks(stock_codes))throw Error('请填写六位代码，可加 .SH、.SZ 或 .BJ。');
+    return {companies,industries,stock_codes,...(report_type?{report_type}:{}),...(report_period?{report_period}:{})};
+  }
 
   function filesPanel(draft,entry,main){
     const rules=draft.rules||defaults;
     const file=mk('input');file.type='file';file.accept=rules.formats.join(',');file.multiple=true;
     file.hidden=true;file.id='knowledge-create-file';
-    const drop=mk('div','knowledge-dropzone');main.append(drop);
+    const drop=mk('div','knowledge-dropzone');drop.dataset.importPhase=2;main.append(drop);
     drop.append(button('选择文件',()=>file.click(),true,'knowledge-upload-from-create'),file);
     text(drop,'p',`也可拖放文件。支持 ${rules.formats.join('、')}，每次最多 ${rules.max_files} 个，每个不超过 ${rules.max_file_bytes/1024/1024} MiB。`,'hint');
     text(drop,'p','选择文件后先核对分段与标签，点击「开始导入」才会提交。','hint');
@@ -379,18 +254,23 @@ window.KnowledgeImport = (() => {
     if(!files.length||entry.busy)return;
     if(!draft.target&&!draft.name.trim())return message(draft,entry,'请先填写知识库名称。');
     const rules=draft.rules||defaults;
-    const metadata={available_date:localInput(new Date()).slice(0,10)};
+    const metadata={available_date:KnowledgeTime.today()};
+    const names=new Set();
     const items=files.slice(0,rules.max_files).map(file=>{
       let error;
       if(!file.size)error='文件为空';
       else if(file.size>rules.max_file_bytes)error='文件体积超过上限';
+      else if([...file.name].length>200)error='文件名超过 200 个字符';
       else if(!rules.formats.some(ext=>file.name.toLowerCase().endsWith(ext)))error='文件格式不支持';
-      return {key:id(),name:file.name,file,metadata:{...metadata},status:error?'invalid':'candidate',error};
+      const sameName=names.has(file.name);
+      if(!error)names.add(file.name);
+      return {key:id(),name:file.name,file,sameName,bytes:file.size,metadata:{...metadata},status:error?'invalid':'candidate',error};
     });
     keepPrevious(entry);
     entry.items=items;
     entry.previewKey = '';
-    entry.message=files.length>rules.max_files?`本批只接收前 ${rules.max_files} 个文件，请另开一批处理其余文件。`:'';
+    entry.message=[files.length>rules.max_files?'本批只接收前 '+rules.max_files+' 个文件，请另开一批处理其余文件。':'',
+      items.some(item=>item.sameName)?'存在同名文件。内容、元数据及分段规则一致时复用原版本，其余按新版本处理。':''].filter(Boolean).join(' ');
     entry.step=items.some(item=>item.status==='candidate')?2:1;
     refreshView(draft,entry);
   }
@@ -441,6 +321,7 @@ window.KnowledgeImport = (() => {
       try{
         await call(draft,'sources/'+entry.source,'PUT',{token:secret.value.trim()});
         entry.configuring=false;entry.message='连接测试通过。';entry.pages=null;
+        forgetPreviews(draft,entry,main);
         await settings(draft);
       }catch(error){
         entry.message=error.message;status.textContent=error.message;status.className='error-text';
@@ -480,11 +361,13 @@ window.KnowledgeImport = (() => {
     for(const page of new Map([...selected,...(entry.pages||[])].map(item=>[item.id,item])).values()){
       const row=text(list,'label','','check'), check=mk('input');
       check.type='checkbox';check.checked=Boolean(entry.selected[page.id]);row.append(check,document.createTextNode(page.title));
+      check.disabled=Boolean(entry.busy);
       check.onchange=()=>{
         if(check.checked&&Object.keys(entry.selected).length>=defaults.max_files){
           check.checked=false;caption.textContent='每批最多选择 5 个页面。';return;
         }
         if(check.checked)entry.selected[page.id]=page;else delete entry.selected[page.id];
+        forgetPreviews(draft,entry,main);
         next.disabled=!Object.keys(entry.selected).length||entry.busy;
         caption.textContent=`已选 ${Object.keys(entry.selected).length} 个页面`;persist(draft);
       };
@@ -495,9 +378,27 @@ window.KnowledgeImport = (() => {
   function webPanel(draft,entry,main){
     const field=mk('textarea');field.rows=3;field.value=entry.addresses||'';field.placeholder='https://example.com/report';
     label(main,'公开网页地址（每行一个，最多 5 个）',field);
-    field.oninput=()=>{entry.addresses=field.value;persist(draft);};
+    field.readOnly=Boolean(entry.busy);
+    field.oninput=()=>{entry.addresses=field.value;forgetPreviews(draft,entry,main);persist(draft);};
     const read=button('读取网页预览',()=>preview(draft,entry,lines(field.value)),true);
     read.disabled=Boolean(entry.busy);main.append(read);
+  }
+  function forgetPreviews(draft,entry,main){
+    if(!entry.items.some(item=>!item.doc))return;
+    entry.pendingTags=Object.fromEntries(entry.items.map(item=>[item.input,copyTags(item)]));
+    entry.items=entry.items.filter(item=>item.doc);
+    main.querySelector('[data-confirm-sources]')?.remove();
+    main.querySelector('.knowledge-import-list')?.remove();
+    text(main,'p','来源已更改，请重新读取预览。','hint').setAttribute('role','status');
+    persist(draft);
+  }
+  function copyTags({companyTags,industryTags,stockCodes,reportType,reportPeriod}){
+    return {companyTags,industryTags,stockCodes,reportType,reportPeriod};
+  }
+  function expired(item,error){
+    if(!item.preview||!(error.status===404||error.code==='NOT_FOUND'||error.message.includes('已过期')))return false;
+    item.status='preview_failed';item.error='预览已过期或来源授权已更新，请重新读取并核对。';
+    delete item.preview;delete item.excerpt;return true;
   }
   async function preview(draft,entry,inputs,retry=false){
     if(entry.busy)return;
@@ -507,9 +408,14 @@ window.KnowledgeImport = (() => {
     try{
       const response=await call(draft,'sources/'+entry.source+'/preview','POST',{items:inputs},draft.target||draft.library);
       const items=response.items.map(item=>({key:id(),input:item.input,name:item.title||entry.selected[item.input]?.title||item.input,
-        preview:item.id,url:item.url,excerpt:item.excerpt,status:item.error?'preview_failed':'candidate',error:item.error}));
+        ...(entry.pendingTags?.[item.input]||{}),preview:item.id,url:item.url,fetchedAt:item.fetched_at,
+        excerpt:item.excerpt,status:item.error?'preview_failed':'candidate',error:item.error}));
+      entry.pendingTags=null;
       if(retry){
-        entry.items=entry.items.map(item=>item.status==='preview_failed'?items.find(newItem=>newItem.input===item.input)||item:item);
+        entry.items=entry.items.map(item=>{
+          const replacement=item.status==='preview_failed'&&items.find(next=>next.input===item.input);
+          return replacement?{...replacement,...copyTags(item)}:item;
+        });
       }else {
         keepPrevious(entry);
         entry.items=items;
@@ -525,6 +431,22 @@ window.KnowledgeImport = (() => {
       .map(({file,segments,excerpt,preview,...item})=>item);
     if(receipts.length)entry.history=[...receipts,...(entry.history||[])].slice(0,20);
   }
+  function updateReceipt(item,result){
+    item.doc=result.id;
+    item.status=result.status==='ready' && result.enabled===false
+      ? (result.step==='disabled'?'disabled':'superseded') : result.status;
+    item.error=result.error_message;
+    item.step=result.step;
+    item.completed=result.completed;
+    item.total=result.total;
+    item.errorCode=result.error;
+    if(result.duplicate)item.duplicate=true;
+    if(result.metadata)item.available=KnowledgeTime.describe(result.metadata);
+    delete item.pollError;
+    delete item.file;
+    delete item.excerpt;
+    delete item.preview;
+  }
   async function submit(draft,entry,one=null){
     if(entry.busy)return;
     const candidates=one?[one]:entry.items.filter(item=>item.status==='candidate');
@@ -532,30 +454,59 @@ window.KnowledgeImport = (() => {
     const tags=topicTags(entry.topicTags||'');
     if(tags.length>40||tags.some(value=>value.length>100))
       return message(draft,entry,'最多添加 40 个主题标签，每个不超过 100 个字符。');
-    const invalid = candidates.find(item => invalidLabels(companyLabels(item.companyTags || '')));
-    if (invalid) return message(draft,entry,`${invalid.name} 最多填写 40 个公司标签，每个不超过 100 个字符。`);
+    for(const item of candidates){
+      try{itemLabels(item);if(!item.preview)KnowledgeTime.metadata(item);}
+      catch(error){return message(draft,entry,item.name+' · '+error.message);}
+    }
     if(entry.source!=='upload')entry.message='';
     entry.busy=true;entry.step=3;refreshView(draft,entry);
     try{
       const target=await ensureTarget(draft);
+      const latest=await call(draft,'import/options');
+      const changed=latest.embedding_external&&(!draft.rules?.embedding_external||
+        latest.embedding_model!==draft.rules.embedding_model||latest.allow_external!==draft.rules.allow_external);
+      draft.rules=latest;
+      if(changed){
+        entry.step=one?3:2;
+        entry.message='外部向量配置已变化。请核对外发设置后重新确认。';
+        return;
+      }
       for(const item of candidates){
         item.status='sending';item.error='';refreshView(draft,entry);
-        const companies = companyLabels(item.companyTags || '');
+        const labels=itemLabels(item);
         try{
           const result=item.preview
-            ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags,companies,segmentation:entry.segmentation})
+            ? await call(draft,'import/submit','POST',{id:item.preview,chunk_size:entry.size,topics:tags,...labels,segmentation:entry.segmentation})
             : await draft.bridge.upload(item.file,{context:{...draft.bridge.context,knowledgeLibrary:target},chunkSize:entry.size,
-              segmentation:entry.segmentation, metadata:{...KnowledgeTime.metadata(item),topics:tags,companies}});
-          item.doc=result.id;item.status=result.status;item.error=result.error_message;
-        }catch(error){item.status='submit_failed';item.error=error.message;}
+              segmentation:entry.segmentation, metadata:{...KnowledgeTime.metadata(item),topics:tags,...labels}});
+          updateReceipt(item,result);
+        }catch(error){
+          if(!expired(item,error)){item.status='submit_failed';item.error=error.message;}
+        }
         refreshView(draft,entry);
       }
-      if(visible(draft))await draft.bridge.refresh(target);
+      if(visible(draft))await draft.bridge.refresh(target).catch(error=>{
+        entry.message='已接收的资料保留，列表刷新失败。'+error.message;
+      });
     }catch(error){
-      entry.step=1;entry.message=error.message;
+      entry.step=one||entry.items.some(item=>item.doc)?3:2;
+      entry.message=error.message;
     }finally{
       entry.busy=false;refreshView(draft,entry);schedule();
     }
+  }
+  async function taskAction(draft,entry,item,action){
+    if(item.changing||entry.busy)return;
+    item.changing=true;entry.message='';poll++;render();
+    try{
+      await call(draft,'documents/batch','POST',{ids:[item.doc],action});
+      for(const linked of [...entry.items,...(entry.history||[])]){
+        if(linked.doc!==item.doc)continue;
+        linked.status=action==='retry'?'pending':'cancelled';
+        linked.completed=0;linked.error=linked.errorCode=linked.pollError='';
+      }
+    }catch(error){entry.message=error.message;}
+    finally{delete item.changing;refreshView(draft,entry);if(visible(draft))schedule();}
   }
   function listItems(draft,entry,main,items=entry.items){
     const list=mk('div','knowledge-import-list');main.append(list);
@@ -565,7 +516,19 @@ window.KnowledgeImport = (() => {
       text(row,'span',statuses[item.status]||({candidate:'待确认',sending:'正在提交',invalid:'无效文件',
         preview_failed:'读取失败',submit_failed:'提交失败'})[item.status]||item.status,'tag');
       if(item.url)text(row,'p',item.url,'hint');
+      if(item.duplicate)text(row,'p','重复资料，已复用原版本。','hint');
+      if(item.available||item.fetchedAt)text(row,'p',item.available||'抓取于 '+item.fetchedAt,'hint');
+      if(item.status==='processing'||item.status==='pending'){
+        const stage=stageNames[item.step];
+        if(stage)text(row,'p',stage+(item.total>0?' · 完成 '+item.completed+' / '+item.total+' 段':''),'hint');
+        if(item.total>0){
+          const bar=mk('progress');bar.max=item.total;bar.value=item.completed||0;
+          bar.setAttribute('aria-label',item.name+' 向量化进度');row.append(bar);
+        }
+      }
       if(item.error)text(row,'p',item.error,'error-text');
+      if(item.errorCode?.startsWith('EMBEDDING_'))
+        text(row,'p','请到知识库设置检查模型服务和索引，恢复后重试本文件。','hint');
       if(item.status==='unavailable')text(row,'p','当前知识库找不到这份文档，或你已无权访问。可回到文档列表核对。','hint');
       if(item.pollError)text(row,'p','暂时无法读取这份文档的状态 · '+item.pollError+'。将自动重试。','error-text');
       if(item.excerpt&&entry.step!==3){
@@ -576,11 +539,12 @@ window.KnowledgeImport = (() => {
       if(item.doc&&item.status!=='unavailable'){
         actions.append(button('查看文档',()=>draft.bridge.viewDocument(draft.target,item.doc)));
         if(item.status==='ready')actions.append(button('召回测试',()=>draft.bridge.recall(draft.target)));
-        if(item.status==='failed')actions.append(button('重试处理',async()=>{
-          try{const result=await call(draft,'documents/'+item.doc+'/retry','POST',{});
-            item.status=result.status;item.error=result.error_message;refreshView(draft,entry);schedule();}
-          catch(error){message(draft,entry,error.message);}
-        }));
+        const action=['failed','cancelled'].includes(item.status)?'retry':
+          ['processing','pending'].includes(item.status)?'cancel':null;
+        if(action){
+          const control=button(action==='retry'?'重试处理':'取消任务',()=>taskAction(draft,entry,item,action));
+          control.disabled=Boolean(entry.busy||item.changing);actions.append(control);
+        }
       }
       if(items===entry.items&&item.status==='submit_failed'){
         if(item.file||item.preview)actions.append(button('重试提交',()=>submit(draft,entry,item)));
@@ -593,19 +557,23 @@ window.KnowledgeImport = (() => {
   function previousImports(draft,entry,main){
     if(!entry.history?.length)return;
     const history=mk('details','knowledge-import-history');
+    history.open=Boolean(entry.historyOpen);
+    history.ontoggle=()=>{entry.historyOpen=history.open;};
     text(history,'summary',`近期导入 · ${entry.history.length} 条`);
     listItems(draft,entry,history,entry.history);
     main.append(history);
   }
   function schedule(){
     clearTimeout(timer);
+    const request=++poll;
     const draft=active;
     if(!draft||!visible(draft)||!draft.target)return;
     const items=Object.values(draft.jobs).flatMap(entry=>[...entry.items,...(entry.history||[])])
-      .filter(item=>item.doc&&['pending','processing'].includes(item.status));
+      .filter(item=>item.doc&&!item.changing&&['pending','processing'].includes(item.status));
     if(!items.length)return;
     timer=setTimeout(async()=>{
       const responses=await Promise.allSettled([call(draft,'queue'),...items.map(item=>call(draft,'documents/'+item.doc))]);
+      if(request!==poll)return;
       const [queue,...details]=responses;
       draft.worker=queue.status==='fulfilled'?queue.value.worker:null;
       draft.queueError=queue.status==='rejected'?queue.reason.message:'';
@@ -613,10 +581,9 @@ window.KnowledgeImport = (() => {
       for(const [index,result]of details.entries()){
         const item=items[index];
         if(result.status==='fulfilled'){
-          item.status=result.value.status;item.error=result.value.error_message;
-          delete item.pollError;
+          updateReceipt(item,result.value);
           published ||= result.value.status==='ready';
-        }else if(result.reason.status===404){
+        }else if([403,404].includes(result.reason.status)){
           item.status='unavailable';
           delete item.error;
           delete item.pollError;
@@ -627,7 +594,14 @@ window.KnowledgeImport = (() => {
     },1800);
   }
   function resultPanel(draft,entry,main){
-    text(main,'h2','处理结果');
+    text(main,'h2','处理结果').dataset.importPhase=6;
+    const waiting=entry.items.filter(item=>['pending','processing','candidate','sending'].includes(item.status)).length;
+    const ready=entry.items.filter(item=>item.status==='ready').length;
+    const other=entry.items.length-ready-waiting;
+    const summary=text(main,'div','','knowledge-batch-summary');
+    summary.setAttribute('role','status');
+    text(summary,'strong',ready+' / '+entry.items.length+' 项可检索');
+    text(summary,'span','提交或处理中 '+waiting+' 项 · 需核对 '+other+' 项');
     text(main,'p',draft.rules?.embeddings_required ? '文件依次解析、分段并生成向量，完成索引后才可检索。'
       : '文件接收后依次解析、分段、建立索引，显示「可检索」时即可用于召回。','hint');
     if(entry.items.some(item=>['pending','processing'].includes(item.status))){
@@ -644,22 +618,46 @@ window.KnowledgeImport = (() => {
     if(draft.target)main.append(button('查看文档列表',()=>draft.bridge.viewDocument(draft.target),true));
     previousImports(draft,entry,main);
   }
+  function markStep(main,phase){
+    if(!main.isConnected)return;
+    for(const button of main.previousElementSibling.querySelectorAll('[data-phase]')){
+      if(+button.dataset.phase===phase)button.setAttribute('aria-current','step');
+      else button.removeAttribute('aria-current');
+    }
+  }
   function render(){
     const draft=active;
     if(!draft||!visible(draft))return;
     const entry=job(draft), head=mk('div','knowledge-step-head'), main=mk('div','knowledge-create-body');
     host.replaceChildren(head,main);head.append(button('← 返回知识库',draft.bridge.back));
     const steps=mk('ol','knowledge-steps');steps.setAttribute('aria-label','导入步骤');head.append(steps);
-    ['选择数据源','分段与标签','处理结果'].forEach((title,index)=>{
+    phases.forEach((title,index)=>{
       const row=mk('li');steps.append(row);
-      const control=button(title,()=>{entry.step=index+1;entry.configuring=false;refreshView(draft,entry);});
-      control.disabled=entry.busy||index+1>=entry.step||index===1&&!entry.items.some(item=>item.status==='candidate');
-      if(index+1===entry.step)control.setAttribute('aria-current','step');
+      const phase=index+1, page=phase<=2?1:phase<=5?2:3;
+      const control=button(title,()=>{
+        if(entry.step!==page){
+          entry.step=page;entry.configuring=false;refreshView(draft,entry);
+        }
+        const section=host.querySelector('[data-import-phase="'+phase+'"]');
+        if(section){
+          section.tabIndex=-1;section.focus({preventScroll:true});section.scrollIntoView({block:'nearest'});
+          markStep(section.closest('.knowledge-create-body'),phase);
+        }
+      });
+      control.disabled=entry.busy||page===2&&entry.step!==2||page===3&&entry.step!==3&&!entry.items.some(item=>item.doc);
+      control.dataset.phase=phase;
+      if(phase===[0,1,3,6][entry.step])control.setAttribute('aria-current','step');
       text(control,'span',String(index+1),'knowledge-step-number').setAttribute('aria-hidden','true');
       row.append(control);
     });
+    main.onfocusin=event=>{
+      const section=event.target.closest('[data-import-phase]');
+      if(section)markStep(main,+section.dataset.importPhase);
+    };
     text(main,'h1',draft.target?'添加资料':'创建知识库');
-    if(draft.target)text(main,'p','目标知识库 · '+draft.name,'hint');
+    const help=text(main,'a','导入与发布指引','hint');
+    help.href='#overview/imports';
+    if(draft.target)text(main,'p','目标知识库 · '+draft.name,'hint').dataset.importTarget='';
     else{
       const fields=mk('div','knowledge-create-target');main.append(fields);
       const name=mk('input');name.value=draft.name;name.maxLength=80;name.required=true;
@@ -680,6 +678,7 @@ window.KnowledgeImport = (() => {
     if(entry.step===3){resultPanel(draft,entry,main);return;}
     text(main,'h2','选择数据源');
     const options=mk('div','knowledge-source-options');options.setAttribute('role','group');options.setAttribute('aria-label','资料来源');main.append(options);
+    options.dataset.importPhase=1;
     for(const [key,icon,title]of sources){
       const control=button('',()=>choose(draft,key));
       control.dataset.knowledgeSource=key;control.classList.toggle('selected',draft.source===key);
@@ -695,6 +694,7 @@ window.KnowledgeImport = (() => {
       const next=sources[(index+(keys.indexOf(event.key)%2?1:2))%3][0];
       choose(draft,next);host.querySelector('[data-knowledge-source="'+next+'"]')?.focus();
     };
+    text(main,'h2',draft.source==='upload'?'选择本地资料':'连接并选择资料').dataset.importPhase=2;
     if(draft.source==='upload'){filesPanel(draft,entry,main);previousImports(draft,entry,main);return;}
     if(draft.source==='web'){
       const group=mk('div','actions knowledge-web-tools');group.setAttribute('role','group');group.setAttribute('aria-label','网页读取工具');
@@ -708,8 +708,10 @@ window.KnowledgeImport = (() => {
     if(!connectionPanel(draft,entry,main)){previousImports(draft,entry,main);return;}
     if(draft.source==='notion')notionPages(draft,entry,main);else webPanel(draft,entry,main);
     if(entry.items.length)listItems(draft,entry,main);
-    if(entry.items.some(item=>item.status==='candidate'))
-      main.append(button('下一步',()=>{entry.step=2;refreshView(draft,entry);},true));
+    if(entry.items.some(item=>item.status==='candidate')){
+      const next=button('下一步',()=>{entry.step=2;refreshView(draft,entry);},true);
+      next.dataset.confirmSources='';main.append(next);
+    }
     if(entry.items.some(item=>item.doc))
       main.append(button('查看处理结果',()=>{entry.step=3;refreshView(draft,entry);schedule();}));
     previousImports(draft,entry,main);

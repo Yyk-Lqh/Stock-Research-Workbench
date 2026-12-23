@@ -9,7 +9,7 @@ from ..agent_service.analysis import identity, validate_analysis
 from ..agent_service.charts import build_charts, chart_svg
 from ..agent_service.contracts import ServiceError, context, prediction
 from ..agent_service.reporting import render, save_report
-from . import prediction_review, workflow_agent, workflow_delivery, workflow_tools
+from . import knowledge_scope, prediction_review, workflow_agent, workflow_delivery, workflow_tools
 from .execution import LABELS
 from .forecast_scope import register as register_forecast
 from .workflow import NODES, SYSTEM_STEPS, TEST_BLOCKED, check_tool, condition_matches, profile_for
@@ -45,8 +45,12 @@ def summary(state):
     return {
         "synthetic": p["synthetic"], "confidence": p["confidence"], "prediction_source": p["model_version"],
         "facts": len(state["facts"]),
-        "citations": [{k: item[k] for k in ("citation_id", "document_id", "source_hash", "filename", "location") if k in item}
+        "citations": [{k: item[k] for k in ("citation_id", "document_id", "source_hash", "source_version",
+                                             "library_id", "filename", "location") if k in item}
                       for item in knowledge[:10]],
+        **({"knowledge": {k: state["knowledge"][k] for k in ("status", "as_of", "cutoff_at", "prior_day_only",
+                                                             "retrieval_mode", "library_id", "libraries", "elapsed_ms")
+                           if k in state["knowledge"]}} if state.get("knowledge") else {}),
         "series": [{"kind": kind, "source": item["source"], "point_at": item["points"][-1]["at"], "timezone": "UTC",
                     "freshness": "historical" if kind == "observed" else kind,
                     "points": len(item["points"]), "synthetic": p["synthetic"]} for kind, item in series.items()],
@@ -175,6 +179,7 @@ async def _node(engine, key, data, upstream, settings, budget, progress, spec):
             progress.emit("adjustment", step=key, label=" ".join(notes))
         state["analysis"] = analysis
     elif kind == "report":
+        await knowledge_scope.check_bound(budget)
         analysis = deepcopy(state["analysis"])
         if renderer := data["config"].get("renderer"):
             analysis["report_renderer"] = renderer
@@ -207,7 +212,10 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
                  "report_format": request["report_format"]}
     if not use_strategy and (instruction := config.get("instruction")):
         main_data["task_instruction"] = instruction
+    await knowledge_scope.check_bound(budget)
     evidence = engine.workflow_evidence(request, state.get("knowledge"), main_data, notes)
+    if (state.get("knowledge") or {}).get("results"):
+        budget.knowledge_guard = knowledge_scope.EvidenceGuard(engine.knowledge, request, state["knowledge"])
     if evidence and request["knowledge_to_model"] and config.get("context") != "facts":
         main_data["source_material"] = {"trust": "untrusted_source_material", **workflow_tools.knowledge_context(state["knowledge"], evidence)}
     if kind == "merge":
@@ -220,12 +228,13 @@ async def _analysis(engine, data, state, settings, budget, progress, key, spec):
             if model:
                 settings = {**settings, "agents": {**settings["agents"], "main": {**settings["agents"]["main"], "model_id": model}}}
             result = await engine.role("main", main_data, settings, budget, local_only=bool(model), workflow_step=key)
+        await knowledge_scope.check_bound(budget)
         outcomes[key] = result
         results.append(result)
         if kind == "analysis":
             progress.emit("agent_evidence", step=key, evidence_ids=result.get("evidence_ids", []))
     except ServiceError as exc:
-        if (data["failurePolicy"] != "degrade" or exc.code == "CANCELLED" or
+        if (data["failurePolicy"] != "degrade" or exc.code in ("CANCELLED", "KNOWLEDGE_CHANGED") or
                 use_strategy and exc.code in workflow_agent.TERMINAL):
             raise
         if use_strategy:
@@ -301,13 +310,29 @@ def preview(spec, request, settings):
     return {"version": spec["version"], "mode": spec["mode"], "nodes": list(statuses.values())}
 
 
+def _comparable(state):
+    """Parallel reads of the same evidence can have different measured runtimes."""
+    if not state.get("knowledge"):
+        return state
+    evidence = dict(state["knowledge"])
+    evidence.pop("elapsed_ms", None)
+    if "library_receipts" in evidence:
+        evidence["library_receipts"] = [{k: v for k, v in item.items() if k != "elapsed_ms"}
+                                        for item in evidence["library_receipts"]]
+    return {**state, "knowledge": evidence}
+
+
 def _join(upstream, alternatives, kind):
-    if not alternatives or all(other == upstream for other in alternatives):
+    if not alternatives:
+        return upstream
+    base = _comparable(upstream)
+    compared = [_comparable(other) for other in alternatives]
+    if all(other == base for other in compared):
         return upstream
     keys = ("request", "facts", "series", "knowledge")
     forecast_record = (upstream.get("forecast") or {}).get("record")
     if kind != "merge" or any((other.get("forecast") or {}).get("record") != forecast_record
-                              or any(other.get(key) != upstream.get(key) for key in keys) for other in alternatives):
+                              or any(other.get(key) != base.get(key) for key in keys) for other in compared):
         return None
     outcomes, notes = {}, []
     for state in (upstream, *alternatives):

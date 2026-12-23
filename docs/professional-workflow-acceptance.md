@@ -8,7 +8,7 @@
 
 ## 逐节点与触发验收
 
-浏览器证据目录为 [模型、检索、分支、HTTP、预测及兼容](../.tmp/workflow-audit-20261201/)、[入口及触发器](../.gstack/professional-workflow-audit/entries/) 和 [转换及子流程](../.gstack/workflow-transforms-20261201/)。截图目录由 Git 忽略，随本机工作区保留。各独立官方页面通过 gstack 打开并核对正文，以下链接指向实际参考章节所在页。[Dify 节点目录](https://docs.dify.ai/zh/cloud/use-dify/nodes)
+下列早期记录的浏览器证据保存在当时的工作树中。相对该目录的路径为 模型、检索、分支、HTTP、预测及兼容 `.tmp/workflow-audit-20261201/`、入口及触发器 `.gstack/professional-workflow-audit/entries/` 和 转换及子流程 `.gstack/workflow-transforms-20261201/`。Git 忽略这些截图，新检出的工作树不包含它们。本轮知识库实测的截图路径见[交付报告](knowledge-enhancement-delivery.md)。各独立官方页面通过 gstack 打开并核对正文，以下链接指向实际参考章节所在页。[Dify 节点目录](https://docs.dify.ai/zh/cloud/use-dify/nodes)
 
 | 节点 ID | 支持模式 | 依据与章节 | 已有能力 | 前端差距 | 后端差距 | 改动 | 旧版本行为 | 测试与截图 | 验收状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -61,8 +61,8 @@
 
 1. **输入 → 条件分支 → 多库检索 → LLM → 直接回复和输出**。`test_multi_library_retrieval_feeds_deduplicated_citations_to_a_model` 验证活动路径、模型实际得到的引文、回复和命名输出、旁路不调用检索、失败库诊断和历史。浏览器验证 `multi-knowledge/model-context.png` 和 `multi-knowledge/replay.png`。
 2. **文件输入 → 文件列表筛选 → 文档提取 → 参数提取 → 迭代 → 输出**。`test_files_to_extracted_values_to_iteration_runs_debugs_and_replays` 验证已保存版本、子流程结果、目标节点调试及编辑后原运行快照。浏览器配置和历史见转换目录中的 `data-nodes/`、`repeat-nodes/`、`list-node/`、`extract/`。
-3. **手动入口 → 授权 HTTP → 成功或异常出口 → 输出**。`browser_workflow_request_nodes.js` 通过实际工作流 API、编辑器与可重复 HTTP 传输桩验证 cURL 导入、请求头和值插值、单节点调试、503 重试、异常出口和刷新。证据见 [HTTP 成功](../.tmp/workflow-audit-20261201/request/success.png)、[失败路径](../.tmp/workflow-audit-20261201/request/failure.png) 和 [回放](../.tmp/workflow-audit-20261201/request/replay.png)。MCP 工具另以 stdio 测试服务校验调用 Schema 和撤销授权。
-4. **预测模板和旧流程**。系统默认流程、保存的预测版本、报告、文件邮件和旧图分别通过回归。浏览器运行完成后生成预测归档、两张图表和 `simulated` 邮件回执。保存第二版图后可打开第一版的报告与画布。[预测历史](../.tmp/workflow-audit-20261201/lifecycle/passed.png)
+3. **手动入口 → 授权 HTTP → 成功或异常出口 → 输出**。`browser_workflow_request_nodes.js` 通过实际工作流 API、编辑器与可重复 HTTP 传输桩验证 cURL 导入、请求头和值插值、单节点调试、503 重试、异常出口和刷新。证据见 HTTP 成功 `.tmp/workflow-audit-20261201/request/success.png`、失败路径 `.tmp/workflow-audit-20261201/request/failure.png` 和 回放 `.tmp/workflow-audit-20261201/request/replay.png`。MCP 工具另以 stdio 测试服务校验调用 Schema 和撤销授权。
+4. **预测模板和旧流程**。系统默认流程、保存的预测版本、报告、文件邮件和旧图分别通过回归。浏览器运行完成后生成预测归档、两张图表和 `simulated` 邮件回执。保存第二版图后可打开第一版的报告与画布。预测历史见 `.tmp/workflow-audit-20261201/lifecycle/passed.png`。
 
 ## 实际配置条件与范围
 
@@ -92,11 +92,26 @@ git diff --check
 ```
 
 - 工作流、运行时、预测归档、报告下载和渲染器通过。预测归档组包含 1 项跳过。
-- gstack 共通过 25 个场景，包括 29 个节点类型与 3 种触发的目录比对、20 个通用下游节点的画布插入、12 个预测节点设置、执行和回放。旧 `browser_workflow_execution.js` 的概览页示例和旧画布按钮流程未通过。当前画布模板、分支、版本和预测产物分别由 `browser_workflow_lifecycle.js`、`browser_workflow_validation.js` 和预测运行用例验证。[目录截图](../.tmp/workflow-audit-20261201/catalog/passed.png)
+- gstack 共通过 25 个场景，包括 29 个节点类型与 3 种触发的目录比对、20 个通用下游节点的画布插入、12 个预测节点设置、执行和回放。旧 `browser_workflow_execution.js` 的概览页示例和旧画布按钮流程未通过。当前画布模板、分支、版本和预测产物分别由 `browser_workflow_lifecycle.js`、`browser_workflow_validation.js` 和预测运行用例验证。目录截图见 `.tmp/workflow-audit-20261201/catalog/passed.png`。
 - `test_control.py` 全组运行时，GitHub 插件路由用例遇到 Windows `WinError 10053`。该用例在基线与当前代码的独立运行中均通过。完整插件组有 2 项因缺少 Parquet 插件的 `pyarrow` 依赖失败，受影响的 7 项图表和报告渲染测试单独通过。
 - CI 范围的 Ruff、JavaScript 语法检查、控制台构建一致性及资源预算和 Git 差异检查通过。仓库全目录 Ruff 还报告了历史数据面脚本的已有问题。
 
 ## 普通模式和专业模式知识库联调
+
+### 2026-12-23 知识库问答示例复测
+
+在独立的本机控制台和入库进程中发布[合成资料](../examples/workflows/knowledge-rag-sample.txt)。本机 `embeddinggemma:latest` 生成 2 段的 768 维向量。把[新版问答示例](../examples/workflows/knowledge-rag.json)的 LLM 节点绑定到通过聊天测试的 `qwen2.5:1.5b`。通过 gstack 从画布导入、校验并保存 7 个节点、6 条连线。两次从流程对话发起运行。
+
+| 问题 | 实际分支 | 可复查行为 |
+|---|---|---|
+| 光锥仓位复核需要几人，记录留存多久？ | 混合检索、本机重排、1 次生成 | 回答为两人复核、审核记录留存七天。「查看来源定位」回到样本第 3 行，完整输出、检索回放和模型上下文的编号一致。 |
+| ZephyrMuonTelescope | 查询向量 1 次、生成 0 次 | 默认分支输出证据不足和空来源列表，对话不创建引用入口。 |
+
+刷新后核实仍有 2 条运行记录，原执行版本和回答相同。另用确定性测试覆盖命中后、分支判断前撤回，以及分支判断后、模型读取前撤回。示例将模型接收的来源列在回答末尾，仍要阅读原文判断内容是否支持结论。预测分析准入单独检查，详见[本轮交付与测试边界](knowledge-enhancement-delivery.md)。
+
+### 早期版本验证记录
+
+以下截图与数量来自示例增加条件分支之前的版本。
 
 - 普通模式用本机 Mock 选择指定的非默认库并生成报告。分析页和任务记录均打开了同一个文档版本。导出的 HTML 和任务记录的原报告内容一致。[历史来源](assets/knowledge-standard-history.png)
 - 专业模式从画布导入并保存[知识库问答样例](../examples/workflows/knowledge-rag.json)。合成资料的向量覆盖为 2/2 段，维度为 768。正例产生混合检索命中，LLM 事件保存同一条引用，历史运行能打开原文。未命中用例的来源数组为空。模型回答环节使用本机 Mock。[历史流程与原文](assets/knowledge-workflow-example.png)

@@ -61,7 +61,16 @@
     button(discovery,'添加选中模型').click();
     const local = await wait(() => model('fixture-ollama:latest'),'Discovered Ollama model was not saved');
     assert(model('fixture-ollama-alt:latest'),'Multiple import did not preserve the second model');
+    const answers = $('knowledge-rag-options');
+    answers.open = true;
+    const answerListed = () => [...$('knowledge-rag-model').options].some(option => option.value === local.id);
+    await wait(() => $('knowledge-rag-model').options.length, 'Answer selector did not initialize');
+    assert(!answerListed(), 'Untested Ollama model was offered for knowledge answers');
     await testConnection(local);
+    await wait(answerListed, 'Open answer selector did not reflect the new probe');
+    answers.open = false;
+    assert(ModelDirectory.entry(local.id).knowledge_answer_available &&
+      card(local.id).textContent.split('知识问答可用').length === 2, 'Expected one visible knowledge answer receipt');
 
     $('model-new').click();
     set('model-name','外部分析 API');

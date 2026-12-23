@@ -97,6 +97,12 @@ The review list and observation preview show Shanghai time. Expand a record to c
 
 Both modes can retrieve published documents and open the exact version behind a citation. In Standard mode, sharing excerpts with the analysis model requires permission for that request. The worker publishes a new document version only after indexing succeeds. If an update fails, the previous version remains searchable.
 
+Preview [financial statements, tables and other document types](docs/knowledge-parsing.md) before importing. Check the issuer, reporting period, disclosure time and actual availability. The job list shows progress and lets you cancel or retry. Search up to four libraries in the same access scope, combine metadata filters and choose keyword, vector or automatic retrieval. An optional local reranker works without another model. In Standard mode you can preview the evidence and narrow access for each role.
+
+In **模型服务** (Models), test a local Ollama chat model before asking for a cited answer. The connection test uses a synthetic excerpt. Cited answers and forecast analysis have separate checks. Confirm who will receive the excerpts for each answer, then open the cited version to check the facts.
+
+[Retrieval benchmarks and false positives](docs/knowledge-retrieval-quality.md) · [Experts, roles and read-only tools](docs/knowledge-modes.md) · [Forecast cutoff and risk review example](examples/workflows/knowledge-prediction-review.json) · [Upgrade and verification report (Chinese)](docs/knowledge-enhancement-delivery.md)
+
 <details>
 <summary>Try retrieval with a sample document and workflow</summary>
 
@@ -109,7 +115,7 @@ uv run --locked --extra knowledge stock-research-workbench --config config/agent
 
 1. In **知识库** (Knowledge), add the [synthetic document](examples/workflows/knowledge-rag-sample.txt) to the default library. Wait for the worker to publish its index.
 2. Import the [sample workflow](examples/workflows/knowledge-rag.json) on the canvas and select Mock for the LLM node.
-3. Ask `光锥仓位复核`. Open a citation to check the matched text and source version.
+3. Ask `光锥仓位复核`. Use **查看来源定位** to check the text and version. Expand **查看完整输出 JSON** to compare the IDs under `可核对来源` with `sources`. In a library containing only the sample, `ZephyrMuonTelescope` returns an empty list and skips the LLM.
 
 [Retrieval and indexing](docs/private-knowledge.md) · [Index migration](docs/knowledge-cutover-runbook.md) · [Example verification](docs/professional-workflow-acceptance.md)
 

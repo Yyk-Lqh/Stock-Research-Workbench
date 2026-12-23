@@ -41,7 +41,7 @@ window.DesktopLibrary = (() => {
       review.querySelector('input[type="checkbox"]:not(:disabled)')?.focus({preventScroll:true});
       review.scrollIntoView({block:'start',behavior:'smooth'});
     }, 'btn primary desktop-review-jump'));
-    top.append(actions, make('p', `${states[item.status] || item.status} · ${item.active ? '当前活动版本，检索仍受截止日期控制' : '非活动版本，不代表当前检索版本'}`, 'hint'));
+    top.append(actions, make('p', `${KnowledgeDocuments.status(item,states)} · ${item.enabled ? '当前活动版本，检索仍受截止日期控制' : '不作为当前检索版本'}`, 'hint'));
     const stages = [['received','接收'],['parsed','解析'],['chunked','切分'],['indexing','建立索引'],['indexed','发布']];
     const legacy = ['review', 'rejected'].includes(item.status);
     const step = legacy || ['extracting','extracted','reviewed'].includes(item.step) ? 'chunked' : item.step;
@@ -58,7 +58,7 @@ window.DesktopLibrary = (() => {
     if (versions.length > 1) {
       const nav = make('details', null, 'desktop-version-navigation'); nav.open = true; nav.append(make('summary', `切换资料版本 · ${versions.length} 个`));
       for (const version of versions) {
-        const node = button(`${version.id.slice(0,8)} · ${states[version.status] || version.status}${version.active ? ' · 活动版本' : ''} · ${fmt(version.uploaded)}`, safe(() => window.KnowledgeUI.open(version.id)));
+        const node = button(`${version.id.slice(0,8)} · ${KnowledgeDocuments.status(version,states)}${version.active && version.step==='indexed' ? ' · 活动版本' : ''} · ${fmt(version.uploaded)}`, safe(() => window.KnowledgeUI.open(version.id)));
         node.dataset.versionId = version.id;
         node.disabled = version.id === item.id; if (node.disabled) node.setAttribute('aria-current', 'true'); nav.append(node);
       }
@@ -180,9 +180,9 @@ window.DesktopLibrary = (() => {
   return {
     resetKnowledge,
     document(item,versions) { currentDocument={item,versions}; renderDocument(); },
-    searchLoading(label) { searchBusy=true; if (desktop.matches && searchView) searchView.textContent=`正在${label}；下方如有内容仍为上次结果。`; },
+    searchLoading(label) { searchBusy=true; if (desktop.matches && searchView) searchView.textContent=`正在${label}…`; },
     searchDiscarded() { searchBusy=false; dirtySearch(); },
-    searchError(message) { searchBusy=false; if (desktop.matches && searchView) searchView.textContent=`读取失败：${message}。请重新检索；下方如有内容仍为上次结果。`; },
+    searchError(message) { searchBusy=false; if (desktop.matches && searchView) searchView.textContent=`读取失败 · ${message}。请核对条件后重试。`; },
     searchRendered(host,data) { searchBusy=false; if (desktop.matches && searchView && ['knowledge-results','knowledge-answer-result'].includes(host.id)) searchView.textContent=`${host.id === 'knowledge-results' ? '检索' : '规则汇总'}结果已更新 · ${data.results?.length ?? data.citations?.length ?? 0} 段 · 截止 ${data.cutoff_at || data.as_of || '今天'}。请对照来源声明核查。`; },
     forecasts(value) { forecastItem=value ? {...(forecastItem || {}),list:value} : null; paintForecasts(); },
     forecastDetail(tid,view) { forecastItem={...(forecastItem || {}),tid,view}; renderForecastDetail(); }, forecastClosed,

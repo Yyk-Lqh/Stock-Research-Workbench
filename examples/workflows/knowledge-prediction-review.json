@@ -1,0 +1,57 @@
+{
+  "version": 2,
+  "nodes": [
+    {
+      "id": "start",
+      "position": {"x": 50, "y": 240},
+      "data": {"type": "input", "label": "输入预测"}
+    },
+    {
+      "id": "check",
+      "position": {"x": 320, "y": 240},
+      "data": {"type": "validation", "label": "校验预测与事实时点"}
+    },
+    {
+      "id": "sources",
+      "position": {"x": 590, "y": 240},
+      "data": {"type": "knowledge", "label": "检索财报与公告"}
+    },
+    {
+      "id": "financial",
+      "position": {"x": 860, "y": 70},
+      "data": {
+        "type": "analysis",
+        "label": "核对财务口径",
+        "config": {"instruction": "核对财报期间、金额单位和现金流口径，区分原文与推断。只引用本轮实际提供的证据编号。"}
+      }
+    },
+    {
+      "id": "risk",
+      "position": {"x": 860, "y": 410},
+      "data": {
+        "type": "analysis",
+        "label": "复核公告风险",
+        "config": {"instruction": "核对公告、风险事件和适用时点，标记缺失或相互冲突的依据。只引用本轮实际提供的证据编号。"}
+      }
+    },
+    {
+      "id": "review",
+      "position": {"x": 1130, "y": 240},
+      "data": {"type": "merge", "label": "对照两个分析视角"}
+    },
+    {
+      "id": "report",
+      "position": {"x": 1400, "y": 240},
+      "data": {"type": "report", "label": "保存分析报告"}
+    }
+  ],
+  "edges": [
+    {"source": "start", "target": "check"},
+    {"source": "check", "target": "sources"},
+    {"source": "sources", "target": "financial"},
+    {"source": "sources", "target": "risk"},
+    {"source": "financial", "target": "review"},
+    {"source": "risk", "target": "review"},
+    {"source": "review", "target": "report"}
+  ]
+}

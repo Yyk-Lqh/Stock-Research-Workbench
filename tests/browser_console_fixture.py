@@ -1,4 +1,5 @@
-"""Disposable loopback console for gstack browser checks; never calls a real model.
+"""Disposable loopback console for gstack checks. Models are test doubles unless
+--knowledge-embeddings explicitly enables a locally installed vector model.
 
 Run: uv run python tests/browser_console_fixture.py --port 8768
 """
@@ -13,7 +14,7 @@ import tempfile
 import threading
 import time
 from datetime import timedelta
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import pairwise
 from pathlib import Path
 from typing import Annotated
@@ -31,6 +32,43 @@ from stock_predict_mailer.control.orchestrator import a2a_task
 from stock_predict_mailer.control.server import make_server
 from test_knowledge_sources import SyntheticSources
 from test_workflow_llm import Provider
+
+
+def knowledge_fault_provider(port):
+    """Exercise the real HTTP client against local, deterministic failure modes."""
+    fail_once = threading.Event()
+
+    class Embeddings(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass  # Do not log request bodies, headers or document text.
+
+        def do_POST(self):
+            if self.path != "/v1/embeddings":
+                self.send_error(404)
+                return
+            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            model, texts = data["model"], data["input"]
+            retry = any("TriggerRetry" in t for t in texts)
+            if model == "qa-offline" or (retry and not fail_once.is_set()):
+                if retry:
+                    fail_once.set()
+                self.send_error(503)
+                return
+            if model == "qa-slow":
+                time.sleep(.85)
+            rows = [{"index": i, "embedding": [3, 4, 0]} for i in range(len(texts))]
+            if model == "qa-incomplete" and any("TriggerIncomplete" in t for t in texts):
+                rows.pop()
+            content = json.dumps({"data": rows[::-1]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+    provider = ThreadingHTTPServer(("127.0.0.1", port), Embeddings)
+    threading.Thread(target=provider.serve_forever, daemon=True).start()
+    return provider
 
 
 def seed_forecasts(server, *, personal=False):
@@ -501,6 +539,8 @@ def main():
     parser.add_argument("--knowledge-source-fixtures", action="store_true")
     parser.add_argument("--knowledge-legacy-review", action="store_true")
     parser.add_argument("--knowledge-embeddings", action="store_true", help="Require vectors and use the local Ollama model.")
+    parser.add_argument("--knowledge-worker-paused", action="store_true", help="Leave newly queued documents pending.")
+    parser.add_argument("--knowledge-fault-port", type=int, help="Run synthetic Embedding error fixtures on loopback.")
     parser.add_argument("--workflow-knowledge-fixtures", action="store_true")
     parser.add_argument("--llm-schema-port", type=int, help="Serve a deterministic OpenAI-compatible schema draft on loopback.")
     parser.add_argument("--node-chain-port", type=int, help="空画布首链的回环模型端口")
@@ -540,6 +580,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="console-browser-") as folder:
         server = make_server(Path(folder), args.port, Fernet.generate_key(), MarketFeed(fetchers=()),
                              require_embeddings=args.knowledge_embeddings)
+        # Join accepted requests before removing their SQLite workspace. A browser
+        # may also preconnect without sending any bytes, so bound idle reads.
+        server.daemon_threads = False
+        server.RequestHandlerClass.timeout = 5
         if args.workflow_model_controls:
             seed_model_controls(server)
         market_patches = market_context_fixture(server) if args.market_context_fixture or args.review_fixtures else ()
@@ -606,6 +650,7 @@ def main():
             seed_long_workflow_trace(server.store)
         if args.knowledge_source_fixtures:
             server.knowledge_sources.adapter = SyntheticSources().adapter
+        fault_provider = knowledge_fault_provider(args.knowledge_fault_port) if args.knowledge_fault_port else None
         if args.knowledge_legacy_review:
             from test_cleaning_agent import RELATION, FakeCleaner, candidate, legacy_checkpoint
 
@@ -644,8 +689,24 @@ def main():
             server.engine.models.generate = delayed
 
         def worker():
+            if args.knowledge_worker_paused:
+                return
+            kb = server.engine.knowledge
+            started, processed = utcnow().isoformat(), 0
+
+            def beat(current=None):
+                kb.heartbeat("fixture", os.getpid(), state="busy" if current else "idle",
+                             current=current, processed=processed, started=started)
+
+            beat()
+            last = time.monotonic()
             while not stopped.wait(.1):
-                server.engine.knowledge.process_one()
+                item = kb.process_one(on_start=beat)
+                if item is not None:
+                    processed += 1
+                if item is not None or time.monotonic() - last >= 10:
+                    beat()
+                    last = time.monotonic()
 
         thread = threading.Thread(target=worker, daemon=True)
         thread.start()
@@ -764,6 +825,9 @@ def main():
                 if args.model_service_evidence:
                     args.model_service_evidence.write_text(json.dumps(
                         {"trained": trained, "model_requests": model_provider.requests}, ensure_ascii=False, indent=2), encoding="utf-8")
+            if fault_provider:
+                fault_provider.shutdown()
+                fault_provider.server_close()
             if stock_provider:
                 stock_provider.shutdown()
                 stock_provider.server_close()

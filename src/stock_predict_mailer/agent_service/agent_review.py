@@ -89,7 +89,9 @@ def validate(analysis):
     reference = "prediction:" + prediction["prediction_id"]
     by_id = {f["id"]: f for f in analysis["facts"]}
     facts = set(by_id)
-    material = set(analysis.get("knowledge_evidence", {}).get("used_ids", []))
+    knowledge = analysis.get("knowledge_evidence", {})
+    grants = knowledge.get("role_libraries", {})
+    material = set(knowledge.get("used_ids", []))
     material.update(t["id"] for t in analysis.get("expert_tools", []) if t["status"] == "returned")
     if reference in facts | material or facts & material:
         fail("多角色证据编号存在歧义")
@@ -141,13 +143,16 @@ def validate(analysis):
         allowed_ids = {reference} | scoped
         if step in ("main", "merge"):
             allowed_ids.update(material)
+        elif step in grants:
+            allowed_ids.update(hit["citation_id"] for hit in knowledge["results"]
+                               if hit.get("library_id", "default") in grants[step] and hit["citation_id"] in material)
         if (not _subset(row["evidence_ids"], allowed_ids)
                 or ("NO_CONTEXT" in row["uncertainty"] and scoped)
                 or ("NO_CONFIDENCE" in row["uncertainty"] and prediction["confidence"] is not None)):
             fail("角色引用超出本步骤的证据范围")
         if any(UNCERTAINTY[code] not in analysis["limitations"] for code in row["uncertainty"]):
             fail("报告遗漏了角色的不确定性")
-    if not receipts.keys() <= seen or review["checks"] != _checks(prediction, entries):
+    if not receipts.keys() <= seen or not grants.keys() <= seen or review["checks"] != _checks(prediction, entries):
         fail("报告中的交叉复核结果不一致")
     accepted = {c["code"] for c in review["checks"] if c["status"] == "included"}
     recommendations = [RECOMMENDATIONS[k] for k in sorted(accepted & RECOMMENDATIONS.keys())]

@@ -1713,7 +1713,7 @@ window.WorkflowNodeUI = (() => {
     const row=text(host,'div','','workflow-knowledge-library');
     text(row,'span','▤','workflow-knowledge-library-icon').setAttribute('aria-hidden','true');
     text(row,'span',profile?.name || (id==='default'?'默认知识库':id),'workflow-knowledge-library-name');
-    if(mode && profile)text(row,'small',profile.retrieval==='lexical'?'经济 · 倒排索引':'自动检索');
+    if(mode && profile)text(row,'small',window.WorkflowKnowledge.labels[profile.retrieval] || '沿用库设置');
     return row;
   }
   function knowledgeCard(host,kind,cfg,scope) {
@@ -1776,7 +1776,7 @@ window.WorkflowNodeUI = (() => {
     text(text(header,'h4','知识库'),'span',' *','workflow-required');
     const recallButton=knowledgeButton(header,'☷ 召回设置');
     const add=knowledgeButton(header,'＋',choose);add.ariaLabel='添加知识库';add.dataset.configKey='libraries';
-    const scopeField=control(library,'资料范围','select',context().knowledgeScope,{local:'本机资料',private:'私有资料'});
+    const scopeField=control(library,'资料范围','select',context().knowledgeScope,{local:'本机资料',private:'旧版私有资料'});
     text(library,'small','画布按此范围选库。对话运行时使用“本轮资料库”，自动入口使用各自保存的范围。','hint');
     scopeField.oninput=event=>event.stopPropagation();
     scopeField.onchange=()=>{
@@ -1816,8 +1816,10 @@ window.WorkflowNodeUI = (() => {
       text(heading,'h3','选择引用知识库');
       const close=knowledgeButton(heading,'×',()=>dialog.close());close.ariaLabel='关闭知识库选择';
       dialog.setAttribute('aria-label','选择引用知识库');
+      const query=control(dialog,'搜索知识库','input','');
+      query.type='search';query.autofocus=true;query.className='workflow-library-search';
+      const note=text(dialog,'small','正在读取当前资料范围…','hint');note.role='status';
       const list=text(dialog,'div','','workflow-knowledge-rows');
-      text(list,'p','正在加载知识库…','hint');
       const footer=text(dialog,'footer','');
       knowledgeButton(footer,'取消',()=>dialog.close());
       const apply=knowledgeButton(footer,'添加',()=>{
@@ -1831,7 +1833,24 @@ window.WorkflowNodeUI = (() => {
         const latest=await loadKnowledgeProfiles(scope,true);
         if(!dialog.open || !current()){dialog.close();return;}
         profiles=latest;
-        list.replaceChildren();apply.disabled=false;
+        const entries=[],missing=[...selected].filter(id=>!latest.has(id));
+        for(const id of missing)selected.delete(id);
+        const sync=()=>{
+          const keyword=query.value.trim().toLowerCase();
+          let found=0;
+          for(const {id,name,toggle,row} of entries){
+            const active=selected.has(id);
+            toggle.setAttribute('aria-pressed',String(active));
+            toggle.disabled=!active && selected.size>=10;
+            row.classList.toggle('chosen',active);
+            row.hidden=!name.toLowerCase().includes(keyword);
+            if(!row.hidden)found++;
+          }
+          note.textContent='已选 '+selected.size+' / 10 个库 · '+(found?'可见 '+found+' 个':
+            keyword?'没有匹配项':'当前范围没有可选知识库')+(selected.size>=10?'，请先取消一项再添加':'')+
+            (missing.length?'。确认添加时会移除当前范围不可用的 '+missing.length+' 个库。':'');
+          apply.disabled=!selected.size;
+        };
         for(const [id,profile] of profiles){
           const row=knowledgeBadge(list,id,profile,true);
           const toggle=knowledgeButton(row,'',()=>{
@@ -1840,10 +1859,10 @@ window.WorkflowNodeUI = (() => {
             sync();
           });
           toggle.ariaLabel=profile.name;toggle.className='workflow-knowledge-library-choice';
-          const sync=()=>{toggle.setAttribute('aria-pressed',String(selected.has(id)));row.classList.toggle('chosen',selected.has(id));};
-          sync();
+          entries.push({id,name:profile.name,toggle,row});
         }
-      }catch(error){if(current() && dialog.open)list.textContent=error.message;else dialog.close();}
+        query.oninput=sync;sync();
+      }catch(error){if(current() && dialog.open)note.textContent=error.message;else dialog.close();}
     }
     drawLibraries();
     function loadProfiles() {
@@ -1856,76 +1875,18 @@ window.WorkflowNodeUI = (() => {
     }
     loadProfiles();
 
-    const recall=knowledgePopup(library,recallButton);
-    recall.classList.add('knowledge-recall');text(recall,'strong','召回设置');
-    const retrieval=control(recall,'检索方式','select',cfg.retrieval || 'inherit',
-      {inherit:'沿用各库设置',auto:'自动检索',lexical:'词法检索'});
-    const preset=control(recall,'检索场景','select',cfg.preset || 'stock',{general:'通用资料',stock:'股票研究'});
-    preset.dataset.configKey='preset';
-    const limit=control(recall,'Top K','input',cfg.limit);
-    limit.type='number';limit.min=1;limit.max=8;limit.required=true;limit.dataset.configKey='limit';
-    const threshold=checkbox(recall,'启用 Score 阈值',config.score_threshold!==undefined);
-    const score=control(recall,'Score 阈值（0–1）','input',cfg.score_threshold ?? '0');
-    score.type='number';score.min=0;score.max=1;score.step='0.01';score.required=true;score.dataset.configKey='score_threshold';
-    const end=control(recall,'截止日期（默认运行日）','input',cfg.as_of);
-    end.type='date';end.dataset.configKey='as_of';
-    const syncScore=()=>{score.disabled=!threshold.checked;score.closest('label').hidden=score.disabled;};
-    threshold.addEventListener('input',syncScore);syncScore();
-    text(recall,'p','只检索文本。按各库排名合并，再取前 K 段。阈值使用归一化的本地召回分。无命中返回空列表，任一库无权访问则停止。','hint');
-    knowledgeButton(recall,'完成',()=>{recall.hidePopover();recallButton.focus();});
-
-    const metadata=text(host,'section','','workflow-knowledge-section');
-    const metaHead=text(metadata,'header','','workflow-knowledge-heading');
-    text(metaHead,'h4','元数据过滤 ⓘ').title='缩小参与检索的文档范围';
-    const modes={disabled:['禁用','禁用元数据过滤'],automatic:['自动','从查询提取唯一的带市场后缀的股票代码'],
-      manual:['手动','手动设置日期、股票代码或实体条件']};
-    let mode=cfg.metadata_mode || (['start_date','stock_code','entity'].some(key=>cfg[key])?'manual':'disabled');
-    const modeButton=knowledgeButton(metaHead,modes[mode]?.[0] || '禁用');
-    modeButton.ariaLabel='元数据过滤';modeButton.dataset.configKey='metadata_mode';
-    const modeMenu=knowledgePopup(metadata,modeButton);
-    const manual=text(metadata,'div','','workflow-knowledge-filters');
-    const filters={};
-    for(const [key,label,type,max] of [['start_date','起始日期','date'],
-      ['stock_code','股票代码','text',80],['entity','实体','text',200]]){
-      const field=control(manual,label,'input',cfg[key]);field.type=type;field.dataset.configKey=key;
-      if(max)field.maxLength=max;filters[key]=field;
-    }
-    const syncMode=()=>{
-      const stock=preset.value==='stock';
-      if(!stock && mode==='automatic')mode='disabled';
-      const stockCode=filters.stock_code;
-      stockCode.disabled=!stock;stockCode.closest('label').hidden=!stock;
-      automatic.disabled=!stock;
-      modeButton.textContent=modes[mode][0]+'⌄';manual.hidden=mode!=='manual';
-    };
-    if(!Object.hasOwn(modes,mode))mode='disabled';
-    let automatic;
-    for(const [id,[label,hint]] of Object.entries(modes)){
-      const option=knowledgeButton(modeMenu,label,()=>{
-        mode=id;syncMode();modeMenu.hidePopover();modeButton.focus();changed();
-      });
-      if(id==='automatic')automatic=option;
-      text(option,'small',hint,'hint');
-    }
-    preset.addEventListener('input',syncMode);
-    syncMode();
+    const options=window.WorkflowKnowledge.settings({host,library,anchor:recallButton,cfg,
+      profiles:()=>libraries.map(id=>profiles?.get(id)),text,control,checkbox,popup:knowledgePopup,button:knowledgeButton,changed});
     function invalid(field,message){throw Object.assign(Error(message),{field});}
     return draft=>{
       if(!draft){
-        if(!libraries.length || profiles && libraries.some(id=>!profiles.has(id)))invalid(add,'请选择当前资料范围内的知识库。');
+        if(!libraries.length || libraries.length>10 || new Set(libraries).size!==libraries.length ||
+           profiles && libraries.some(id=>!profiles.has(id)))invalid(add,'请选择 1 至 10 个当前资料范围内的不同知识库。');
         if(!source && !wired || source && !upstream.some(item=>item.ref===source))invalid(pick,'请选择可访问的上游文本变量。');
-        if(!limit.checkValidity())invalid(recallButton,'Top K 须为 1 至 8 的整数。');
-        if(threshold.checked && !score.checkValidity())invalid(recallButton,'Score 阈值须为 0 至 1。');
       }
       const selected=Object.hasOwn(config,'libraries') || changedLibraries || kind===multiKnowledge?{libraries}:
         config.library?{library:config.library}:{};
-      return {...selected,source,...(wired && source?{source_mode:'variable'}:{}),
-        limit:draft?limit.value:Number(limit.value),...(retrieval.value!=='inherit' || config.retrieval?{retrieval:retrieval.value}:{}),
-        ...(preset.value!=='stock' || config.preset?{preset:preset.value}:{}),
-        ...(threshold.checked?{score_threshold:draft?score.value:Number(score.value)}:{}),metadata_mode:mode,
-        ...(end.value?{as_of:end.value}:{}),
-        ...(mode==='manual' || draft?Object.fromEntries(Object.entries(filters).filter(([,field])=>!field.disabled && field.value.trim())
-          .map(([key,field])=>[key,field.value.trim()])):{})};
+      return {...selected,source,...(wired && source?{source_mode:'variable'}:{}),...options(draft)};
     };
   }
 

@@ -147,6 +147,7 @@ const AnalysisMode = (() => {
   function write(name, value, scope = mode) {
     const item = key(name, scope);
     if (!item) return;
+    if (name==='model' && item===key(name, mode) && value!==read(name)) window.KnowledgeUI?.revokeRound();
     try {
       if (value == null) localStorage.removeItem(item);
       else localStorage.setItem(item, JSON.stringify(value));
@@ -359,7 +360,7 @@ async function consoleResponse(path, {method = 'GET', body, signal} = {}, contex
     response = await fetch('/api/' + path, options);
   } catch (error) {
     if (signal?.aborted || error.name !== 'TypeError') throw error;
-    throw new Error('无法连接控制台。请确认服务正在运行后重试。');
+    throw new Error('无法连接控制台。请确认服务正在运行。若服务已重启，请先保留未提交的内容，刷新整个控制台页面后核对任务状态。');
   }
   if (!response.ok) {
     const data = await consoleJSON(response, signal);
@@ -1138,7 +1139,6 @@ function resetTiming() {
 }
 function sample() {
   const generated = new Date();
-  generated.setMinutes(0, 0, 0);
   const at = offset => {
     let time = generated.getTime();
     let remaining = Math.abs(offset);
@@ -1391,7 +1391,7 @@ function draftSnapshot() {
     facts: structuredClone(facts),
     numeric: numericPrediction,
     controls_dirty: taskControlsDirty,
-    knowledge: window.KnowledgeUI && {...window.KnowledgeUI.selection(), scope: window.KnowledgeUI.taskScope()},
+    knowledge: window.KnowledgeUI && {...window.KnowledgeUI.selection(true), scope: window.KnowledgeUI.taskScope()},
     saved_at: new Date().toISOString()
   };
 }
@@ -1712,7 +1712,8 @@ function renderReport(task) {
     const note = document.createElement('div');
     note.className = 'note warn';
     text(note, 'h4', '这份分析是降级结果');
-    text(note, 'p', '部分角色没有正常完成，结论由主 Agent 在可用信息内补写。请对照下方执行过程确认缺了哪一步。');
+    note.dataset.degraded = '';
+    text(note, 'p', window.RoleTools?.degradation?.(analysis) || '请核对本轮的限制、资料来源与执行记录。');
     host.append(note);
   }
   if (result.conflicts?.length) {
@@ -1725,7 +1726,7 @@ function renderReport(task) {
 
   if (Array.isArray(analysis.agent_review?.entries) && Array.isArray(analysis.agent_review?.checks)) {
     const review = block('角色结论核对', '引用按角色返回记录。共享引用只表示多个步骤用了同一份材料，不能当作独立验证。', 'agent-review');
-    window.RoleTools?.review(review,analysis);
+    window.RoleTools?.review(review,analysis,task);
   }
   const coop = block('协作与用量', null, 'usage');
   const kv2 = document.createElement('dl');
@@ -2015,7 +2016,10 @@ $('task-form').onsubmit = async event => {
       if ($('remember-text').value.trim()) remember.push({kind: 'user_statement', tags: ['用户明确要求'], content: $('remember-text').value});
       if (remember.length) request.remember = remember;
     }
-    if (window.KnowledgeUI) Object.assign(request, window.KnowledgeUI.selection());
+    if (window.KnowledgeUI) {
+      for (const key of ['knowledge_library','knowledge_libraries','knowledge_options','role_knowledge','knowledge_model_targets']) delete request[key];
+      Object.assign(request, window.KnowledgeUI.selection());
+    }
     ComposerControls.applyExpert(request);
     const chosenModel = AnalysisMode.read('model');
     if (chosenModel) request.model_id = chosenModel;
@@ -2074,6 +2078,7 @@ $('task-form').onsubmit = async event => {
     const unchanged = Boolean(live && Object.keys(snapshot).every(key =>
       key === 'saved_at' || JSON.stringify(live[key]) === JSON.stringify(snapshot[key])));
     if (current && notify && live?.recipient === snapshot.recipient) $('task-notify').checked = false;
+    if (current) window.KnowledgeUI?.revokeRound();
     if (!sameSelection() || !current) {
       if (unchanged) {
         const consumed = {...live, data:'{}', message:'', remember:'', remember_format:'', controls_dirty:false, knowledge:null};

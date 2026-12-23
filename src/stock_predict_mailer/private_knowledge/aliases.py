@@ -34,6 +34,8 @@ GROUPS = (
     # 报告期：标题写法、口语缩写与季度编号
     ("第三季度报告", "三季报", "三季度报告", "Q3", "3Q"),
     ("第一季度报告", "一季报", "一季度报告", "Q1", "1Q"),
+    ("第二季度", "二季度", "Q2", "2Q"),
+    ("第四季度", "四季度", "Q4", "4Q"),
     ("半年度报告", "半年报", "中报", "H1"),
     ("年度报告", "年报"),
     ("季度报告", "季报"),
@@ -42,13 +44,20 @@ GROUPS = (
     # 财务指标：报表行名与口语缩写
     ("营业收入", "营收"),
     ("净利润", "净利"),
-    ("归属于母公司股东的净利润", "归母净利", "归母净利润"),
+    ("归属于母公司股东的净利润", "归母净利", "归母净利润", "归属于上市公司股东的净利润", "归属于母公司所有者的净利润"),
     ("扣除非经常性损益", "扣非"),
     ("基本每股收益", "每股收益", "EPS"),
     ("净资产收益率", "ROE", "加权平均净资产收益率"),
     ("不良贷款率", "不良率"),
     ("拨备覆盖率", "拨备"),
     ("资产总额", "总资产"),
+    ("经营活动产生的现金流量净额", "经营现金流净额", "经营性现金流净额", "经营活动现金流量净额", "经营活动现金流净额"),
+    ("投资活动产生的现金流量净额", "投资活动现金流量净额"),
+    ("筹资活动产生的现金流量净额", "筹资活动现金流量净额"),
+    ("资产负债率", "负债资产比率"),
+    ("毛利率", "gross margin"),
+    ("研发费用", "R&D expenses"),
+    ("现金红利", "现金分红", "现金股利", "派息"),
     # 宏观：指标缩写与统计口径全称
     ("居民消费价格指数", "CPI"),
     ("工业生产者出厂价格指数", "PPI"),
@@ -74,6 +83,19 @@ ALIASES = {member: tuple(other for other in group if other != member)
 ORDER = sorted(ALIASES, key=len, reverse=True)
 
 
+def phrase_pattern(phrase):
+    """Do not read e.g. EPS in 'steps'. Fiscal quarters may follow a year."""
+    if not phrase.isascii():
+        return re.compile(re.escape(phrase))
+    prefix = r"(?<![a-z0-9_])"
+    if re.fullmatch(r"[QH][1-4]", phrase):
+        prefix = r"(?:(?<![a-z0-9_])|(?<=(?<![a-z0-9_])\d{4}))"
+    return re.compile(prefix + re.escape(phrase) + r"(?![a-z0-9_])", re.IGNORECASE)
+
+
+PATTERNS = {alias: phrase_pattern(alias) for alias in ORDER}
+
+
 def expand(query):
     """Return ``(expanded query, applied pairs)``; the query itself when nothing fires.
 
@@ -84,7 +106,7 @@ def expand(query):
     """
     lowered, taken, seen, additions, applied = query.casefold(), [False] * len(query), set(), [], []
     for alias in ORDER:
-        for found in re.finditer(re.escape(alias), query, re.IGNORECASE):
+        for found in PATTERNS[alias].finditer(query):
             start, end = found.start(), found.end()
             if any(taken[position] for position in range(start, end)):
                 continue

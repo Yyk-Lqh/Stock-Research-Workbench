@@ -158,7 +158,7 @@
 3. **集成触发 `input.config.integration`（通用）**。GitHub 支持仓库握手确认、分支推送过滤、Release 发布及预发布选择。验证原生签名、仓库标识、投递去重与首次接收的版本。历史包含仓库、事件、投递 ID、分支或标签。其他供应商需要独立接收器和订阅实现。证据为 `test_workflow_github.py` 和 `browser_workflow_github.js` 的 Push、Release 两种用例。[集成触发器](https://docs.dify.ai/zh/cloud/use-dify/nodes/trigger/plugin-trigger)
 4. **Webhook `input.config.webhook`（通用）**。默认使用私有资料范围。用配置中的回调地址、HMAC 签名和请求约定接收 JSON，验证载荷大小、幂等键和启用版本。轮换密钥保留去重记录。测试入口和真实投递各自记录来源。证据为 `test_workflow_webhook.py` 和 `browser_workflow_webhook.js`。[Webhook 触发器](https://docs.dify.ai/zh/cloud/use-dify/nodes/trigger/webhook-trigger)
 5. **大语言模型 `llm`（通用）**。支持继承、节点指定和共享模型档案，有序消息、知识引用、按能力启用的视觉与流式响应，以及本地校验的结构化输出。可单节点调试，也可从保存版本运行并重开执行记录。详见下文“配置 LLM 节点”。[大语言模型](https://docs.dify.ai/zh/cloud/use-dify/nodes/llm)
-6. **多库知识检索 `knowledge-retrieval-v2`**。在通用变量流程中同时检索多个工作区知识库，合并文本命中并保留各自的可追溯引用。图片检索、Dify Agent 知识库接入和外部重排属于后续集成范围。[Dify Agent 知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval-v2)
+6. **多库知识检索 `knowledge-retrieval-v2`**。从同一访问范围选择 1 到 10 个库，按各库名次交错取回已去重的文本片段。支持精确截止时刻、报告期与来源版本筛选、候选数量、融合分与向量阈值以及本地规则重排。图片检索和外部重排服务未接入此节点。[配置示例和权限说明](knowledge-modes.md) · [Dify Agent 知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval-v2)
 7. **经典知识检索 `knowledge`（通用）**。面板选择文本变量和当前资料范围内的一到多个知识库。`result` 和 `hits` 输出相同的命中数组，包含引文和来源版本。可调召回条数、分数阈值和元数据过滤。[经典知识检索](https://docs.dify.ai/zh/cloud/use-dify/nodes/knowledge-retrieval)
 8. **直接回复 `answer`（通用手动）**。新增空回复模板，支持连线可达的上游值，产生 `value` 和独立文本回复事件。可串联或分支，历史只呈现运行过的回复，并支持继续流向输出。自动触发使用 `output`。图像、文件及模型流式片段需要专用交付支持。证据为 `test_manual_reply_order_and_final_output_follow_actual_branches` 和 `browser_workflow_llm.js`。[直接回复](https://docs.dify.ai/zh/cloud/use-dify/nodes/answer)
 9. **输出 `output`（通用）**。在两列编辑器中将输出名称映射到上游变量，支持拖动排序。服务端校验名称、类型和可达路径，各节点的实际结果按执行顺序保存。[输出](https://docs.dify.ai/zh/cloud/use-dify/nodes/output)
@@ -183,7 +183,7 @@
 - **资料输入 `input`** 从任务或会话沿用标的、预测时间、有效期、周期、事实、目标和约束。保留系统模板的 `prediction` ID。证据为 `test_system_default_uses_real_anchor_and_skips_optional_steps`、`test_pinned_versions_inputs_owner_scope_and_idempotence`。
 - **资料校验 `validation`** 执行预测、可用时间、来源、序列和事实约束，从请求产生已验证的上下文。证据为 `test_rejects_invalid_graph_and_reports_preflight` 及预测任务契约测试 `test_forecast_tasks.py`。
 - **预测归档 `forecast`** 有评价定义时固定预测、参考数据和评价口径。缺评价定义及单节点调试跳过归档。完整运行保留归档证据及版本身份。证据为 `test_forecast_tasks.py` 和 `test_forecast_console.py`。
-- **预测知识检索 `knowledge`** 使用预测日期和当前资料范围。需本轮授权才将经过校验的原引用和版本交给预测模型。证据为 `test_knowledge_reference_requires_explicit_allowlist` 和 `test_system_default_uses_real_anchor_and_skips_optional_steps`。
+- **预测知识检索 `knowledge`** 受到预测生成时刻和当前资料范围限制。使用登记的训练评分时，还要遵守行情快照的截止时刻。任务可用 `knowledge_options.cutoff_at` 进一步缩短窗口。需本轮授权才将经过校验的摘录和版本交给分析模型。可核对 `test_knowledge_reference_requires_explicit_allowlist` 和 `test_verified_training_snapshot_caps_prediction_and_downstream_retrieval`。
 - **MCP 上下文 `retrieval`** 默认继承主角色工具，可指定已授权只读工具，预算和调用结果写入事件。证据为 `test_debug_mcp_mail_and_cancel_are_visible_in_task_history`、`test_mcp_picker_exposes_only_main_role_enabled_read_tools`。
 - **主分析 `analysis`** 使用预测、事实、来源和协作任务契约。画布显示 Agent 卡片，可打开策略、模型、授权工具和指令配置。自定义预测流程的本地模型可以运行 FunctionCalling 或 ReAct，结果校验后交给报告。运行详情记录实际模型、工具、用量和降级。证据为 `test_analysis_agent_instruction_and_read_tool_authorization`、`test_prediction_native_strategy_runs_report_and_keeps_verified_evidence` 和 `test_prediction_react_invalid_evidence_degrades_without_accepting_it`。
 - **结果汇总 `merge`** 合并相同预测上下文的分析，按已验证的结论和证据汇总。多路分析由同一上下文进入，冲突在汇总保留。证据为 `test_conditional_branch_changes_execution_and_version` 和 `test_subagent_count_and_depth`。
@@ -319,6 +319,21 @@ uv run python tests/browser_console_fixture.py --port 8768
 在流程对话的「运行历史」中打开一条运行的菜单，可查看运行详情、画布快照或可用报告，也可复制任务 ID。已结束的运行可在菜单中确认删除记录。对话从服务端恢复仍在执行的会话运行。也可从历史或任务记录打开活动运行并继续人工确认。
 
 流程对话与画布运行详情里的「查看任务详情」直接定位同一任务。任务详情可用「打开画布快照」回看提交时的节点图，原编辑草稿可在「编辑」中继续使用。知识检索节点的「查看来源定位」可进一步打开知识库中的对应文档版本。
+
+### 核对知识检索与模型引用
+
+导入[知识库问答示例](../examples/workflows/knowledge-rag.json)后，先在检索节点选择可访问的库和查询变量。示例用条件分支判断 `search.result` 是否非空。命中时 LLM 通过独立知识上下文读取片段，模板节点把复核后仍有效的编号附到回答，输出节点同时保留 `answer` 和 `sources`。空列表走默认出口，直接输出“知识库证据不足。”和空来源列表，跳过生成。使用向量检索时，查询本身仍会请求向量服务。
+
+[财报与公告分工复核示例](../examples/workflows/knowledge-prediction-review.json)使用预测流程，共用一次检索，由两个分析节点复核财务口径与风险事件。预测流程默认支持检索问题和本轮模型授权。自定义预测流程可在保存定义时额外声明 `knowledge_library`、`knowledge_libraries` 和 `knowledge_options`。[设置本轮资料范围和模型授权](knowledge-modes.md#财报与公告分工复核)含参数和运行方法。
+
+| 核对环节 | 查看位置 |
+| --- | --- |
+| 检索是否按配置执行 | `knowledge_search` 包含各库的检索方式、候选数、耗时、告警和筛选条件 |
+| 哪些资料实际进入模型 | `model_context` 记录当前可用的引用和被剔除的条数。来源版本、原文和归属会在模型发送前重新检查 |
+| 为什么下架后任务停止 | 可独立删除的命中会从列表移除。模板、计算或文件提取已混合旧资料时，系统无法安全拆分，须重新运行 |
+| 如何同时使用工具和知识 | 只读工具的参数来自独立输入。动态工具决策看不到资料正文，最终研读时关闭工具调用。资料不能提供 HTTP 请求参数、决定收件人或写入跨轮变量 |
+
+包含私有资料的模型输出需要先通过来源检查，未核验的流式草稿不会作为运行事件展示。具体筛选字段、时区边界、旧版节点兼容和验证命令见[知识库与多模式联动](knowledge-modes.md)。
 
 行情停用、来源无数据或标的不明确时，Agent 会说明限制。要执行实际的问答和插件决策，需要配置可用的对话模型。模板使用历史价格进行条件分析，图表展示实际取得的历史价格。
 
@@ -537,9 +552,9 @@ HTTP 202 返回任务 ID。相同事件 ID 与相同请求体返回原任务 ID�
 
 #### 知识库问答验收流程
 
-在当前范围的默认库导入[合成资料](../examples/workflows/knowledge-rag-sample.txt)，确认发布。进入「专业模式 → 流程画布 → 新建流程」，导入[知识库问答样例](../examples/workflows/knowledge-rag.json)。按需替换节点中的默认库或添加其他库。验收时把工作区默认模型设为 Mock，也可在 LLM 节点指定 Mock。
+在当前范围的默认库导入[合成资料](../examples/workflows/knowledge-rag-sample.txt)，确认发布。进入「专业模式 → 流程画布 → 新建流程」，导入[知识库问答样例](../examples/workflows/knowledge-rag.json)。按需替换节点中的默认库或添加其他库。在 LLM 节点选 Mock 可验证数据传递。核对接收方和资料权限后，也可选已通过聊天测试的本机模型验证回答。
 
-流程从「开始」接收问题，经「多库知识检索」把命中送入 LLM 的「知识上下文」，最后输出回答与检索来源。保存后运行 `光锥仓位复核`。在知识检索节点查看命中，点击「查看来源定位」核对版本。再运行 `ZephyrMuonTelescope` 核对空来源列表。Mock 用来验证数据传递，输出文字可通过真实回答模型单独评估。
+保存后运行 `光锥仓位复核`。在「多库知识检索」节点查看命中，点击「查看来源定位」核对版本。专业对话会把回答和来源列在前面。点「查看来源定位」可读原文。展开「查看完整输出 JSON」，对照模型输入、回答末尾的「可核对来源」和 `sources` 里的编号。只有输出的来源与一份完整的入模记录对应时才会生成来源入口，旧流程和自定义输出仍可核对原始 JSON。编号由模板按入模资料生成，每条结论是否有依据仍需核对。原文规定两人复核、审核记录留存七天。再运行 `ZephyrMuonTelescope`。只发布该样本的库应走默认分支，来源为空，无生成模型调用。
 
 ## 配置条件分支
 

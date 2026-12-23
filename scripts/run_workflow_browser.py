@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -48,6 +48,28 @@ CHAT_DELAY = ("--mock-delay", "4")
 SEED_KNOWLEDGE = ("--workflow-knowledge-fixtures",)
 STOCK = ("--stock-fixture",)
 GROUPS = {
+    "knowledge": (
+        Scenario("kb-general-rag", "browser_knowledge_general_rag.js", 8976, "knowledgeGeneralQA",
+                 query="#knowledge", signal="state"),
+        Scenario("kb-import-status", "browser_knowledge_import_status.js", 8976, "knowledgeImportStatusQA",
+                 query="#knowledge", signal="state"),
+        Scenario("kb-recall-status", "browser_knowledge_recall_status.js", 8976, "knowledgeRecallStatusQA",
+                 query="#knowledge", signal="state", options=("--knowledge-legacy-review",)),
+        Scenario("kb-segments", "browser_knowledge_segmentation.js", 19671, "knowledgeSuiteQA", query="#knowledge"),
+        Scenario("kb-companies", "browser_knowledge_company_labels.js", 19672, "knowledgeSuiteQA", query="#knowledge"),
+        Scenario("kb-wizard", "browser_knowledge_import_flow.js", 19673, "knowledgeSuiteQA", query="#knowledge"),
+        Scenario("kb-wizard-paused", "browser_knowledge_import_flow.js", 19679, "knowledgeSuiteQA",
+                 query="#knowledge", options=("--knowledge-worker-paused",)),
+        Scenario("kb-sources", "browser_knowledge_import.js", 19674, "knowledgeSuiteQA", query="#knowledge",
+                 options=("--knowledge-source-fixtures",)),
+        Scenario("kb-late-receipt", "browser_knowledge_import.js", 19675, "knowledgeSuiteQA", query="#knowledge"),
+        Scenario("kb-workbench", "browser_knowledge_workbench.js", 19676, "kbWorkbenchQA", query="#knowledge"),
+        Scenario("kb-settings", "browser_knowledge_settings.js", 19699, "kbSettingsQA", query="#knowledge"),
+        Scenario("kb-expert-comparison", "browser_knowledge_expert_comparison.js", 19696, "comparisonQA",
+                 query="#reports", options=("--expert-fixture",)),
+        Scenario("kb-recovery", "browser_knowledge_recovery.js", 19697, "kbRecoveryQA",
+                 query="#knowledge", options=("--knowledge-fault-port", "19698")),
+    ),
     "main": (
         Scenario("canvas-actions", "canvas_actions", 18806, "canvasQA", signal="stage"),
         Scenario("canvas-polling", "canvas_polling", 18802, "workflowCanvasPollingQA", options=("--workflow-trace-fixtures",)),
@@ -466,6 +488,11 @@ def verify_role_observations(task, calls):
         if data["prediction"]["generated_at"] != task["cutoff"]:
             continue
         role = "merge" if "peer_results" in data else row["role"]
+        if task.get("knowledge_scopes"):
+            material = data.get("source_material", {}).get("results", [])
+            if ([item["library_id"] for item in material] != task["knowledge_scopes"].get(role)
+                    or "FutureEvidenceExcluded" in str(call)):
+                raise RuntimeError(f"Unexpected knowledge exposure in the {role} request")
         if ("question" in data) != (expert and row["role"] == "main"):
             raise RuntimeError("Expert instructions reached the wrong role")
         if call.get("tools"):
@@ -601,6 +628,26 @@ def check_node_views(browser, folder: Path) -> dict:
     return {**summary, "checks": checked, "viewports": len(sizes), "stages": stages, "themes": 2}
 
 
+def knowledge_layout(browser, folder, stage):
+    """Exercise the same populated pane under both themes at each supported viewport."""
+    views = []
+    for size in ("1920x1080", "1440x900", "1366x768", "1280x720", "1024x768", "390x844"):
+        browser("viewport", size)
+        for theme in ("light", "dark"):
+            name = f"{stage}-{size}-{theme}"
+            metrics = read_object(browser("js", f"window.kbMeasure({json.dumps(theme)}).then(JSON.stringify)"))
+            browser("screenshot", "--viewport", str(folder / f"{name}.png"))
+            if metrics.get("size") != size or metrics.get("theme") != theme or not metrics.get("controls"):
+                raise RuntimeError(f"Invalid knowledge viewport {name}: {metrics}")
+            views.append({"name": name, **metrics})
+            save_json(folder / f"{stage}-layout.json", views)
+    browser("viewport", "1600x1000")
+    browser("js", "applyTheme('light',{animate:false})")
+    issues = [(view["name"], view["issues"]) for view in views if view["issues"]]
+    if issues:
+        raise RuntimeError(f"Knowledge layout failure: {issues[:3]}")
+
+
 def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env: dict) -> dict:
     def browser(*args):
         return browser_command(browse, env, *args)
@@ -618,8 +665,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
         from mcp_server.finance_context import demo_data
 
         dataset = demo_data()
-        # The console rounds the prediction cutoff down to the hour. Keep this
-        # fixture visible even in minutes 55–59, without changing live filtering.
+        # Use a quote already available at the sample prediction's exact time.
         dataset.quotes[0].observed_at -= timedelta(minutes=30)
         dataset.quotes[0].available_at -= timedelta(minutes=30)
         dataset.namespace = "source-template"
@@ -664,6 +710,11 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                              "node-routes", "node-editing", "node-views"):
             browser("eval", "tests/browser_workflow_geometry.js")
         browser("eval", "tests/" + script)
+        if scenario.qa == "knowledgeSuiteQA":
+            if scenario.name == "kb-sources":
+                browser("eval", "tests/browser_knowledge_cutover.js")
+            browser("eval", "tests/browser_knowledge_runner.js")
+            browser("js", f"window.runKnowledgeFixture({json.dumps(scenario.name)})")
 
     launch_checks()
     if scenario.name == "node-views":
@@ -692,7 +743,7 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
     review_layout = scenario.name in ("forecast-review", "research-journey", "knowledge-time", "joint-review", "workflow-replay")
     extended = review_layout or scenario.name in ("viewports", "prediction-analysis", "finance-context-mcp",
                                                  "review-load-100", "review-load-1000")
-    deadline = time.monotonic() + (480 if extended else 145)
+    deadline = time.monotonic() + (1800 if scenario.qa == "kbWorkbenchQA" else 480 if extended else 145)
     while time.monotonic() < deadline:
         result = read_object(browser("js", f"JSON.stringify(window.{scenario.qa} || {{}})"))
         stage = result.get(scenario.signal, "")
@@ -1233,6 +1284,17 @@ def run_checks(scenario: Scenario, origin: str, folder: Path, browse: Path, env:
                             raise RuntimeError(f"{size} MCP 保存失败提示或操作区不可见")
                         browser("screenshot", str(folder / f"{stage}-{size}.png"))
                     browser("viewport", "1600x1000")
+                elif scenario.qa == "kbWorkbenchQA" and stage.startswith("single-column-"):
+                    if stage == "single-column-start":
+                        browser("viewport", "390x844")
+                    elif stage == "single-column-tablet":
+                        browser("viewport", "1024x768")
+                    elif stage == "single-column-end":
+                        browser("viewport", "1600x1000")
+                    else:
+                        browser("screenshot", "--viewport", str(folder / f"{stage}.png"))
+                elif scenario.qa == "kbWorkbenchQA" and result.get("layout"):
+                    knowledge_layout(browser, folder, stage)
                 elif stage == "finance-source-narrow":
                     browser("viewport", "390x844")
                     fitted = browser("js", "document.querySelector('.tools-dialog-finance-source').getBoundingClientRect().width < innerWidth")
@@ -1496,11 +1558,20 @@ def main() -> int:
     parser.add_argument("--group", choices=GROUPS, help="Run a single group")
     parser.add_argument("--case", choices=names, action="append", help="Run selected scenarios (repeatable)")
     parser.add_argument("--list", action="store_true", help="List scenarios without starting gstack")
+    parser.add_argument("--knowledge-layout", action="store_true", help="Capture six viewport sizes in two themes in kb-workbench")
+    parser.add_argument("--knowledge-ollama", action="store_true",
+                        help="Use local Ollama embeddings for kb-workbench (synthetic documents only)")
     args = parser.parse_args()
     scenarios = [scenario for name, group in GROUPS.items() if not args.group or name == args.group for scenario in group
                  if not args.case or scenario.name in args.case]
     if not scenarios or args.case and set(args.case) - {scenario.name for scenario in scenarios}:
         parser.error("Selected cases must belong to the selected group")
+    if args.knowledge_layout or args.knowledge_ollama:
+        if "kb-workbench" not in {s.name for s in scenarios}:
+            parser.error("Select --case kb-workbench to run the knowledge acceptance options")
+        flags = json.dumps({"layout": args.knowledge_layout, "ollama": args.knowledge_ollama})
+        scenarios = [replace(s, options=("--knowledge-embeddings",) if args.knowledge_ollama else (),
+                             prepare=f"window.kbRunFlags={flags}") if s.name == "kb-workbench" else s for s in scenarios]
     if args.list:
         print("\n".join(scenario.name for scenario in scenarios))
         return 0

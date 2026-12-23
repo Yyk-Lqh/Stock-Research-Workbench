@@ -17,6 +17,11 @@ from ..contract import declare
 LEGEND = {"observed": ("历史观测", "#17634d"), "forecast": ("模型预测", "#2356a3"),
           "backtest": ("历史预测", "#a64b29")}
 EXPERT_FINDINGS = {"fact": "来源陈述", "inference": "研判", "scenario": "情景假设", "risk": "风险"}
+ROLE_NAMES = {"main": "主分析", "prediction": "预测复核", "risk": "风险复核", "advice": "建议复核", "merge": "汇总"}
+LOCATIONS = {"page": "页码", "slide": "幻灯片", "sheet": "工作表", "cells": "单元格", "table_block": "表格",
+             "row": "表格行", "line": "行号", "paragraph": "段落", "json_pointer": "JSON 指针"}
+REVISION_NAMES = {"edit": "人工编辑", "split": "拆分", "merge": "合并", "disable": "停用分段",
+                  "enable": "恢复分段", "reparse": "重新解析", "metadata": "修订标签"}
 
 
 def _expert_review_lines(review):
@@ -36,7 +41,7 @@ def _expert_review_lines(review):
 
 
 def _agent_review_lines(review):
-    roles = {"main": "主分析", "prediction": "预测复核", "risk": "风险复核", "advice": "建议复核", "merge": "汇总"}
+    roles = ROLE_NAMES
     reasons = {"direction_conflict": "排除，与上游方向冲突", "missing_prediction": "排除，未引用上游预测",
                "insufficient_evidence": "资料不足，列入限制", "prediction_match": "采纳，与原预测及其引用一致",
                "reviewed": "经复核采纳"}
@@ -50,6 +55,43 @@ def _agent_review_lines(review):
         result.append(f"{steps} · {item['code']} · {reasons[item['reason']]} · 回答引用 {sources}")
         if item["shared_evidence_ids"]:
             result.append("重复引用 " + "、".join(item["shared_evidence_ids"]))
+    return result
+
+
+def _knowledge_lines(evidence):
+    """Render provenance fields only. Never serialize an import payload or a source configuration."""
+    result = ["私有资料证据（来源声明，未独立核实）", "资料截止于 " + (evidence.get("cutoff_at") or evidence["as_of"])]
+    used = set(evidence.get("used_ids", ()))
+    for item in evidence["results"]:
+        cid, meta = item["citation_id"], item["metadata"]
+        source = meta.get("legacy", meta)
+        status = "已引用" if cid in used else "仅供核对" if "used_ids" in evidence else "未记录引用状态"
+        result.append(f"[{cid}] {item['filename']} · {status}")
+        library = item.get("library_id")
+        version = item.get("source_version") or item.get("document_id")
+        location = item.get("location", {})
+        parts = [f"知识库 {library}" if library else "", f"文档版本 {version}" if version else ""]
+        parts.extend(f"{label} {location[key]}" for key, label in LOCATIONS.items()
+                     if type(location.get(key)) in (str, int) and location[key] != "")
+        result.append(" · ".join(filter(None, parts)))
+        result.append("版本校验 " + item["source_hash"])
+        details = [("报告类型", meta.get("report_type")), ("报告期", meta.get("report_period")),
+                   ("文档日期", meta.get("document_date")), ("发布于", source.get("published_at")),
+                   ("可用时间", source.get("available_at") or meta.get("available_date")),
+                   ("抓取于", meta.get("fetched_at")), ("数据日期", meta.get("data_date")),
+                   ("有效期至", meta.get("valid_to")), ("变更", REVISION_NAMES.get(meta.get("revision_kind"))),
+                   ("修订于", meta.get("revised_at"))]
+        if dates := " · ".join(f"{label} {value}" for label, value in details if isinstance(value, str) and value):
+            result.append(dates)
+        row = meta.get("row_timing", {})
+        times = (("数据日期", ("date", "data_date", "日期", "数据日期")), ("披露日期", ("published_date",)),
+                 ("可用日期", ("available_date", "可用日期")), ("发布时间", ("published_at", "发布时间")),
+                 ("可用时间", ("available_at", "可用时间")))
+        if fields := [f"{label} {row[name]}" for label, keys in times for name in keys if isinstance(row.get(name), str)]:
+            result.append("表格行 · " + " · ".join(fields))
+        if item.get("heading"):
+            result.append(item["heading"])
+        result.extend((item["text"], " · ".join(item["warnings"]) or "来源内容需核实"))
     return result
 
 
@@ -98,7 +140,8 @@ def lines(analysis, timezone):
             if review and item["status"] == "returned" and item.get("id"):
                 citation = "已被专家研判引用" if item["id"] in cited else "专家研判未引用"
             origin = f"使用本轮日线 · {item['input_evidence_id']}" if item.get("input_evidence_id") else None
-            parts = [labels[item["status"]], item["source"], item.get("as_of"), item.get("code"), extra, citation, origin]
+            parts = [ROLE_NAMES.get(item.get("role")), labels[item["status"]], item["source"], item.get("as_of"),
+                     item.get("code"), extra, citation, origin]
             result.append(f"{item['name']} [{item['binding']}]：{' · '.join(filter(None, parts))}")
     if analysis.get("forecast_evidence"):
         evidence = analysis["forecast_evidence"]
@@ -130,11 +173,7 @@ def lines(analysis, timezone):
                        f"原始采集时间：{source['record']['collected_at']}"]
     evidence = analysis.get("knowledge_evidence")
     if evidence:
-        result += ["私有资料证据（来源声明，未独立核实）", "资料截止：" + (evidence.get("cutoff_at") or evidence["as_of"])]
-        for item in evidence["results"]:
-            result += [f"[{item['citation_id']}] {item['filename']}；位置：{item['location']}；"
-                       f"版本校验：{item['source_hash']}；日期：{item['metadata']}",
-                       item["text"], "；".join(item["warnings"]) or "来源内容需核实"]
+        result.extend(_knowledge_lines(evidence))
     if analysis.get("report_format") == "brief":
         headline = ["简版摘要", f"{p['subject']} · {p['horizon']['value']} {p['horizon']['unit']}",
                     *[item["text"] for item in analysis["inferences"]], "完整依据与风险见下方。"]

@@ -107,20 +107,31 @@ def historical(graph):
 
 
 def knowledge_window(request, *, historical=False):
+    from ..core import timestamp
+    from .knowledge_scope import window
+
     definition = request.get("evaluation_definition")
     issued = instant(request["prediction"]["generated_at"])
     if definition:
         issued = issued.astimezone(ZoneInfo(definition["timezone"]))
-    return {"as_of": issued.date().isoformat(), "cutoff_at": issued.isoformat(),
-            "prior_day_only": bool(definition or historical)}
+    if run := request.get("_prediction_run"):
+        # A historical score is generated now, but can use only the snapshot's authorized cutoff.
+        issued = min(issued, timestamp(run["cutoff"]))
+    options = request.get("knowledge_options", {})
+    result = window(options, issued, prior_day_only=bool(definition or historical or run), prediction=True)
+    if options.get("start_date", "") > result["as_of"]:
+        raise ServiceError("INVALID_INPUT", "检索起始日期不能晚于预测资料截止日期")
+    return result
 
 
 def knowledge_context(result, evidence):
-    fields = {key: result[key] for key in ("as_of", "cutoff_at", "prior_day_only") if key in result}
+    fields = {key: result[key] for key in ("as_of", "cutoff_at", "prior_day_only", "prediction_cutoff_at") if key in result}
     return {**fields, "results": evidence}
 
 
 def knowledge_note(window):
+    if not window.get("prior_day_only"):
+        return f"资料可用时间截至 {window['cutoff_at']}。"
     return f"资料可用时间截至 {window['cutoff_at']}。仅标注日期的资料须早于 {window['as_of']}。"
 
 

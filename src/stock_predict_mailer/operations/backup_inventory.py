@@ -263,7 +263,14 @@ def _normalize(root, files, scratch):
             target.execute("PRAGMA journal_mode=DELETE")
             if target.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
                 fail("BACKUP_DATABASE", "数据库快照完整性检查失败")
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            # Older SQLite builds may reject even built-in JSON functions in
+            # expression indexes. Never retry a snapshot with trusted_schema on.
+            if any(f"unsafe use of {func}()" in str(exc).lower()
+                   for func in ("json_valid", "json_extract", "json_type")):
+                fail("BACKUP_DATABASE",
+                     f"当前 SQLite {sqlite3.sqlite_version} 无法在安全模式下读取 JSON 索引。"
+                     "请使用自带新版 SQLite 的 Python 环境重试，保留数据库安全设置。")
             fail("BACKUP_DATABASE", "无法在隔离目录完成数据库/WAL 快照")
         finally:
             if source is not None:
