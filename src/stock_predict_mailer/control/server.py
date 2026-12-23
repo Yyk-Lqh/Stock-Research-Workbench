@@ -10,6 +10,7 @@ import json
 import re
 import secrets
 import time
+from functools import partial
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -17,13 +18,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography.fernet import InvalidToken
 
-from ..agent_service.contracts import ServiceError, decode, prediction
+from ..agent_service.contracts import ServiceError, decode, prediction, utcnow
 from ..agent_service.mail import MailService
 from ..agent_service.reporting import saved_report
 from ..naming import env
 from ..operations.components import Component
 from ..plugins.errors import PluginError
 from ..private_knowledge.companies import preview_company_labels
+from ..private_knowledge.embedding import local_endpoint
 from ..private_knowledge.parsing import FORMATS as KNOWLEDGE_FORMATS
 from ..private_knowledge.sources import MAX_CONTENT, KnowledgeSources, segment_preview
 from . import account_profile, analysis_tools, mcp_presets, model_catalog, ollama_models, personal_watchlist, prediction_catalog, tool_history
@@ -35,6 +37,8 @@ from .forecast_preview import preview as forecast_preview
 from .forecast_views import detail as forecast_detail
 from .forecast_views import listing as forecast_listing
 from .knowledge_rag import generate_answer
+from .knowledge_scope import SEARCH_FIELDS, search_libraries, window
+from .knowledge_scope import prepare as prepare_knowledge
 from .market_feed import MarketFeed
 from .memory import MEMORY_KINDS
 from .modes import LEGACY, MODES, PROFESSIONAL, STANDARD, TASK_MODE_SQL, TASK_READABLE_SQL, require_mode, task_mode, with_task_mode
@@ -71,6 +75,8 @@ CONSOLE_ASSETS = {
     "/forecast-review.css": ("forecast-review.css", "text/css; charset=utf-8"),
     "/research-draft.css": ("research-draft.css", "text/css; charset=utf-8"),
     "/knowledge.css": ("knowledge.css", "text/css; charset=utf-8"),
+    "/knowledge-workbench.css": ("knowledge-workbench.css", "text/css; charset=utf-8"),
+    "/knowledge-import-flow.css": ("knowledge-import-flow.css", "text/css; charset=utf-8"),
     "/research-home.css": ("research-home.css", "text/css; charset=utf-8"),
     "/report-center.css": ("report-center.css", "text/css; charset=utf-8"),
     "/workflow-templates.css": ("workflow-templates.css", "text/css; charset=utf-8"),
@@ -100,6 +106,12 @@ CONSOLE_ASSETS = {
     "/tool-history.css": ("tool-history.css", "text/css; charset=utf-8"),
     "/tools.css": ("tools.css", "text/css; charset=utf-8"),
     "/knowledge-import.js": ("modules/knowledge-import.js", "text/javascript; charset=utf-8"),
+    "/knowledge-import-fields.mjs": ("knowledge-import-fields.mjs", "text/javascript; charset=utf-8"),
+    "/knowledge-controls.js": ("modules/knowledge-controls.js", "text/javascript; charset=utf-8"),
+    "/knowledge-documents.js": ("modules/knowledge-documents.js", "text/javascript; charset=utf-8"),
+    "/knowledge-workbench.js": ("modules/knowledge.js", "text/javascript; charset=utf-8"),
+    "/workflow-knowledge.js": ("workflow-knowledge.js", "text/javascript; charset=utf-8"),
+    "/workflow-knowledge.css": ("workflow-knowledge.css", "text/css; charset=utf-8"),
     "/knowledge-company-preview.mjs": ("knowledge-company-preview.mjs", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/models.css": ("models.css", "text/css; charset=utf-8"),
@@ -203,12 +215,16 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                 valid = cookies.get(SESSION_COOKIE) and hmac.compare_digest(cookies[SESSION_COOKIE].value, session)
             except Exception:
                 valid = False
+            token = self.headers.get("X-CSRF-Token", "")
+            valid_csrf = token.isascii() and hmac.compare_digest(token, csrf)
+            if mutation and not (valid and valid_csrf):
+                # Reply first. Either live proof identifies a local tab for a bounded discard
+                # on close, but only both together authorize decoding or dispatch.
+                self.drain_after_rejection = bool(valid or valid_csrf) and self.path.startswith("/api/")
             if not valid:
-                raise ServiceError("FORBIDDEN", "请从本机控制台建立会话")
-            if mutation and not hmac.compare_digest(self.headers.get("X-CSRF-Token", ""), csrf):
-                # Reject first. Only same-origin console sessions may need a bounded drain on close.
-                self.drain_after_rejection = self.path.startswith("/api/")
-                raise ServiceError("FORBIDDEN", "缺少有效 CSRF token")
+                raise ServiceError("FORBIDDEN", "本机会话无效。请先保留未提交的内容，刷新整个控制台页面后核对任务状态。")
+            if mutation and not valid_csrf:
+                raise ServiceError("FORBIDDEN", "缺少有效 CSRF token。请先保留未提交的内容，刷新整个控制台页面后核对任务状态。")
 
         def knowledge_owner(self):
             scope = self.headers.get("X-Knowledge-Scope", "")
@@ -633,13 +649,23 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                     return
                 if kind == "knowledge":
                     owner = self.knowledge_owner()
+                    parent_owner = owner
                     kb, route = engine.knowledge, parts[2:]
                     library = self.headers.get("X-Knowledge-Library", "default")
                     if route == ["libraries"] and method == "GET":
-                        self.output({"items": kb.libraries(owner)})
+                        options = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                        if set(options) - {"include_archived"} or options.get("include_archived", ["0"]) not in (["1"], ["0"]):
+                            raise ServiceError("INVALID_INPUT", "include_archived 只接受 0 或 1")
+                        self.output({"items": kb.libraries(owner, include_archived=options.get("include_archived") == ["1"])})
                         return
                     if route == ["libraries"] and method == "POST":
                         self.output(kb.create_library(owner, self.body()), 201)
+                        return
+                    if len(route) == 3 and route[0] == "libraries" and route[2] in ("archive", "restore") and method == "POST":
+                        self.output(kb.library_action(owner, route[1], route[2]))
+                        return
+                    if len(route) == 2 and route[0] == "libraries" and method == "DELETE":
+                        self.output(kb.library_action(owner, route[1], "delete"))
                         return
                     if route == ["sources"] and method == "GET":
                         self.output({"items": knowledge_sources.status(owner)})
@@ -652,12 +678,13 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(knowledge_sources.pages(owner, self.body()))
                         return
                     if len(route) == 3 and route[0] == "sources" and route[2] == "preview" and method == "POST":
+                        kb.library_owner(owner, library, allow_preview=True)
                         self.output({"items": knowledge_sources.preview(owner, library, route[1], self.body())})
                         return
                     if route in (["import", "segments"], ["import", "submit"]) and method == "POST":
+                        kb.library_owner(owner, library, allow_preview=route[-1] == "segments")
                         raw = self.body()
                         if route[-1] == "segments" and ("text" in raw or "data" in raw):
-                            kb.library_owner(owner, library)
                             filename, size = raw.get("filename"), raw.get("chunk_size")
                             detailed = raw.get("detailed", False)
                             if "text" in raw and "data" not in raw and isinstance(raw["text"], str):
@@ -677,18 +704,52 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             self.output(knowledge_sources.import_preview(owner, library, raw, segments=route[-1] == "segments"))
                         return
                     owner = kb.library_owner(owner, library)
+                    if route == ["analysis-preview"] and method == "POST":
+                        from .prediction_catalog import prepare_basis
+                        from .workflow_tools import knowledge_window
+
+                        data = self.body()
+                        if (set(data) - {"prediction", "evaluation_definition", "knowledge_query", "knowledge_library",
+                                        "knowledge_libraries", "knowledge_options"}
+                                or not isinstance(data.get("knowledge_query"), str)
+                                or not 1 <= len(data["knowledge_query"].strip()) <= 4000
+                                or data.get("knowledge_library", "default") != library
+                                or ("knowledge_libraries" in data and (not isinstance(data["knowledge_libraries"], list)
+                                                                       or not data["knowledge_libraries"]))
+                                or not isinstance(data.get("knowledge_options", {}), dict)):
+                            raise ServiceError("INVALID_INPUT", "请核对本轮查询和资料范围")
+                        token = self.headers.get("X-Memory-Key")
+                        memory_owner = engine.memory.owner(token) if token else None
+                        predicted, basis, receipt = prepare_basis(store, memory_owner, data.get("prediction"),
+                                                                  data.get("evaluation_definition"))
+                        request = {**data, "_knowledge_owner": parent_owner, "prediction": predicted,
+                                   "knowledge_library": library, "evaluation_definition": basis}
+                        if receipt:
+                            request["_prediction_run"] = receipt
+                        prepare_knowledge(kb, request, {**data, "knowledge_library": library})
+                        self.output(asyncio.run(engine.analysis_knowledge(request, **knowledge_window(request))))
+                        return
                     if route == ["import", "options"] and method == "GET":
                         index = kb.config(owner)
                         profile = kb.profile(owner)
                         self.output({"formats": sorted(KNOWLEDGE_FORMATS), "max_file_bytes": 10 * 1024 * 1024,
-                                     "max_files": 5, "chunk_size": 1600, "preview_max_bytes": MAX_CONTENT,
+                                     "max_files": 5, **kb.import_rules(owner), "preview_max_bytes": MAX_CONTENT,
                                      "pipeline": "rag", "cleaner": "none", "index_state": index["index_state"],
                                      "index_model": index["active_model"], "embedding_model": index["model"],
+                                     "embedding_external": index["provider"] != "none" and not local_endpoint(index),
+                                     "allow_external": index["allow_external"],
                                      "embeddings_required": index["embeddings_required"], "retrieval": profile["retrieval"],
-                                     "top_k": profile["top_k"]})
+                                     "top_k": profile["top_k"], "library_name": profile["name"]})
                         return
-                    if route == ["queue"] and method == "GET":
+                    if route == ["import", "rules"] and method == "PUT":
+                        self.output(kb.import_rules(owner, self.body()))
+                    elif route == ["queue"] and method == "GET":
                         self.output(kb.queue(owner))
+                    elif route == ["documents", "batch"] and method == "POST":
+                        data = self.body()
+                        if set(data) != {"ids", "action"}:
+                            raise ServiceError("INVALID_INPUT", "请提交版本列表和操作")
+                        self.output(kb.document_action(owner, data["ids"], data["action"]))
                     elif route == ["companies", "preview"] and method == "POST":
                         self.output(preview_company_labels(kb, owner, self.body()))
                     elif route == ["documents"] and method == "GET":
@@ -732,6 +793,10 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         self.output(kb.test(owner))
                     elif route == ["indexes"] and method == "GET":
                         self.output(kb.indexes(owner))
+                    elif route == ["indexes", "verify"] and method == "POST":
+                        self.output(kb.verify_index(owner))
+                    elif len(route) == 3 and route[0] == "indexes" and route[2] == "cancel" and method == "POST":
+                        self.output(kb.cancel_index(owner, route[1]))
                     elif route == ["rebuild"] and method == "POST":
                         self.output(kb.rebuild(owner))
                     elif route in (["search"], ["answer"], ["rag"]) and method == "POST":
@@ -739,24 +804,40 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         record = data.pop("record", False) if route == ["search"] else False
                         if route == ["rag"]:
                             consent, model_id = data.pop("send_to_model", False), data.pop("model_id", None)
+                            model_revision = data.pop("model_revision", None)
+                            if model_revision is not None and (not isinstance(model_revision, str)
+                                                               or not re.fullmatch("[0-9a-f]{32}", model_revision)):
+                                raise ServiceError("INVALID_INPUT", "回答模型配置版本无效，请重新选择模型")
                             if consent is not True or not isinstance(model_id, str) or not 1 <= len(model_id) <= 100:
                                 raise ServiceError("INVALID_INPUT", "请明确授权本轮发送资料并选择模型")
-                        allowed = {"query", "as_of", "start_date", "stock_code", "entity", "limit", "retrieval", "preset",
-                                   "document_format", "topic", "cutoff_at"}
+                        allowed = SEARCH_FIELDS | {"query", "libraries"}
                         if set(data) - allowed or "query" not in data or type(record) is not bool:
                             raise ServiceError("INVALID_INPUT", "检索参数无效")
-                        if "cutoff_at" in data:
-                            if not isinstance(data["cutoff_at"], str):
-                                raise ServiceError("INVALID_INPUT", "截止时间须包含时区")
-                            data["prior_day_only"] = True
+                        for field, value in window(data, utcnow()).items():
+                            data.setdefault(field, value)
                         data.setdefault("preset", "stock" if route == ["answer"] or "stock_code" in data else "general")
-                        operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
-                        found = operation(owner, **data)
+                        if "libraries" in data:
+                            libraries = data.pop("libraries")
+                            if not isinstance(libraries, list) or not libraries or libraries[0] != library:
+                                raise ServiceError("INVALID_INPUT", "当前知识库须为所选库的首项")
+                            found = search_libraries(kb, parent_owner, libraries, data, answer=route == ["answer"], record=record)
+                        else:
+                            operation = kb.answer if route == ["answer"] else kb.recall if record else kb.search
+                            found = operation(owner, **data)
+                            # Keep the single-library diagnostics and ranking while making a
+                            # saved result self-identifying outside the original HTTP request.
+                            found["library_id"] = library or "default"
+                            for hit in found["results"]:
+                                hit.update(library_id=found["library_id"], source_version=hit["document_id"])
+                            for group in found["groups"]:
+                                group["library_id"] = found["library_id"]
                         if route == ["rag"]:
-                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id, owner=owner))
+                            scope_owner = parent_owner if found.get("libraries") else owner
+                            found["rag"] = asyncio.run(generate_answer(engine, found, data["query"], model_id,
+                                                                       owner=scope_owner, model_revision=model_revision))
                         self.output(found)
                     elif len(route) == 2 and route[0] == "citations" and method == "GET":
-                        self.output(kb.citation(owner, route[1]))
+                        self.output(kb.citation(owner, unquote(route[1])))
                     elif len(route) >= 2 and route[0] == "documents":
                         did = kb.resolve_document(owner, route[1])
                         if len(route) == 2 and method == "GET":
@@ -765,6 +846,9 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                             self.output(kb.delete(owner, did))
                         elif route[2:] == ["review"] and method == "GET":
                             self.output(kb.review(owner, did))
+                        elif route[2:] == ["revisions"] and method == "POST":
+                            version = kb.revise(owner, did, self.body())
+                            self.output(version, 202 if version["status"] in ("pending", "processing") else 200)
                         elif route[2:] == ["company-labels"] and method == "POST":
                             raw = self.body()
                             if set(raw) != {"companies"}:
@@ -918,7 +1002,7 @@ def make_server(root, port=8767, master_key=None, market=None, *, require_embedd
                         if self.request_mode() != STANDARD:
                             raise ServiceError("FORBIDDEN", "个人研究报告仅在普通模式可用")
                         read_reports = {"research": recent_research, "reports": report_archive,
-                                        "stock": stock_lookup, "compare": compare_reports}[parts[2]]
+                                        "stock": stock_lookup, "compare": partial(compare_reports, knowledge=engine.knowledge)}[parts[2]]
                         self.output(read_reports(engine.memory, owner, parse_qs(
                             urlsplit(self.path).query, keep_blank_values=True)))
                         return

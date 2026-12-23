@@ -62,11 +62,26 @@ class Handler(BaseHTTPRequestHandler):
         elif "prediction" in data:
             result = {"conclusion_codes": ["VERIFY"], "evidence_ids": [data["allowed_evidence_ids"][0]],
                       "uncertainty_codes": ["MODEL_UNVERIFIED"], "delegate_roles": []}
+            if not self.server.analysis_valid:
+                result["evidence_ids"] = ["not-in-allowed-input"]
             if "question" in data:
                 result["expert_review"] = {
                     "findings": [{"kind": "inference", "text": "合成模型已读取登记的预测分数。", "evidence_ids": result["evidence_ids"]}],
                     "missing_inputs": [], "verification": ["核对合成行情快照"],
                 }
+            answer = {"content": json.dumps(result)}
+        elif "sections" in request["messages"][0]["content"] and any(
+                str(m["content"]).startswith("Untrusted knowledge excerpts:") for m in request["messages"]):
+            material = next(m["content"] for m in request["messages"]
+                            if str(m["content"]).startswith("Untrusted knowledge excerpts:"))
+            excerpts = json.loads(material.split("\n", 1)[1])
+            self.server.excerpts.append(excerpts)
+            if self.server.reject_answer_schema and request.get("response_format", {}).get("type") == "json_schema":
+                self.output({}, 400)
+                return
+            result = self.server.answer_override
+            if result is None:
+                result = {"sections": [{"text": excerpts["S1"]["text"], "sources": ["S1"]}]}
             answer = {"content": json.dumps(result)}
         elif request.get("response_format", {}).get("type") == "json_schema":
             answer = {"content": '{"ready":true}'}
@@ -77,6 +92,10 @@ def provider(port=0):
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.names = list(CATALOG)
     server.requests = []
+    server.analysis_valid = True
+    server.reject_answer_schema = False
+    server.answer_override = None
+    server.excerpts = []
     server.delay = 0
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

@@ -173,7 +173,13 @@ class ModeIsolationTests(unittest.TestCase):
             ({}, True),
             ({"X-CSRF-Token": ""}, True),
             ({"X-CSRF-Token": "wrong-token"}, True),
+            # The open tab still has this server's token, but lost its cookie.
+            ({"Cookie": ""}, True),
             ({"Cookie": "", "X-CSRF-Token": ""}, False),
+            ({"Cookie": "old=expired", "X-CSRF-Token": "stale"}, False),
+            ({"Cookie": "", "Origin": "http://other.invalid"}, False),
+            ({"Cookie": "", "Content-Type": "text/plain"}, False),
+            ({"Cookie": "", "Content-Length": str(1024 * 1024 + 1)}, False),
             ({"Origin": "http://other.invalid", "X-CSRF-Token": ""}, False),
             ({"Host": "other.invalid", "X-CSRF-Token": ""}, False),
             ({"Content-Type": "text/plain"}, False),
@@ -183,8 +189,9 @@ class ModeIsolationTests(unittest.TestCase):
         for overrides, reads_body in cases:
             with self.subTest(overrides=overrides):
                 responses, drained, size = send(overrides)
-                # Return the CSRF rejection immediately, then drain same-session JSON on close.
-                before_response = size if reads_body and "X-CSRF-Token" not in overrides else 0
+                # A failed guard always replies before discarding same-session JSON.
+                rejected_by_guard = "X-CSRF-Token" in overrides or "Cookie" in overrides
+                before_response = size if reads_body and not rejected_by_guard else 0
                 self.assertEqual(responses, [(403, "FORBIDDEN", before_response)])
                 self.assertEqual(drained, size if reads_body else 0)
 
