@@ -26,7 +26,7 @@ globalThis.PonyDoor = (() => {
       look:ease(elapsed/.25)*(1-ease((elapsed-releaseAt)/release)),
       // The operator leans toward the knob with feet planted, so the hand
       // reaches the handle with a folded elbow instead of a straight arm.
-      lean:16*contact,done:elapsed>=finishAt};
+      lean:22*contact,done:elapsed>=finishAt};
   }
   function portal(actor,motion,open) {
     if(!actor.present || (motion?.entry&&motion.stage==='open') || (motion?.exit&&motion.stage==='close')) {

@@ -33,7 +33,10 @@ for(const a of group) {
     }
     for(const side of ['left','right']){
       const arm=joints[side], foot=feet[side].foot;
-      assert.ok(arm.reachable);
+      // The drawn arm is a rigid chain; the desk contact is kept by leaning.
+      assert.ok(Math.abs(Math.hypot(arm.shoulder.x-arm.elbow.x,arm.shoulder.y-arm.elbow.y)-rig.arm.upper)<1e-8,'upper arm keeps its drawn length');
+      assert.ok(Math.abs(Math.hypot(arm.elbow.x-arm.hand.x,arm.elbow.y-arm.hand.y)-rig.arm.lower)<1e-8,'forearm keeps its drawn length');
+      assert.ok(arm.shift<8,'seated poses lean instead of stretching');
       assert.ok(foot.y<=-7.99 && Math.abs(foot.x)<12,'legs folded under skirt');
       if(last){
         const p=last.joints[side].hand;
