@@ -34,7 +34,7 @@
     const taskPriority=document.querySelector('[data-office-desk="risk"] .office-screen').dataset.mode==='task';
     actor.state='idle';PonyOffice.view('analysis');
     const errors=[];if(passed.size!==2)errors.push('Both directions did not pass');if(minimum<PonyFloor.radius*2+3-.01)errors.push('Actor overlap');if(!turns)errors.push('No heading changes');if(actual!==expected)errors.push('Restored wall clock stale');if(!taskPriority)errors.push('Clock did not yield to task');
-    window.__trafficRecord={state:errors.length?'failed':'done',frames,seconds:(performance.now()-started)/1000,passed:[...passed],minimum,turns,metrics:{...floor.metrics},planningMs:stats(plans),frameMs:stats(frameTimes),clock:{before,actual,expected,taskPriority},errors,note:'Synthetic routes injected only on disposable fixture; actual Floor.tick and PonyRig render, continuous wall time. Frame timing includes video serialization overhead.'};
+    window.__trafficRecord={state:errors.length?'failed':'done',frames,seconds:(performance.now()-started)/1000,passed:[...passed],minimum,turns,metrics:{...floor.metrics},planningMs:stats(plans),frameMs:stats(frameTimes),clock:{before,actual,expected,taskPriority},errors,note:'Synthetic routes injected only on disposable fixture; actual Floor.tick and WhaleRig render, continuous wall time. Frame timing includes video serialization overhead.'};
     PonyFloor.Floor.prototype.tick=base;PonyFloor.Floor.prototype.path=plan;
   };
   recorder.start();

@@ -58,6 +58,11 @@ jobs:
       - run: node --check src/stock_predict_mailer/control/web/memory.js
       - run: node tests/test_pony_floor.cjs
       - run: node tests/test_pony_office_refinement.cjs
+      - run: node tests/test_pony_reference.cjs
+      - run: node tests/test_pony_seated.cjs
+      - run: node tests/test_pony_rig.cjs
+      - run: node tests/test_whale_expression.cjs
+      - run: node tests/test_pony_door.cjs
       - run: node tests/test_pony_door_anchor.cjs
       - run: node tests/test_pony_door_meeting.cjs
       - run: node tests/test_hall_data.cjs

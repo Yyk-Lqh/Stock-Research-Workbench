@@ -1,62 +1,115 @@
-/* gstack browse eval on prototype/character-check.html. Rasterize every native
- * seated pose through the actual renderer and compare it with its source head. */
-(async()=>{
-  const assert=(ok,label)=>{if(!ok)throw Error(label);};
-  assert(location.pathname.endsWith('/prototype/character-check.html'),'Use the source comparison page');
-  window.__seatedVerification={state:'running',frames:0};
-  const NS='http://www.w3.org/2000/svg',specifications=[
-    ['prediction',[132,48,268,140],[204,232]],['main',[608,48,746,140],[669,232]],
-    ['risk',[1048,48,1193,140],[1132,232]],['mail',[108,410,258,524],[194,589]],
-    ['advice',[608,394,752,480],[669,574]],['charts',[1045,394,1195,480],[1132,574]]
-  ];
-  const turning=document.createElementNS(NS,'g');turning.innerHTML=PonyRig.markup({id:'main',name:'turning',color:'#ed2f31'},'zero-width');
-  PonyRig.render(PonyRig.bind(turning),{id:'main',seed:0,pose:'sitting',state:'idle',phase:0,heading:-1,deskX:0,deskY:-61.6},0,.5,{x:0,y:0},0,'idle');
-  assert([...turning.querySelectorAll('[transform]')].every(node=>! /NaN|Infinity/.test(node.getAttribute('transform'))),'turning at zero horizontal scale must retain finite leg transforms');
-  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true}),rows=[];
-  const largestInk=(rgba,width,height)=>{
-    const visited=new Uint8Array(width*height),queue=new Int32Array(width*height);
-    const ink=i=>Math.max(rgba[i*4],rgba[i*4+1],rgba[i*4+2])<25;
-    let best=[];
-    for(let p=0;p<visited.length;p++){
-      if(visited[p]||!ink(p))continue;
-      let read=0,end=1;queue[0]=p;visited[p]=1;
-      while(read<end){
-        const at=queue[read++],x=at%width;
-        for(const next of [x?at-1:-1,x<width-1?at+1:-1,at-width,at+width]){
-          if(next<0||next>=visited.length||visited[next]||!ink(next))continue;
-          visited[next]=1;queue[end++]=next;
-        }
-      }
-      if(end>best.length)best=Array.from(queue.subarray(0,end));
+/* gstack browse eval after tests/browser_whale_raster.js. Six actual work rigs,
+ * 168 samples each at 30 Hz, followed by full rise and sit cycles at 60 Hz. */
+WhaleRaster.run('__seatedVerification', async report => {
+  const {roles,create,paint,raster,headBox,isolate,silhouette,point,hidden,assert} = WhaleRaster;
+  // A rear lock fades continuously through 50% opacity as she turns. Preserve
+  // fractional coverage so thresholding does not drop the whole lock at once.
+  function alphaIoU(before,after) {
+    let intersection=0,union=0;
+    for(let i=3;i<after.length;i+=4) {
+      intersection+=Math.min(before[i],after[i]);
+      union+=Math.max(before[i],after[i]);
     }
-    const mask=new Uint8Array(width*height);for(const p of best)mask[p]=1;return mask;
-  };
-  const probes=specifications.map(([id,box,origin],index)=>{
-    const svg=document.createElementNS(NS,'svg');svg.setAttribute('xmlns',NS);
-    const pony=document.createElementNS(NS,'g');pony.innerHTML=PonyRig.markup({id,name:id,color:'#ed2f31'},`seated-probe-${index}`);svg.append(pony);
-    return {id,box,origin,pony,rig:PonyRig.bind(pony)};
-  });
-  for(let frame=0;frame<168;frame++){
-    const source=new Image();source.src=`../.tmp/character-reference-review/video-a/frame-${String(frame+1).padStart(4,'0')}.png`;await source.decode();
-    for(const {id,box:[x0,y0,x1,y1],origin,pony,rig}of probes){
-      const width=x1-x0,height=y1-y0;canvas.width=width;canvas.height=height;
-      ctx.drawImage(source,-x0,-y0);const expected=largestInk(ctx.getImageData(0,0,width,height).data,width,height);
-      const actor={id,seed:0,pose:'seated',state:'idle',phase:0,heading:1,deskX:0,deskY:-61.6};
-      PonyRig.render(rig,actor,frame/30,1,{x:0,y:0},1,'idle');
-      const svg=document.createElementNS(NS,'svg');svg.setAttribute('xmlns',NS);svg.setAttribute('width',width);svg.setAttribute('height',height);
-      svg.setAttribute('viewBox',`${(x0-origin[0])*.72} ${(y0-origin[1])*.72} ${width*.72} ${height*.72}`);
-      svg.append(pony.querySelector('.pony-seated-head').cloneNode(true));
-      const image=new Image();image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg));await image.decode();
-      ctx.fillStyle='white';ctx.fillRect(0,0,width,height);ctx.drawImage(image,0,0);
-      const actual=ctx.getImageData(0,0,width,height).data;let intersection=0,union=0;
-      for(let p=0;p<expected.length;p++){
-        const black=Math.max(actual[p*4],actual[p*4+1],actual[p*4+2])<25;
-        if(black&&expected[p])intersection++;if(black||expected[p])union++;
-      }
-      rows.push({id,frame,iou:intersection/union});
-    }
-    window.__seatedVerification.frames=frame+1;
+    return intersection/union;
   }
-  const worst=rows.reduce((a,b)=>a.iou<b.iou?a:b),mean=rows.reduce((sum,row)=>sum+row.iou,0)/rows.length;
-  window.__seatedVerification={state:worst.iou>.94?'done':'failed',samples:rows.length,min:worst,mean,roles:specifications.map(([id])=>({id,min:Math.min(...rows.filter(r=>r.id===id).map(r=>r.iou))})),note:'All 168 native frames × six roles. Source black component excludes background monitors and disconnected arms.'};
-})().catch(error=>{window.__seatedVerification={state:'failed',error:error.message};});
+  const workers=roles.filter(r=>r.station);
+  assert(workers.length===6, 'Expected six staffed desks');
+  const rows=[], metrics=[];
+  let transitionSamples=0, keyboard=0, mouse=0;
+  for (const role of workers) {
+    const p=create(role), states=new Set();
+    const desk=document.querySelector('[data-office-desk="'+role.id+'"]');
+    const keys=desk?.querySelector('.office-keyboard path');
+    const pointer=desk?.querySelector('.office-mouse ellipse');
+    assert(keys && pointer, role.id+' missing desk devices');
+    const palm = side => {
+      const joint=point(p.group,'.whale-arm-'+side+' .whale-hand');
+      return new DOMPoint(joint.x*WhaleMotion.scale, joint.y*WhaleMotion.scale+PonyFloor.furniture.seat);
+    };
+    let previous=null, lastPin=null, lowest=1, heightAtSeat, highest=0, maxPinDelta=0, rearFrames=0;
+    const hands=[],leftHeights=[];
+    for (let frame=0; frame<168; frame++) {
+      const {body}=paint(p,frame/30,{pose:'seated'});
+      const image=await raster(isolate(p.svg,'.whale-head'),2,headBox);
+      const head=silhouette(image);
+      const label=role.id+' seated frame '+frame;
+      assert(head.width>50 && head.height>45 && head.area>1700, label+' head missing or collapsed');
+      if (!frame) heightAtSeat=head.cy;
+      // The seeded work cycle can already be mid-glance on the first frame.
+      // Test actual head orientation over the full sequence, including turns.
+      if (Math.cos(body.headYaw)<=-.54) {
+        assert(hidden(p.group,'.whale-face') && hidden(p.group,'.whale-eyes'),label+' face visible on back');
+        rearFrames++;
+      } else if (Math.cos(body.headYaw)>-.4) {
+        assert(!hidden(p.group,'.whale-face') && !hidden(p.group,'.whale-eyes'),label+' missing turned face');
+      }
+      const overlap=previous?alphaIoU(previous,image.data):1;
+      assert(overlap>.94, label+' abrupt head change '+overlap);
+      if (p.group.querySelector('.whale-pin .whale-accent')) {
+        const pin=point(p.group,'.whale-pin');
+        if (lastPin) {
+          const delta=Math.hypot(pin.x-lastPin.x,pin.y-lastPin.y);
+          maxPinDelta=Math.max(maxPinDelta,delta);
+          assert(delta<6,label+' ornament jumped '+delta);
+        }
+        lastPin=pin;
+      }
+      lowest=Math.min(lowest,overlap);
+      highest=Math.max(highest,Math.abs(head.cy-heightAtSeat));
+      states.add(head.area+' '+head.cx.toFixed(2)+' '+head.cy.toFixed(2));
+      const left=palm('left'), right=palm('right');
+      assert(keys.isPointInFill(left) && left.x<0,label+' left palm outside left key bank '+[left.x,left.y]);
+      assert(right.x>0,label+' crossed arms '+[left.x,right.x]);
+      keyboard++;
+      leftHeights.push(left.y);
+      hands.push(right);
+      if (frame) assert(Math.hypot(right.x-hands[frame-1].x,right.y-hands[frame-1].y)<4,
+        label+' right palm jumped between devices');
+      rows.push({id:role.id,frame,iou:overlap});
+      previous=image.data;
+      report.samples=rows.length;
+    }
+    assert(rearFrames>60,role.id+' never settled into a sustained back view');
+    assert(states.size>10,role.id+' motionless head');
+    assert(highest<10,role.id+' head drifted away from shoulders');
+    assert(Math.max(...leftHeights)-Math.min(...leftHeights)>.5,role.id+' frozen typing hand');
+    // Drive the same blend as the live office so even a role that paused or
+    // typed for the entire window is checked at both physical device endpoints.
+    let previousRight=null;
+    for (let frame=0; frame<=48; frame++) {
+      p.actor.deviceBlend=frame/48;
+      paint(p,168/30+frame/60,{pose:'seated'});
+      const right=palm('right');
+      if (frame===0) {
+        assert(keys.isPointInFill(right) && right.x>0,role.id+' right palm outside right key bank '+[right.x,right.y]);
+        keyboard++;
+      } else if (frame===48) {
+        assert(pointer.isPointInFill(right),role.id+' right palm off mouse '+[right.x,right.y]);
+        mouse++;
+      }
+      if (previousRight) assert(Math.hypot(previousRight.x-right.x,previousRight.y-right.y)<1.5,
+        role.id+' skipped the arc from keyboard to mouse at '+frame);
+      previousRight=right;
+    }
+    const start=168/30+49/60;
+    let lastY=null;
+    for (const [pose,count,offset] of [['rising',33,0],['sitting',42,34]]) {
+      for (let frame=0; frame<=count; frame++) {
+        const t=frame/count, eased=t*t*(3-2*t), sit=pose==='sitting'?eased:1-eased;
+        paint(p,start+(offset+frame)/60,{pose,sit,dx:0,dy:-1});
+        const shape=silhouette(await raster(p.svg,2));
+        const label=role.id+' '+pose+' '+frame;
+        assert(shape.width>48 && shape.height>96 && shape.area>3500,label+' collapsed during turn');
+        if (lastY!==null) assert(Math.abs(shape.cy-lastY)<3,label+' abrupt vertical displacement');
+        lastY=shape.cy;
+        transitionSamples++;
+      }
+    }
+    metrics.push({id:role.id,min:lowest,distinct:states.size,headTravel:highest,maxPinDelta,rearFrames});
+  }
+  assert(rows.length===1008 && transitionSamples===462,'Missing frame samples');
+  const worst=rows.reduce((a,b)=>a.iou<b.iou?a:b);
+  return {frames:168,samples:rows.length,transitionSamples,min:worst,roles:metrics,keyboard,mouse,
+    mean:rows.reduce((n,row)=>n+row.iou,0)/rows.length,
+    note:'Consecutive 30 Hz head masks, plus whole-body sit/rise and transformed palm centers in real desk paths'};
+});
