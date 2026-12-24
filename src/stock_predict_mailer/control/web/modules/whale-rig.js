@@ -1,7 +1,7 @@
 /* One cached, articulated SVG per occupant. All timing comes from the office clock. */
 globalThis.WhaleRig = (() => {
   const {profiles}=WhaleArt;
-  const {smooth,arms,legs,scale}=WhaleMotion;
+  const {smooth,arms,legs,scale,handReach}=WhaleMotion;
   const {expression,idleGesture,completionGesture,greetingGesture}=WhaleExpression;
   const pi=Math.PI, rad=pi/180;
   const limit=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
@@ -59,6 +59,7 @@ globalThis.WhaleRig = (() => {
       state.actor=actor;state.yaw=target;state.turnTarget=target;state.channels={};
       state.gesture=null;
       state.release=null;
+      state.elbows=null;
     }
     state.steps=Math.max(1,Math.ceil(live*120)||1);
     state.step=reset?0:live/state.steps;
@@ -126,7 +127,7 @@ globalThis.WhaleRig = (() => {
     const headX=x+Math.sin(headYaw)*1.15+1.7*scan+asleep*3+lean*look*.68;
     const drop=7*sit+face.breath*.42+bob*.56+bend*2.45-lean;
     const headY=spring(state,'drop',drop+face.nod,4.1);
-    const body={x,y,yaw,walk,swing,headX,headY,headYaw,tilt,look,sleep:asleep,releaseGesture};
+    const body={x,y,yaw,walk,swing,headX,headY,headYaw,tilt,look,sleep:asleep,releaseGesture,elbows:state.elbows};
     // Cap trailing angles so tendrils never pass through a closed door or chair.
     const drift=limit(-twist*8-3.1*Math.sin(yaw)*walk+tilt*.32,-9,9);
     const mid=spring(state,'mid',drift+sway*.83+swing*1.35,2.9,.69);
@@ -285,6 +286,11 @@ globalThis.WhaleRig = (() => {
       rotate(u.tip*.44,-12,id==='risk'?-61:-109));
   }
 
+  // The open palm sprite points up in its own frame, with its fingertips
+  // 10.94 units from the pivot. Scale it to the fist's breadth and slide it
+  // back so its tip lands on handReach, the distance the fist already reaches.
+  const palmScale=.4, palmBack=10.94*palmScale-handReach;
+
   // Closed, tapered sleeve around the projected joint chain. The cuff stays
   // normal to the wrist and covers the seam at the base of the palm.
   function sleeve(a) {
@@ -337,7 +343,13 @@ globalThis.WhaleRig = (() => {
       gesture?.name==='confirm'&&palm ? 5*Math.sin(gesture.age*4.2) :
       side==='right' && !op.rightBusy ? op.mouseX*7 : 0;
     show(r,'palm-'+side,palm);show(r,'fist-'+side,!palm);
-    tf(r,'hand-'+side,point+rotate(palm?rotation:wristAngle+rotation*.46));
+    // Both hand sprites put their tip exactly WhaleMotion.handReach beyond the
+    // wrist, along the forearm. The fist already reaches that far; the open
+    // palm is authored pointing up, so it is flipped onto the forearm, scaled
+    // to the fist's breadth and slid back until its fingertips land on the
+    // same spot. Shoulder-to-fingertip therefore stays constant in every pose.
+    const handAngle=(palm?wristAngle+180:wristAngle)+rotation*.46;
+    tf(r,'hand-'+side,point+rotate(handAngle)+(palm?` translate(0 ${palmBack}) scale(${palmScale})`:''));
   }
   function paintLeg(r,side,leg,width,s,c) {
     const {hip,knee,ankle,foot,angle}=leg;
@@ -456,6 +468,8 @@ globalThis.WhaleRig = (() => {
   function render(rig,actor,time,sit,origin,mode,reduced=false,greeting=null) {
     const pose=sample(rig,actor,time,sit,mode,reduced,greeting);
     const joints=arms(actor,origin,sit,time,mode,reduced,pose.gesture,pose.body);
+    // Remember where each elbow was, so the next frame keeps the same side.
+    rig.elbows={left:joints.left.elbow,right:joints.right.elbow};
     const feet=legs(actor,sit,reduced,pose.body);
     paint(rig,pose,joints,feet);
     const lean=(origin.x-actor.x)/scale;

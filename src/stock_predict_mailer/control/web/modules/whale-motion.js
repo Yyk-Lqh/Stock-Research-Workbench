@@ -1,11 +1,17 @@
 /* Pose in local character coordinates. The floor owns translation and time.
- * The SVG projects x/y. The z component lets a bent arm point toward the viewer
- * without shortening either bone or projecting a wide elbow through the dress. */
+ * The arm is a rigid two-bone chain in the picture plane: the drawn length
+ * from shoulder to wrist is the same in every pose, so a pose can never look
+ * like a longer arm. Anything a pose cannot reach with that length has to come
+ * from the body (lean, shoulder shift), never from stretching the limb. */
 globalThis.WhaleMotion = (() => {
   const scale=.88, tau=Math.PI*2, stride=PonyFloor.stride/scale;
   // Key pockets and mouse sit close to the apron so a chibi-sized forearm
   // can rest on them without the elbow having to leave the torso silhouette.
   const desk=Object.freeze({keyboard:{left:{x:-13.5,y:1},right:{x:12,y:1}},mouse:{x:23.5,y:1},seatY:PonyFloor.furniture.seat});
+  // Drawn bone lengths. The model sheet rests the palm at (±19.2,-34) under a
+  // shoulder at (±10,-54), a span of 22.01; 22.6 keeps that pose almost
+  // straight and gives every other pose exactly the same drawn arm.
+  const arm=Object.freeze({upper:11.07,lower:11.53});
   const unit=t=>Math.max(0,Math.min(1,t));
   const smooth=t=>{t=unit(t);return t*t*(3-2*t);};
   // Spread the door's quintic reach over the whole interval. This avoids
@@ -13,7 +19,18 @@ globalThis.WhaleMotion = (() => {
   const progress=t=>Math.acos(1-2*unit(t))/Math.PI;
   const mix=(a,b,t)=>a+(b-a)*t;
   const lerp=(a,b,t)=>({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z||0,b.z||0,t)});
-  const lowCos=Math.cos(35*Math.PI/180), highCos=Math.cos(165*Math.PI/180);
+  // The elbow may fold almost completely: a hand on the chin sits closer to
+  // the shoulder than any comfortable bend, and the arm still has to be drawn
+  // at full length. It never opens past 165 degrees.
+  const elbow=Object.freeze({min:8,max:165});
+  const lowCos=Math.cos(elbow.min*Math.PI/180), highCos=Math.cos(elbow.max*Math.PI/180);
+  // Farthest and nearest shoulder-to-wrist span the elbow limits allow.
+  const reach=Object.freeze({
+    max:Math.sqrt(arm.upper*arm.upper+arm.lower*arm.lower-2*arm.upper*arm.lower*highCos),
+    min:Math.sqrt(arm.upper*arm.upper+arm.lower*arm.lower-2*arm.upper*arm.lower*lowCos)});
+  // Fingertip distance from the wrist anchor. Both hand sprites are drawn so
+  // their tip sits exactly here, which keeps shoulder-to-fingertip constant.
+  const handReach=3.1;
   function walkingWeight(actor,body,reduced) {
     const value=body.walk??Number(actor.pose==='walking');
     return reduced||value<1e-5?0:value;
@@ -29,25 +46,34 @@ globalThis.WhaleMotion = (() => {
     return {x:actor.x+follow+(outside?1:-1)*action.lean,y:actor.y};
   }
 
-  // Cosine rule plus an elbow pole (preferred bend direction). Project the pole
-  // into the plane normal to the shoulder-to-palm axis to keep both links rigid.
-  function solve(shoulder,target,bend=1,upper=24,lower=25) {
-    const dx=target.x-shoulder.x, dy=target.y-shoulder.y, dz=(target.z||0)-(shoulder.z||0);
-    const raw=Math.hypot(dx,dy,dz), sum=upper*upper+lower*lower, twice=2*upper*lower;
+  // Cosine rule plus an elbow pole (preferred bend direction) in the drawing
+  // plane. Both links keep their drawn length, so the chain is rigid: the arm
+  // drawn from shoulder to wrist is arm.upper+arm.lower in every pose.
+  function solve(shoulder,target,bend=1,upper=arm.upper,lower=arm.lower,previous=null) {
+    const dx=target.x-shoulder.x, dy=target.y-shoulder.y;
+    const raw=Math.hypot(dx,dy), sum=upper*upper+lower*lower, twice=2*upper*lower;
     const min=Math.sqrt(sum-twice*lowCos), max=Math.sqrt(sum-twice*highCos);
     const d=Math.max(min,Math.min(max,raw));
-    const x=raw?dx/raw:0, y=raw?dy/raw:-1, z=raw?dz/raw:0;
-    const pole=typeof bend==='number'?{x:-y*bend,y:x*bend,z:0}:bend;
-    const depth=pole.z||0, dot=x*pole.x+y*pole.y+z*depth;
-    let px=pole.x-dot*x, py=pole.y-dot*y, pz=depth-dot*z;
-    let n=Math.hypot(px,py,pz);
-    if (n<1e-8) {
-      px=Math.abs(z)>.9?z:-y; py=Math.abs(z)>.9?0:x; pz=Math.abs(z)>.9?-x:0;
-      n=Math.hypot(px,py,pz);
+    const x=raw?dx/raw:0, y=raw?dy/raw:-1;
+    // Unit normal of the shoulder-to-palm axis, on the side the pole prefers.
+    let px,py;
+    if (typeof bend==='number') { px=-y*bend; py=x*bend; }
+    else {
+      const dot=bend.x*x+bend.y*y;
+      px=bend.x-dot*x; py=bend.y-dot*y;
+      const n=Math.hypot(px,py);
+      if (n<1e-6) { px=-y; py=x; } else { px/=n; py/=n; }
     }
-    const along=(upper*upper-lower*lower+d*d)/(2*d), h=Math.sqrt(Math.max(0,upper*upper-along*along))/n;
-    const elbow={x:shoulder.x+x*along+px*h,y:shoulder.y+y*along+py*h,z:(shoulder.z||0)+z*along+pz*h};
-    const hand={x:shoulder.x+x*d,y:shoulder.y+y*d,z:(shoulder.z||0)+z*d};
+    const along=(upper*upper-lower*lower+d*d)/(2*d), h=Math.sqrt(Math.max(0,upper*upper-along*along));
+    let elbow={x:shoulder.x+x*along+px*h,y:shoulder.y+y*along+py*h,z:0};
+    // A bent arm has two solutions. Keep the one nearer the previous elbow, so
+    // the joint follows a continuous arc instead of popping to the other side;
+    // a nearly straight arm has nothing to pop, so it follows the pole.
+    if (previous && h>.4) {
+      const mirror={x:shoulder.x+x*along-px*h,y:shoulder.y+y*along-py*h,z:0};
+      if (Math.hypot(mirror.x-previous.x,mirror.y-previous.y)<Math.hypot(elbow.x-previous.x,elbow.y-previous.y)) elbow=mirror;
+    }
+    const hand={x:shoulder.x+x*d,y:shoulder.y+y*d,z:0};
     return {shoulder,elbow,hand,reachable:raw>=min&&raw<=max,upper,lower};
   }
 
@@ -78,14 +104,16 @@ globalThis.WhaleMotion = (() => {
       // SD proportions: a 2.1-head chibi raises the palm only to shoulder /
       // cheek height beside the hair; the palm stays outside the face and the
       // elbow hangs under the shoulder instead of reaching above the crown.
+      // Every goal here stays inside the drawn arm length, so the shoulder
+      // never has to move to make a gesture.
       const swing=Math.sin(2*tau*unit((age-.31)/.79));
-      return {x:-24.2+3.6*swing,y:-75+1.3*swing*swing,z:-5};
+      return {x:-21+2.6*swing,y:-73.6+1.1*swing*swing,z:-5};
     }
     if (name==='stretch') {
       // Both palms rise into a soft V beside the head. The highest reach is
       // about half a head height from the shoulder, per Q-version anatomy.
       const rise=Math.sin(age*2.05+sit*.35), spread=Math.sin(age*1.5+.6);
-      return {x:side*(21.2+sit*1.2+1.2*spread),y:-79.2-rise*1.6+sit*1,z:-6};
+      return {x:side*(19.6+sit*1+1*spread),y:-76-rise*1.4+sit,z:-6};
     }
     // Both palms smooth the apron front; shoulders stay over the apron edges
     // and the elbows hang beside the waist instead of flaring outward.
@@ -99,15 +127,15 @@ globalThis.WhaleMotion = (() => {
     }
     switch (name) {
       // A raised celebratory hand beside the cheek; the elbow stays folded.
-      case 'confirm': return {x:19.6+1.1*Math.sin(age*4.2),y:-85.2+1.2*Math.cos(age*6),z:-5};
+      case 'confirm': return {x:18.5+.8*Math.sin(age*4.2),y:-82+.9*Math.cos(age*6),z:-5};
       case 'think': return onFace(5.5+9*s,-60);
       case 'rub': return onFace(10.8+5.5*s+Math.sin(age*13)*1.1,-70.7+Math.cos(age*13));
       case 'yawn': return onFace(22*s,-63);
       // A small hand-to-skirt greeting: the right palm settles at the skirt
       // edge while the head dips, instead of crossing the apron fold.
-      case 'bow': return {x:22.4+.9*Math.sin(age*5),y:-37.5+sit*3+.7*Math.cos(age*4),z:-4-3*sit};
+      case 'bow': return {x:22.4+.9*Math.sin(age*5),y:-40+sit*2+.7*Math.cos(age*4),z:-4-3*sit};
       // Tuck a lock beside the temple; the elbow stays near the cheek line.
-      case 'hair': return {x:x+17.5+1.2*Math.sin(age*3),y:y-80-1.5*Math.sin(age*2),z:-8};
+      case 'hair': return {x:x+15.8+.9*Math.sin(age*3),y:y-73.5-1.1*Math.sin(age*2),z:-8};
       default: return null;
     }
   }
@@ -128,13 +156,17 @@ globalThis.WhaleMotion = (() => {
     });
     function arm(side) {
       // Seated shoulders stay inside the torso silhouette; the puffed sleeve
-      // then reads as a shoulder, not a wing joint beside the head.
-      const shoulder={x:x+side*mix(3+7*width,13.6,seat),y:y-54+seat*.6+sleep*3};
+      // then reads as a shoulder, not a wing joint beside the head. Sitting at
+      // the desk lifts them toward the keys, because the desk surface sits
+      // above shoulder height and the arm itself never gets longer.
+      const shoulder={x:x+side*mix(3+7*width,13.6,seat),y:y-54+seat*.6+sleep*3-seat*3.4};
       let target={x:x+side*(5.2+14*width+dx*swing*10),
         y:y-34+side*dy*swing*4-swing*swing*2.5};
-      // The default elbow pole points at the viewer: a folded arm keeps its
-      // elbow behind the sleeve instead of poking out sideways.
-      let pole={x:side*.15,y:.08,z:1};
+      // The elbow bends outward and slightly down, in the drawing plane.
+      let pole={x:side*1,y:.35};
+      // A pinned hand has to stay exactly on a contact (key, mouse, door
+      // handle); every other hand is free and may simply stop short.
+      let pinned=false;
       if (action) {
         const dir=action.side==='outside'?1:-1;
         const look=progress(action.look), contact=progress(action.contact);
@@ -148,13 +180,15 @@ globalThis.WhaleMotion = (() => {
           target=lerp(target,{x:(handle.x-base.x)/scale,y:(handle.y-base.y)/scale},reach);
           target.x+=dir*Math.sin(reach*Math.PI)*3;
           target.y-=Math.sin(reach*Math.PI)*3;
-          pole=lerp(pole,{x:-dir*.3,y:1,z:.38},reach);
+          pole=lerp(pole,{x:-dir*.3,y:1},reach);
+          pinned=true;
         }
       } else {
         // Resolve the hand's owner before constructing the device target.
         // An occupied palm cannot also depress a key or click the mouse.
         const from=!reduced && previous && gestureGoal(previous,side,body,sit);
         const to=!reduced && gesture && gestureGoal(gesture,side,body,sit);
+        pinned=seat>0&&!from&&!to;
         if (side<0) {
           if (from||to) op.leftBusy=true;
           if (op.leftBusy) op.leftLift=0;
@@ -166,7 +200,7 @@ globalThis.WhaleMotion = (() => {
           let device=side<0 ? local(desk.keyboard.left,0,-op.leftLift) : local(desk.keyboard.right,0,-op.rightLift);
           if (side>0) {
             device=lerp(device,local(desk.mouse,op.mouseX,op.mouseY+(op.click ? .35 : 0)),op.mouse);
-            device.y-=Math.sin(Math.PI*op.mouse)*4;
+            device.y-=Math.sin(Math.PI*op.mouse)*1.5;
           }
           // Rest just in front of the keys, on the desk surface. The hands
           // remain separate from the mouse and cannot press it in this pose.
@@ -179,9 +213,10 @@ globalThis.WhaleMotion = (() => {
           // The palm stays within the actual key, even in a small viewport.
           const lift=side<0 ? op.leftLift : op.rightLift;
           shoulder.y-=lift*1.26*seat;
-          // Elbows drop back beside the waist while the forearms reach the
-          // near key pocket, hiding the folded joint behind the back.
-          pole=lerp(pole,{x:side*.3,y:.08,z:1},seat);
+          // Reaching the mouse carries the right shoulder out over the desk.
+          if (side>0) shoulder.x+=op.mouse*4*seat;
+          // Elbows drop beside the waist while the forearms reach the keys.
+          pole=lerp(pole,{x:side*.6,y:.8},seat);
         }
         function poseHand(cue,goal,t=cue.weight) {
           target=lerp(target,goal,t);
@@ -189,18 +224,16 @@ globalThis.WhaleMotion = (() => {
           // apron contact passes right beside the shoulder, where the folded
           // elbow would flip through its tightest angle within a few frames.
           const arc=Math.sin(Math.PI*t), raised=['wave','stretch','confirm'].includes(cue.name);
-          target.x+=side*arc*(cue.name==='wave'?5:4.2);
-          target.z-=arc*(raised?0:7.5);
+          target.x+=side*arc*(cue.name==='wave'?3.2:2.6);
           // Raised-hand gestures lift the shoulder a little and keep the
-          // elbow folded behind the upper arm. Apron, hair and skirt-side
-          // touches tuck the elbow toward the viewer or down along the waist;
-          // face contacts keep the elbow resting down beside the body. All
-          // pole shapes scale with the side so the upper arm never flares
-          // past the chibi shoulder.
-          const elbows={wave:{x:.5,y:.08,z:1},stretch:{x:.42,y:.08,z:1},confirm:{x:.5,y:.08,z:1},
-            apron:{x:.2,y:.5,z:.8},hair:{x:.15,y:.35,z:1},bow:{x:.15,y:.08,z:1}};
+          // elbow folded beside the upper arm. Apron, hair and skirt-side
+          // touches tuck the elbow down along the waist; face contacts keep
+          // the elbow resting down beside the body. All pole shapes scale with
+          // the side so the upper arm never flares past the chibi shoulder.
+          const elbows={wave:{x:.9,y:.5},stretch:{x:.85,y:.55},confirm:{x:.9,y:.5},
+            apron:{x:.3,y:1},hair:{x:.6,y:.8},bow:{x:.5,y:.8}};
           const shape=elbows[cue.name];
-          pole=lerp(pole,shape?{x:side*shape.x,y:shape.y,z:shape.z}:{x:side*.85,y:1,z:.5},t);
+          pole=lerp(pole,shape?{x:side*shape.x,y:shape.y}:{x:side*.9,y:.6},t);
           if(raised && (cue.name==='stretch'||(cue.name==='wave'?side<0:side>0)))shoulder.y-=2.5*t;
           if(cue.name==='confirm'&&side>0)shoulder.y-=3.8*t;
         }
@@ -214,7 +247,26 @@ globalThis.WhaleMotion = (() => {
           if (to) poseHand(gesture,to);
         }
       }
-      return solve(shoulder,target,pole);
+      // The arm never stretches. A free hand (standing, walking, a gesture)
+      // simply stops at the drawn reach; a pinned contact (keyboard, mouse,
+      // door handle) keeps its exact target and the shoulder moves toward it
+      // instead, which reads as the body leaning in. `reachable` reports
+      // whether the pose was authored inside the reach, `shift` how far the
+      // body had to lean.
+      const authored=Math.hypot(target.x-shoulder.x,target.y-shoulder.y);
+      const wanted=Math.max(reach.min,Math.min(reach.max,authored));
+      if (authored>1e-9 && wanted!==authored) {
+        const k=(authored-wanted)/authored;
+        if (pinned) { shoulder.x+=(target.x-shoulder.x)*k; shoulder.y+=(target.y-shoulder.y)*k; }
+        else { target={x:shoulder.x+(target.x-shoulder.x)*(wanted/authored),
+          y:shoulder.y+(target.y-shoulder.y)*(wanted/authored)}; }
+      }
+      const joint=solve(shoulder,target,pole,arm.upper,arm.lower,body.elbows?.[side>0?'right':'left']||null);
+      joint.reachable=authored>=reach.min-1e-9&&authored<=reach.max+1e-9;
+      joint.shift=pinned?Math.abs(authored-wanted):0;
+      joint.clamped=pinned?0:Math.abs(authored-wanted);
+      joint.authored=authored;
+      return joint;
     }
     const left=arm(-1), right=arm(1);
     if (op.leftBusy && op.rightBusy) {
@@ -284,5 +336,5 @@ globalThis.WhaleMotion = (() => {
     }
     return {left:leg(-1),right:leg(1)};
   }
-  return {scale,desk,smooth,solve,origin,operation,arms,legs};
+  return {scale,desk,arm,reach,elbow,handReach,smooth,solve,origin,operation,arms,legs};
 })();
