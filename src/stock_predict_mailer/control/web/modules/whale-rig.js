@@ -1,7 +1,7 @@
 /* One cached, articulated SVG per occupant. All timing comes from the office clock. */
 globalThis.WhaleRig = (() => {
   const {profiles}=WhaleArt;
-  const {smooth,arms,legs,scale,handReach}=WhaleMotion;
+  const {smooth,arms,legs,scale}=WhaleMotion;
   const {expression,idleGesture,completionGesture,greetingGesture}=WhaleExpression;
   const pi=Math.PI, rad=pi/180;
   const limit=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
@@ -286,11 +286,6 @@ globalThis.WhaleRig = (() => {
       rotate(u.tip*.44,-12,id==='risk'?-61:-109));
   }
 
-  // The open palm sprite points up in its own frame, with its fingertips
-  // 10.94 units from the pivot. Scale it to the fist's breadth and slide it
-  // back so its tip lands on handReach, the distance the fist already reaches.
-  const palmScale=.4, palmBack=10.94*palmScale-handReach;
-
   // Closed, tapered sleeve around the projected joint chain. The cuff stays
   // normal to the wrist and covers the seam at the base of the palm.
   function sleeve(a) {
@@ -336,20 +331,16 @@ globalThis.WhaleRig = (() => {
     // An open palm reads the wave, the big stretch and the receipt thank-you;
     // all other arm poses keep the relaxed little fist.
     const waving=gesture?.name==='wave'&&side==='left';
-    const opening=waving || (gesture?.name==='stretch'&&gesture.weight>.56) || (gesture?.name==='confirm'&&side==='right'&&gesture.weight>.4);
+    const opening=waving || gesture?.name==='stretch' || (gesture?.name==='confirm'&&side==='right');
     const palm=opening && gesture.weight>.56;
     const rotation=waving ? Math.sin(limit((gesture.age-.31)/.79,0,1)*4*pi)*19 :
       gesture?.name==='stretch' ? (side==='left'?-1:1)*6*Math.sin(gesture.age*2.3) :
       gesture?.name==='confirm'&&palm ? 5*Math.sin(gesture.age*4.2) :
       side==='right' && !op.rightBusy ? op.mouseX*7 : 0;
     show(r,'palm-'+side,palm);show(r,'fist-'+side,!palm);
-    // Both hand sprites put their tip exactly WhaleMotion.handReach beyond the
-    // wrist, along the forearm. The fist already reaches that far; the open
-    // palm is authored pointing up, so it is flipped onto the forearm, scaled
-    // to the fist's breadth and slid back until its fingertips land on the
-    // same spot. Shoulder-to-fingertip therefore stays constant in every pose.
-    const handAngle=(palm?wristAngle+180:wristAngle)+rotation*.46;
-    tf(r,'hand-'+side,point+rotate(handAngle)+(palm?` translate(0 ${palmBack}) scale(${palmScale})`:''));
+    // Match the film: the open palm faces the viewer at its native size.
+    // Both sprites pivot at the same wrist, so changing pose never moves it.
+    tf(r,'hand-'+side,point+rotate(palm?rotation:wristAngle+rotation*.46));
   }
   function paintLeg(r,side,leg,width,s,c) {
     const {hip,knee,ankle,foot,angle}=leg;

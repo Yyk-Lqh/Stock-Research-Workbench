@@ -9,7 +9,7 @@
   assert(AnalysisMode.active() === 'standard', 'Use the ordinary analysis fixture');
   window.DesktopPoll.stop();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const people = {main:'澜汐', prediction:'青漪', risk:'暮汐', advice:'星沫', charts:'澄波', mail:'眠蓝', assistant:'泡芙'};
+  const people = Object.fromEntries(PonyFloor.roles.map(({id,name}) => [id,name]));
   const character = id => document.querySelector(`[data-pony="${id}"]`);
   const actor = id => office.snapshot().actors.find(a => a.id === id);
   const screen = id => document.querySelector(`.office-screen[data-office-role="${id}"]`);
@@ -29,9 +29,15 @@
 
   office.reset('visual-fixture', false);
   assert(document.querySelectorAll('.office-stage [data-pony]').length === 7, 'seven unique avatars');
+  const reception = document.querySelector('.hall-reception');
+  assert(reception.querySelector('.office-desk-name').textContent === '资料接待' &&
+    reception.getAttribute('aria-label') === '资料接待，打开分析资料', 'Reception label');
+  const legend = Array.from(document.querySelectorAll('.office-legend button'), button => button.textContent);
   for (const [id,name] of Object.entries(people)) {
     const node = character(id);
-    assert(node.getAttribute('aria-label').includes(name) && node.querySelector('title').textContent.includes(name), id + ' missing identity');
+    const label = node.getAttribute('aria-label');
+    assert(label.startsWith(name + '，') && node.querySelector('title').textContent === label, id + ' incorrect role label');
+    assert(legend.includes(name) && document.querySelector(`.office-role-state[data-office-role="${id}"] strong`).textContent === name, id + ' incorrect role list');
     assert(node.getAttribute('tabindex') === (actor(id).present ? '0' : '-1'), id + ' has incorrect focus visibility');
   }
   assert(actor('main').screen !== 'off', 'resident main monitor must be on');
@@ -113,7 +119,7 @@
     else {
       press(greet);
       await framePair();
-      assert(greet.parentNode.textContent.includes(people.assistant), 'Mobile greeting is missing');
+      assert(greet.parentNode.querySelector('[role="status"]').textContent === people.assistant + '向你问好。', 'Mobile greeting is missing');
     }
     press(assistant);
     await framePair();
