@@ -12,6 +12,7 @@ for(const a of roles) {
   styles.add(art.profiles[a.id].style);
   names.add(art.profiles[a.id].name);
   const {html,frame,attrs}=mount(a);
+  assert.ok(html.includes(`<title>${a.name}</title>`),a.id+' role tooltip');
   assert.doesNotMatch(html,/<script|<foreignObject|https?:|pony-(?:hoof|muzzle|ear|scarf)|(?:^|[ "])NaN/);
   const layers=Array.from(html.matchAll(/<image [^>]*>/g),m=>m[0]);
   assert.ok(layers.length>=28,'independent joint textures');

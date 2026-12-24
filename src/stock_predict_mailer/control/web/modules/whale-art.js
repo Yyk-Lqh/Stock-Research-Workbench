@@ -179,7 +179,7 @@ globalThis.WhaleArt = (() => {
       arm('left')+arm('right')+costume(p)+head(p,role.color)+
       (p.style==='high'?g('near-clip','<use href="#@near-clip"/>'):'')+
       g('sleep','<text font-family="sans-serif" font-weight="bold" fill="#403657" font-size="7">z<tspan dy="-4" font-size="8">Z</tspan><tspan dy="-6" font-size="9">Z</tspan></text>');
-    return (`<title>${p.name} · ${role.name}</title>`+defs(p)+
+    return (`<title>${role.name}</title>`+defs(p)+
       `<ellipse class="whale-ground" data-part="ground" rx="30" ry="6" cy="0" fill="url(#@shade)"/>`+
       g('rig',pieces,'stroke-linejoin="round" stroke-linecap="round"')).replace(/@([\w-]+)/g,key+'-$1');
   }

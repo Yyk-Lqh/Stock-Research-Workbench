@@ -28,7 +28,7 @@
       assert(x>=-1 && x+rect.width<=stage.scrollWidth+1,label+' unreachable by horizontal scroll');
     }
   };
-  for(const {id,station} of PonyFloor.roles){
+  for(const {id,station,name} of PonyFloor.roles){
     const node=stage.querySelector(`[data-pony="${id}"]`), rect=node.getBoundingClientRect();
     assert(rect.width>0 && rect.height>0 && node.getAttribute('aria-hidden')==='false',id+' missing');
     edges(rect,id);
@@ -37,7 +37,7 @@
     if(station){
       const desk=stage.querySelector(`[data-office-desk="${id}"]`);
       const text=desk.querySelector('.office-desk-name');
-      assert(text.textContent.includes(WhaleArt.profiles[id].name),id+' missing desk label');
+      assert(text.textContent===name,id+' missing desk label');
       const t=text.getBoundingClientRect();
       const screen=desk.querySelector('.office-monitor').getBoundingClientRect();
       assert(t.bottom<screen.top,id+' desk label overlaps display');

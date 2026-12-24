@@ -178,11 +178,13 @@ assert.equal(rig.greetingGesture(assistant,.6,true),null,'reduced motion skips t
 for(const jointOwner of [{pose:'walking'}, {doorAction:{}}, {state:'running'}, {present:false}]) {
   assert.equal(rig.greetingGesture({...assistant,...jointOwner},.6),null);
 }
-let highs=0,lows=0,previousX=-21;
+const waveCenter=sample(assistant,.31,rig.greetingGesture(assistant,.31)).left.hand.x;
+let highs=0,lows=0,previousX=waveCenter;
 for(let i=0;i<=79;i++) {
   const age=.31+i/100, x=sample(assistant,age,rig.greetingGesture(assistant,age)).left.hand.x;
-  if(x>-21&&previousX<=-21)highs++;
-  if(x<-21&&previousX>=-21)lows++;
+  assert.ok(x<=-23 && x>=-27,'the full-size palm waves beside the cheek');
+  if(x>waveCenter&&previousX<=waveCenter)highs++;
+  if(x<waveCenter&&previousX>=waveCenter)lows++;
   previousX=x;
 }
 assert.deepEqual([highs,lows],[2,2],'greeting includes two complete hand swings');

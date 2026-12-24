@@ -1,20 +1,57 @@
-// The drawn arm has one length. Hanging, reaching forward and reaching
-// sideways all draw the same shoulder-to-fingertip arm; anything a pose
-// cannot reach with that length has to come from the body leaning in.
+// Check the screen-space shoulder-to-palm span as well as both bone lengths.
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const {actors,rig}=require('./whale_fixture.cjs');
+const {actors,rig,mount}=require('./whale_fixture.cjs');
 const context=vm.createContext({});
 vm.runInContext(fs.readFileSync('src/stock_predict_mailer/control/web/modules/pony-door.js','utf8'),context);
 const door=context.PonyDoor;
-const {upper:UPPER,lower:LOWER}=rig.arm, CHAIN=UPPER+LOWER, TOTAL=CHAIN+rig.handReach;
+const {upper:UPPER,lower:LOWER}=rig.arm;
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const sides=['left','right'];
+const standing={...actors().find(a=>a.id==='assistant'),state:'idle',pose:'idle',dx:0,dy:1,present:true};
+const down=rig.arms(standing,rig.origin(standing),0,0,'idle').right;
+const span=a=>dist(a.shoulder,a.hand);
+const natural=span(down);
+assert.ok(Math.abs(natural-Math.hypot(9.2,20))<1e-8,'preserve the original hanging pose');
+
+// A fixed sum of bone lengths alone still allows a bent arm to grow on screen.
+// Sample the lift and return as well as the fully extended pose.
+for(const [name,hands] of [['wave',['left']],['stretch',sides],['confirm',['right']]]) {
+  // The film uses the palm artwork at native size, facing the viewer.
+  const {state,attrs}=mount(standing);
+  for(const weight of [0,1,0]) {
+    const gesture={name,weight,age:.62};
+    const pose=rig.sample(state,standing,0,0,'idle',false,gesture);
+    const arms=rig.arms(standing,rig.origin(standing),0,0,'idle',false,gesture,pose.body);
+    rig.paint(state,{...pose,gesture},arms,rig.legs(standing,0,false,pose.body));
+    for(const side of sides) {
+      const open=weight===1&&hands.includes(side);
+      assert.equal(attrs('palm-'+side).display,open?'inline':'none');
+      assert.equal(attrs('fist-'+side).display,open?'none':'inline');
+      if(!open)continue;
+      const transform=attrs('hand-'+side).transform;
+      const match=/^translate\(([-.\d]+) ([-.\d]+)\)rotate\(([-.\d]+) 0 0\)$/.exec(transform);
+      assert.ok(match,`${name} preserves the original palm size`);
+      assert.ok(Math.abs(+match[3])<=19,'open hand faces the viewer');
+      assert.ok(dist({x:+match[1],y:+match[2]},arms[side].hand)<.001,'palm stays on the wrist');
+    }
+  }
+  for(const sit of [0,1]) {
+    const actor={...standing,pose:sit?'seated':'idle',deskX:0,deskY:0,x:0,y:rig.desk.seatY};
+    for(let i=0;i<=120;i++) {
+      const weight=Math.min(1,i/30,(120-i)/30);
+      const arms=rig.arms(actor,rig.origin(actor),sit,i/60,'idle',false,{name,age:i/60,weight});
+      for(const side of hands) if(!sit || weight===1)
+        assert.ok(Math.abs(span(arms[side])-natural)<1e-8,`${name} ${side} frame ${i} keeps the hanging span`);
+    }
+  }
+}
 
 function check(arm,where) {
   assert.ok(Math.abs(dist(arm.shoulder,arm.elbow)-UPPER)<1e-8,`${where} keeps the drawn upper arm`);
   assert.ok(Math.abs(dist(arm.elbow,arm.hand)-LOWER)<1e-8,`${where} keeps the drawn forearm`);
   assert.ok(dist(arm.shoulder,arm.hand)<=rig.reach.max+1e-8,`${where} never draws a longer arm`);
+  assert.ok(span(arm)<=natural+1e-8,`${where} stays within the hanging span`);
   assert.ok(arm.shift<8,`${where} leans instead of stretching`);
 }
 let frames=0, contacts=0, maxShift=0;
@@ -103,4 +140,4 @@ for(const side of ['inside','outside']) for(const closing of [false,true]) {
   }
 }
 
-console.log(`Arm length passed: ${frames} frames, ${contacts} exact contacts, drawn arm ${TOTAL.toFixed(2)} units in every pose, largest shoulder lean ${maxShift.toFixed(2)}.`);
+console.log(`Arm length passed: ${frames} frames, ${contacts} exact contacts, resting and extended span ${natural.toFixed(3)}, largest shoulder lean ${maxShift.toFixed(2)}.`);

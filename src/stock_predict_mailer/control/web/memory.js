@@ -4156,10 +4156,10 @@ globalThis.WhaleMotion = (() => {
   // Key pockets and mouse sit close to the apron so a chibi-sized forearm
   // can rest on them without the elbow having to leave the torso silhouette.
   const desk=Object.freeze({keyboard:{left:{x:-13.5,y:1},right:{x:12,y:1}},mouse:{x:23.5,y:1},seatY:PonyFloor.furniture.seat});
-  // Drawn bone lengths. The model sheet rests the palm at (±19.2,-34) under a
-  // shoulder at (±10,-54), a span of 22.01; 22.6 keeps that pose almost
-  // straight and gives every other pose exactly the same drawn arm.
+  // The model sheet gives both the bone lengths and the relaxed front pose.
   const arm=Object.freeze({upper:11.07,lower:11.53});
+  const hanging=Object.freeze({shoulderX:10,shoulderY:-54,handX:19.2,handY:-34});
+  const span=Math.hypot(hanging.handX-hanging.shoulderX,hanging.handY-hanging.shoulderY);
   const unit=t=>Math.max(0,Math.min(1,t));
   const smooth=t=>{t=unit(t);return t*t*(3-2*t);};
   // Spread the door's quintic reach over the whole interval. This avoids
@@ -4167,17 +4167,16 @@ globalThis.WhaleMotion = (() => {
   const progress=t=>Math.acos(1-2*unit(t))/Math.PI;
   const mix=(a,b,t)=>a+(b-a)*t;
   const lerp=(a,b,t)=>({x:mix(a.x,b.x,t),y:mix(a.y,b.y,t),z:mix(a.z||0,b.z||0,t)});
-  // The elbow may fold almost completely: a hand on the chin sits closer to
-  // the shoulder than any comfortable bend, and the arm still has to be drawn
-  // at full length. It never opens past 165 degrees.
-  const elbow=Object.freeze({min:8,max:165});
-  const lowCos=Math.cos(elbow.min*Math.PI/180), highCos=Math.cos(elbow.max*Math.PI/180);
+  // Keep the same slight elbow bend at full extension as at rest. Folding
+  // further is allowed for close contacts such as resting the chin.
+  const highCos=(arm.upper**2+arm.lower**2-span**2)/(2*arm.upper*arm.lower);
+  const elbow=Object.freeze({min:8,max:Math.acos(highCos)*180/Math.PI});
+  const lowCos=Math.cos(elbow.min*Math.PI/180);
   // Farthest and nearest shoulder-to-wrist span the elbow limits allow.
   const reach=Object.freeze({
-    max:Math.sqrt(arm.upper*arm.upper+arm.lower*arm.lower-2*arm.upper*arm.lower*highCos),
+    max:span,
     min:Math.sqrt(arm.upper*arm.upper+arm.lower*arm.lower-2*arm.upper*arm.lower*lowCos)});
-  // Fingertip distance from the wrist anchor. Both hand sprites are drawn so
-  // their tip sits exactly here, which keeps shoulder-to-fingertip constant.
+  // Closed fist only. Open fingers extend past the same wrist anchor.
   const handReach=3.1;
   function walkingWeight(actor,body,reduced) {
     const value=body.walk??Number(actor.pose==='walking');
@@ -4221,8 +4220,10 @@ globalThis.WhaleMotion = (() => {
       const mirror={x:shoulder.x+x*along-px*h,y:shoulder.y+y*along-py*h,z:0};
       if (Math.hypot(mirror.x-previous.x,mirror.y-previous.y)<Math.hypot(elbow.x-previous.x,elbow.y-previous.y)) elbow=mirror;
     }
-    const hand={x:shoulder.x+x*d,y:shoulder.y+y*d,z:0};
-    return {shoulder,elbow,hand,reachable:raw>=min&&raw<=max,upper,lower};
+    // Avoid moving an exact contact by a rounding error at full extension.
+    const reachable=raw>=min-1e-9&&raw<=max+1e-9;
+    const hand=reachable?{x:target.x,y:target.y,z:0}:{x:shoulder.x+x*d,y:shoulder.y+y*d,z:0};
+    return {shoulder,elbow,hand,reachable,upper,lower};
   }
 
   const rates={main:8.4,prediction:13.2,risk:6.4,advice:8,charts:9.4,mail:9.8};
@@ -4252,16 +4253,13 @@ globalThis.WhaleMotion = (() => {
       // SD proportions: a 2.1-head chibi raises the palm only to shoulder /
       // cheek height beside the hair; the palm stays outside the face and the
       // elbow hangs under the shoulder instead of reaching above the crown.
-      // Every goal here stays inside the drawn arm length, so the shoulder
-      // never has to move to make a gesture.
       const swing=Math.sin(2*tau*unit((age-.31)/.79));
-      return {x:-21+2.6*swing,y:-73.6+1.1*swing*swing,z:-5};
+      // Keep the full-size palm beside the cheek throughout both swings.
+      return {angle:-Math.acos((15-1.6*swing)/span)};
     }
     if (name==='stretch') {
-      // Both palms rise into a soft V beside the head. The highest reach is
-      // about half a head height from the shoulder, per Q-version anatomy.
-      const rise=Math.sin(age*2.05+sit*.35), spread=Math.sin(age*1.5+.6);
-      return {x:side*(19.6+sit*1+1*spread),y:-76-rise*1.4+sit,z:-6};
+      // Open the V to keep the hands clear of the eyes.
+      return {angle:-.62-.09*Math.sin(age*2.05+sit*.35)};
     }
     // Both palms smooth the apron front; shoulders stay over the apron edges
     // and the elbows hang beside the waist instead of flaring outward.
@@ -4307,9 +4305,9 @@ globalThis.WhaleMotion = (() => {
       // then reads as a shoulder, not a wing joint beside the head. Sitting at
       // the desk lifts them toward the keys, because the desk surface sits
       // above shoulder height and the arm itself never gets longer.
-      const shoulder={x:x+side*mix(3+7*width,13.6,seat),y:y-54+seat*.6+sleep*3-seat*3.4};
-      let target={x:x+side*(5.2+14*width+dx*swing*10),
-        y:y-34+side*dy*swing*4-swing*swing*2.5};
+      const shoulder={x:x+side*mix(mix(3,hanging.shoulderX,width),13.6,seat),y:y+hanging.shoulderY+sleep*3-seat*2.8};
+      let target={x:x+side*(mix(5.2,hanging.handX,width)+dx*swing*10),
+        y:y+hanging.handY+side*dy*swing*4-swing*swing*2.5};
       // The elbow bends outward and slightly down, in the drawing plane.
       let pole={x:side*1,y:.35};
       // A pinned hand has to stay exactly on a contact (key, mouse, door
@@ -4321,7 +4319,7 @@ globalThis.WhaleMotion = (() => {
         // The palm leaves the knob quickly as the body straightens, so the
         // bent elbow never stretches out while the lean is already fading.
         const reach=contact*contact;
-        shoulder.x=mix(shoulder.x,x+dir*(side>0?11:-5),look);
+        shoulder.x=mix(shoulder.x,x+dir*(side>0?11.5:-5),look);
         target.x=mix(target.x,x+dir*(side>0?14:-7),look);
         if (side>0) {
           const handle=PonyDoor.geometry(action.open).handle(action.side);
@@ -4367,29 +4365,34 @@ globalThis.WhaleMotion = (() => {
           pole=lerp(pole,{x:side*.6,y:.8},seat);
         }
         function poseHand(cue,goal,t=cue.weight) {
+          if (['wave','stretch','confirm'].includes(cue.name)) {
+            // Rotate around the shoulder, as in the film. Interpolating the
+            // two palm positions directly would cut across the circle.
+            const dx=target.x-shoulder.x, dy=target.y-shoulder.y;
+            const start=Math.atan2(dy,side*dx);
+            const radius=mix(Math.min(span,Math.hypot(dx,dy)),span,t);
+            if(cue.name==='confirm')shoulder.y-=4.8*t;
+            const end=goal.angle??Math.atan2(goal.y-shoulder.y,side*(goal.x-shoulder.x));
+            const angle=start+t*Math.atan2(Math.sin(end-start),Math.cos(end-start));
+            target={x:shoulder.x+side*radius*Math.cos(angle),y:shoulder.y+radius*Math.sin(angle)};
+            pole={x:side*Math.sin(angle),y:-Math.cos(angle)};
+            return;
+          }
           target=lerp(target,goal,t);
           // Swing the palm out along an arc. A straight blend from a face or
           // apron contact passes right beside the shoulder, where the folded
           // elbow would flip through its tightest angle within a few frames.
-          const arc=Math.sin(Math.PI*t), raised=['wave','stretch','confirm'].includes(cue.name);
-          target.x+=side*arc*(cue.name==='wave'?3.2:2.6);
-          // Raised-hand gestures lift the shoulder a little and keep the
-          // elbow folded beside the upper arm. Apron, hair and skirt-side
-          // touches tuck the elbow down along the waist; face contacts keep
-          // the elbow resting down beside the body. All pole shapes scale with
-          // the side so the upper arm never flares past the chibi shoulder.
-          const elbows={wave:{x:.9,y:.5},stretch:{x:.85,y:.55},confirm:{x:.9,y:.5},
-            apron:{x:.3,y:1},hair:{x:.6,y:.8},bow:{x:.5,y:.8}};
+          target.x+=side*Math.sin(Math.PI*t)*2.6;
+          // Keep the elbow beside the waist for close contacts.
+          const elbows={apron:{x:.3,y:1},hair:{x:.6,y:.8},bow:{x:.5,y:.8}};
           const shape=elbows[cue.name];
           pole=lerp(pole,shape?{x:side*shape.x,y:shape.y}:{x:side*.9,y:.6},t);
-          if(raised && (cue.name==='stretch'||(cue.name==='wave'?side<0:side>0)))shoulder.y-=2.5*t;
-          if(cue.name==='confirm'&&side>0)shoulder.y-=3.8*t;
         }
         if (from && to && previous.name==='wave' && gesture.name==='wave' && previous.trigger!==gesture.trigger) {
           // A greeting can interrupt a spontaneous wave. Blend the two arcs
           // at their combined height so the already raised arm stays up.
           const total=previous.weight+gesture.weight;
-          poseHand(gesture,lerp(from,to,gesture.weight/(total||1)),unit(total));
+          poseHand(gesture,{angle:mix(from.angle,to.angle,gesture.weight/(total||1))},unit(total));
         } else {
           if (from && previous.name!==gesture?.name) poseHand(previous,from);
           if (to) poseHand(gesture,to);
@@ -4403,11 +4406,10 @@ globalThis.WhaleMotion = (() => {
       // body had to lean.
       const authored=Math.hypot(target.x-shoulder.x,target.y-shoulder.y);
       const wanted=Math.max(reach.min,Math.min(reach.max,authored));
-      if (authored>1e-9 && wanted!==authored) {
+      if (pinned && authored>1e-9 && Math.abs(authored-wanted)>1e-9) {
         const k=(authored-wanted)/authored;
-        if (pinned) { shoulder.x+=(target.x-shoulder.x)*k; shoulder.y+=(target.y-shoulder.y)*k; }
-        else { target={x:shoulder.x+(target.x-shoulder.x)*(wanted/authored),
-          y:shoulder.y+(target.y-shoulder.y)*(wanted/authored)}; }
+        shoulder.x+=(target.x-shoulder.x)*k;
+        shoulder.y+=(target.y-shoulder.y)*k;
       }
       const joint=solve(shoulder,target,pole,arm.upper,arm.lower,body.elbows?.[side>0?'right':'left']||null);
       joint.reachable=authored>=reach.min-1e-9&&authored<=reach.max+1e-9;
@@ -4925,7 +4927,7 @@ globalThis.WhaleArt = (() => {
       arm('left')+arm('right')+costume(p)+head(p,role.color)+
       (p.style==='high'?g('near-clip','<use href="#@near-clip"/>'):'')+
       g('sleep','<text font-family="sans-serif" font-weight="bold" fill="#403657" font-size="7">z<tspan dy="-4" font-size="8">Z</tspan><tspan dy="-6" font-size="9">Z</tspan></text>');
-    return (`<title>${p.name} · ${role.name}</title>`+defs(p)+
+    return (`<title>${role.name}</title>`+defs(p)+
       `<ellipse class="whale-ground" data-part="ground" rx="30" ry="6" cy="0" fill="url(#@shade)"/>`+
       g('rig',pieces,'stroke-linejoin="round" stroke-linecap="round"')).replace(/@([\w-]+)/g,key+'-$1');
   }
@@ -4935,7 +4937,7 @@ globalThis.WhaleArt = (() => {
 /* One cached, articulated SVG per occupant. All timing comes from the office clock. */
 globalThis.WhaleRig = (() => {
   const {profiles}=WhaleArt;
-  const {smooth,arms,legs,scale,handReach}=WhaleMotion;
+  const {smooth,arms,legs,scale}=WhaleMotion;
   const {expression,idleGesture,completionGesture,greetingGesture}=WhaleExpression;
   const pi=Math.PI, rad=pi/180;
   const limit=(x,lo,hi)=>Math.max(lo,Math.min(hi,x));
@@ -5220,11 +5222,6 @@ globalThis.WhaleRig = (() => {
       rotate(u.tip*.44,-12,id==='risk'?-61:-109));
   }
 
-  // The open palm sprite points up in its own frame, with its fingertips
-  // 10.94 units from the pivot. Scale it to the fist's breadth and slide it
-  // back so its tip lands on handReach, the distance the fist already reaches.
-  const palmScale=.4, palmBack=10.94*palmScale-handReach;
-
   // Closed, tapered sleeve around the projected joint chain. The cuff stays
   // normal to the wrist and covers the seam at the base of the palm.
   function sleeve(a) {
@@ -5270,20 +5267,16 @@ globalThis.WhaleRig = (() => {
     // An open palm reads the wave, the big stretch and the receipt thank-you;
     // all other arm poses keep the relaxed little fist.
     const waving=gesture?.name==='wave'&&side==='left';
-    const opening=waving || (gesture?.name==='stretch'&&gesture.weight>.56) || (gesture?.name==='confirm'&&side==='right'&&gesture.weight>.4);
+    const opening=waving || gesture?.name==='stretch' || (gesture?.name==='confirm'&&side==='right');
     const palm=opening && gesture.weight>.56;
     const rotation=waving ? Math.sin(limit((gesture.age-.31)/.79,0,1)*4*pi)*19 :
       gesture?.name==='stretch' ? (side==='left'?-1:1)*6*Math.sin(gesture.age*2.3) :
       gesture?.name==='confirm'&&palm ? 5*Math.sin(gesture.age*4.2) :
       side==='right' && !op.rightBusy ? op.mouseX*7 : 0;
     show(r,'palm-'+side,palm);show(r,'fist-'+side,!palm);
-    // Both hand sprites put their tip exactly WhaleMotion.handReach beyond the
-    // wrist, along the forearm. The fist already reaches that far; the open
-    // palm is authored pointing up, so it is flipped onto the forearm, scaled
-    // to the fist's breadth and slid back until its fingertips land on the
-    // same spot. Shoulder-to-fingertip therefore stays constant in every pose.
-    const handAngle=(palm?wristAngle+180:wristAngle)+rotation*.46;
-    tf(r,'hand-'+side,point+rotate(handAngle)+(palm?` translate(0 ${palmBack}) scale(${palmScale})`:''));
+    // Match the film: the open palm faces the viewer at its native size.
+    // Both sprites pivot at the same wrist, so changing pose never moves it.
+    tf(r,'hand-'+side,point+rotate(palm?rotation:wristAngle+rotation*.46));
   }
   function paintLeg(r,side,leg,width,s,c) {
     const {hip,knee,ankle,foot,angle}=leg;
@@ -6249,11 +6242,10 @@ window.PonyOffice = (() => {
   const sceneVisible = () => active && !suspended && !document.hidden && AnalysisMode.active() === 'standard' &&
     !document.body.classList.contains('desktop-focus-view') && !document.body.classList.contains('desktop-report-reading');
   const greetingAvailable = () => connected && sceneVisible() && !['submitted', 'working'].includes(taskState);
-  const identity = role => `${role.name} · ${WhaleArt.profiles[role.id].name}`;
   const descriptionFor = role => {
     const action = role.id === 'assistant' ? '打开分析资料' :
       role.id === 'mail' && desktop.matches ? '管理收件人' : '查看工作进度';
-    return `${identity(role)}，${action}`;
+    return `${role.name}，${action}`;
   };
   function attr(node, name, value) {
     if (node.getAttribute(name) === value) return;
@@ -6313,7 +6305,7 @@ window.PonyOffice = (() => {
     }
     if (reveal) {
       seats.get(assistant.id).character.scrollIntoView({block:'nearest', inline:'center', behavior:'instant'});
-      label(greetingStatus, `${WhaleArt.profiles.assistant.name}向你问好。`);
+      label(greetingStatus, `${assistant.name}向你问好。`);
     }
     if (reduced.matches || now < greetAfter) return;
     greetingStart = now;
@@ -6362,7 +6354,7 @@ window.PonyOffice = (() => {
       <path d="M0 63V92M0 91L-23 103M0 91L23 103M0 91V105" stroke="#aebbbf" stroke-width="4" stroke-linecap="round"/>
       <circle cx="-23" cy="104" r="3" fill="#76898e"/><circle cx="23" cy="104" r="3" fill="#76898e"/><circle cx="0" cy="106" r="3" fill="#76898e"/>
       <path d="M-27 37Q0 28 27 37L29 54Q0 65-29 54Z" fill="url(#pony-chair)" stroke="#c5cfcf" stroke-width=".7"/>
-      <text x="0" y="-141" text-anchor="middle" class="office-desk-name"><tspan font-weight="600">${WhaleArt.profiles[role.id].name}</tspan> · ${role.name}</text><circle cx="-69" cy="-146" r="4.5" fill="${role.color}"/>`);
+      <text x="6" y="-141" text-anchor="middle" class="office-desk-name">${role.name}</text><circle cx="-38" cy="-146" r="4.5" fill="${role.color}"/>`);
     world.append(desk);
     if(hallMode&&role.station){
       const aux=el('g',{'class':'hall-aux-screen',transform:'translate(-82 -47)'},'<path d="M10 20V28H2H22" stroke="#9daeb2" fill="none"/><rect width="24" height="24" rx="2" fill="#9cabb0"/><rect class="office-monitor" x="1" y="1" width="22" height="21" rx="1" fill="#10232f"/><text x="3" y="9" fill="#9adbe8" font-size="4.5">状态</text><text class="hall-aux-value" x="3" y="17" fill="#d5e5ea" font-size="4.5">待命</text>');desk.append(aux);
@@ -6393,7 +6385,7 @@ window.PonyOffice = (() => {
     const chart=desk.querySelector('.office-chart-screen');
     if(hallMode&&role.id==='charts'){for(const [key,value]of Object.entries({x:-44,y:-104,width:88,height:36}))chart.setAttribute(key,value);}
     const button = document.createElement('button'); button.type = 'button'; button.className = 'office-role-button';
-    button.textContent = identity(role); button.style.setProperty('--role-color', role.color); button.setAttribute('aria-pressed', 'false'); button.onclick = () => choose(role.id);
+    button.textContent = role.name; button.style.setProperty('--role-color', role.color); button.setAttribute('aria-pressed', 'false'); button.onclick = () => choose(role.id);
     office.querySelector('.office-legend').append(button);
     seats.set(role.id, {
       layer, character, button, desk, rig:WhaleRig.bind(character), screen, screenTitle, chart,
@@ -6404,8 +6396,8 @@ window.PonyOffice = (() => {
   {
     const assistant=roles.find(r=>r.id==='assistant');
     const stand=hallMode?'<ellipse cx="0" cy="12" rx="34" ry="7" fill="#708286" opacity=".1"/><path d="M-28-22H28V10H-28Z" fill="#e1e9e9"/><path d="M-32-24H32V-19H-32Z" fill="#fdfefd"/>':'';
-    const reception=el('g',{transform:`translate(${assistant.x} ${assistant.y+PonyFloor.furniture.seat})`,class:'hall-reception',role:'button',tabindex:'0','aria-label':`${WhaleArt.profiles.assistant.name} · 资料接待，打开分析资料`},
-      stand+`<text x="0" y="${hallMode?34:26}" text-anchor="middle" class="office-desk-name"><tspan font-weight="600">${WhaleArt.profiles.assistant.name}</tspan> · 资料接待</text><circle cx="-69" cy="${hallMode?29:20}" r="4.5" fill="${assistant.color}"/>`);
+    const reception=el('g',{transform:`translate(${assistant.x} ${assistant.y+PonyFloor.furniture.seat})`,class:'hall-reception',role:'button',tabindex:'0','aria-label':'资料接待，打开分析资料'},
+      stand+`<text x="6" y="${hallMode?34:26}" text-anchor="middle" class="office-desk-name">资料接待</text><circle cx="-38" cy="${hallMode?29:20}" r="4.5" fill="${assistant.color}"/>`);
     reception.addEventListener('click',()=>choose('assistant'));reception.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key))choose('assistant');});svg.insertBefore(reception,world);
     if(hallMode)hall=PonyHall.mount(office,choose);
   }
@@ -6432,7 +6424,7 @@ window.PonyOffice = (() => {
     row.type = 'button'; row.className = 'office-role-state'; row.dataset.officeRole = role.id;
     row.style.setProperty('--role-color', role.color);
     const name = document.createElement('strong'), state = document.createElement('span'), note = document.createElement('small');
-    name.textContent = identity(role);
+    name.textContent = role.name;
     row.append(name, state, note);
     row.onclick = () => {
       if (role.id === 'assistant') window.AnalysisInput?.open('input');
@@ -6554,7 +6546,7 @@ window.PonyOffice = (() => {
       seat.sleeping = actor.sleeping;
       monitor.style.fill = actor.sleeping ? '#080808' : '';
     }
-    label(screenTitle, identity(actor) + ' · ' + display.title);
+    label(screenTitle, actor.name + ' · ' + display.title);
     if (seat.markup !== display.markup) {
       screen.innerHTML = display.markup;
       seat.markup = display.markup;

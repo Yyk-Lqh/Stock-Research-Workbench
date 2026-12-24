@@ -12,11 +12,10 @@ window.PonyOffice = (() => {
   const sceneVisible = () => active && !suspended && !document.hidden && AnalysisMode.active() === 'standard' &&
     !document.body.classList.contains('desktop-focus-view') && !document.body.classList.contains('desktop-report-reading');
   const greetingAvailable = () => connected && sceneVisible() && !['submitted', 'working'].includes(taskState);
-  const identity = role => `${role.name} · ${WhaleArt.profiles[role.id].name}`;
   const descriptionFor = role => {
     const action = role.id === 'assistant' ? '打开分析资料' :
       role.id === 'mail' && desktop.matches ? '管理收件人' : '查看工作进度';
-    return `${identity(role)}，${action}`;
+    return `${role.name}，${action}`;
   };
   function attr(node, name, value) {
     if (node.getAttribute(name) === value) return;
@@ -76,7 +75,7 @@ window.PonyOffice = (() => {
     }
     if (reveal) {
       seats.get(assistant.id).character.scrollIntoView({block:'nearest', inline:'center', behavior:'instant'});
-      label(greetingStatus, `${WhaleArt.profiles.assistant.name}向你问好。`);
+      label(greetingStatus, `${assistant.name}向你问好。`);
     }
     if (reduced.matches || now < greetAfter) return;
     greetingStart = now;
@@ -125,7 +124,7 @@ window.PonyOffice = (() => {
       <path d="M0 63V92M0 91L-23 103M0 91L23 103M0 91V105" stroke="#aebbbf" stroke-width="4" stroke-linecap="round"/>
       <circle cx="-23" cy="104" r="3" fill="#76898e"/><circle cx="23" cy="104" r="3" fill="#76898e"/><circle cx="0" cy="106" r="3" fill="#76898e"/>
       <path d="M-27 37Q0 28 27 37L29 54Q0 65-29 54Z" fill="url(#pony-chair)" stroke="#c5cfcf" stroke-width=".7"/>
-      <text x="0" y="-141" text-anchor="middle" class="office-desk-name"><tspan font-weight="600">${WhaleArt.profiles[role.id].name}</tspan> · ${role.name}</text><circle cx="-69" cy="-146" r="4.5" fill="${role.color}"/>`);
+      <text x="6" y="-141" text-anchor="middle" class="office-desk-name">${role.name}</text><circle cx="-38" cy="-146" r="4.5" fill="${role.color}"/>`);
     world.append(desk);
     if(hallMode&&role.station){
       const aux=el('g',{'class':'hall-aux-screen',transform:'translate(-82 -47)'},'<path d="M10 20V28H2H22" stroke="#9daeb2" fill="none"/><rect width="24" height="24" rx="2" fill="#9cabb0"/><rect class="office-monitor" x="1" y="1" width="22" height="21" rx="1" fill="#10232f"/><text x="3" y="9" fill="#9adbe8" font-size="4.5">状态</text><text class="hall-aux-value" x="3" y="17" fill="#d5e5ea" font-size="4.5">待命</text>');desk.append(aux);
@@ -156,7 +155,7 @@ window.PonyOffice = (() => {
     const chart=desk.querySelector('.office-chart-screen');
     if(hallMode&&role.id==='charts'){for(const [key,value]of Object.entries({x:-44,y:-104,width:88,height:36}))chart.setAttribute(key,value);}
     const button = document.createElement('button'); button.type = 'button'; button.className = 'office-role-button';
-    button.textContent = identity(role); button.style.setProperty('--role-color', role.color); button.setAttribute('aria-pressed', 'false'); button.onclick = () => choose(role.id);
+    button.textContent = role.name; button.style.setProperty('--role-color', role.color); button.setAttribute('aria-pressed', 'false'); button.onclick = () => choose(role.id);
     office.querySelector('.office-legend').append(button);
     seats.set(role.id, {
       layer, character, button, desk, rig:WhaleRig.bind(character), screen, screenTitle, chart,
@@ -167,8 +166,8 @@ window.PonyOffice = (() => {
   {
     const assistant=roles.find(r=>r.id==='assistant');
     const stand=hallMode?'<ellipse cx="0" cy="12" rx="34" ry="7" fill="#708286" opacity=".1"/><path d="M-28-22H28V10H-28Z" fill="#e1e9e9"/><path d="M-32-24H32V-19H-32Z" fill="#fdfefd"/>':'';
-    const reception=el('g',{transform:`translate(${assistant.x} ${assistant.y+PonyFloor.furniture.seat})`,class:'hall-reception',role:'button',tabindex:'0','aria-label':`${WhaleArt.profiles.assistant.name} · 资料接待，打开分析资料`},
-      stand+`<text x="0" y="${hallMode?34:26}" text-anchor="middle" class="office-desk-name"><tspan font-weight="600">${WhaleArt.profiles.assistant.name}</tspan> · 资料接待</text><circle cx="-69" cy="${hallMode?29:20}" r="4.5" fill="${assistant.color}"/>`);
+    const reception=el('g',{transform:`translate(${assistant.x} ${assistant.y+PonyFloor.furniture.seat})`,class:'hall-reception',role:'button',tabindex:'0','aria-label':'资料接待，打开分析资料'},
+      stand+`<text x="6" y="${hallMode?34:26}" text-anchor="middle" class="office-desk-name">资料接待</text><circle cx="-38" cy="${hallMode?29:20}" r="4.5" fill="${assistant.color}"/>`);
     reception.addEventListener('click',()=>choose('assistant'));reception.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key))choose('assistant');});svg.insertBefore(reception,world);
     if(hallMode)hall=PonyHall.mount(office,choose);
   }
@@ -195,7 +194,7 @@ window.PonyOffice = (() => {
     row.type = 'button'; row.className = 'office-role-state'; row.dataset.officeRole = role.id;
     row.style.setProperty('--role-color', role.color);
     const name = document.createElement('strong'), state = document.createElement('span'), note = document.createElement('small');
-    name.textContent = identity(role);
+    name.textContent = role.name;
     row.append(name, state, note);
     row.onclick = () => {
       if (role.id === 'assistant') window.AnalysisInput?.open('input');
@@ -317,7 +316,7 @@ window.PonyOffice = (() => {
       seat.sleeping = actor.sleeping;
       monitor.style.fill = actor.sleeping ? '#080808' : '';
     }
-    label(screenTitle, identity(actor) + ' · ' + display.title);
+    label(screenTitle, actor.name + ' · ' + display.title);
     if (seat.markup !== display.markup) {
       screen.innerHTML = display.markup;
       seat.markup = display.markup;
