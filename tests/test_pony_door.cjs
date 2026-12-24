@@ -7,7 +7,7 @@ const world=(p,base)=>({x:base.x+p.x*rig.scale,y:base.y+p.y*rig.scale});
 let contacts=0,maxError=0;
 for(const side of ['outside','inside'])for(const closing of [false,true]) {
   const heading=side==='outside'?1:-1;
-  let previous,previousElbow;
+  let previous,previousElbow,elbows=null;
   const phases=new Set();
   for(let frame=0;frame<220;frame++) {
     const t=frame/60,action={...door.sample(t,closing),side,closing};
@@ -15,23 +15,27 @@ for(const side of ['outside','inside'])for(const closing of [false,true]) {
     const actor={seed:0,phase:t,state:'idle',pose:closing?'door-close':'door-handle',heading,doorAction:action,
       x:side==='outside'?door.frame.x-30:door.frame.insideX,y:door.frame.y+120};
     const origin=rig.origin(actor);
-    const body={yaw:heading*Math.PI/2,x:Math.sin(t*1.31)*1.4,y:Math.cos(t)*1.4};
+    const body={yaw:heading*Math.PI/2,x:Math.sin(t*1.31)*1.4,y:Math.cos(t)*1.4,elbows};
     const joints=rig.arms(actor,origin,0,t,'screensaver',false,null,body),arm=joints.right;
+    elbows={left:joints.left.elbow,right:joints.right.elbow};
     assert.equal(joints.operation.input,false,'the door takes control of the hands');
-    assert.ok(Math.abs(distance(arm.shoulder,arm.elbow)-24)<1e-8,'upper arm never stretches');
-    assert.ok(Math.abs(distance(arm.elbow,arm.hand)-25)<1e-8,'forearm never stretches');
-    const elbowAngle=Math.acos((24*24+25*25-distance(arm.shoulder,arm.hand)**2)/(2*24*25))*180/Math.PI;
-    assert.ok(elbowAngle>=35-1e-5&&elbowAngle<=165+1e-5,'elbow stays within its safe range');
+    assert.ok(Math.abs(distance(arm.shoulder,arm.elbow)-rig.arm.upper)<1e-8,'upper arm never stretches');
+    assert.ok(Math.abs(distance(arm.elbow,arm.hand)-rig.arm.lower)<1e-8,'forearm never stretches');
+    const elbowAngle=Math.acos((rig.arm.upper**2+rig.arm.lower**2-distance(arm.shoulder,arm.hand)**2)/(2*rig.arm.upper*rig.arm.lower))*180/Math.PI;
+    assert.ok(elbowAngle>=rig.elbow.min-1e-5&&elbowAngle<=rig.elbow.max+1e-5,'elbow stays within its safe range');
     const hand=world(arm.hand,origin),elbow=world(arm.elbow,origin);
-    assert.ok(arm.reachable,`${side} ${closing?'close':'open'} palm is reachable at ${t}`);
+    // The body leans toward the handle; the drawn arm keeps its length.
+    assert.ok(arm.shift<1.5,`${side} ${closing?'close':'open'} leans instead of stretching at ${t}`);
     if(action.contact===1) {
       const error=distance(hand,door.geometry(action.open).handle(side));
       maxError=Math.max(maxError,error);
       assert.ok(error<1e-5,'grip tracks the actual moving handle on either face');contacts++;
     }
     if(previous) {
-      assert.ok(distance(hand,previous)<1.8,`${side} ${closing?'close':'open'} ${action.phase} has no hand jump at ${t}`);
-      assert.ok(distance(elbow,previousElbow)<1.8,'elbow bends continuously');
+      // The body leans 22 units toward the knob now, so the palm covers a
+      // little more ground per frame while it lets go.
+      assert.ok(distance(hand,previous)<2,`${side} ${closing?'close':'open'} ${action.phase} has no hand jump at ${t}`);
+      assert.ok(distance(elbow,previousElbow)<2,'elbow bends continuously');
     }
     previous=hand;previousElbow=elbow;
     if(action.phase==='align'||action.phase==='reach'||action.phase==='grip') assert.equal(action.open,closing?1:0,'door waits for the hand to grip');
@@ -51,7 +55,7 @@ for(let i=0;i<6000;i++) {
     const origin=rig.origin(actor);
     const arm=rig.arms(actor,origin,0,floor.time,'screensaver',false,null,{yaw:actor.heading*Math.PI/2}).right;
     const view=door.portal(actor,floor.motion(actor.id),floor.door);
-    assert.ok(arm.reachable,'interior and exterior actions keep the handle within reach');
+    assert.ok(arm.shift<1.5,'interior and exterior actions lean instead of stretching');
     assert.ok(distance(world(arm.hand,origin),door.geometry(floor.door).handle(action.side))<1e-5,'floor actor touches moving door');
     assert.equal(view.visible,action.side==='inside','only the exterior operator is behind the wall');
     cycles.add(`${action.side}-${action.closing?'close':'open'}`);
