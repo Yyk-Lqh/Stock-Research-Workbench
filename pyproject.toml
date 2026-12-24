@@ -88,6 +88,11 @@ path = "src/stock_predict_mailer/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/stock_predict_mailer", "src/mcp_server"]
+# Historical source comparisons in prototype/character-check.html only.
+exclude = [
+    "/src/stock_predict_mailer/control/web/modules/pony-reference.js",
+    "/src/stock_predict_mailer/control/web/modules/pony-rig.js",
+]
 
 [tool.ruff]
 line-length = 160

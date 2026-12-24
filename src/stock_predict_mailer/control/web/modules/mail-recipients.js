@@ -1,6 +1,10 @@
 /* Desktop mail-seat editor. Saving preferences never sends a message. */
-window.MailRecipients=(()=>{
-  if(!PonyFloor.hall)return null;
+window.MailRecipients=(function mountRecipients(){
+  const desktop=matchMedia('(min-width: 761px)');
+  if(!desktop.matches){
+    desktop.addEventListener('change',()=>{window.MailRecipients=mountRecipients();},{once:true});
+    return null;
+  }
   const field=$('task-recipient');field.multiple=true;
   field.placeholder='多个邮箱用逗号分隔';
   const dialog=document.createElement('dialog');dialog.id='mail-recipients-dialog';dialog.className='mail-recipients-dialog';dialog.setAttribute('aria-labelledby','mail-recipients-title');

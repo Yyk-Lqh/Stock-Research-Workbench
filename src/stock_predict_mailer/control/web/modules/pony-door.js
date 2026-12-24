@@ -17,14 +17,16 @@ globalThis.PonyDoor = (() => {
     return {project,handle,angle};
   }
   function sample(elapsed,closing=false,from=closing?1:0) {
-    const orient=closing?.45:.35, reach=.75, grip=.18, swing=closing?1.2:1.1, release=.8, settle=.2;
+    const orient=closing?.45:.35, reach=.75, grip=.18, swing=closing?1.2:1.1, release=.84, settle=.2;
     const touchAt=orient+reach, swingAt=touchAt+grip, releaseAt=swingAt+swing, finishAt=releaseAt+release+settle;
     const contact=elapsed<touchAt?ease((elapsed-orient)/reach):elapsed<releaseAt?1:1-ease((elapsed-releaseAt)/release);
     const phase=elapsed<orient?'align':elapsed<touchAt?'reach':elapsed<swingAt?'grip':elapsed<releaseAt?'swing':elapsed<releaseAt+release?'release':'settle';
     const target=closing?0:1, open=from+(target-from)*ease((elapsed-swingAt)/swing);
     return {phase,contact,open,pressed:elapsed>=touchAt&&elapsed<releaseAt,
       look:ease(elapsed/.25)*(1-ease((elapsed-releaseAt)/release)),
-      lean:2.5*contact,done:elapsed>=finishAt};
+      // The operator leans toward the knob with feet planted, so the hand
+      // reaches the handle with a folded elbow instead of a straight arm.
+      lean:16*contact,done:elapsed>=finishAt};
   }
   function portal(actor,motion,open) {
     if(!actor.present || (motion?.entry&&motion.stage==='open') || (motion?.exit&&motion.stage==='close')) {

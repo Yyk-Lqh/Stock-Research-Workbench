@@ -12,6 +12,42 @@ globalThis.PonyFloor = (() => {
   const hall=typeof matchMedia==='undefined'||matchMedia('(min-width: 761px)').matches;
   if(hall){const slots={prediction:[220,160],main:[525,160],risk:[830,160],charts:[220,430],advice:[525,430],mail:[830,430],assistant:[-20,580]};for(const role of roles)[role.x,role.y]=slots[role.id];}
   const gate = {get x(){return PonyDoor.frame.x+35;},get y(){return PonyDoor.frame.y+120;}}, radius = 40;
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const walkingSpeed = actor => 120 + actor.seed * 5;
+  // One complete left/right stride in floor units. Use the accepted displacement,
+  // including the short last segment of a route, never the requested velocity.
+  const stride = 64 * .88;
+  // Record only the bends within reach of a shoe and its local tangent.
+  // Distances are relative to the root, so resizing the doorway adds no steps.
+  function traceBends(actor,next,travel,path) {
+    const trace=actor.trace??={past:[],ahead:[]}, range=stride*.52;
+    if (actor.pose!=='walking'||!actor.speed) trace.past.length=0;
+    else if (Math.abs(actor.dx*travel-(next.x-actor.x))+Math.abs(actor.dy*travel-(next.y-actor.y))>1e-7) {
+      trace.past.unshift({at:0,dx:actor.dx,dy:actor.dy});
+    }
+    for (const bend of trace.past) bend.at+=travel;
+    while (trace.past.length && trace.past.at(-1).at>range) trace.past.pop();
+    trace.ahead.length=0;
+    if (!path || path.length<2) return;
+    let at=distance(next,path[0]);
+    for (let i=1;i<path.length && at<range;i++) {
+      const a=path[i-1], b=path[i], span=distance(a,b);
+      if (span>1e-8) trace.ahead.push({at,dx:(b.x-a.x)/span,dy:(b.y-a.y)/span});
+      at+=span;
+    }
+  }
+  function step(actor,next,dt,speed,path) {
+    const dx=next.x-actor.x, dy=next.y-actor.y, travel=Math.hypot(dx,dy);
+    if (travel>1e-9) {
+      traceBends(actor,next,travel,path);
+      actor.dx=dx/travel; actor.dy=dy/travel;
+      actor.phase+=travel*2*Math.PI/stride;
+      actor.facing=dy<-.1?'back':dy>.1?'front':'side';
+    }
+    actor.x=next.x; actor.y=next.y;
+    actor.speed=speed ?? (dt>0 ? travel/dt : 0);
+    actor.pose='walking';
+  }
   // Shared ground footprint: table legs reach y=64, chair wheels y=106.
   const furniture=Object.freeze({scaleX:.78,scaleY:.86,halfWidth:110*.78,top:-53*.86,bottom:65*.86,chairHalfWidth:32,chairTop:35,chairBottom:106,seat:70,approach:150});
   const intersects=(a,b,box)=>{
@@ -25,14 +61,13 @@ globalThis.PonyFloor = (() => {
     }
     return high>0&&low<1;
   };
-  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   class Floor {
     constructor() { this.reset(); }
     reset() {
       this.jobs = new Map(); this.gateOwner = null; this.time = 0; this.door = 0; this.doorDirection = null; this.doorHoldUntil = 0; this.transit = null; this.queue = []; this.serial = 0; this.nextRoam = 5;
       this.metrics={plans:0,expanded:0,maxExpanded:0,yields:0};this.planBudget=Infinity;this.boxCache=new Map();
       this.actors = roles.map((role, index) => ({...role, x: role.x, y: role.y + furniture.seat, deskX: role.x, deskY: role.y,
-        present: role.resident, pose: role.id === 'assistant' ? 'idle' : role.resident ? 'seated' : 'absent', state: 'idle', phase: index * 2.37, seed: index, nextVisit: 8 + index * 11, feedbackUntil: 0, activity: index % 5, elapsed: 0, completedSteps: 0, speed: 0, heading: 1, last: '', summoned: false}));
+        present: role.resident, pose: role.id === 'assistant' ? 'idle' : role.resident ? 'seated' : 'absent', state: 'idle', phase: index * 2.37, seed: index, nextVisit: 8 + index * 11, feedbackUntil: 0, activity: index % 5, elapsed: 0, completedSteps: 0, speed: 0, heading: 1, dx:0, dy:role.station?-1:1, last: '', summoned: false}));
     }
     motion(id) { return this.jobs.get(id) || null; }
     relocateDoor(x,y){
@@ -219,9 +254,6 @@ globalThis.PonyFloor = (() => {
       }
       for (const actor of this.actors) {
         if (['completed','failed','canceled','simulated','submitted'].includes(actor.state) && this.time>actor.feedbackUntil) { actor.lastResult={state:actor.state,label:actor.last,taskId:actor.taskId}; actor.state='idle'; }
-        // Advance source gait by distance, including its measured root translation.
-        const stride=(globalThis.PonyReference?.strideDistance||143)*.88;
-        if(actor.pose === 'walking') actor.phase += dt * actor.speed * Math.PI * 2 / stride;
         if (actor.state === 'running') actor.elapsed += dt;
         if (idle && !reduced && !actor.resident && !actor.present && this.time > actor.nextVisit && !this.queue.some(j => j.id === actor.id) && !this.jobs.has(actor.id)) {
           this.queue.push({id: actor.id, visit: true}); actor.nextVisit = this.time + 70 + this.random(actor)*50;
@@ -282,24 +314,28 @@ globalThis.PonyFloor = (() => {
         job.exit = false; job.roam = false; job.recall = false; job.path = this.path(actor, {x: actor.deskX, y: actor.deskY + (actor.station?furniture.approach:furniture.seat)}, actor); transition('walk');
       }
       if (job.stage === 'open') {
-        if (job.elapsed < .7 && !reduced) {
-          const t=job.elapsed/.7, before=actor.x;
-          actor.x=PonyDoor.frame.x-60+PonyDoor.ease(t)*30;actor.pose='walking';actor.speed=(actor.x-before)/dt;return;
+        if (!job.doorAction) {
+          const t=reduced?1:PonyDoor.ease(job.elapsed/.7);
+          step(actor,{x:PonyDoor.frame.x-60+t*30,y:gate.y},dt);
+          if (job.elapsed<.7&&!reduced) return;
         }
-        actor.x = PonyDoor.frame.x-30;
         if ((this.door===1&&!job.doorAction)||this.operateDoor(job,actor,dt,reduced)) {
           actor.present = true; actor.x = PonyDoor.frame.outsideWalkX; actor.y = gate.y; actor.pose = 'walking';
           job.path = [{x: PonyDoor.frame.insideX, y: gate.y}]; transition('enter');
         }
       } else if (job.stage==='exit-open') {
-        if(job.elapsed<.45&&!reduced) {
-          const before={x:actor.x,y:actor.y},t=PonyDoor.ease(job.elapsed/.45);
-          const next={x:job.approachX+(PonyDoor.frame.insideX-job.approachX)*t,y:job.approachY+(gate.y-job.approachY)*t};
+        // The quintic approach has a peak slope of 1.875. A diagonal arrival
+        // can start almost a doorway away, so cap it at normal walking speed.
+        if(!job.doorAction) {
+          const gap=Math.hypot(PonyDoor.frame.insideX-job.approachX,gate.y-job.approachY);
+          const duration=Math.max(.45,1.875*gap/walkingSpeed(actor));
+          const finish=reduced||job.elapsed>=duration, t=PonyDoor.ease(job.elapsed/duration);
+          const next=finish?{x:PonyDoor.frame.insideX,y:gate.y}:
+            {x:job.approachX+(PonyDoor.frame.insideX-job.approachX)*t,y:job.approachY+(gate.y-job.approachY)*t};
           if(this.actors.some(a=>a!==actor&&a.present&&distance(a,next)<radius*2+3)){job.elapsed-=dt;actor.pose='waiting';actor.speed=0;return;}
-          actor.x=next.x;actor.y=next.y;
-          actor.pose='walking';actor.speed=distance(actor,before)/dt;return;
+          step(actor,next,dt);
+          if(!finish)return;
         }
-        actor.x=PonyDoor.frame.insideX;actor.y=gate.y;
         if(this.operateDoor(job,actor,dt,reduced)) {
           job.path=[{x:gate.x,y:gate.y}];transition('walk');
         }
@@ -380,7 +416,7 @@ globalThis.PonyFloor = (() => {
         const d = distance(actor, target);
         const heading = target.x < actor.x - .1 ? -1 : target.x > actor.x + .1 ? 1 : actor.heading;
         actor.heading=heading;
-        const speed = reduced ? 420 : Math.min(120 + actor.seed * 5, actor.speed + dt * 240, job.path.length === 1 ? Math.max(45, d * 6) : 160);
+        const speed = reduced ? 420 : Math.min(walkingSpeed(actor), actor.speed + dt * 240, job.path.length === 1 ? Math.max(45, d * 6) : 160);
         const travel = Math.min(d, speed * dt), next = {x: actor.x + (target.x - actor.x) / (d || 1) * travel, y: actor.y + (target.y - actor.y) / (d || 1) * travel};
         if (job.exit && next.x < PonyDoor.frame.insideX && next.y > gate.y-35 && this.door < 1) {
           if (this.gateOwner && this.gateOwner !== actor.id) { actor.pose='waiting'; actor.speed=0; return; }
@@ -411,8 +447,7 @@ globalThis.PonyFloor = (() => {
         }
         job.waitTotal=0;job.blockedFor=0;
         actor.heading = target.x < actor.x ? -1 : target.x > actor.x ? 1 : actor.heading;
-        actor.facing = target.y < actor.y - .1 ? 'back' : target.y > actor.y + .1 ? 'front' : 'side';
-        actor.x = next.x; actor.y = next.y; actor.speed = speed; actor.pose = 'walking';
+        step(actor,next,dt,speed,job.path);
         if (d <= travel + .01) job.path.shift();
         if (distance(actor,gate)>85 && distance(actor,{x:PonyDoor.frame.insideX,y:gate.y})>radius*2+3 && !job.exit && job.stage!=='enter' && this.gateOwner===actor.id) {
           this.gateOwner=null;
@@ -421,5 +456,5 @@ globalThis.PonyFloor = (() => {
       }
     }
   }
-  return {Floor, roles, gate, radius, distance, furniture, hall};
+  return {Floor, roles, gate, radius, distance, furniture, hall, stride};
 })();
