@@ -1240,7 +1240,7 @@ body[data-view="analysis"].inspector-visible #analysis-composer { left: calc(var
 :root:not([data-theme]) .office-stage .office-floor { fill: url(#pony-daylight); }
 .office-stage .office-desk-name,
 [data-theme="dark"] .office-stage .office-desk-name,
-:root:not([data-theme]) .office-stage .office-desk-name { fill: #556367; font-size: 12px; }
+:root:not([data-theme]) .office-stage .office-desk-name { fill: #556367; font-size: 15.5px; }
 .office-stage .office-floor-caption,
 [data-theme="dark"] .office-stage .office-floor-caption,
 :root:not([data-theme]) .office-stage .office-floor-caption { fill: #7c898b; }
@@ -1340,7 +1340,7 @@ body[data-view="analysis"] .office-stage .office-desk-name { fill: var(--office-
 :root[data-theme="dark"] .office-stage .office-door-panel { fill: #394853; }
 :root[data-theme="dark"] .office-stage .office-door-inset { fill: #27343e; stroke: #596c79; }
 :root[data-theme="dark"] .office-stage .pony-rig { filter: drop-shadow(0 -1px 1px rgba(190, 210, 225, .22)); }
-:root[data-theme="dark"] .office-stage .pony-sleep-symbols { fill: var(--office-label); }
+:root[data-theme="dark"] .office-stage .whale-sleep text { fill: var(--office-label); }
 @media (max-width: 760px) {
   body[data-view="analysis"] .office-stage .office-desk-name { font-size: 18px; }
 }

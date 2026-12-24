@@ -36,5 +36,5 @@
   }catch(error){failure=error.message;}
   finally{prototype.tick=base;prototype.path=plan;}
   const stats=values=>{const sorted=values.slice().sort((a,b)=>a-b);return{count:values.length,median:sorted[Math.floor(sorted.length*.5)],p95:sorted[Math.floor(sorted.length*.95)],max:sorted.at(-1)};};
-  window.__hallTraffic={state:failure?'failed':'done',failure,seconds:(performance.now()-start)/1000,minimum,turns,passed:[...passed],frameMs:stats(frames),planMs:stats(timings),note:'Synthetic paths, actual desktop hall Floor and PonyRig. No video or external requests.'};
+  window.__hallTraffic={state:failure?'failed':'done',failure,seconds:(performance.now()-start)/1000,minimum,turns,passed:[...passed],frameMs:stats(frames),planMs:stats(timings),note:'Synthetic paths, actual desktop hall Floor and WhaleRig. No video or external requests.'};
 })().catch(error=>{window.__hallTraffic={state:'failed',failure:error.stack};});

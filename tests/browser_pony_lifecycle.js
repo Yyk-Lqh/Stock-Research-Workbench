@@ -1,22 +1,58 @@
-/* gstack browse eval tests/browser_pony_lifecycle.js on a local Mock workspace. */
+/* gstack /browse on the disposable browser_console_fixture.py with Mock only. */
 (async () => {
   const office = window.PonyOffice, checks = [];
   const assert = (ok, message) => { if (!ok) throw Error(message); };
-  const wait = async fn => { for(let i=0;i<160;i++) { if(fn()) return; await new Promise(r=>setTimeout(r,100)); } throw Error('timeout'); };
+  const wait = async (fn, reason) => { for(let i=0;i<240;i++) { if(fn()) return; await new Promise(r=>setTimeout(r,100)); } throw Error('timeout: ' + reason); };
   const $ = id => document.getElementById(id);
-  document.querySelector('[data-view="analysis"]').click();
-  await wait(()=>!$('try-sample').disabled);
+  assert(['127.0.0.1','localhost'].includes(location.hostname), 'Use a disposable local ordinary workspace');
+  if (AnalysisMode.active() !== 'standard') DesktopWorkbench.setMode('hall');
+  showView('analysis');
+  await wait(()=>AnalysisMode.active()==='standard' && consoleConfigState==='ready' && !$('try-sample').disabled, 'initial configuration');
+  const previous = $('conversation-id').value;
+  $('new-analysis').click();
+  await wait(()=>$('conversation-id').value && $('conversation-id').value!==previous && !$('new-analysis').disabled, 'new conversation');
   $('try-sample').click();
-  await wait(()=>!$('try-sample').disabled && $('task-data').value.includes('console-mock'));
+  await wait(()=>!$('try-sample').disabled && $('task-data').value.includes('console-mock'), 'synthetic prediction');
+  assert(profiles.some(p=>p.id===AnalysisMode.model() && p.provider==='mock' && p.enabled), 'Only an enabled Mock profile is allowed');
   $('task-notify').checked = false;
+  $('conversation-message').value = '核对合成资料的风险和限制。';
+  $('conversation-message').dispatchEvent(new Event('input',{bubbles:true}));
+  const main = document.querySelector('[data-pony="main"]');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let confirmations = 0;
+  const observer = new MutationObserver(() => { if (main.dataset.gesture === 'confirm') confirmations++; });
+  observer.observe(main, {attributes:true, attributeFilter:['data-gesture']});
   const priorTaskId=office.snapshot().taskId;
-  $('task-form').requestSubmit();
-  await wait(()=>office.snapshot().taskId!==priorTaskId && /^[0-9a-f]{32}$/.test(office.snapshot().taskId||''));
-  await wait(()=>['completed','failed','canceled'].includes(office.snapshot().taskState));
+  try {
+    $('task-form').requestSubmit();
+    await wait(()=>office.snapshot().taskId!==priorTaskId && /^[0-9a-f]{32}$/.test(office.snapshot().taskId||''), 'task id');
+    await wait(()=>['completed','failed','canceled'].includes(office.snapshot().taskState), 'backend terminal state');
+    assert(office.snapshot().taskState==='completed','real Mock backend task completed');
+    if (!reduced) {
+      await wait(()=>confirmations>0, 'new standard task confirmation');
+      await wait(()=>main.dataset.gesture!=='confirm', 'end of confirmation');
+    }
+    const result = JSON.parse($('task-output').textContent);
+    assert(result.id===office.snapshot().taskId, 'rendered report must be the submitted backend task');
+    office.sync(result, null);
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    assert(confirmations===(reduced ? 0 : 1), 'polling a terminal task cannot trigger another confirmation');
+    checks.push({confirmations,reduced});
+  } finally {
+    observer.disconnect();
+  }
   const actual = office.snapshot();
-  assert(actual.taskState==='completed','real Mock backend task completed');
   assert(actual.actors.some(a=>a.taskId===actual.taskId),'real task identity bound to actor');
   checks.push({realBackend:actual.taskId,state:actual.taskState});
+  const saved = JSON.parse($('task-output').textContent);
+  for (const state of ['failed','canceled','completed']) {
+    office.reset(actual.taskId, false, true);
+    if (state==='completed') office.disconnected();
+    office.sync({...saved,status:{state}}, []);
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    assert(main.dataset.gesture!=='confirm', state + ' failure, cancel or reconnect must not trigger a receipt');
+  }
+  checks.push('failure, cancellation and reconnection suppress confirmation');
   office.reset('visual-fixture',false);
   assert([...document.querySelectorAll('.office-chart-screen')].every(node=>!node.hasAttribute('href')),'new task clears the previous task chart');
   office.sync({id:'visual-fixture',status:{state:'working'}},[
@@ -40,7 +76,7 @@
   assert(progressText('main').includes('1/8')&&progressText('main').includes('13%'),'global progress uses the finalized backend plan');
   assert(progressText('risk').includes('0/1')&&progressText('risk').includes('0%'),'child monitor shows its own planned step');
   const mainNote=()=>document.querySelector('.office-role-state[data-office-role="main"] small').textContent;
-  assert(mainNote()==='等待 风险分析 返回','main pony reflects an active child');
+  assert(mainNote()==='等待 风险分析 返回','the lead reflects an active child');
   office.sync({id:'visual-fixture',status:{state:'working'}},[
     {seq:6,kind:'step',step:'prediction',status:'running',child_id:'fixture-prediction'},
     {seq:7,kind:'step',step:'risk',status:'completed',label:'风险分析已完成'}
@@ -49,7 +85,7 @@
   office.sync({id:'visual-fixture',status:{state:'working'}},[
     {seq:8,kind:'step',step:'prediction',status:'completed',label:'预测分析已完成'}
   ]);
-  assert(mainNote()==='子 Agent 已返回 · 汇总结果','all returned children switch main pony to summary');
+  assert(mainNote()==='子 Agent 已返回 · 汇总结果','all returned children switch the lead to summary');
   office.sync({id:'visual-fixture',status:{state:'working'}},[
     {seq:9,kind:'step',step:'risk',status:'running',child_id:'fixture-risk-retry'},
     {seq:10,kind:'step',step:'advice',status:'running',child_id:'fixture-advice'}
@@ -70,8 +106,10 @@
   checks.push('injected slow-task, child identity, connection loss, failure');
   office.reset();
   snap=office.snapshot();
-  assert(snap.actors.filter(a=>a.present).every(a=>a.screen!=='off'),'all present monitors lit');
-  checks.push('idle residency lighting');
+  assert(snap.actors.filter(a=>a.present).every(a=>a.screen!=='off'),'resident displays stay assigned');
+  const mail = document.querySelector('.office-screen[data-office-role="mail"]');
+  assert(mail.getAttribute('visibility')===(reduced ? 'visible' : 'hidden'), 'mail sleep and reduced motion control monitor power');
+  checks.push('idle residency and mail sleep');
   document.body.dataset.ponyCheck=JSON.stringify(checks);
   return JSON.stringify(checks);
-})();
+})().catch(error => { document.body.dataset.ponyCheck = JSON.stringify({error:error.stack}); throw error; });

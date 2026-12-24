@@ -1,5 +1,7 @@
 # 参考角色重构 V1：实施与验收
 
+> 这是 2026 年 11 月的历史验证记录。现行角色图集、动作采样、构建和回归步骤见[鲸鱼娘证券分析大厅](whale-hall.md)。旧版角色模块已退出正式构建。
+
 2026-11-12。按用户确认的[设计方案](superpowers/specs/2026-11-12-reference-character-reconstruction-design.md)实施。现有本机 `http://127.0.0.1:8767/#analysis` 已确认加载新角色模块，`memory.js` 已同步构建。
 
 ## 已实施
