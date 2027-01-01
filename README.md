@@ -5,7 +5,7 @@
 [![Linux and Windows](https://img.shields.io/badge/CI-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md)
+**English** · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md)
 
 **A local workbench for stock research and forecast review.** Check a forecast against the evidence available when it was made. Trace reports to their sources, build repeatable visual workflows, and compare forecasts with actual outcomes.
 
