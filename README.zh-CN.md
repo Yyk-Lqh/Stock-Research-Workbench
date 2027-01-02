@@ -5,7 +5,7 @@
 [![Linux 与 Windows](https://img.shields.io/badge/CI-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT 许可证](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
 
-[English](README.md) · **简体中文** · [繁體中文](README.zh-TW.md)
+[English](README.md) · **简体中文** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
 **在本机完成股票研究与预测复盘。** 你可以用预测生成时已有的资料核对依据，从报告追溯原文，把常用分析步骤保存为可视化流程，到期后再对照实际结果复盘。
 

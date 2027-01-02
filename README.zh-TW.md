@@ -5,7 +5,7 @@
 [![Linux 與 Windows](https://img.shields.io/badge/CI-Linux%20%7C%20Windows-475569)](.github/workflows/ci.yml)
 [![MIT 授權條款](https://img.shields.io/badge/License-MIT-22c55e)](LICENSE)
 
-[English](README.md) · [简体中文](README.zh-CN.md) · **繁體中文**
+[English](README.md) · [简体中文](README.zh-CN.md) · **繁體中文** · [日本語](README.ja.md)
 
 **在本機完成股票研究，回顧預測結果。** 你可以查核做出預測時已有的資料，從報告追溯原文，將常用的分析步驟儲存為視覺化流程。預測到期後，再比對實際結果。
 
